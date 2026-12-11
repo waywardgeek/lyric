@@ -6,9 +6,9 @@
 
 **New data structures.**
 
-- **SemanticType:** An analysis-owned canonical identity. This chapter extends the earlier scalar and byte-array cases to arrays of any supported element type. Chapter 8 adds nominal class identity.
+- **SemanticType:** A process-permanent create-only canonical identity. This chapter extends the earlier scalar and byte-array cases to arrays of any supported element type. Chapter 8 adds nominal class identity.
 
-`SemanticSymbol` and `SemanticFact` continue to reference canonical types. Array identity is determined by the canonical element type, using the same analysis-owned registry introduced in Chapter 4.
+`SemanticSymbol` and `SemanticFact` continue to reference canonical types. Array identity is determined by the canonical element type, using the same process-wide canonical table introduced in Chapter 4.
 
 [Text relationships and source fields](figures/ch07-relationships.md).
 
@@ -48,11 +48,11 @@ This storage policy is for ordinary dynamic arrays. Later class storage uses ind
 
 ## Extend canonical identity to arrays
 
-Provide canonical interning for general arrays. If the predecessor represents only scalar identities and has no registry lookup yet, construct that lookup here using the hash buckets and complete-key comparison described below; otherwise extend its existing registry. An array key contains the canonical element identity, so `[[bool]]` refers to `[bool]`, which refers to `bool`. Selecting an element follows that link and requires an array type. Validate that the element belongs to the same live analysis before publishing a new array identity. Maintain the dependency in both directions. The analysis owns both identities; the element identity also owns dependent array identities that cease to make sense without it, following Chapter 4’s prerequisite-to-dependent rule. An array type does not own its shared element type. Generated cascades destroy dependents and detach surviving memberships without deleting independently shared components; do not add a caller-managed retirement sequence. These are the array cases of Chapter 10’s existing canonical-type rules.
+Extend the existing process-wide create-only canonical table to arrays. The complete key contains the kind and permanent canonical element identity: `[[bool]]` refers to `[bool]`, which refers to `bool`. Look up the complete key before constructing an identity, compare full keys despite hash collisions, and cache the immutable hash. Maintain reciprocal element-to-array navigation. Compilation reaches the table through its existing relationship; analysis destruction does not destroy canonical types. Permanent identities have no analysis retirement cascade and do not reclaim shared elements. Element selection follows the canonical link and requires an array type.
 
 Extend checking and emission consistently for the canonical array form, including switches, constant patterns, helper enumeration, and default-value assumptions. A successful declaration change does not establish that every consumer understands arrays. Keep the canonical type authoritative rather than maintaining a second kind/depth classification beside it.
 
-Use the canonical registry’s hash buckets and complete-key comparison: hashing locates candidates, while the full element identity determines equality. `string` and `[u8]` share one identity. Common retains the shared declarations, and Semantics implements their operations. Keep the analysis ownership and dependent links described above; do not add a second structural type representation.
+Use the canonical registry’s hash buckets and complete-key comparison: hashing locates candidates, while the full element identity determines equality. `string` and `[u8]` share one identity. Common retains the shared declarations, and Semantics implements their operations. Keep the permanent identities and reciprocal element links described above; do not add a second structural type representation.
 
 Numeric predicates must require a scalar type before examining its kind. Otherwise an array of signed integers could accidentally satisfy an integer operation. Integer width and range operations continue to reject noninteger types. Arrays convert only to the identical canonical array type; do not silently introduce recursive element conversion for an already existing array value.
 
@@ -167,28 +167,19 @@ The descriptor storage remains valid across its payload growth. The old element 
 
 Keep definite-assignment checking and borrow invalidation analysis separate. The former asks whether storage was initialized; the latter asks whether selected storage may have ceased to be valid before a use. Both consume the same resolved symbols and checked syntax.
 
-Build a temporary control-flow graph with events for acquisition, use, and backing invalidation, plus control joins and call obligations. A selected path consists of its authoritative root symbol and nesting depth. A root descriptor is depth zero; each indexing step increases depth. Aliases resolve to the original selected path, not to a new owning root.
+Walk existing checked syntax directly, preserving acquisition, use, backing invalidation, control joins, and call obligations in evaluation order. A selected path is an existing declaration or fresh-expression root plus nesting depth. The root descriptor is depth zero; indexing increases depth. Fixed borrowed aliases resolve through their initializer. Provenance identifies storage, not validity. Sibling indices are not distinguished, so equal root/depth paths may overlap; this precision limit can reject safe operations on distinct nested children.
 
-Preserve the earlier expression-depth guarantees in this new pass too. Walk long
-expression spines, including nested short-circuit operators, with staged explicit
-work stacks rather than adding recursive traversal hidden inside the graph builder. Persistent pending work and saved syntax or analysis-object references must use maintained relationships, not arrays of ordinary handles. Value-only flags, ordinals, and storage-place descriptions need no invented ownership graph; distinguish the program storage being analyzed from the compiler objects representing it.
-Parsing and ordinary checking can both succeed while a later recursive pass still
-overflows. Executing a few pointer examples successfully also does not establish
-borrow safety: rejection and control-flow checks must exercise invalidation paths.
+Use iterative traversal for long expression spines. Resident temporary-extension fields on syntax hold phase, continuation, active-selection state, and invalidation. Plain value branch and loop frames save booleans, not copied cause sets or per-expression event objects. A maintained touched-node relationship enrolls nodes before traversal. Because syntax is counted, membership temporarily retains it. Detach each membership before clearing fields and frame buffers on every exit, including failure.
 
-This first abstraction deliberately does not distinguish sibling indices. Paths at the same root and depth may overlap. It can reject safe operations on distinct nested children. State that precision limit honestly rather than turn it into a language-level ban or claim complete acceptance of all safe programs.
+Mutations invalidate deeper backing selections, not the receiver descriptor. A later invalid use reports `LYC326`. Acquisition clears only that occurrence's history; deriving through an alias first uses its older initializer selection, so a fresh occurrence cannot revive a stale alias. Active assignment targets and method receivers must survive RHS or argument evaluation; invalidating them reports `LYC324` at the invalidating target or receiver. Index receivers instead receive the ordinary final stale-use check after index evaluation. Earlier selected arguments are checked after later argument effects and before applying callee effects.
 
-### Propagate invalidation, not lexical expiration
+Scalar writes do not invalidate backing. Growth and shrink methods conservatively may invalidate regardless of spare capacity or a runtime no-op argument. Array-valued assignment selects its destination, evaluates the RHS, uses the selected destination, then invalidates backing below it as the old value is replaced. This applies to owners, borrowed array aliases, and nested array slots. Replacing `a[0]` invalidates an older `ref a[0][0]`, but a descriptor alias to the `a[0]` slot itself survives. Replacement effects enter helper summaries just like growth effects. Mutation after the last use need not be rejected; aliases do not remain locked until lexical scope exit.
 
-Give each acquired borrow a handle. The dataflow state records pairs of a borrow handle and a possible invalidation cause. A mutation at depth `d` invalidates selected backing beneath that depth, not the descriptor at depth `d` itself. Scalar writes do not invalidate storage. This implementation conservatively treats the growth and shrink methods as possible backing invalidations, independent of current spare capacity or runtime no-op arguments.
+Branches restore incoming state for the alternative and union only continuing arms. Loop frames distinguish entry, accumulated header, condition-false exit, and break exit. Backedges union into the header until it stops growing; acquisition may still clear current-path flags on each iteration. Break and continue feed different destinations. Capture the walk result before unconditional cleanup.
 
-Array-valued assignment also emits a backing-invalidation event: select the destination, evaluate the RHS, use the selected destination, then invalidate backing below that destination depth as its old value is released and replaced. This applies to an owning binding, an array reference alias, and a nested array slot. For example, after `let element = ref a[0][0]`, replacing `a[0]` invalidates a later use of `element`. A descriptor alias to `a[0]` itself survives replacement because its slot stays in place. Scalar assignment does not invalidate storage. Replacement mutations enter helper summaries exactly as growth-method mutations do.
+Local diagnostic walks compare concrete roots. Summary walks focus on one exported mutation effect at a time, giving each invalid flag a known cause without a copied cause collection. A later use through a potentially overlapping borrowed formal adds a durable directional requirement. Different formals may alias at the caller: substitute actual paths before testing concrete overlap. Apply ordered callee requirements before unordered mutation effects. Ordinary array parameters borrow descriptors and participate without explicit reference syntax.
 
-At an acquisition, clear only that handle's previous invalidation history. At a use, test its possible causes. Deriving a new alias first uses the old alias, so it cannot launder invalid storage. A mutation with no subsequent use does not itself produce a stale-use error; this is how last-use behavior is obtained without forcing aliases to remain live until lexical scope exit.
-
-Branch joins union possible invalidations from continuing paths. A returning branch has no successor. Short-circuit evaluation includes both the skipped path and the evaluated-RHS path. Create and register loop header and exit targets before traversing the condition, not merely before the body: a value-producing condition can itself contain `break`. Loop edges return to the condition, and break and continue target the correct nearest loop exit or header. A worklist propagates states until no edge adds information. An outer alias can therefore become invalid on the next iteration, while a loop-local acquisition clears its own history each time it is executed.
-
-Include temporary selections. Indexed assignment selects its destination before RHS effects and uses it afterward. A nested method selects its receiver before its argument. A call selects each reference argument in order and must keep earlier selections valid while later arguments run. The earlier direct nested-selection guard can conservatively reject root mutation during that interval; the graph also covers invalidation arriving through helper effects.
+Bound mutation and used-path depths by canonical parameter nesting. Per-effect traversal and pairwise facts trade repeated walks for avoiding event graphs and copied flow-state sets. The approved quadratic pair domain is acceptable for ordinary parameter counts; do not claim linear complexity, allocation-free frame growth, or measured speed parity. Verify ordering, branch alternatives, loop backedges, reacquisition, and recursive forwarding explicitly.
 
 ## Helpers need ordering, not just a mutation flag
 
@@ -197,9 +188,9 @@ These two bodies have the same set of operations but different safety when their
 - write through an element reference, then grow its containing array;
 - grow the array, then write through the old element reference.
 
-Do not summarize both as merely “may resize.” Collect every function signature, check all bodies to produce authoritative facts, and only then derive interprocedural summaries. Initialize all borrowed formals as acquired aliases at function entry, including ordinary aggregate parameters as well as explicit reference parameters; otherwise later reads through them would be invisible to the graph.
+Do not summarize both as merely “may resize.” Collect every function signature, check all bodies to produce authoritative facts, and only then derive interprocedural summaries. Initialize all borrowed formals as acquired aliases at function entry, including ordinary aggregate parameters as well as explicit reference parameters; otherwise later reads through them would be invisible to the traversal.
 
-For each function retain two temporary summary sets:
+For each function retain two kinds of durable semantic facts, not copied summary sets:
 
 1. Possible backing mutations, expressed as borrowed-formal roots and relative depths.
 2. Ordered obligations saying a mutation through one formal may precede a use through another already selected formal.
@@ -210,7 +201,11 @@ At a call, map borrowed formals to the actual selected paths in parameter order.
 
 If substitution still leaves two distinct caller formals, propagate the obligation to that caller's summary. If it establishes overlapping storage, report the call as unsafe. Independent local owners do not acquire artificial overlap merely because they have the same array type. Writes through borrowed aggregate parameters affect caller storage and must enter the summary; a local binding alone does not make that storage private. An explicit independent copy can have private mutations.
 
-Iterate mutation and obligation sets monotonically across all functions until no summary changes. The supported type nesting bounds the paths, and the summaries add facts rather than retract them. This handles forward calls, forwarding helpers, and recursive call groups. After convergence, run the diagnostic pass with the complete summaries. Do not accept a body using only whatever effects happened to be known when its declaration was visited.
+A parameter owns its mutation-depth facts; each directional requirement connects one effect to the formal path used afterward. Look up an existing fact before allocation. These are semantic relationships, not copied incoming flow states or membership wrappers.
+
+Schedule functions through a nonowning `TailLinked` pending relationship. Append a function only if it is not already pending; remove the first before analyzing it, allowing a recursive change to enqueue it again. Existing resolved call bindings provide reverse caller navigation. A genuinely new exported fact schedules affected callers; unchanged facts schedule nothing. Initially schedule every function, then process until the pending list is empty. Do not repeatedly sweep stable functions whose inputs have not changed. The supported type nesting bounds the paths, and summaries add facts rather than retract them. After convergence, run the diagnostic pass with the complete summaries.
+
+Quadratic parameter-pair facts and straightforward per-parameter traversal are acceptable for ordinary functions. Defending performance against malicious sources such as a function with ten thousand parameters is not a goal. This allowance does not justify copied transient sets, redundant per-expression objects, or repeated whole-program sweeps. Scratch flags belong on existing objects. The touched-node relationship records cleanup obligations without becoming a lookup set; counted syntax membership retains until detachment.
 
 These are synchronous, nonescaping references in the current subset. They do not establish safety for classes, destruction effects, threads, foreign calls, reference returns, or captured escaping storage. Extend the contracts before accepting those features.
 

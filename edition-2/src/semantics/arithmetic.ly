@@ -76,7 +76,7 @@ func semantic_cast_fact(analysis: SemanticAnalysis, source: SourceFile,
                 integer.present = false
                 return Result<SemanticFact>.Ok(SemanticFact(target, ValueCategory.Value, integer))
             }
-            let name = semantic_type_name(target.kind)
+            let name = semantic_type_name(target)
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 semantic_position(source, node), 318u32, f"Integer conversion is outside {name} range."))
         }
@@ -154,8 +154,8 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
     }
     let selected = semantic_arithmetic_type(left_type, right_type)
     if selected == null {
-        let left_name = semantic_type_name(left_type.kind)
-        let right_name = semantic_type_name(right_type.kind)
+        let left_name = semantic_type_name(left_type)
+        let right_name = semantic_type_name(right_type)
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
             semantic_position(source, node), 312u32,
             f"No integer arithmetic type contains both {left_name} and {right_name}."))
@@ -242,7 +242,7 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
                 value.present = false
                 return Result<SemanticFact>.Ok(SemanticFact(selected!, ValueCategory.Value, value))
             }
-            let name = semantic_type_name(selected!.kind)
+            let name = semantic_type_name(selected!)
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 semantic_position(source, node), 311u32,
                 f"Integer constant operation is outside {name} range."))

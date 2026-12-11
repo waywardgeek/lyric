@@ -34,7 +34,7 @@ unsupported-reference diagnostic does not satisfy these negative cases.
 The index expression uses its first anchored child for location. Tests and fixtures
 are readable but student-read-only. All cases here are retained; none are
 Chapter 7-only. See [Chapter 7](../../book/chapter-07.md) for construction,
-required cumulative commands, and the walkthrough. The current Lyric candidate passed all 112 cases at both O0 and O2 in the Chapter 7 final03 cumulative campaign. The completion record in `book/chapter-34.md` distinguishes this evidence from historical receipts above. Human walkthrough acceptance remains pending.
+required cumulative commands, and the walkthrough. The former final03 campaign and its Chapter 34 completion record belong to the retired implementation, not the fresh compiler. The fresh compiler has passed these 112 cases at both compiler optimization levels in `build/ch07/final01` and the emission correction campaign `build/ch07/unsafe-fix01`. Chapter completion additionally requires its implementation review and scoped commit; those are not established by this grader result. Human walkthrough acceptance remains pending.
 
 The nine retained `capacity-*` cases require `capacity(array) -> u64` without
 copying the selected descriptor, tight independent copies, reference observation,

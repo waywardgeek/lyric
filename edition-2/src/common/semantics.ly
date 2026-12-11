@@ -1,16 +1,18 @@
 package compiler
 alias std.relations as relations
 
-// Chapter 4's closed type vocabulary. ByteArray is the type of string literals;
-// general array and nominal type construction belongs to later chapters.
+// Scalar tags plus canonical arrays. Array element identity lives in the
+// maintained element relationship, not in a spelling or a numeric type ID.
 enum ScalarKind {
-    Unit; Bool; I8; I16; I32; I64; U8; U16; U32; U64; F32; F64; ByteArray
+    Unit; Bool; I8; I16; I32; I64; U8; U16; U32; U64; F32; F64; Array
 }
 
 // Value-only lookup key, computed before allocating a permanent type. The tag
-// identifies a member of ScalarKind; no syntax or symbol identity is stored here.
+// identifies a kind; arrays additionally carry permanent element identity.
+// This value-like temporary key cannot retain an analysis-owned symbol or syntax.
 struct TypeKey {
     tag: u64,
+    element: SemanticType?,
     pub func get_hash(self) -> u64
 }
 
@@ -21,8 +23,11 @@ create_only class CanonicalTypes {
 }
 create_only class SemanticType {
     kind: ScalarKind
-    // Call canonical_type, not this constructor: lookup must precede allocation.
-    func SemanticType(self, table: CanonicalTypes, kind: ScalarKind)
+    // Immutable cached hash of the complete canonical key.
+    hash_value: u64
+    // Call the canonical factories, not this constructor: lookup precedes
+    // allocation. Construction establishes table and element memberships.
+    func SemanticType(self, table: CanonicalTypes, kind: ScalarKind, element: SemanticType?)
     pub func get_hash(self) -> u64
     pub func key_equals(self, key: TypeKey) -> bool
 }
@@ -31,6 +36,10 @@ relation relations.LinkedList<CanonicalTypes:compilations, Compilation:types> ow
 
 // Lookup compares the complete key and creates exactly once on a miss.
 func canonical_type(table: CanonicalTypes, kind: ScalarKind) -> SemanticType
+// Canonical arrays share element identity, including string == [u8].
+func canonical_array(table: CanonicalTypes, element: SemanticType) -> SemanticType
+// Permanent element types provide direct reverse navigation to array types.
+relation relations.LinkedList<SemanticType:arrays, SemanticType:element> refs
 func semantic_type_key(kind: ScalarKind) -> TypeKey
 
 // Value-like integer payload: absent or a sign and a full u64 magnitude. This
@@ -41,6 +50,9 @@ struct IntegerConstant {
     magnitude: u64,
 }
 enum ValueCategory { Value; Place; }
+// Checked array methods carry value-only identity, never a spelling dispatch
+// in emission. None marks expressions that are not mutating array calls.
+enum ArrayOperation { None; Reserve; Resize; Truncate; Push; }
 
 // A computed result, retained directly by checking locals and accepted syntax.
 // Fields are initialized together and not mutated after publication. Permanent
@@ -50,6 +62,9 @@ value class SemanticFact {
     semantic_type: SemanticType
     category: ValueCategory
     integer: IntegerConstant
+    // Selected storage permission, independent of type and ownership.
+    read_only_storage: bool
+    array_operation: ArrayOperation
     func SemanticFact(self, semantic_type: SemanticType,
         category: ValueCategory, integer: IntegerConstant)
 }
@@ -66,7 +81,8 @@ func semantic_can_widen(source: SemanticType, destination: SemanticType) -> bool
 func semantic_arithmetic_type(left: SemanticType, right: SemanticType) -> SemanticType?
 
 // Stable diagnostic spelling of a canonical scalar type.
-func semantic_type_name(kind: ScalarKind) -> [u8]
+func semantic_scalar_name(kind: ScalarKind) -> [u8]
+func semantic_type_name(semantic_type: SemanticType) -> [u8]
 
 // Check a lexer-validated integer spelling without publishing a node fact.
 // location may be the enclosing minus node, so signed minima are checked whole.

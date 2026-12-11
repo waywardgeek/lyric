@@ -15,7 +15,7 @@ func emission_c_type(kind: ScalarKind) -> [u8] {
         U64 => { "uint64_t" }
         F32 => { "float" }
         F64 => { "double" }
-        ByteArray => { "ly_bytes" }
+        Array => { "ly_array" }
     }
 }
 

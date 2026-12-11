@@ -16,6 +16,7 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
     // node-result map. The value stack contains only emitted temporary numbers.
     let analysis = source.sources.get_parent()!.analysis.get_child()!
     var values: [u64] = []
+    var logical_temporary_starts: [u64] = []
     var node: SyntaxNode = root
     var entering = true
     while true {
@@ -24,15 +25,17 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
                 "Missing checked expression fact during emission."))
         }
         let fact = node.fact!
+        let array_method = !(fact.array_operation is ArrayOperation.None)
+        let acquired = !(semantic_acquisition(source, node) is Acquisition.Value)
         // Erasure precedes traversal: an assertion argument is checked, but none
         // of its runtime effects or temporaries are emitted in unsafe mode.
         var erased_assertion = false
-        if (node.kind is SyntaxKind.Call) && source.sources.get_parent()!.unsafe_mode {
+        if (node.kind is SyntaxKind.Call) && !array_method && source.sources.get_parent()!.unsafe_mode {
             let callee = node.children.get_first()!
             let symbol = callee.binding.get_child()!.symbol.get_parent()!
             erased_assertion = symbol.builtin is BuiltinKind.Assert
         }
-        if entering && !fact.integer.present && !erased_assertion && !(node.kind is SyntaxKind.If) {
+        if entering && !fact.integer.present && !erased_assertion && !acquired && !array_method && !(node.kind is SyntaxKind.If) {
             var first: SyntaxNode? = node.children.get_first()
             if node.kind is SyntaxKind.Call {
                 first = first!.parent.get_next()
@@ -43,7 +46,7 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
             }
         }
         var count = 0u64
-        if !fact.integer.present && !erased_assertion && !(node.kind is SyntaxKind.If) {
+        if !fact.integer.present && !erased_assertion && !acquired && !array_method && !(node.kind is SyntaxKind.If) {
             count = node.children.get_count()
             if node.kind is SyntaxKind.Cast {
                 count = 1u64
@@ -59,8 +62,15 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
         let start = len(values) - count
         let temporary = state.next_temporary
         state.next_temporary = state.next_temporary + 1u64
-        if node.kind is SyntaxKind.If {
+        if acquired {
+            emission_acquired_address(ref state, source, node, temporary)?
+        }
+        if array_method {
+            emission_array_method(ref state, source, node, temporary)?
+        } else if node.kind is SyntaxKind.If {
             emission_value_if(ref state, source, node, temporary)?
+        } else if fact.semantic_type.kind is ScalarKind.Array {
+            emission_array_value(ref state, source, node, values, start, count, temporary)?
         } else {
             let kind = fact.semantic_type.kind
             let c_type = emission_c_type(kind)
@@ -69,10 +79,17 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
                 // surviving left temporary before closing that block.
                 let left = values[start]
                 let right = values[start + 1u64]
-                append_text(ref state.output, f"    t{left} = t{right};\n    }}\n")
+                append_text(ref state.output, f"    t{left} = t{right};\n")
+                let boundary = logical_temporary_starts[len(logical_temporary_starts) - 1u64]
+                emission_array_cleanup(ref state, len(state.local_owners), boundary)
+                state.temporary_owners.truncate(boundary)
+                logical_temporary_starts.truncate(len(logical_temporary_starts) - 1u64)
+                append_text(ref state.output, "    }\n")
             }
             append_text(ref state.output, f"    {c_type} t{temporary} = ")
-            if erased_assertion {
+            if acquired {
+                append_text(ref state.output, f"*p{temporary}")
+            } else if erased_assertion {
                 append_text(ref state.output, "(ly_unit){0}")
             } else if semantic_logical(source, node) {
                 let left = values[start]
@@ -84,11 +101,16 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
                 emission_integer(ref state.output, fact.integer, kind)
             } else if node.kind is SyntaxKind.Name {
                 let symbol = node.binding.get_child()!.symbol.get_parent()!
+                if !(symbol.acquisition is Acquisition.Value) {
+                    append_text(ref state.output, "*")
+                }
                 append_text(ref state.output, f"v{symbol.emission_ordinal}")
-            } else if node.kind is SyntaxKind.String {
-                let constant = emission_literal(source, node)
-                append_text(ref state.output,
-                    f"(ly_bytes){{c{constant.ordinal}, sizeof(c{constant.ordinal}) - 1}}")
+            } else if node.kind is SyntaxKind.Index {
+                let receiver = values[start]
+                let index = values[start + 1u64]
+                append_text(ref state.output, f"(({c_type} *)t{receiver}->data)[")
+                emission_array_index(ref state, source, node, receiver, index)
+                append_text(ref state.output, "]")
             } else if node.kind is SyntaxKind.Literal {
                 if semantic_text(source, node, "true") {
                     append_text(ref state.output, "true")
@@ -118,7 +140,7 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
                 append_text(ref state.output, ", ")
                 append_text(ref state.output, if checked { "true" } else { "false" })
                 append_text(ref state.output, ", ")
-                emission_quote(ref state.output, semantic_type_name(kind))
+                emission_quote(ref state.output, semantic_scalar_name(kind))
                 append_text(ref state.output, ", ")
                 emission_site(ref state.output, source, node)
                 append_text(ref state.output, ")")
@@ -171,31 +193,7 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
                         node.children.get_last()!.fact!.semantic_type.kind, left, right, unary)
                 }
             } else if node.kind is SyntaxKind.Call {
-                let callee: SyntaxNode = node.children.get_first()!
-                let function = callee.binding.get_child()!.symbol.get_parent()!
-                if !(function.builtin is BuiltinKind.None) {
-                    // Semantic checking has limited builtins to these signatures.
-                    let argument = values[start]
-                    if function.builtin is BuiltinKind.Assert {
-                        append_text(ref state.output, f"ly_assert(t{argument}, ")
-                    } else {
-                        let newline = if function.builtin is BuiltinKind.Println { "true" } else { "false" }
-                        append_text(ref state.output, f"ly_print(t{argument}, {newline}, ")
-                    }
-                    emission_site(ref state.output, source, node)
-                } else {
-                    append_text(ref state.output, f"f{function.emission_ordinal}(")
-                    var index = start
-                    while index < len(values) {
-                        let argument = values[index]
-                        if index != start {
-                            append_text(ref state.output, ", ")
-                        }
-                        append_text(ref state.output, f"t{argument}")
-                        index += 1u64
-                    }
-                }
-                append_text(ref state.output, ")")
+                emission_call(ref state, source, node, values, start, count)?
             } else if ((node.kind is SyntaxKind.Expression || node.kind is SyntaxKind.Group ||
                         node.kind is SyntaxKind.Unary) && count == 1u64) {
                 // Computed negation was handled above; the remaining unary wrapper is copy.
@@ -219,6 +217,7 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
             if semantic_logical(source, parent) {
                 // This is the completed left operand. Its unique temporary
                 // remains in the enclosing C scope and on the value stack.
+                logical_temporary_starts.push(len(state.temporary_owners))
                 append_text(ref state.output, "    if (")
                 if semantic_text(source, parent, "||") {
                     append_text(ref state.output, "!")
@@ -307,7 +306,7 @@ func emission_numeric(state: ref EmissionState, source: SourceFile,
         }
         let division = semantic_operator(source, node, "/") || semantic_operator(source, node, "%")
         let signed = semantic_signed(kind)
-        let name = semantic_type_name(kind)
+        let name = semantic_scalar_name(kind)
         if division {
             let prefix = if signed { "i" } else { "u" }
             append_text(ref state.output, f"ly_{prefix}{operation}(")
@@ -344,4 +343,47 @@ func emission_numeric(state: ref EmissionState, source: SourceFile,
         emission_site(ref state.output, source, node)
         append_text(ref state.output, ")")
     }
+}
+
+func emission_call(state: ref EmissionState, source: SourceFile,
+    node: SyntaxNode, values: [u64], start: u64, count: u64) -> Result<unit> {
+    let callee: SyntaxNode = node.children.get_first()!
+    let function = callee.binding.get_child()!.symbol.get_parent()!
+    if function.builtin is BuiltinKind.Length || function.builtin is BuiltinKind.Capacity {
+        // Arguments already evaluated once; inspect the actual descriptor.
+        let argument = values[start]
+        let field = if function.builtin is BuiltinKind.Length { "length" } else { "capacity" }
+        append_text(ref state.output, f"t{argument}->{field}")
+        return Result<unit>.Ok(())
+    }
+    if !(function.builtin is BuiltinKind.None) {
+        // Semantic checking has limited the remaining builtins to these signatures.
+        let argument = values[start]
+        if function.builtin is BuiltinKind.Assert {
+            append_text(ref state.output, f"ly_assert(t{argument}, ")
+        } else {
+            let newline = if function.builtin is BuiltinKind.Println { "true" } else { "false" }
+            append_text(ref state.output, f"ly_print(t{argument}, {newline}, ")
+        }
+        emission_site(ref state.output, source, node)
+    } else {
+        append_text(ref state.output, f"f{function.emission_ordinal}(")
+        var index = start
+        var parameter: SemanticSymbol? = function.parameters.get_first()
+        while index < start + count {
+            let argument = values[index]
+            if index != start {
+                append_text(ref state.output, ", ")
+            }
+            if parameter!.acquisition is Acquisition.Value {
+                append_text(ref state.output, f"t{argument}")
+            } else {
+                append_text(ref state.output, f"p{argument}")
+            }
+            parameter = parameter!.parameter_function.get_next()
+            index += 1u64
+        }
+    }
+    append_text(ref state.output, ")")
+    return Result<unit>.Ok(())
 }

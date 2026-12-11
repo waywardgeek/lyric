@@ -1,10 +1,25 @@
 # Chapter 7 — diagram relationships
 
-Heavy solid arrows: strong ownership; deleting the parent destroys its children. Thin dashed arrows: non-owning links; deleting the holder does not destroy the target. Gray dotted arrows: stored value data. Purple dashed arrows: dependencies retired when their declaration is destroyed. Open arrowhead: one slot, possibly absent; filled arrowhead: potentially many. Back-references are maintained but not drawn twice.
+Dashed arrows denote maintained `refs` navigation, not destruction cascades.
+Labels and line style carry the meaning independently of color. Both participant
+classes in this figure are create-only permanent identities; analysis teardown
+does not reclaim them. Reverse endpoints are maintained, not drawn twice.
 
-## Canonical array dependency
+## Canonical array identity
 
-- **array-types**: `SemanticType.Arrays` → `SemanticType`; strong ownership of zero or more dependent array identities.
-  Reverse: `Element`.
+- `CanonicalTypes.entries` / `SemanticType.table`: a `HashIndex` keyed by the complete
+  `TypeKey` (kind plus permanent element identity for arrays). Lookup occurs before
+  constructing a new permanent type; equality compares the complete key despite
+  hash collisions.
+- `SemanticType.arrays` / `SemanticType.element`: a `LinkedList` `refs` relationship
+  from an element type to canonical array types that use it. This provides real
+  element navigation, not a second cache or per-analysis ownership hierarchy.
 
-Relocated from Chapter 10. The analysis owns both identities. The element identity also strongly owns array identities that require it, following Chapter 4’s prerequisite-to-dependent rule. Generated cascades and reverse detachment destroy dependent arrays when their element is destroyed; destroying an array does not destroy its shared element. Symbol and fact users were introduced in Chapter 4.
+The process constructs one canonical table. Compilations reach it through the
+existing relationship. Facts hold permanent type handles, not ordinary symbol
+handles. These relationships do not retire types when an analysis or compilation
+ends. Permanence does not mean resizable internal storage is stable; this diagram
+claims identity lifetime only.
+
+The chapter's lifetime-analysis relationships are described in the chapter and
+`src/common/lifetimes.ly`; they are not represented by this focused type figure.

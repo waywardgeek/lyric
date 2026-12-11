@@ -52,6 +52,9 @@ func SemanticSymbol.SemanticSymbol(self, scope: SemanticScope, declaration: Synt
     self.builtin = BuiltinKind.None
     self.semantic_type = semantic_type
     self.mutable_binding = mutable_binding
+    self.acquisition = Acquisition.Value
+    self.read_only_storage = false
+    self.owns_array = false
     self.definitely_assigned = false
     self.possibly_assigned = false
     self.assignment_frames = []

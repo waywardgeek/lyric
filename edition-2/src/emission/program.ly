@@ -3,6 +3,7 @@ import "common"
 
 func emission_statement(state: ref EmissionState, source: SourceFile,
     node: SyntaxNode) -> Result<unit> {
+    let temporary_start = len(state.temporary_owners)
     match node.kind {
         Block => {
             emission_block(ref state, source, node, false, 0u64)?
@@ -18,7 +19,23 @@ func emission_statement(state: ref EmissionState, source: SourceFile,
                     initializer = next.parent.get_next()
                 }
             }
-            if initializer != null {
+            if symbol.semantic_type!.kind is ScalarKind.Array {
+                if symbol.owns_array {
+                    let owner = emission_array_owner(ref state, symbol.semantic_type!, true)
+                    append_text(ref state.output, f"ly_array *v{symbol.emission_ordinal} = t{owner};\n")
+                    if initializer != null {
+                        let value = emission_expression(ref state, source, initializer!)?
+                        emission_array_store(ref state, source, initializer!, owner, value, true)
+                    }
+                } else {
+                    let value = emission_expression(ref state, source, initializer!)?
+                    append_text(ref state.output, f"ly_array *v{symbol.emission_ordinal} = t{value};\n")
+                }
+            } else if !(symbol.acquisition is Acquisition.Value) {
+                let qualifier = if symbol.acquisition is Acquisition.ConstRef { "const " } else { "" }
+                let value = emission_expression(ref state, source, initializer!)?
+                append_text(ref state.output, f"    {qualifier}{c_type} *v{symbol.emission_ordinal} = p{value};\n")
+            } else if initializer != null {
                 let value = emission_expression(ref state, source, initializer!)?
                 append_text(ref state.output, f"    {c_type} v{symbol.emission_ordinal} = t{value};\n")
             } else {
@@ -27,26 +44,59 @@ func emission_statement(state: ref EmissionState, source: SourceFile,
         }
         Assignment => {
             let target: SyntaxNode = node.children.get_first()!
-            let symbol = target.binding.get_child()!.symbol.get_parent()!
-            let compound = !semantic_text(source, node, "=")
-            var previous = 0u64
-            if compound {
-                // Snapshot before RHS effects, and read the target exactly once.
-                previous = state.next_temporary
-                state.next_temporary = previous + 1u64
-                append_text(ref state.output, emission_c_type(symbol.semantic_type!.kind))
-                append_text(ref state.output, f" t{previous} = v{symbol.emission_ordinal};\n")
-            }
-            let operand: SyntaxNode = node.children.get_last()!
-            let value = emission_expression(ref state, source, operand)?
-            append_text(ref state.output, f"v{symbol.emission_ordinal} = ")
-            if compound {
-                emission_numeric(ref state, source, node, symbol.semantic_type!.kind,
-                    operand.fact!.semantic_type.kind, previous, value, false)
+            if target.kind is SyntaxKind.Index {
+                let address = emission_index_address(ref state, source, target)?
+                let operand: SyntaxNode = node.children.get_last()!
+                let value = emission_expression(ref state, source, operand)?
+                let element = target.fact!.semantic_type
+                if element.kind is ScalarKind.Array {
+                    // Copy/transfer before dropping the destination: RHS may alias it.
+                    let replacement = emission_array_owner(ref state, element, false)
+                    emission_array_store(ref state, source, operand, replacement, value,
+                        semantic_fresh_array(source, operand))
+                    let depth = emission_array_depth(element)
+                    append_text(ref state.output, f"ly_array_drop(t{address}, {depth});\n")
+                    emission_array_store(ref state, source, operand, address, replacement, true)
+                } else {
+                    append_text(ref state.output, f"*t{address} = t{value};\n")
+                }
             } else {
-                append_text(ref state.output, f"t{value}")
+                let symbol = target.binding.get_child()!.symbol.get_parent()!
+                let compound = !semantic_text(source, node, "=")
+                var previous = 0u64
+                if compound {
+                    // Snapshot before RHS effects, and read the target exactly once.
+                    previous = state.next_temporary
+                    state.next_temporary = previous + 1u64
+                    append_text(ref state.output, emission_c_type(symbol.semantic_type!.kind))
+                    append_text(ref state.output, f" t{previous} = ")
+                    if !(symbol.acquisition is Acquisition.Value) {
+                        append_text(ref state.output, "*")
+                    }
+                    append_text(ref state.output, f"v{symbol.emission_ordinal};\n")
+                }
+                let operand: SyntaxNode = node.children.get_last()!
+                let value = emission_expression(ref state, source, operand)?
+                if symbol.semantic_type!.kind is ScalarKind.Array {
+                    let staged = emission_array_owner(ref state, symbol.semantic_type!, false)
+                    emission_array_store(ref state, source, operand, staged, value,
+                        semantic_fresh_array(source, operand))
+                    let depth = emission_array_depth(symbol.semantic_type!)
+                    append_text(ref state.output, f"ly_array_drop(v{symbol.emission_ordinal}, {depth}u);\n*v{symbol.emission_ordinal} = *t{staged}; *t{staged} = (ly_array){{0}};\n")
+                } else {
+                    if !(symbol.acquisition is Acquisition.Value) {
+                        append_text(ref state.output, "*")
+                    }
+                    append_text(ref state.output, f"v{symbol.emission_ordinal} = ")
+                    if compound {
+                        emission_numeric(ref state, source, node, symbol.semantic_type!.kind,
+                            operand.fact!.semantic_type.kind, previous, value, false)
+                    } else {
+                        append_text(ref state.output, f"t{value}")
+                    }
+                    append_text(ref state.output, ";\n")
+                }
             }
-            append_text(ref state.output, ";\n")
         }
         ExpressionStatement => {
             let expression: SyntaxNode = node.children.get_first()!
@@ -66,24 +116,42 @@ func emission_statement(state: ref EmissionState, source: SourceFile,
             // transfers target this loop even when nested in condition branches.
             let condition: SyntaxNode = node.children.get_first()!
             let body: SyntaxNode = condition.parent.get_next()!
+            let loop = EmissionLoop{locals_start: len(state.local_owners),
+                temporaries_start: len(state.temporary_owners)}
+            state.loops.push(loop)
             append_text(ref state.output, "while (1) {\n")
             let value = emission_expression(ref state, source, condition)?
+            emission_array_cleanup(ref state, loop.locals_start, loop.temporaries_start)
+            state.temporary_owners.truncate(loop.temporaries_start)
             append_text(ref state.output, f"if (!t{value}) break;\n")
             emission_block(ref state, source, body, false, 0u64)?
             append_text(ref state.output, "}\n")
+            state.loops.truncate(len(state.loops) - 1u64)
         }
         Break => {
+            let loop = state.loops[len(state.loops) - 1u64]
+            emission_array_cleanup(ref state, loop.locals_start, loop.temporaries_start)
             append_text(ref state.output, "break;\n")
         }
         Continue => {
+            let loop = state.loops[len(state.loops) - 1u64]
+            emission_array_cleanup(ref state, loop.locals_start, loop.temporaries_start)
             append_text(ref state.output, "continue;\n")
         }
         Return => {
             let expression: SyntaxNode? = node.children.get_first()
             if expression != null {
                 let value = emission_expression(ref state, source, expression!)?
-                append_text(ref state.output, f"    ly_active = frame.previous;\n    return t{value};\n")
+                if expression!.fact!.semantic_type.kind is ScalarKind.Array {
+                    append_text(ref state.output, f"ly_array returned = *t{value}; *t{value} = (ly_array){{0}};\n")
+                    emission_array_cleanup(ref state, 0u64, 0u64)
+                    append_text(ref state.output, "ly_active = frame.previous; return returned;\n")
+                } else {
+                    emission_array_cleanup(ref state, 0u64, 0u64)
+                    append_text(ref state.output, f"    ly_active = frame.previous;\n    return t{value};\n")
+                }
             } else {
+                emission_array_cleanup(ref state, 0u64, 0u64)
                 append_text(ref state.output, "    ly_active = frame.previous;\n    return (ly_unit){0};\n")
             }
         }
@@ -93,6 +161,8 @@ func emission_statement(state: ref EmissionState, source: SourceFile,
                 source, semantic_position(source, node), 401u32, "Unsupported statement during emission."))
         }
     }
+    emission_array_cleanup(ref state, len(state.local_owners), temporary_start)
+    state.temporary_owners.truncate(temporary_start)
     return Result<unit>.Ok(())
 }
 
@@ -100,6 +170,9 @@ func emission_program(compilation: Compilation, state: ref EmissionState) -> Res
     emission_prepare(compilation)
     state.output.truncate(0u64)
     state.next_temporary = 0u64
+    state.local_owners.truncate(0u64)
+    state.temporary_owners.truncate(0u64)
+    state.loops.truncate(0u64)
     emission_runtime(ref state.output, compilation.unsafe_mode)
     var constant: EmissionConstant? = compilation.constants.get_first()
     while constant != null {
@@ -140,7 +213,16 @@ func emission_program(compilation: Compilation, state: ref EmissionState) -> Res
                     if parameter != function.parameters.get_first() {
                         append_text(ref state.output, ", ")
                     }
-                    append_text(ref state.output, f"{parameter_type} v{symbol.emission_ordinal}")
+                    if ((symbol.acquisition is Acquisition.ConstRef)
+                        && !(symbol.semantic_type!.kind is ScalarKind.Array)) {
+                        append_text(ref state.output, "const ")
+                    }
+                    append_text(ref state.output, parameter_type)
+                    if (!(symbol.acquisition is Acquisition.Value)
+                        || symbol.semantic_type!.kind is ScalarKind.Array) {
+                        append_text(ref state.output, " *")
+                    }
+                    append_text(ref state.output, f" v{symbol.emission_ordinal}")
                     parameter = symbol.parameter_function.get_next()
                 }
                 if function.parameters.get_first() == null {
@@ -187,6 +269,8 @@ func emission_program(compilation: Compilation, state: ref EmissionState) -> Res
 // final undiscarded expression. Checked transfers never fall through to a store.
 func emission_block(state: ref EmissionState, source: SourceFile, node: SyntaxNode,
     value_mode: bool, result: u64) -> Result<unit> {
+    let local_start = len(state.local_owners)
+    let temporary_start = len(state.temporary_owners)
     append_text(ref state.output, "{\n")
     var current: SyntaxNode? = node.children.get_first()
     var assigned = false
@@ -197,7 +281,12 @@ func emission_block(state: ref EmissionState, source: SourceFile, node: SyntaxNo
             if statement.kind is SyntaxKind.ExpressionStatement {
                 let expression: SyntaxNode = statement.children.get_first()!
                 let value = emission_expression(ref state, source, expression)?
-                append_text(ref state.output, f"t{result} = t{value};\n")
+                if expression.fact!.semantic_type.kind is ScalarKind.Array {
+                    emission_array_store(ref state, source, expression, result, value,
+                        semantic_fresh_array(source, expression))
+                } else {
+                    append_text(ref state.output, f"t{result} = t{value};\n")
+                }
                 assigned = true
             } else if statement.kind is SyntaxKind.If {
                 emission_if(ref state, source, statement, true, result)?
@@ -215,6 +304,9 @@ func emission_block(state: ref EmissionState, source: SourceFile, node: SyntaxNo
     if value_mode && node.semantic_continues && !assigned {
         append_text(ref state.output, f"t{result} = (ly_unit){{0}};\n")
     }
+    emission_array_cleanup(ref state, local_start, temporary_start)
+    state.local_owners.truncate(local_start)
+    state.temporary_owners.truncate(temporary_start)
     append_text(ref state.output, "}\n")
     return Result<unit>.Ok(())
 }
@@ -224,7 +316,10 @@ func emission_if(state: ref EmissionState, source: SourceFile, node: SyntaxNode,
     let condition: SyntaxNode = node.children.get_first()!
     let then_arm: SyntaxNode = condition.parent.get_next()!
     let alternative: SyntaxNode? = then_arm.parent.get_next()
+    let temporary_start = len(state.temporary_owners)
     let value = emission_expression(ref state, source, condition)?
+    emission_array_cleanup(ref state, len(state.local_owners), temporary_start)
+    state.temporary_owners.truncate(temporary_start)
     append_text(ref state.output, f"if (t{value})\n")
     emission_block(ref state, source, then_arm, value_mode, result)?
     if alternative != null {
@@ -242,7 +337,11 @@ func emission_if(state: ref EmissionState, source: SourceFile, node: SyntaxNode,
 
 func emission_value_if(state: ref EmissionState, source: SourceFile,
     node: SyntaxNode, result: u64) -> Result<unit> {
-    let type_name = emission_c_type(node.fact!.semantic_type.kind)
-    append_text(ref state.output, f"{type_name} t{result};\n")
+    if node.fact!.semantic_type.kind is ScalarKind.Array {
+        emission_array_slot(ref state, node.fact!.semantic_type, result, false)
+    } else {
+        let type_name = emission_c_type(node.fact!.semantic_type.kind)
+        append_text(ref state.output, f"{type_name} t{result};\n")
+    }
     return emission_if(ref state, source, node, true, result)
 }

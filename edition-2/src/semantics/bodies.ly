@@ -19,26 +19,69 @@ func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
     semantic_unique(analysis, source, scope, name_node, name)?
     var next: SyntaxNode? = pattern.parent.get_next()
     var declared: SemanticType? = null
+    var mode = Acquisition.Value
     if next != null {
         let annotation: SyntaxNode = next!
         if annotation.kind is SyntaxKind.Annotation {
+            let type_node: SyntaxNode = annotation.children.get_first()!
+            mode = semantic_acquisition(source, type_node)
             declared = semantic_read_type(analysis, source, scope,
-                annotation.children.get_first()!)?
+                semantic_acquired_node(source, type_node))?
             next = annotation.parent.get_next()
         }
     }
+
+    let local_mode = if next != null { semantic_acquisition(source, next!) } else { mode }
+    if ((!(mode is Acquisition.Value) || !(local_mode is Acquisition.Value))
+        && (!semantic_text(source, node, "let") || next == null)) {
+        return Result<unit>.Err(semantic_error(analysis, source,
+            semantic_position(source, pattern), 325u32,
+            "A reference local requires let and a reference initializer."))
+    }
     if next != null {
         let initializer: SyntaxNode = next!
+        let acquired = semantic_acquisition(source, initializer)
+        if mode is Acquisition.Value {
+            mode = acquired
+        } else if !((mode is Acquisition.Ref && acquired is Acquisition.Ref)
+            || (mode is Acquisition.ConstRef && acquired is Acquisition.ConstRef)) {
+            return Result<unit>.Err(semantic_error(analysis, source,
+                semantic_position(source, initializer), 327u32,
+                "Reference binding requires explicit matching acquisition."))
+        }
         let fact = semantic_expression(analysis, source, scope, initializer, declared)?
         if declared != null {
-            semantic_require_type(analysis, source, initializer, declared!, fact.semantic_type)?
+            if mode is Acquisition.Value {
+                semantic_require_type(analysis, source, initializer, declared!, fact.semantic_type)?
+            } else if declared! != fact.semantic_type {
+                return Result<unit>.Err(semantic_error(analysis, source,
+                    semantic_position(source, initializer), 304u32,
+                    "Reference binding must have exactly the selected type."))
+            }
         } else {
             declared = fact.semantic_type
         }
     }
+    if next == null && !(mode is Acquisition.Value) {
+        return Result<unit>.Err(semantic_error(analysis, source,
+            semantic_position(source, node), 327u32,
+            "Reference binding requires an initializer."))
+    }
     // Preparation established identity; checking alone publishes its type/state.
     let symbol = node.declared_symbol.get_parent()!
     symbol.semantic_type = declared!
+    symbol.acquisition = mode
+    symbol.read_only_storage = mode is Acquisition.ConstRef
+    if next != null && declared!.kind is ScalarKind.Array {
+        symbol.read_only_storage = symbol.read_only_storage || next!.fact!.read_only_storage
+    }
+    symbol.owns_array = false
+    if declared!.kind is ScalarKind.Array && mode is Acquisition.Value {
+        symbol.owns_array = next == null
+        if next != null {
+            symbol.owns_array = semantic_fresh_array(source, next!)
+        }
+    }
     symbol.definitely_assigned = next != null
     symbol.possibly_assigned = next != null
     return Result<unit>.Ok(())
@@ -47,6 +90,19 @@ func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<unit> {
     let target: SyntaxNode = node.children.get_first()!
+    if target.kind is SyntaxKind.Index {
+        // Element selection is a storage write, not assignment to the container
+        // binding. Lifetime checking separately validates the selection across RHS effects.
+        if !semantic_text(source, node, "=") {
+            return Result<unit>.Err(semantic_unsupported(analysis, source, node))
+        }
+        let selected = semantic_expression(analysis, source, scope, target, null)?
+        semantic_writable(analysis, source, target, selected)?
+        let operand: SyntaxNode = node.children.get_last()!
+        let value = semantic_expression(analysis, source, scope, operand, selected.semantic_type)?
+        semantic_require_type(analysis, source, operand, selected.semantic_type, value.semantic_type)?
+        return Result<unit>.Ok(())
+    }
     if !(target.kind is SyntaxKind.Name) {
         return Result<unit>.Err(semantic_unsupported(analysis, source, node))
     }
@@ -72,11 +128,17 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     if !((symbol.kind is SymbolKind.Local) || (symbol.kind is SymbolKind.Parameter)) {
         return Result<unit>.Err(semantic_unsupported(analysis, source, target))
     }
-    if !symbol.mutable_binding && symbol.possibly_assigned {
+    if (symbol.acquisition is Acquisition.Value
+        && !symbol.mutable_binding && symbol.possibly_assigned) {
         let spelling = name.get_name()
         return Result<unit>.Err(semantic_error(analysis, source,
             semantic_position(source, target), 308u32,
             f"Cannot assign immutable binding '{spelling}' again."))
+    }
+    if symbol.acquisition is Acquisition.ConstRef {
+        return Result<unit>.Err(semantic_error(analysis, source,
+            semantic_position(source, target), 323u32,
+            "Cannot write through const ref binding."))
     }
     let compound = !semantic_text(source, node, "=")
     if compound && !symbol.definitely_assigned {
@@ -105,7 +167,8 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     // Resolution of a destination is not a read or a store. Publish assignment
     // only after checking RHS, so `x = x` cannot initialize an unreadable x.
     // The RHS may initialize this same immutable binding through a value-if.
-    if !symbol.mutable_binding && symbol.possibly_assigned {
+    if (symbol.acquisition is Acquisition.Value
+        && !symbol.mutable_binding && symbol.possibly_assigned) {
         let spelling = name.get_name()
         return Result<unit>.Err(semantic_error(analysis, source, semantic_position(source, target),
             308u32, f"Cannot assign immutable binding '{spelling}' again."))
@@ -113,7 +176,9 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     let binding = IdentifierBinding(const ref target, symbol)
     target.fact = SemanticFact(symbol.semantic_type!, ValueCategory.Place,
         IntegerConstant { present: false, negative: false, magnitude: 0u64 })
-    loop_write(analysis, symbol, semantic_position(source, target))
+    if symbol.acquisition is Acquisition.Value {
+        loop_write(analysis, symbol, semantic_position(source, target))
+    }
     symbol.definitely_assigned = true
     symbol.possibly_assigned = true
     return Result<unit>.Ok(())
@@ -183,8 +248,8 @@ func semantic_if(analysis: SemanticAnalysis, source: SourceFile, scope: Semantic
             } else {
                 result_type = semantic_arithmetic_type(left_type, right_type)
                 if result_type == null {
-                    let left_name = semantic_type_name(left_type.kind)
-                    let right_name = semantic_type_name(right_type.kind)
+                    let left_name = semantic_type_name(left_type)
+                    let right_name = semantic_type_name(right_type)
                     return Result<bool>.Err(semantic_error(analysis, source,
                         semantic_position(source, node), 320u32,
                         f"Incompatible conditional branch types: {left_name} and {right_name}."))
@@ -251,6 +316,17 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
                 if value != null {
                     let fact = semantic_expression(analysis, source, scope, value!, return_type)?
                     semantic_require_type(analysis, source, value!, return_type, fact.semantic_type)?
+                    if return_type.kind is ScalarKind.Array {
+                        let returned = semantic_unwrap(value!)
+                        var transferable = semantic_fresh_array(source, returned)
+                        if returned.kind is SyntaxKind.Name {
+                            let symbol = returned.binding.get_child()!.symbol.get_parent()!
+                            transferable = symbol.owns_array
+                        }
+                        if !transferable {
+                            return Result<bool>.Err(semantic_unsupported(analysis, source, returned))
+                        }
+                    }
                 } else {
                     semantic_require_type(analysis, source, function.declaration.get_child()!,
                         return_type, canonical_type(table, ScalarKind.Unit))?
@@ -406,7 +482,7 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
                 function.function_scope.get_child()!, function, body!, null, false)?
             if continues && !(function.semantic_type!.kind is ScalarKind.Unit) {
                 let name = function.name.get_name()
-                let result_name = semantic_type_name(function.semantic_type!.kind)
+                let result_name = semantic_type_name(function.semantic_type!)
                 return Result<unit>.Err(semantic_error(analysis, source,
                     semantic_position(source, declaration), 309u32,
                     f"Function '{name}' may finish without returning {result_name}."))
@@ -415,5 +491,7 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
         }
         current_source = source.sources.get_next()
     }
+    lifetime_discover_effects(analysis)
+    lifetime_check_borrows(analysis)?
     return Result<unit>.Ok(())
 }

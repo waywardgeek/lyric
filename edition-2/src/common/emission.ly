@@ -28,7 +28,8 @@ func emission_c_type(kind: ScalarKind) -> [u8]
 func emission_quote(output: ref [u8], bytes: [u8])
 func emission_integer(output: ref [u8], value: IntegerConstant, kind: ScalarKind)
 
-// Append the scalar runtime with the compilation's numeric-check policy.
+// Append scalar/array runtime support with the compilation's check policy.
+// Allocation-integrity checks remain mandatory in unsafe output.
 func emission_runtime(output: ref [u8], unsafe_mode: bool)
 
 // Requires successfully checked, unchanged syntax and tokens. Assign all user
@@ -40,10 +41,53 @@ func emission_literal(source: SourceFile, node: SyntaxNode) -> EmissionConstant
 
 // Value-only emission state. Output owns bytes; temporary numbers name generated
 // C locals and are never keys for recovering compiler objects.
+// Plain values describing generated storage, not handles to compiler objects.
+// Depth counts every array level, including the outer descriptor (at least one).
+struct EmissionOwner {
+    temporary: u64
+    depth: u64
+}
+
+// Value-only suffix boundaries for the nearest generated loop.
+struct EmissionLoop {
+    locals_start: u64
+    temporaries_start: u64
+}
+
 struct EmissionState {
     output: [u8]
     next_temporary: u64
+    local_owners: [EmissionOwner]
+    temporary_owners: [EmissionOwner]
+    loops: [EmissionLoop]
 }
+
+// Declare a zero-initialized descriptor dN and pointer tN. Register exactly one
+// cleanup obligation, lexical for a binding/result slot or temporary otherwise.
+func emission_array_owner(state: ref EmissionState, semantic_type: SemanticType,
+    lexical: bool) -> u64
+// Emit reverse-order drops without changing the lists: alternate C paths still
+// need those obligations. The generation scope truncates its suffix separately.
+func emission_array_cleanup(state: ref EmissionState, locals_start: u64,
+    temporaries_start: u64)
+// Element representation size for the array runtime; nested elements are
+// descriptors, while scalar elements use their canonical C type.
+func emission_array_element_size(output: ref [u8], semantic_type: SemanticType)
+// Array depth includes the outer descriptor. Store transfers fresh storage and
+// clears its source, or recursively copies borrowed storage before cleanup.
+func emission_array_depth(semantic_type: SemanticType) -> u64
+func emission_array_index(state: ref EmissionState, source: SourceFile,
+    node: SyntaxNode, receiver: u64, index: u64)
+func emission_array_slot(state: ref EmissionState, semantic_type: SemanticType,
+    temporary: u64, lexical: bool)
+func emission_array_store(state: ref EmissionState, source: SourceFile,
+    node: SyntaxNode, target: u64, value: u64, transfer: bool)
+func emission_array_value(state: ref EmissionState, source: SourceFile,
+    node: SyntaxNode, values: [u64], start: u64, count: u64,
+    temporary: u64) -> Result<unit>
+// Call expression text shared by scalar results and fresh array result slots.
+func emission_call(state: ref EmissionState, source: SourceFile,
+    node: SyntaxNode, values: [u64], start: u64, count: u64) -> Result<unit>
 // Append a C site using the shared semantic diagnostic anchor, without changing it.
 func emission_site(output: ref [u8], source: SourceFile, node: SyntaxNode)
 // Emission borrows a live checked source and its analysis. Expression success
@@ -51,6 +95,22 @@ func emission_site(output: ref [u8], source: SourceFile, node: SyntaxNode)
 // Unsupported lowering records LYC401 in that analysis and returns Err. Output
 // may contain a prefix on failure: the caller must publish it only after success.
 // Program emission resets output, temporary numbering, pool, and symbol ordinals.
+// Capture the acquisition pointer pN before later operands are evaluated.
+func emission_acquired_address(state: ref EmissionState, source: SourceFile,
+    node: SyntaxNode, temporary: u64) -> Result<unit>
+// Evaluate receiver and index once, then capture the slot before RHS effects.
+// Static lifetime checking, not address capture, establishes survival.
+func emission_index_address(state: ref EmissionState, source: SourceFile,
+    node: SyntaxNode) -> Result<u64>
+// Emit a named place address, forwarding existing alias/array pointers.
+// Projected places use emission_index_address instead.
+func emission_named_address(output: ref [u8], source: SourceFile,
+    node: SyntaxNode) -> Result<unit>
+// Checked mutating operation: receiver and argument are emitted exactly once.
+// Nested push stages its element before reserve can relocate receiver storage.
+func emission_array_method(state: ref EmissionState, source: SourceFile,
+    node: SyntaxNode, temporary: u64) -> Result<unit>
+
 func emission_expression(state: ref EmissionState, source: SourceFile,
     root: SyntaxNode) -> Result<u64>
 func emission_statement(state: ref EmissionState, source: SourceFile,

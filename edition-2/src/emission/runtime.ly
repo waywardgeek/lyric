@@ -1,7 +1,8 @@
 package compiler
 import "common"
 
-// This runtime has no dynamic owners. Byte constants have static backing, and
+// Scalar output still uses static byte constants; array helpers manage backing
+// storage for generated owners without a runtime ownership registry. Meanwhile,
 // each active generated function owns one automatic linked call frame. Arithmetic
 // guards precede checked C operations in safe mode. Unsafe mode removes those
 // guards while retaining explicitly defined wrapping and remainder behavior. Native C compilation is deliberately outside the compiler CLI here.
@@ -12,6 +13,7 @@ const EMISSION_RUNTIME: [u8] = """
 #include <stdio.h>
 #include <stdlib.h>
 #include <signal.h>
+#include <string.h>
 
 #if LY_SAFE
 #ifndef __has_builtin
@@ -24,7 +26,7 @@ const EMISSION_RUNTIME: [u8] = """
 #endif
 
 typedef struct { unsigned char dummy; } ly_unit;
-typedef struct { const unsigned char *data; uint64_t length; } ly_bytes;
+
 typedef struct { const char *file; uint64_t line; uint64_t column; } ly_site;
 typedef struct ly_frame {
     const char *name;
@@ -66,6 +68,120 @@ static void ly_fail(const char *code, ly_site site, const char *message) {
     exit(1);
 }
 
+// Array storage is owned by generated locals/temporaries, never by a registry.
+// Metadata counts elements; stride and all allocation products use size_t only
+// after validation. Spare capacity contains no initialized children.
+typedef struct { void *data; uint64_t length; uint64_t capacity; } ly_array;
+
+static inline ly_array ly_array_new(uint64_t capacity, size_t stride, ly_site site) {
+    if (stride == 0 || capacity > SIZE_MAX / stride) {
+        ly_fail("LYR007", site, "array allocation size overflow");
+    }
+    ly_array result = {NULL, 0, capacity};
+    if (capacity != 0) {
+        result.data = malloc((size_t)capacity * stride);
+        if (result.data == NULL) {
+            ly_fail("LYR008", site, "out of memory");
+        }
+    }
+    return result;
+}
+
+static inline void ly_array_reserve(ly_array *array, uint64_t required,
+    size_t stride, ly_site site) {
+    if (stride == 0 || required > SIZE_MAX / stride) {
+        ly_fail("LYR007", site, "array allocation size overflow");
+    }
+    if (required <= array->capacity) {
+        return;
+    }
+    uint64_t limit = SIZE_MAX / stride;
+    uint64_t increment = array->capacity / 2;
+    if (increment == 0) {
+        increment = 1;
+    }
+    uint64_t capacity = limit;
+    if (increment <= limit - array->capacity) {
+        capacity = array->capacity + increment;
+    }
+    if (capacity < required) {
+        capacity = required;
+    }
+    // Do not publish replacement metadata before allocation succeeds.
+    void *replacement = realloc(array->data, (size_t)capacity * stride);
+    if (replacement == NULL) {
+        ly_fail("LYR008", site, "out of memory");
+    }
+    array->data = replacement;
+    array->capacity = capacity;
+}
+
+static inline void ly_array_drop(ly_array *array, unsigned depth) {
+    if (depth > 1) {
+        ly_array *children = array->data;
+        for (uint64_t i = 0; i < array->length; i += 1) {
+            ly_array_drop(&children[i], depth - 1);
+        }
+    }
+    free(array->data);
+    *array = (ly_array){0};
+}
+
+static inline ly_array ly_array_copy(ly_array source, unsigned depth,
+    size_t scalar_size, ly_site site) {
+    size_t stride = depth > 1 ? sizeof(ly_array) : scalar_size;
+    ly_array result = ly_array_new(source.length, stride, site);
+    if (depth > 1) {
+        ly_array *from = source.data;
+        ly_array *to = result.data;
+        for (uint64_t i = 0; i < source.length; i += 1) {
+            to[i] = ly_array_copy(from[i], depth - 1, scalar_size, site);
+            result.length += 1;
+        }
+    } else if (source.length != 0) {
+        memcpy(result.data, source.data, (size_t)source.length * stride);
+        result.length = source.length;
+    }
+    return result;
+}
+
+// Shrinking releases removed nested owners before changing length. Growing
+// initializes every new slot before exposing it. Truncation preserves capacity;
+// resize-to-zero releases backing storage, as required by the language.
+static inline void ly_array_resize(ly_array *array, uint64_t length,
+    unsigned depth, size_t scalar_size, bool truncate_only, ly_site site) {
+    if (truncate_only && length >= array->length) {
+        return;
+    }
+    if (length < array->length && depth > 1) {
+        ly_array *children = array->data;
+        for (uint64_t i = length; i < array->length; i += 1) {
+            ly_array_drop(&children[i], depth - 1);
+        }
+    }
+    if (length == 0 && !truncate_only) {
+        free(array->data);
+        *array = (ly_array){0};
+        return;
+    }
+    if (length > array->length) {
+        size_t stride = depth > 1 ? sizeof(ly_array) : scalar_size;
+        ly_array_reserve(array, length, stride, site);
+        if (depth > 1) {
+            ly_array *children = array->data;
+            for (uint64_t i = array->length; i < length; i += 1) {
+                children[i] = (ly_array){0};
+            }
+        } else {
+            unsigned char *data = array->data;
+            size_t offset = (size_t)array->length * stride;
+            size_t bytes = (size_t)(length - array->length) * stride;
+            memset(data + offset, 0, bytes);
+        }
+    }
+    array->length = length;
+}
+
 // Establish predictable pipe failure before any user code executes.
 static void ly_init(ly_site site) {
 #ifdef SIGPIPE
@@ -83,12 +199,12 @@ static void ly_overflow(const char *type, const char *operation, ly_site site) {
     ly_fail("LYR001", site, message);
 }
 
-static ly_unit ly_print(ly_bytes bytes, bool newline, ly_site site) {
+static ly_unit ly_print(const ly_array *bytes, bool newline, ly_site site) {
     uint64_t offset = 0;
-    while (offset < bytes.length) {
-        uint64_t remaining = bytes.length - offset;
+    while (offset < bytes->length) {
+        uint64_t remaining = bytes->length - offset;
         size_t chunk = remaining > SIZE_MAX ? SIZE_MAX : (size_t)remaining;
-        size_t written = fwrite(bytes.data + offset, 1, chunk, stdout);
+        size_t written = fwrite((const uint8_t *)bytes->data + offset, 1, chunk, stdout);
         if (written == 0 || ferror(stdout)) {
             ly_fail("LYR002", site, "output failure");
         }
@@ -219,6 +335,16 @@ func emission_runtime(output: ref [u8], unsafe_mode: bool) {
         append_text(ref output, "#define LY_SAFE 1\n")
     }
     append_text(ref output, EMISSION_RUNTIME)
+    // Select at emission time: unsafe C must omit the bounds diagnostic,
+    // not merely hide it behind a disabled preprocessor branch.
+    append_text(ref output, "static inline uint64_t ly_array_index(ly_array array, uint64_t index, bool negative, ly_site site) {\n")
+    if unsafe_mode {
+        append_text(ref output, "    (void)array;\n    (void)negative;\n    (void)site;\n")
+    } else {
+        append_text(ref output, "    if (negative || index >= array.length) {\n")
+        append_text(ref output, "        ly_fail(\"LYR006\", site, \"array index out of bounds\");\n    }\n")
+    }
+    append_text(ref output, "    return index;\n}\n")
     output.push(10u8)
     emission_checked_helpers(ref output, ScalarKind.I8, unsafe_mode)
     emission_checked_helpers(ref output, ScalarKind.I16, unsafe_mode)
@@ -235,7 +361,7 @@ func emission_runtime(output: ref [u8], unsafe_mode: bool) {
 // No manual-guard fallback remains alongside this implementation.
 func emission_checked_helpers(output: ref [u8], kind: ScalarKind, unsafe_mode: bool) {
     let c_type = emission_c_type(kind)
-    let name = semantic_type_name(kind)
+    let name = semantic_scalar_name(kind)
     var operation = 0u64
     while operation < 3u64 {
         let suffix = if operation == 0u64 {

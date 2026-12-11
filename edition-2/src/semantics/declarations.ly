@@ -25,7 +25,7 @@ func semantic_unique(analysis: SemanticAnalysis, source: SourceFile,
     return Result<unit>.Ok(())
 }
 
-// Only the scalar vocabulary and its byte-string spelling belong to Chapter 4.
+// Resolve canonical scalar and nested array types; acquisition is separate.
 func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<SemanticType> {
     if (node.kind is SyntaxKind.TypeName) {
@@ -43,10 +43,11 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
     if (node.kind is SyntaxKind.ArrayType) {
         let element = semantic_read_type(analysis, source, scope,
             node.children.get_first()!)?
-        if (element.kind is ScalarKind.U8) {
+        if (semantic_integer_width(element.kind) != 0u64 ||
+            element.kind is ScalarKind.Bool || element.kind is ScalarKind.Array) {
             let compilation = analysis.compilation.get_parent()!
             let table = compilation.types.get_parent()!
-            return Result<SemanticType>.Ok(canonical_type(table, ScalarKind.ByteArray))
+            return Result<SemanticType>.Ok(canonical_array(table, element))
         }
     }
     return Result<SemanticType>.Err(semantic_error(analysis, source,
@@ -60,14 +61,19 @@ func semantic_builtin_type(scope: SemanticScope, table: CanonicalTypes,
 }
 
 func semantic_builtin_function(analysis: SemanticAnalysis, scope: SemanticScope,
-    table: CanonicalTypes, name: Sym, parameter_type: ScalarKind, builtin: BuiltinKind) {
+    table: CanonicalTypes, name: Sym, parameter_type: SemanticType?, builtin: BuiltinKind) {
+    let result_kind = if builtin is BuiltinKind.Length || builtin is BuiltinKind.Capacity {
+        ScalarKind.U64
+    } else {
+        ScalarKind.Unit
+    }
     let function = SemanticSymbol(scope, null, name, SymbolKind.Function,
-        canonical_type(table, ScalarKind.Unit), false)
+        canonical_type(table, result_kind), false)
     function.builtin = builtin
     let parameters = SemanticScope(analysis, scope)
     function.function_scope.insert(parameters)
     let parameter = SemanticSymbol(parameters, null, `value`, SymbolKind.Parameter,
-        canonical_type(table, parameter_type), false)
+        parameter_type, false)
     parameter.definitely_assigned = true
     parameter.possibly_assigned = true
     function.parameters.append(parameter)
@@ -93,10 +99,15 @@ func semantic_builtins(analysis: SemanticAnalysis) {
     semantic_builtin_type(scope, table, `usize`, ScalarKind.U64)
     semantic_builtin_type(scope, table, `f32`, ScalarKind.F32)
     semantic_builtin_type(scope, table, `f64`, ScalarKind.F64)
-    semantic_builtin_type(scope, table, `string`, ScalarKind.ByteArray)
-    semantic_builtin_function(analysis, scope, table, `print`, ScalarKind.ByteArray, BuiltinKind.Print)
-    semantic_builtin_function(analysis, scope, table, `println`, ScalarKind.ByteArray, BuiltinKind.Println)
-    semantic_builtin_function(analysis, scope, table, `assert`, ScalarKind.Bool, BuiltinKind.Assert)
+    let bytes = canonical_array(table, canonical_type(table, ScalarKind.U8))
+    let string_type = SemanticSymbol(scope, null, `string`, SymbolKind.Type, bytes, false)
+    semantic_builtin_function(analysis, scope, table, `print`, bytes, BuiltinKind.Print)
+    semantic_builtin_function(analysis, scope, table, `println`, bytes, BuiltinKind.Println)
+    semantic_builtin_function(analysis, scope, table, `assert`, canonical_type(table, ScalarKind.Bool), BuiltinKind.Assert)
+    // A null parameter type marks the intrinsic's any-array contract. Normal
+    // function parameters always have a concrete type before body checking.
+    semantic_builtin_function(analysis, scope, table, `len`, null, BuiltinKind.Length)
+    semantic_builtin_function(analysis, scope, table, `capacity`, null, BuiltinKind.Capacity)
 }
 
 // All function names are collected before this pass: even a later function name
@@ -121,10 +132,14 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
                     return Result<unit>.Err(semantic_error(analysis, source,
                         node.span.start, 306u32, "Unsupported semantic construct: Parameter."))
                 }
+                let type_node: SyntaxNode = node.children.get_first()!
+                let mode = semantic_acquisition(source, type_node)
                 let parameter_type = semantic_read_type(analysis, source, scope,
-                    node.children.get_first()!)?
+                    semantic_acquired_node(source, type_node))?
                 let parameter = SemanticSymbol(scope, node, name, SymbolKind.Parameter,
                     parameter_type, false)
+                parameter.acquisition = mode
+                parameter.read_only_storage = mode is Acquisition.ConstRef
                 parameter.definitely_assigned = true
                 parameter.possibly_assigned = true
                 function.parameters.append(parameter)
@@ -174,6 +189,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
             semantic_unique(analysis, file, global, name_node, name)?
             let function = SemanticSymbol(global, node, name, SymbolKind.Function,
                 canonical_type(table, ScalarKind.Unit), false)
+            file.semantic_functions.prepend(function)
             declaration = node.parent.get_next()
         }
         source = file.sources.get_next()

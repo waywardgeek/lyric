@@ -23,8 +23,22 @@ class SemanticScope {
 
 enum SymbolKind { Type; Function; Parameter; Local; }
 
+// Access to selected storage is independent of binding mutability and ownership.
+// Reference aliases remain fixed to that storage for their entire lifetime.
+enum Acquisition { Value, Ref, ConstRef }
+// True only for syntax that produces fresh array storage after successful
+// checking. Transparent groups preserve the role; names and projections borrow.
+func semantic_fresh_array(source: SourceFile, node: SyntaxNode) -> bool
+func semantic_acquisition(source: SourceFile, node: SyntaxNode) -> Acquisition
+func semantic_acquired_node(source: SourceFile, node: SyntaxNode) -> SyntaxNode
+func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, node: SyntaxNode, mode: Acquisition) -> Result<SemanticFact>
+// Requires a checked selection. Does not evaluate it again or change flow state.
+func semantic_writable(analysis: SemanticAnalysis, source: SourceFile,
+    node: SyntaxNode, fact: SemanticFact) -> Result<unit>
+
 // Installed identity, independent of user spelling or declaration storage.
-enum BuiltinKind { None; Print; Println; Assert; }
+enum BuiltinKind { None; Print; Println; Assert; Length; Capacity; }
 
 // Emission-only symbol names are invalid outside the preparation/emission pass.
 const EMISSION_UNASSIGNED: u64 = 18446744073709551615u64
@@ -76,6 +90,14 @@ class SemanticSymbol {
     builtin: BuiltinKind
     semantic_type: SemanticType?
     mutable_binding: bool
+    acquisition: Acquisition
+    // Borrowed array locals preserve access permission from their initializer.
+    // A fresh copy owns writable storage even when its input is read-only.
+    read_only_storage: bool
+    // Array storage role fixed by the checked declaration. Borrowed names and
+    // projections never become owners merely because the binding is writable.
+    // Parameters remain nonowning; fresh results and empty local slots own.
+    owns_array: bool
     definitely_assigned: bool
     possibly_assigned: bool
     // Temporary extension for nested conditional checking. Empty outside the

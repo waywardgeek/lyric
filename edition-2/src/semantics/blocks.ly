@@ -68,7 +68,7 @@ func semantic_preview_branch(source: SourceFile, parent: SemanticScope,
             var hint: SemanticType? = null
             if value != null && value!.kind is SyntaxKind.Annotation {
                 let annotation: SyntaxNode = value!
-                let type_node: SyntaxNode = annotation.children.get_first()!
+                let type_node = semantic_acquired_node(source, annotation.children.get_first()!)
                 if type_node.kind is SyntaxKind.TypeName {
                     let name = semantic_name(source, type_node)
                     let type_symbol = scope_lookup_at(scope, name, type_node.span.start.offset)

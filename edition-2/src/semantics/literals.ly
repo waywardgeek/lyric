@@ -83,7 +83,7 @@ func semantic_integer(analysis: SemanticAnalysis, source: SourceFile,
         present: true, negative: negative && magnitude != 0u64, magnitude: magnitude
     }
     if oversized || !semantic_represents(selected.kind, value) {
-        let name = semantic_type_name(selected.kind)
+        let name = semantic_type_name(selected)
         let message = f"Integer literal is outside {name} range."
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
             semantic_position(source, location), 310u32, message))

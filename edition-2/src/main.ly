@@ -169,7 +169,13 @@ ffi func main() {
             return
         }
         if parser_mode {
-            var emission = EmissionState { output: [], next_temporary: 0u64 }
+            var emission = EmissionState {
+                output: [],
+                next_temporary: 0u64,
+                local_owners: [],
+                temporary_owners: [],
+                loops: []
+            }
             var parsed = parse_syntax(source, expression_mode)
             if parsed.code == 0u32 && check_mode {
                 let analysis = SemanticAnalysis(compilation)

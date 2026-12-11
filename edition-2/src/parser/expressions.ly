@@ -9,7 +9,7 @@ const PARSE_PRECEDENCES: [u64] = [
     1u64, 2u64, 3u64, 3u64, 4u64, 4u64, 4u64, 4u64, 5u64, 6u64,
     7u64, 8u64, 8u64, 9u64, 9u64, 9u64, 9u64, 10u64, 10u64, 10u64, 10u64
 ]
-const PARSE_PREFIXES: [[u8]] = ["-", "!-", "!", "copy", "ref"]
+const PARSE_PREFIXES: [[u8]] = ["-", "!-", "!", "copy", "ref", "const"]
 const PARSE_OPEN_PAREN: [u8] = "("
 const PARSE_CLOSE_PAREN: [u8] = ")"
 const PARSE_TRUE: [u8] = "true"
@@ -181,8 +181,14 @@ func parse_prefix(source: SourceFile, state: ref ParseState, header: bool) -> Re
             if !parse_enter(source, ref state) {
                 return Result<SyntaxNode>.Err(parse_error(ref state))
             }
+            let readonly_prefix = parse_at(source, ref state, "const")
             let operation = parse_current(source, ref state)
             state.index = state.index + 1u64
+            // const is valid here only as the paired acquisition const ref.
+            if readonly_prefix && !parse_at(source, ref state, "ref") {
+                state.depth = state.depth - 1u64
+                return Result<SyntaxNode>.Err(parse_failure(source, ref state))
+            }
             let operand_result = parse_prefix(source, ref state, header)
             state.depth = state.depth - 1u64
             let operand = operand_result?

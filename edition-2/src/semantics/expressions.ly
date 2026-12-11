@@ -20,8 +20,8 @@ func semantic_require_type(analysis: SemanticAnalysis, source: SourceFile,
     if semantic_can_widen(actual, expected) {
         return Result<unit>.Ok(())
     }
-    let wanted = semantic_type_name(expected.kind)
-    let found = semantic_type_name(actual.kind)
+    let wanted = semantic_type_name(expected)
+    let found = semantic_type_name(actual)
     return Result<unit>.Err(semantic_error(analysis, source,
         semantic_position(source, node), 304u32, f"Expected {wanted}, got {found}."))
 }
@@ -61,9 +61,14 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
     table: CanonicalTypes, root: SyntaxNode) {
     var node: SyntaxNode = root
     while true {
-        let binary = semantic_binary(source, node)
-        let group = semantic_group(source, node)
-        if node.semantic_phase == SEMANTIC_CLEAR && (binary || group) {
+        let binary = semantic_binary(source, node) || node.kind is SyntaxKind.Index
+        let group = (semantic_group(source, node)
+            || !(semantic_acquisition(source, node) is Acquisition.Value))
+        // Only the first array element supplies an intrinsic hint. Index
+        // operands use the ordinary iterative two-child traversal below.
+        let selection = (node.kind is SyntaxKind.Array &&
+            node.children.get_first() != null)
+        if node.semantic_phase == SEMANTIC_CLEAR && (binary || group || selection) {
             node.semantic_phase = SEMANTIC_HINT_LEFT_PENDING
             node = node.children.get_first()!
             continue
@@ -73,7 +78,14 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
             node = node.children.get_last()!
             continue
         }
-        if binary {
+        if node.kind is SyntaxKind.Index {
+            let receiver = node.children.get_first()!
+            if receiver.semantic_hint != null {
+                if receiver.semantic_hint!.kind is ScalarKind.Array {
+                    node.semantic_hint = receiver.semantic_hint!.element.get_parent()
+                }
+            }
+        } else if binary {
             let left: SyntaxNode = node.children.get_first()!
             let right: SyntaxNode = node.children.get_last()!
             if semantic_comparison(source, node) || semantic_logical(source, node) {
@@ -87,6 +99,11 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
             } else {
                 node.semantic_hint = semantic_arithmetic_type(
                     left.semantic_hint!, right.semantic_hint!)
+            }
+        } else if node.kind is SyntaxKind.Array {
+            let first = node.children.get_first()
+            if first != null && first!.semantic_hint != null {
+                node.semantic_hint = canonical_array(table, first!.semantic_hint!)
             }
         } else if node.kind is SyntaxKind.Cast {
             let target = node.children.get_last()!
@@ -116,7 +133,7 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
             let preview = semantic_preview_if(source, scope, table, node)
             node.semantic_hint = preview.semantic_type
         } else if node.kind is SyntaxKind.String {
-            node.semantic_hint = canonical_type(table, ScalarKind.ByteArray)
+            node.semantic_hint = canonical_array(table, canonical_type(table, ScalarKind.U8))
         } else if node.kind is SyntaxKind.Unit {
             node.semantic_hint = canonical_type(table, ScalarKind.Unit)
         } else if node.kind is SyntaxKind.Literal {
@@ -202,7 +219,7 @@ func semantic_evaluate(analysis: SemanticAnalysis, source: SourceFile,
     open_branches: ref u64) -> Result<SemanticFact> {
     var node: SyntaxNode = root
     while true {
-        let binary = semantic_binary(source, node)
+        let binary = semantic_binary(source, node) || node.kind is SyntaxKind.Index
         let group = semantic_group(source, node)
         if node.semantic_phase == SEMANTIC_READY && (binary || group) {
             let left: SyntaxNode = node.children.get_first()!
@@ -226,6 +243,9 @@ func semantic_evaluate(analysis: SemanticAnalysis, source: SourceFile,
             }
             if semantic_logical(source, node) || semantic_text(source, node, "!") {
                 context = canonical_type(table, ScalarKind.Bool)
+            }
+            if node.kind is SyntaxKind.Index {
+                context = null
             }
             left.semantic_expected = context
             node.semantic_phase = SEMANTIC_VALUE_LEFT_PENDING
@@ -258,6 +278,14 @@ func semantic_evaluate(analysis: SemanticAnalysis, source: SourceFile,
                 open_branches += 1u64
                 context = boolean
             }
+            if node.kind is SyntaxKind.Index {
+                if !(left.fact!.semantic_type.kind is ScalarKind.Array) {
+                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                        semantic_position(source, left), 321u32,
+                        "Indexing requires an array value."))
+                }
+                context = null
+            }
             right.semantic_expected = context
             node.semantic_phase = SEMANTIC_VALUE_RIGHT_PENDING
             node = right
@@ -266,7 +294,16 @@ func semantic_evaluate(analysis: SemanticAnalysis, source: SourceFile,
         if binary {
             let left: SyntaxNode = node.children.get_first()!
             let right: SyntaxNode = node.children.get_last()!
-            if semantic_logical(source, node) {
+            if node.kind is SyntaxKind.Index {
+                if semantic_integer_width(right.fact!.semantic_type.kind) == 0u64 {
+                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                        semantic_position(source, right), 322u32,
+                        "Array index must be an integer."))
+                }
+                node.fact = SemanticFact(left.fact!.semantic_type.element.get_parent()!,
+                    ValueCategory.Place, IntegerConstant{present: false, negative: false, magnitude: 0u64})
+                node.fact!.read_only_storage = left.fact!.read_only_storage
+            } else if semantic_logical(source, node) {
                 let boolean = canonical_type(table, ScalarKind.Bool)
                 semantic_require_type(analysis, source, right, boolean, right.fact!.semantic_type)?
                 assignment_step(scope, AssignmentStep.Else, true, true)
@@ -292,7 +329,12 @@ func semantic_evaluate(analysis: SemanticAnalysis, source: SourceFile,
                 let left = SemanticFact(child.fact!.semantic_type, ValueCategory.Value, zero)
                 node.fact = semantic_binary_fact(analysis, source, node, left, child.fact!)?
             } else {
-                node.fact = child.fact
+                if node.kind is SyntaxKind.Unary && semantic_text(source, node, "copy") {
+                    let integer = copy child.fact!.integer
+                    node.fact = SemanticFact(child.fact!.semantic_type, ValueCategory.Value, integer)
+                } else {
+                    node.fact = child.fact
+                }
             }
         } else {
             node.fact = semantic_leaf(analysis, source, scope, table, node, node.semantic_expected)?
@@ -308,6 +350,11 @@ func semantic_evaluate(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, table: CanonicalTypes, node: SyntaxNode,
     expected: SemanticType?) -> Result<SemanticFact> {
+    if !(semantic_acquisition(source, node) is Acquisition.Value) {
+        let mode = semantic_acquisition(source, node)
+        let selected = semantic_acquired_node(source, node)
+        return semantic_reference(analysis, source, scope, selected, mode)
+    }
     if node.kind is SyntaxKind.If {
         return semantic_value_if(analysis, source, scope, node, expected)
     }
@@ -321,9 +368,37 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
         }
     }
     let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+    if node.kind is SyntaxKind.Array {
+        var element: SemanticType? = null
+        if expected != null {
+            if expected!.kind is ScalarKind.Array {
+                element = expected!.element.get_parent()
+            }
+        }
+        var child: SyntaxNode? = node.children.get_first()
+        while child != null {
+            let item = semantic_expression(analysis, source, scope, child!, element)?
+            if element == null {
+                element = item.semantic_type
+            }
+            if !(semantic_integer_width(element!.kind) != 0u64 ||
+                element!.kind is ScalarKind.Bool || element!.kind is ScalarKind.Array) {
+                return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, child!))
+            }
+            semantic_require_type(analysis, source, child!, element!, item.semantic_type)?
+            child = child!.parent.get_next()
+        }
+        if element == null {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                semantic_position(source, node), 320u32,
+                "An empty array literal requires an array context."))
+        }
+        return Result<SemanticFact>.Ok(SemanticFact(
+            canonical_array(table, element!), ValueCategory.Value, absent))
+    }
     if node.kind is SyntaxKind.String {
         return Result<SemanticFact>.Ok(SemanticFact(
-            canonical_type(table, ScalarKind.ByteArray), ValueCategory.Value, absent))
+            canonical_array(table, canonical_type(table, ScalarKind.U8)), ValueCategory.Value, absent))
     }
     if node.kind is SyntaxKind.Unit {
         return Result<SemanticFact>.Ok(SemanticFact(
@@ -350,8 +425,9 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
                     f"Local '{spelling}' is not definitely assigned."))
             }
             let binding = IdentifierBinding(const ref node, symbol!)
-            return Result<SemanticFact>.Ok(SemanticFact(
-                symbol!.semantic_type!, ValueCategory.Place, absent))
+            let fact = SemanticFact(symbol!.semantic_type!, ValueCategory.Place, absent)
+            fact.read_only_storage = symbol!.read_only_storage
+            return Result<SemanticFact>.Ok(fact)
         }
     }
     if node.kind is SyntaxKind.Call {
@@ -363,6 +439,9 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<SemanticFact> {
     let callee: SyntaxNode = node.children.get_first()!
+    if callee.kind is SyntaxKind.Member {
+        return semantic_array_method(analysis, source, scope, node, callee)
+    }
     if !(callee.kind is SyntaxKind.Name) {
         return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, callee))
     }
@@ -385,13 +464,41 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             f"Function '{spelling}' expects {required} argument(s), got {count}."))
     }
     let binding = IdentifierBinding(const ref callee, function!)
+    lifetime_call(binding, scope)
+    if function!.builtin is BuiltinKind.Length || function!.builtin is BuiltinKind.Capacity {
+        let argument: SyntaxNode = callee.parent.get_next()!
+        let fact = semantic_expression(analysis, source, scope, argument, null)?
+        if !(fact.semantic_type.kind is ScalarKind.Array) {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                semantic_position(source, argument), 323u32,
+                "Expected an array argument."))
+        }
+        let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+        return Result<SemanticFact>.Ok(SemanticFact(
+            function!.semantic_type!, ValueCategory.Value, absent))
+    }
     var argument: SyntaxNode? = callee.parent.get_next()
     var parameter: SemanticSymbol? = function!.parameters.get_first()
     while argument != null {
         let value: SyntaxNode = argument!
         let expected = parameter!.semantic_type!
+        let mode = semantic_acquisition(source, value)
+        let required_mode = parameter!.acquisition
+        if (!(required_mode is Acquisition.Value)
+            && !((required_mode is Acquisition.Ref && mode is Acquisition.Ref)
+                || (required_mode is Acquisition.ConstRef && mode is Acquisition.ConstRef))) {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                semantic_position(source, value), 325u32,
+                "Reference argument requires explicit ref storage."))
+        }
         let fact = semantic_expression(analysis, source, scope, value, expected)?
-        semantic_require_type(analysis, source, value, expected, fact.semantic_type)?
+        if required_mode is Acquisition.Value {
+            semantic_require_type(analysis, source, value, expected, fact.semantic_type)?
+        } else if fact.semantic_type != expected {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                semantic_position(source, value), 325u32,
+                "Reference storage type must match exactly."))
+        }
         argument = value.parent.get_next()
         parameter = parameter!.parameter_function.get_next()
     }
@@ -422,4 +529,50 @@ func semantic_preview_type(source: SourceFile, scope: SemanticScope,
         }
     }
     return hint
+}
+
+// Resolve a closed operation once. The receiver is checked before the argument;
+// the later borrow-effect pass must additionally validate that selection across
+// argument effects. Type checking alone is not that lifetime proof.
+func semantic_array_method(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, node: SyntaxNode,
+    callee: SyntaxNode) -> Result<SemanticFact> {
+    let table = source.sources.get_parent()!.types.get_parent()!
+    var operation = ArrayOperation.None
+    if semantic_text(source, callee, "reserve") {
+        operation = ArrayOperation.Reserve
+    } else if semantic_text(source, callee, "resize") {
+        operation = ArrayOperation.Resize
+    } else if semantic_text(source, callee, "truncate") {
+        operation = ArrayOperation.Truncate
+    } else if semantic_text(source, callee, "push") {
+        operation = ArrayOperation.Push
+    } else {
+        return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, callee))
+    }
+    let count = node.children.get_count() - 1u64
+    if count != 1u64 {
+        let name = semantic_name(source, callee).get_name()
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            semantic_position(source, callee), 303u32,
+            f"Array method '{name}' expects 1 argument(s), got {count}."))
+    }
+    let receiver: SyntaxNode = callee.children.get_first()!
+    let receiver_fact = semantic_expression(analysis, source, scope, receiver, null)?
+    if !(receiver_fact.semantic_type.kind is ScalarKind.Array) {
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            semantic_position(source, receiver), 323u32, "Expected an array argument."))
+    }
+    semantic_writable(analysis, source, receiver, receiver_fact)?
+    var expected = canonical_type(table, ScalarKind.U64)
+    if operation is ArrayOperation.Push {
+        expected = receiver_fact.semantic_type.element.get_parent()!
+    }
+    let argument: SyntaxNode = callee.parent.get_next()!
+    let supplied = semantic_expression(analysis, source, scope, argument, expected)?
+    semantic_require_type(analysis, source, argument, expected, supplied.semantic_type)?
+    let fact = SemanticFact(canonical_type(table, ScalarKind.Unit),
+        ValueCategory.Value, IntegerConstant { present: false, negative: false, magnitude: 0u64 })
+    fact.array_operation = operation
+    return Result<SemanticFact>.Ok(fact)
 }

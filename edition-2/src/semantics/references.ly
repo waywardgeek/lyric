@@ -1,0 +1,102 @@
+package compiler
+import "common"
+
+// Strip only transparent syntax and explicit acquisition markers. Canonical
+// types describe the selected value; permission remains on its binding/use.
+func semantic_acquisition(source: SourceFile, node: SyntaxNode) -> Acquisition {
+    let plain = semantic_unwrap(node)
+    if plain.kind is SyntaxKind.Unary || plain.kind is SyntaxKind.TypePrefix {
+        if semantic_text(source, plain, "ref") {
+            return Acquisition.Ref
+        }
+        if semantic_text(source, plain, "const") {
+            let child: SyntaxNode = plain.children.get_first()!
+            if semantic_text(source, child, "ref") {
+                return Acquisition.ConstRef
+            }
+        }
+    }
+    return Acquisition.Value
+}
+
+func semantic_acquired_node(source: SourceFile, node: SyntaxNode) -> SyntaxNode {
+    var plain: SyntaxNode = semantic_unwrap(node)
+    let mode = semantic_acquisition(source, plain)
+    if mode is Acquisition.ConstRef {
+        plain = plain.children.get_first()!
+    }
+    if !(mode is Acquisition.Value) {
+        plain = plain.children.get_first()!
+    }
+    return semantic_unwrap(plain)
+}
+
+// Check the existing place, never manufacture a temporary to satisfy ref.
+// The ordinary expression checker establishes initialization and use bindings.
+func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, node: SyntaxNode, mode: Acquisition) -> Result<SemanticFact> {
+    let plain = semantic_unwrap(node)
+    if !(plain.kind is SyntaxKind.Name) && !(plain.kind is SyntaxKind.Index) {
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            semantic_position(source, plain), 327u32,
+            "ref requires an existing place."))
+    }
+    let fact = semantic_expression(analysis, source, scope, plain, null)?
+    var root: SyntaxNode = plain
+    while root.kind is SyntaxKind.Index {
+        root = semantic_unwrap(root.children.get_first()!)
+    }
+    if root.kind is SyntaxKind.Name {
+        let symbol = root.binding.get_child()!.symbol.get_parent()!
+        if mode is Acquisition.Ref {
+            if fact.read_only_storage {
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    semantic_position(source, plain), 323u32,
+                    "Cannot acquire writable ref from const ref storage."))
+            }
+            if (plain.kind is SyntaxKind.Name && !symbol.mutable_binding
+                && symbol.acquisition is Acquisition.Value) {
+                let spelling = symbol.name.get_name()
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    semantic_position(source, plain), 308u32,
+                    f"Cannot modify immutable binding '{spelling}'."))
+            }
+        }
+    }
+    let integer = copy fact.integer
+    let selected = SemanticFact(fact.semantic_type, ValueCategory.Place, integer)
+    selected.read_only_storage = fact.read_only_storage || mode is Acquisition.ConstRef
+    return Result<SemanticFact>.Ok(selected)
+}
+
+// This is storage provenance, not access permission. A computed conditional
+// produces a fresh owner even when its selected tail borrows existing storage;
+// lowering must copy that tail before its source scope is cleaned up.
+func semantic_fresh_array(source: SourceFile, node: SyntaxNode) -> bool {
+    let plain = semantic_unwrap(node)
+    if (plain.kind is SyntaxKind.Array || plain.kind is SyntaxKind.String
+        || plain.kind is SyntaxKind.Call || plain.kind is SyntaxKind.If) {
+        return true
+    }
+    return plain.kind is SyntaxKind.Unary && semantic_text(source, plain, "copy")
+}
+
+// Read-only permission follows the descriptor, but diagnostics retain the alias
+// the programmer selected rather than flattening to an underlying owner.
+func semantic_writable(analysis: SemanticAnalysis, source: SourceFile,
+    node: SyntaxNode, fact: SemanticFact) -> Result<unit> {
+    if !fact.read_only_storage {
+        return Result<unit>.Ok(())
+    }
+    var root = semantic_acquired_node(source, semantic_unwrap(node))
+    while root.kind is SyntaxKind.Index {
+        root = semantic_acquired_node(source, semantic_unwrap(root.children.get_first()!))
+    }
+    if root.kind is SyntaxKind.Name {
+        let symbol = root.binding.get_child()!.symbol.get_parent()!
+        return Result<unit>.Err(semantic_error(analysis, source,
+            semantic_position(source, root), 308u32,
+            f"Cannot modify immutable binding '{symbol.name.get_name()}'."))
+    }
+    return Result<unit>.Err(semantic_unsupported(analysis, source, node))
+}
