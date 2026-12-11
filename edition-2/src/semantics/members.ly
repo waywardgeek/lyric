@@ -1,0 +1,129 @@
+// Class member checking. Member scopes own fields; constructor assignment facts
+// are temporary extensions of those existing symbols, not instance state.
+package compiler
+import "common"
+
+func semantic_constructor(function: SemanticSymbol) -> SemanticSymbol? {
+    let owner = function.scope.get_parent()!.class_owner.get_parent()
+    if owner != null && function.name == owner!.name {
+        return owner
+    }
+    return null
+}
+
+func semantic_reset_fields(owner: SemanticSymbol) {
+    var current = owner.member_scope.get_child()!.symbols.get_first()
+    while current != null {
+        let field = current!
+        current = field.scope.get_next()
+        if field.kind is SymbolKind.Field {
+            field.definitely_assigned = false
+            field.possibly_assigned = false
+            field.assignment_frames.truncate(0u64)
+            field.loop_frames.truncate(0u64)
+        }
+    }
+}
+
+func semantic_complete_constructor(analysis: SemanticAnalysis, source: SourceFile,
+    function: SemanticSymbol, site: SyntaxNode) -> Result<unit> {
+    let owner = semantic_constructor(function)
+    if owner == null {
+        return Result<unit>.Ok(())
+    }
+    // The hash index is intentionally unordered; diagnostics use source order.
+    let declaration = owner!.declaration.get_child()!
+    var current: SyntaxNode? = declaration.children.get_first()
+    while current != null {
+        let member: SyntaxNode = current!
+        current = member.parent.get_next()
+        if member.kind is SyntaxKind.Field {
+            let field = member.declared_symbol.get_parent()!
+            if !field.definitely_assigned {
+                let spelling = field.name.get_name()
+                var message: [u8] = []
+                append_text(ref message, "Field '")
+                append_text(ref message, spelling)
+                append_text(ref message, "' is not definitely initialized.")
+                return Result<unit>.Err(semantic_error(analysis, source,
+                    semantic_position(source, site), 328u32, message))
+            }
+        }
+    }
+    return Result<unit>.Ok(())
+}
+
+func semantic_self_constructor(node: SyntaxNode) -> SemanticSymbol? {
+    let plain = semantic_unwrap(node)
+    if plain.kind is SyntaxKind.Name {
+        let binding = plain.binding.get_child()
+        if binding != null {
+            let symbol = binding!.symbol.get_parent()!
+            let function = symbol.parameter_function.get_parent()
+            if function != null {
+                if function!.parameters.get_first() == symbol {
+                    if semantic_constructor(function!) != null {
+                        return function
+                    }
+                }
+            }
+        }
+    }
+    return null
+}
+
+func semantic_self_use(analysis: SemanticAnalysis, source: SourceFile,
+    node: SyntaxNode) -> Result<unit> {
+    let function = semantic_self_constructor(node)
+    if function == null {
+        return Result<unit>.Ok(())
+    }
+    var selected: SyntaxNode = node
+    var parent = selected.parent.get_parent()
+    while (parent != null && ((parent!.kind is SyntaxKind.Group) ||
+        (parent!.kind is SyntaxKind.Expression))) {
+        selected = parent!
+        parent = selected.parent.get_parent()
+    }
+    if parent != null && parent!.kind is SyntaxKind.Member {
+        return Result<unit>.Ok(())
+    }
+    return semantic_complete_constructor(analysis, source, function!, node)
+}
+
+func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
+    node: SyntaxNode, read_value: bool) -> Result<SemanticFact> {
+    let receiver: SyntaxNode = node.children.get_first()!
+    let receiver_fact = receiver.fact!
+    let owner = receiver_fact.semantic_type.class_symbol.get_child()
+    let name = semantic_name(source, node)
+    var field: SemanticSymbol? = null
+    if owner != null {
+        field = owner!.member_scope.get_child()!.symbols.get(name)
+    }
+    if field == null {
+        let spelling = name.get_name()
+        let class_name = semantic_type_name(receiver_fact.semantic_type)
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            semantic_position(source, node), 329u32,
+            f"No field '{spelling}' exists on {class_name}."))
+    }
+    if !(field!.kind is SymbolKind.Field) {
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            semantic_position(source, node), 306u32, "Methods must be called."))
+    }
+    if read_value && semantic_self_constructor(receiver) != null {
+        if !field!.definitely_assigned {
+            let spelling = name.get_name()
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                semantic_position(source, node), 328u32,
+                f"Field '{spelling}' is not definitely initialized."))
+        }
+    }
+    let binding = IdentifierBinding(const ref node, field!)
+    let fact = SemanticFact(field!.semantic_type!, ValueCategory.Place,
+        IntegerConstant { present: false, negative: false, magnitude: 0u64 })
+    fact.read_only_storage = receiver_fact.read_only_storage
+    node.fact = fact
+    return Result<SemanticFact>.Ok(fact)
+}

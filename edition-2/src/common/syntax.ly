@@ -136,6 +136,9 @@ value class SyntaxNode {
     has_text: bool
     // Counted accepted semantic result; no backlink or fact registry is needed.
     fact: SemanticFact?
+    // Class declaration identity survives analysis/fact clearing. This permanent
+    // handle retains neither the declaration nor its disposable class symbol.
+    nominal_type: SemanticType?
     // Temporary extension for one nonoverlapping expression check. Phases mark
     // hint/evaluation traversal; hints and expectations are permanent types.
     // The entry wrapper clears these on success and error, bounded by its root.
@@ -154,6 +157,14 @@ value class SyntaxNode {
     lifetime_then: bool
     lifetime_active: bool
     lifetime_invalid: bool
+    // Ordinary object death is independent of storage relocation. The lifetime
+    // walk and its frames restore this temporary state on every exit.
+    lifetime_object_invalid: bool
+    // Possible counted-leaf occupancy of this owning holder during lifetime analysis.
+    // Independent of borrow validity; aliases update their resolved storage holder.
+    lifetime_occupied: bool
+    // Outstanding expression-owned release, independent of possible contents.
+    lifetime_temporary: bool
     lifetime_branches: [LifetimeBranchFrame]
     lifetime_loops: [LifetimeLoopFrame]
     // Construct a detached draft. Attaching it later retains one child membership.

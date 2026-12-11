@@ -1,10 +1,28 @@
-digraph Common {
-graph [rankdir=TB, bgcolor="white", pad=0.15, nodesep=0.3, ranksep=0.45, splines=spline, outputorder=edgesfirst];
-node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=17, margin="0.12,0.08", color="#415466"];
-edge [fontname="Helvetica", fontsize=13, arrowsize=1.05];
-"SemanticSymbol" [label="SemanticSymbol\n(existing)", fillcolor="#ffffff"];
-"SemanticScope" [label="SemanticScope\n(existing)", fillcolor="#ffffff"];
-"SemanticType" [label="SemanticType\n(existing)", fillcolor="#ffffff"];
-"SemanticSymbol" -> "SemanticScope" [id="member-scope", color="#164f86", penwidth=2, style=solid, arrowhead=onormal, label="member scope", tooltip="SemanticSymbol.MemberScope -> SemanticScope; reverse SemanticScope.Class"];
-"SemanticSymbol" -> "SemanticType" [id="nominal", color="#164f86", penwidth=2, style=solid, arrowhead=onormal, label="owns dependent\nnominal type", tooltip="SemanticSymbol.NominalType -> SemanticType; reverse SemanticType.Declaration"];
+digraph Ch08Common {
+  rankdir=LR;
+  node [shape=box];
+  table [label="CanonicalTypes
+create-only table"];
+  type [label="SemanticType
+permanent nominal identity"];
+  syntax [label="Class declaration syntax
+retained identity association"];
+  symbol [label="SemanticSymbol
+ordinary class"];
+  scope [label="SemanticScope
+class members"];
+  member [label="SemanticSymbol
+field or method"];
+  binding [label="IdentifierBinding
+resolved member occurrence"];
+  fact [label="SemanticFact
+counted value"];
+  table -> type [label="entries / table: HashIndex refs"];
+  syntax -> type [label="nominal_type: permanent handle"];
+  type -> symbol [dir=both, style=dashed, label="class_symbol / nominal_type: refs"];
+  symbol -> scope [label="member_scope / class_owner: owns"];
+  scope -> member [label="symbols / scope: HashIndex owns"];
+  member -> binding [label="uses / symbol: owns"];
+  syntax -> binding [label="occurrence owns (member syntax)"];
+  fact -> type [label="permanent type handle"];
 }

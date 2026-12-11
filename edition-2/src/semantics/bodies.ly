@@ -90,6 +90,24 @@ func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<unit> {
     let target: SyntaxNode = node.children.get_first()!
+    if target.kind is SyntaxKind.Member {
+        if !semantic_text(source, node, "=") {
+            return Result<unit>.Err(semantic_unsupported(analysis, source, node))
+        }
+        let receiver: SyntaxNode = target.children.get_first()!
+        let receiver_fact = semantic_expression(analysis, source, scope, receiver, null)?
+        let selected = semantic_field(analysis, source, target, false)?
+        semantic_writable(analysis, source, target, selected)?
+        let expression: SyntaxNode = node.children.get_last()!
+        let value = semantic_expression(analysis, source, scope, expression, selected.semantic_type)?
+        semantic_require_type(analysis, source, expression, selected.semantic_type, value.semantic_type)?
+        if semantic_self_constructor(receiver) != null {
+            let field = target.binding.get_child()!.symbol.get_parent()!
+            field.definitely_assigned = true
+            field.possibly_assigned = true
+        }
+        return Result<unit>.Ok(())
+    }
     if target.kind is SyntaxKind.Index {
         // Element selection is a storage write, not assignment to the container
         // binding. Lifetime checking separately validates the selection across RHS effects.
@@ -331,6 +349,7 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
                     semantic_require_type(analysis, source, function.declaration.get_child()!,
                         return_type, canonical_type(table, ScalarKind.Unit))?
                 }
+                semantic_complete_constructor(analysis, source, function, statement)?
                 continues = false
             }
             While => {
@@ -437,6 +456,53 @@ func semantic_while_body(analysis: SemanticAnalysis, source: SourceFile,
     return Result<unit>.Ok(())
 }
 
+// Check methods and top-level functions through the same body path. The
+// prepared parameter scope supplies lexical lookup independently of membership.
+func semantic_function_body(analysis: SemanticAnalysis, source: SourceFile,
+    declaration: SyntaxNode) -> Result<unit> {
+    let function = declaration.declared_symbol.get_parent()!
+    var body: SyntaxNode? = declaration.children.get_first()
+    while body != null {
+        let child: SyntaxNode = body!
+        if child.kind is SyntaxKind.Block {
+            break
+        }
+        body = child.parent.get_next()
+    }
+    if body == null {
+        return Result<unit>.Err(semantic_unsupported(analysis, source, declaration))
+    }
+    let constructor = semantic_constructor(function)
+    if constructor != null {
+        semantic_reset_fields(constructor!)
+    }
+    let checked = semantic_block(analysis, source,
+        function.function_scope.get_child()!, function, body!, null, false)
+    // Capture every error before resetting constructor-only field flow state.
+    var completion = Result<unit>.Ok(())
+    match checked {
+        Ok(continues) => {
+            if continues {
+                completion = semantic_complete_constructor(analysis, source, function, declaration)
+            }
+        }
+        Err(error) => {}
+    }
+    if constructor != null {
+        semantic_reset_fields(constructor!)
+    }
+    let continues = checked?
+    completion?
+    if continues && !(function.semantic_type!.kind is ScalarKind.Unit) {
+        let name = function.name.get_name()
+        let result_name = semantic_type_name(function.semantic_type!)
+        return Result<unit>.Err(semantic_error(analysis, source,
+            semantic_position(source, declaration), 309u32,
+            f"Function '{name}' may finish without returning {result_name}."))
+    }
+    return Result<unit>.Ok(())
+}
+
 func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit> {
     semantic_declarations(analysis)?
     let compilation = analysis.compilation.get_parent()!
@@ -466,26 +532,17 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
                 current = declaration.parent.get_next()
                 continue
             }
-            let function = declaration.declared_symbol.get_parent()!
-            var body: SyntaxNode? = declaration.children.get_first()
-            while body != null {
-                let child: SyntaxNode = body!
-                if child.kind is SyntaxKind.Block {
-                    break
+            if declaration.kind is SyntaxKind.Class {
+                var next_member: SyntaxNode? = declaration.children.get_first()
+                while next_member != null {
+                    let member: SyntaxNode = next_member!
+                    if member.kind is SyntaxKind.Function {
+                        semantic_function_body(analysis, source, member)?
+                    }
+                    next_member = member.parent.get_next()
                 }
-                body = child.parent.get_next()
-            }
-            if body == null {
-                return Result<unit>.Err(semantic_unsupported(analysis, source, declaration))
-            }
-            let continues = semantic_block(analysis, source,
-                function.function_scope.get_child()!, function, body!, null, false)?
-            if continues && !(function.semantic_type!.kind is ScalarKind.Unit) {
-                let name = function.name.get_name()
-                let result_name = semantic_type_name(function.semantic_type!)
-                return Result<unit>.Err(semantic_error(analysis, source,
-                    semantic_position(source, declaration), 309u32,
-                    f"Function '{name}' may finish without returning {result_name}."))
+            } else {
+                semantic_function_body(analysis, source, declaration)?
             }
             current = declaration.parent.get_next()
         }

@@ -1,16 +1,51 @@
 package compiler
 alias std.relations as relations
 
-// Exported lifetime facts belong to formal storage, not copied flow-state sets.
-// Depth zero names the parameter's storage; each index adds one depth. A fact
-// records possible invalidation, independently of whether a later use exists.
+// Class-wide storage effects depend on both the function and the nominal class.
+// Both ordinary symbols own this fact; deletion of either detaches the survivor.
+// Allocation relocates field storage; destruction can also invalidate handles
+// and owned payloads. These separate flags grow monotonically during analysis.
+class LifetimeClassEffect {
+    allocates: bool
+    destroys: bool
+    func LifetimeClassEffect(self, function: SemanticSymbol, object_class: SemanticSymbol)
+}
+relation relations.LinkedList<SemanticSymbol:class_effects, LifetimeClassEffect:function> owns
+relation relations.LinkedList<SemanticSymbol:class_dependents, LifetimeClassEffect:object_class> owns
+
+// Lookup precedes allocation; only newly learned flags schedule callers.
+func lifetime_class_effect(function: SemanticSymbol, object_class: SemanticSymbol,
+    allocates: bool, destroys: bool) -> LifetimeClassEffect
+
+// A class-wide cause may precede use of a particular formal storage path.
+// Keep allocation and destruction ordering separate: learning one never implies
+// the other. Both prerequisites own this fact and generated cleanup detaches it.
+class LifetimeClassRequirement {
+    depth: u64
+    allocation_before_use: bool
+    destruction_before_use: bool
+    func LifetimeClassRequirement(self, effect: LifetimeClassEffect,
+        parameter: SemanticSymbol, depth: u64)
+}
+relation relations.LinkedList<LifetimeClassEffect:requirements, LifetimeClassRequirement:effect> owns
+relation relations.LinkedList<SemanticSymbol:class_requirements, LifetimeClassRequirement:parameter> owns
+
+// Validate the finite storage-path domain before inserting or updating a fact.
+func lifetime_class_require(effect: LifetimeClassEffect, parameter: SemanticSymbol,
+    depth: u64, allocation: bool, destruction: bool) -> bool
+
+// A storage effect depends on both its function and its root (formal or field).
+// Both parents own the fact, so removing either prerequisite removes the summary.
+// Depth zero names root storage; each index adds one depth. The fact records
+// possible invalidation, independently of whether a later use exists.
 class LifetimeEffect {
     depth: u64
-    func LifetimeEffect(self, parameter: SemanticSymbol, depth: u64)
+    func LifetimeEffect(self, function: SemanticSymbol, storage_root: SemanticSymbol, depth: u64)
 }
-relation relations.LinkedList<SemanticSymbol:lifetime_effects, LifetimeEffect:parameter> owns
+relation relations.LinkedList<SemanticSymbol:lifetime_effects, LifetimeEffect:storage_root> owns
+relation relations.LinkedList<SemanticSymbol:storage_effects, LifetimeEffect:function> owns
 
-// Directional requirement: the effect may precede use of this formal path on
+// Directional requirement: the effect may precede use of this storage path on
 // one execution path. Both prerequisites own the requirement; deleting either
 // detaches it from the other through generated cleanup. No counted fact retains
 // a destructible symbol, and no copied source spelling identifies a parameter.
@@ -38,7 +73,9 @@ relation relations.TailLinked<SemanticAnalysis:lifetime_pending, SemanticSymbol:
 
 // Lookup before allocation. New effects/requirements schedule affected callers;
 // observing an existing fact does not. The requirement result reports insertion.
-func lifetime_effect(parameter: SemanticSymbol, depth: u64) -> LifetimeEffect
+func lifetime_effect(function: SemanticSymbol, storage_root: SemanticSymbol, depth: u64) -> LifetimeEffect
+// Fields preserve declaration identity; formals map to actual caller storage.
+func lifetime_call_root(call: const ref SyntaxNode, function: SemanticSymbol, storage_root: SemanticSymbol) -> SyntaxNode?
 func lifetime_require(effect: LifetimeEffect, parameter: SemanticSymbol, depth: u64) -> bool
 func lifetime_schedule(function: SemanticSymbol)
 func lifetime_schedule_callers(function: SemanticSymbol)
@@ -59,6 +96,12 @@ func lifetime_storage_root(source: SourceFile, node: const ref SyntaxNode, depth
 struct LifetimeBranchFrame {
     incoming_invalid: bool
     then_invalid: bool
+    incoming_object_invalid: bool
+    then_object_invalid: bool
+    incoming_occupied: bool
+    incoming_temporary: bool
+    then_occupied: bool
+    then_temporary: bool
 }
 enum LifetimeBranchStep { Begin; Else; Finish }
 
@@ -70,6 +113,18 @@ struct LifetimeLoopFrame {
     header_invalid: bool
     normal_invalid: bool
     break_invalid: bool
+    incoming_object_invalid: bool
+    header_object_invalid: bool
+    normal_object_invalid: bool
+    break_object_invalid: bool
+    incoming_occupied: bool
+    incoming_temporary: bool
+    header_occupied: bool
+    header_temporary: bool
+    normal_occupied: bool
+    normal_temporary: bool
+    break_occupied: bool
+    break_temporary: bool
     changed: bool
 }
 enum LifetimeLoopStep { Begin; Condition; Backedge; Break; Repeat; Finish; Abort }
@@ -94,3 +149,8 @@ func lifetime_branch(analysis: SemanticAnalysis, step: LifetimeBranchStep,
 // Clear every enrolled node on success or error, including unbalanced frames.
 // Detach first and reread the surviving analysis list, never a saved successor.
 func lifetime_clear(analysis: SemanticAnalysis)
+
+// Refresh explicit-call effects when structured cleanup adds new callee facts.
+func lifetime_function_effects(function: SemanticSymbol)
+// Export possible occupied-holder cleanup through the existing finalizer dependency.
+func lifetime_release_effects(function: SemanticSymbol, object_class: SemanticSymbol)

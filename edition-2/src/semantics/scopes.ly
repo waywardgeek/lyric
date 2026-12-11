@@ -52,6 +52,7 @@ func SemanticSymbol.SemanticSymbol(self, scope: SemanticScope, declaration: Synt
     self.builtin = BuiltinKind.None
     self.semantic_type = semantic_type
     self.mutable_binding = mutable_binding
+    self.counted_class = false
     self.acquisition = Acquisition.Value
     self.read_only_storage = false
     self.owns_array = false
@@ -155,4 +156,36 @@ func semantic_position(source: SourceFile, node: SyntaxNode) -> Position {
         }
     }
     return position
+}
+
+// Constructor self belongs to fresh storage, not an explicit actual argument.
+// Instance-method receiver substitution is handled separately from this suffix.
+func semantic_explicit_parameters(function: SemanticSymbol) -> SemanticSymbol? {
+    let first = function.parameters.get_first()
+    if function.scope.get_parent()!.class_owner.get_parent() != null {
+        return first!.parameter_function.get_next()
+    }
+    return first
+}
+
+func semantic_call_argument(call: const ref SyntaxNode, function: SemanticSymbol,
+    parameter: SemanticSymbol) -> SyntaxNode? {
+    let callee: SyntaxNode = call.children.get_first()!
+    let first = function.parameters.get_first()
+    if first == parameter && function.scope.get_parent()!.class_owner.get_parent() != null {
+        if callee.kind is SyntaxKind.Member {
+            return callee.children.get_first()
+        }
+        return null
+    }
+    var formal = semantic_explicit_parameters(function)
+    var argument: SyntaxNode? = callee.parent.get_next()
+    while formal != null && argument != null {
+        if formal! == parameter {
+            return argument
+        }
+        formal = formal!.parameter_function.get_next()
+        argument = argument!.parent.get_next()
+    }
+    return null
 }

@@ -10,7 +10,7 @@ func emission_statement(state: ref EmissionState, source: SourceFile,
         }
         Binding => {
             let symbol = node.declared_symbol.get_parent()!
-            let c_type = emission_c_type(symbol.semantic_type!.kind)
+            let c_type = emission_storage_type(symbol.semantic_type!)
             let pattern: SyntaxNode = node.children.get_first()!
             var initializer: SyntaxNode? = pattern.parent.get_next()
             if initializer != null {
@@ -35,6 +35,24 @@ func emission_statement(state: ref EmissionState, source: SourceFile,
                 let qualifier = if symbol.acquisition is Acquisition.ConstRef { "const " } else { "" }
                 let value = emission_expression(ref state, source, initializer!)?
                 append_text(ref state.output, f"    {qualifier}{c_type} *v{symbol.emission_ordinal} = p{value};\n")
+            } else if (symbol.semantic_type!.kind is ScalarKind.Class
+                && symbol.semantic_type!.class_symbol.get_child()!.counted_class) {
+                // A local owns its own reference. Retain before statement
+                // temporary cleanup, including when the initializer is fresh.
+                let object_class = symbol.semantic_type!.class_symbol.get_child()!
+                let ordinal = symbol.emission_ordinal
+                if initializer != null {
+                    let value = emission_expression(ref state, source, initializer!)?
+                    append_text(ref state.output, emission_storage_type(symbol.semantic_type!))
+                    append_text(ref state.output, f" v{ordinal} = ly_c{object_class.emission_ordinal}_retain(t{value}, ")
+                    emission_site(ref state.output, source, node)
+                    append_text(ref state.output, ");\n")
+                } else {
+                    append_text(ref state.output, emission_storage_type(symbol.semantic_type!))
+                    append_text(ref state.output, f" v{ordinal} = 0;\n")
+                }
+                emission_counted_owner(ref state, source, node,
+                    symbol.semantic_type!, ordinal, true)
             } else if initializer != null {
                 let value = emission_expression(ref state, source, initializer!)?
                 append_text(ref state.output, f"    {c_type} v{symbol.emission_ordinal} = t{value};\n")
@@ -44,19 +62,45 @@ func emission_statement(state: ref EmissionState, source: SourceFile,
         }
         Assignment => {
             let target: SyntaxNode = node.children.get_first()!
-            if target.kind is SyntaxKind.Index {
-                let address = emission_index_address(ref state, source, target)?
+            if target.kind is SyntaxKind.Index || target.kind is SyntaxKind.Member {
+                var address = 0u64
+                var receiver = 0u64
+                if target.kind is SyntaxKind.Member {
+                    receiver = emission_expression(ref state, source, target.children.get_first()!)?
+                } else {
+                    address = emission_index_address(ref state, source, target)?
+                }
                 let operand: SyntaxNode = node.children.get_last()!
                 let value = emission_expression(ref state, source, operand)?
                 let element = target.fact!.semantic_type
+                if target.kind is SyntaxKind.Member {
+                    // Ordinary stores retain a handle, not a pointer into movable
+                    // SoA columns. Select the field only after RHS evaluation.
+                    address = state.next_temporary
+                    state.next_temporary = address + 1u64
+                    append_text(ref state.output, emission_storage_type(element))
+                    append_text(ref state.output, f" *t{address} = &")
+                    emission_field_place(ref state.output, target.binding.get_child()!.symbol.get_parent()!,
+                        receiver, source.sources.get_parent()!.class_layout)
+                    append_text(ref state.output, ";\n")
+                }
                 if element.kind is ScalarKind.Array {
                     // Copy/transfer before dropping the destination: RHS may alias it.
                     let replacement = emission_array_owner(ref state, element, false)
                     emission_array_store(ref state, source, operand, replacement, value,
                         semantic_fresh_array(source, operand))
                     let depth = emission_array_depth(element)
-                    append_text(ref state.output, f"ly_array_drop(t{address}, {depth});\n")
+                    let drop = emission_array_operation(element, "drop")
+                    append_text(ref state.output, f"{drop}(t{address}, {depth});\n")
                     emission_array_store(ref state, source, operand, address, replacement, true)
+                } else if (element.kind is ScalarKind.Class
+                    && element.class_symbol.get_child()!.counted_class) {
+                    let object_class = element.class_symbol.get_child()!
+                    append_text(ref state.output, f"ly_c{object_class.emission_ordinal} ly_saved{value} = ly_c{object_class.emission_ordinal}_retain(t{value}, ")
+                    emission_site(ref state.output, source, node)
+                    append_text(ref state.output, f");\nly_c{object_class.emission_ordinal}_release(t{address}, ")
+                    emission_site(ref state.output, source, node)
+                    append_text(ref state.output, f");\n*t{address} = ly_saved{value};\n")
                 } else {
                     append_text(ref state.output, f"*t{address} = t{value};\n")
                 }
@@ -68,7 +112,7 @@ func emission_statement(state: ref EmissionState, source: SourceFile,
                     // Snapshot before RHS effects, and read the target exactly once.
                     previous = state.next_temporary
                     state.next_temporary = previous + 1u64
-                    append_text(ref state.output, emission_c_type(symbol.semantic_type!.kind))
+                    append_text(ref state.output, emission_storage_type(symbol.semantic_type!))
                     append_text(ref state.output, f" t{previous} = ")
                     if !(symbol.acquisition is Acquisition.Value) {
                         append_text(ref state.output, "*")
@@ -82,7 +126,27 @@ func emission_statement(state: ref EmissionState, source: SourceFile,
                     emission_array_store(ref state, source, operand, staged, value,
                         semantic_fresh_array(source, operand))
                     let depth = emission_array_depth(symbol.semantic_type!)
-                    append_text(ref state.output, f"ly_array_drop(v{symbol.emission_ordinal}, {depth}u);\n*v{symbol.emission_ordinal} = *t{staged}; *t{staged} = (ly_array){{0}};\n")
+                    let drop = emission_array_operation(symbol.semantic_type!, "drop")
+                    append_text(ref state.output, f"{drop}(v{symbol.emission_ordinal}, {depth}u);\n*v{symbol.emission_ordinal} = *t{staged}; *t{staged} = (ly_array){{0}};\n")
+                } else if (symbol.semantic_type!.kind is ScalarKind.Class
+                    && symbol.semantic_type!.class_symbol.get_child()!.counted_class) {
+                    // Preserve RHS before releasing destination: self-assignment
+                    // must not finalize the object between the two operations.
+                    let object_class = symbol.semantic_type!.class_symbol.get_child()!
+                    append_text(ref state.output, emission_storage_type(symbol.semantic_type!))
+                    append_text(ref state.output, f" ly_saved{value} = ly_c{object_class.emission_ordinal}_retain(t{value}, ")
+                    emission_site(ref state.output, source, node)
+                    append_text(ref state.output, f");\nly_c{object_class.emission_ordinal}_release(")
+                    if symbol.acquisition is Acquisition.Value {
+                        append_text(ref state.output, "&")
+                    }
+                    append_text(ref state.output, f"v{symbol.emission_ordinal}, ")
+                    emission_site(ref state.output, source, node)
+                    append_text(ref state.output, ");\n")
+                    if !(symbol.acquisition is Acquisition.Value) {
+                        append_text(ref state.output, "*")
+                    }
+                    append_text(ref state.output, f"v{symbol.emission_ordinal} = ly_saved{value};\n")
                 } else {
                     if !(symbol.acquisition is Acquisition.Value) {
                         append_text(ref state.output, "*")
@@ -121,10 +185,14 @@ func emission_statement(state: ref EmissionState, source: SourceFile,
             state.loops.push(loop)
             append_text(ref state.output, "while (1) {\n")
             let value = emission_expression(ref state, source, condition)?
+            // Condition owners survive the true-path body. Each native exit
+            // emits cleanup, but retains bookkeeping for the alternative path.
+            append_text(ref state.output, f"if (!t{value}) {{\n")
+            emission_array_cleanup(ref state, loop.locals_start, loop.temporaries_start)
+            append_text(ref state.output, "break;\n}\n")
+            emission_block(ref state, source, body, false, 0u64)?
             emission_array_cleanup(ref state, loop.locals_start, loop.temporaries_start)
             state.temporary_owners.truncate(loop.temporaries_start)
-            append_text(ref state.output, f"if (!t{value}) break;\n")
-            emission_block(ref state, source, body, false, 0u64)?
             append_text(ref state.output, "}\n")
             state.loops.truncate(len(state.loops) - 1u64)
         }
@@ -146,6 +214,17 @@ func emission_statement(state: ref EmissionState, source: SourceFile,
                     append_text(ref state.output, f"ly_array returned = *t{value}; *t{value} = (ly_array){{0}};\n")
                     emission_array_cleanup(ref state, 0u64, 0u64)
                     append_text(ref state.output, "ly_active = frame.previous; return returned;\n")
+                } else if (expression!.fact!.semantic_type.kind is ScalarKind.Class
+                    && expression!.fact!.semantic_type.class_symbol.get_child()!.counted_class) {
+                    // Cleanup can clear tN itself. Give the outgoing reference
+                    // a distinct holder before releasing parameters and locals.
+                    let object_class = expression!.fact!.semantic_type.class_symbol.get_child()!
+                    append_text(ref state.output, emission_storage_type(expression!.fact!.semantic_type))
+                    append_text(ref state.output, f" ly_return{value} = ly_c{object_class.emission_ordinal}_retain(t{value}, ")
+                    emission_site(ref state.output, source, node)
+                    append_text(ref state.output, ");\n")
+                    emission_array_cleanup(ref state, 0u64, 0u64)
+                    append_text(ref state.output, f"ly_active = frame.previous;\nreturn ly_return{value};\n")
                 } else {
                     emission_array_cleanup(ref state, 0u64, 0u64)
                     append_text(ref state.output, f"    ly_active = frame.previous;\n    return t{value};\n")
@@ -174,6 +253,29 @@ func emission_program(compilation: Compilation, state: ref EmissionState) -> Res
     state.temporary_owners.truncate(0u64)
     state.loops.truncate(0u64)
     emission_runtime(ref state.output, compilation.unsafe_mode)
+    // Declare nominal handle types before their layout storage and helper signatures.
+    var storage_pass = 0u64
+    while storage_pass < 2u64 {
+        var source: SourceFile? = compilation.source_files.get_first()
+        while source != null {
+            let file = source!
+            var declaration: SyntaxNode? = file.syntax_root!.children.get_first()
+            while declaration != null {
+                let node: SyntaxNode = declaration!
+                if node.kind is SyntaxKind.Class {
+                    let object_class = node.declared_symbol.get_parent()!
+                    if storage_pass == 0u64 {
+                        emission_class_handle(ref state.output, object_class, compilation.class_layout)
+                    } else {
+                        emission_class_storage(ref state.output, object_class, compilation.class_layout)
+                    }
+                }
+                declaration = node.parent.get_next()
+            }
+            source = file.sources.get_next()
+        }
+        storage_pass += 1u64
+    }
     var constant: EmissionConstant? = compilation.constants.get_first()
     while constant != null {
         let item = constant!
@@ -194,8 +296,18 @@ func emission_program(compilation: Compilation, state: ref EmissionState) -> Res
             var declaration: SyntaxNode? = source.syntax_root!.children.get_first()
             while declaration != null {
                 let node: SyntaxNode = declaration!
-                if node.kind is SyntaxKind.DiscardResult {
-                    declaration = node.parent.get_next()
+                declaration = node.parent.get_next()
+                if node.kind is SyntaxKind.Class {
+                    if node.children.get_first() != null {
+                        declaration = node.children.get_first()
+                    }
+                    continue
+                }
+                let parent: SyntaxNode = node.parent.get_parent()!
+                if declaration == null && parent.kind is SyntaxKind.Class {
+                    declaration = parent.parent.get_next()
+                }
+                if !(node.kind is SyntaxKind.Function) {
                     continue
                 }
                 let function = node.declared_symbol.get_parent()!
@@ -204,12 +316,12 @@ func emission_program(compilation: Compilation, state: ref EmissionState) -> Res
                     emission_site(ref state.output, source, node)
                     append_text(ref state.output, ";\n")
                 }
-                let c_type = emission_c_type(function.semantic_type!.kind)
+                let c_type = emission_storage_type(function.semantic_type!)
                 append_text(ref state.output, f"static {c_type} f{function.emission_ordinal}(")
                 var parameter: SemanticSymbol? = function.parameters.get_first()
                 while parameter != null {
                     let symbol = parameter!
-                    let parameter_type = emission_c_type(symbol.semantic_type!.kind)
+                    let parameter_type = emission_storage_type(symbol.semantic_type!)
                     if parameter != function.parameters.get_first() {
                         append_text(ref state.output, ", ")
                     }
@@ -236,6 +348,29 @@ func emission_program(compilation: Compilation, state: ref EmissionState) -> Res
                     append_json(ref quoted_name, function.name.get_name())
                     emission_quote(ref state.output, quoted_name)
                     append_text(ref state.output, ", ly_active};\n    ly_active = &frame;\n")
+                    // By-value counted parameters own their incoming handle.
+                    // Constructor/finalizer self borrows the currently managed
+                    // lifetime; ordinary method self owns like any parameter.
+                    var owned_parameter = function.parameters.get_first()
+                    if semantic_constructor(function) != null || function.finalizer_owner.get_parent() != null {
+                        owned_parameter = semantic_explicit_parameters(function)
+                    }
+                    while owned_parameter != null {
+                        let owned_symbol = owned_parameter!
+                        let parameter_type = owned_symbol.semantic_type!
+                        if (owned_symbol.acquisition is Acquisition.Value &&
+                            parameter_type.kind is ScalarKind.Class &&
+                            parameter_type.class_symbol.get_child()!.counted_class) {
+                            let object_class = parameter_type.class_symbol.get_child()!
+                            let ordinal = owned_symbol.emission_ordinal
+                            append_text(ref state.output, f"v{ordinal} = ly_c{object_class.emission_ordinal}_retain(v{ordinal}, ")
+                            emission_site(ref state.output, source, node)
+                            append_text(ref state.output, ");\n")
+                            emission_counted_owner(ref state, source, node,
+                                parameter_type, ordinal, true)
+                        }
+                        owned_parameter = owned_symbol.parameter_function.get_next()
+                    }
                     var body: SyntaxNode? = node.children.get_first()
                     while body != null {
                         let child: SyntaxNode = body!
@@ -245,6 +380,11 @@ func emission_program(compilation: Compilation, state: ref EmissionState) -> Res
                         }
                         body = child.parent.get_next()
                     }
+                    // The block has discharged its locals. Remaining owners
+                    // are parameters; returns already emitted equivalent cleanup.
+                    emission_array_cleanup(ref state, 0u64, 0u64)
+                    state.local_owners.resize(0u64)
+                    state.temporary_owners.resize(0u64)
                     // Reached only for unit fallthrough in checked code. A typed
                     // return above already restored the frame before leaving.
                     if function.semantic_type!.kind is ScalarKind.Unit {
@@ -252,9 +392,28 @@ func emission_program(compilation: Compilation, state: ref EmissionState) -> Res
                     }
                     append_text(ref state.output, "}\n")
                 }
-                declaration = node.parent.get_next()
             }
             current = source.sources.get_next()
+        }
+        // Prototypes are now complete, including final hooks. Definitions may
+        // call them, and all generated function bodies can call slot teardown.
+        if pass == 0u64 {
+            var source_cursor = compilation.source_files.get_first()
+            while source_cursor != null {
+                let class_source = source_cursor!
+                var class_cursor: SyntaxNode? = class_source.syntax_root!.children.get_first()
+                while class_cursor != null {
+                    let declaration: SyntaxNode = class_cursor!
+                    if declaration.kind is SyntaxKind.Class {
+                        emission_class_destroy(ref state.output,
+                            declaration.declared_symbol.get_parent()!, compilation.class_layout)
+                        emission_class_arrays(ref state.output, class_source,
+                            declaration.declared_symbol.get_parent()!)
+                    }
+                    class_cursor = declaration.parent.get_next()
+                }
+                source_cursor = class_source.sources.get_next()
+            }
         }
         pass += 1u64
     }
@@ -285,7 +444,16 @@ func emission_block(state: ref EmissionState, source: SourceFile, node: SyntaxNo
                     emission_array_store(ref state, source, expression, result, value,
                         semantic_fresh_array(source, expression))
                 } else {
-                    append_text(ref state.output, f"t{result} = t{value};\n")
+                    let value_type = expression.fact!.semantic_type
+                    if value_type.kind is ScalarKind.Class && value_type.class_symbol.get_child()!.counted_class {
+                        // Preserve the chosen holder before branch-local cleanup.
+                        let object_class = value_type.class_symbol.get_child()!
+                        append_text(ref state.output, f"t{result} = ly_c{object_class.emission_ordinal}_retain(t{value}, ")
+                        emission_site(ref state.output, source, expression)
+                        append_text(ref state.output, ");\n")
+                    } else {
+                        append_text(ref state.output, f"t{result} = t{value};\n")
+                    }
                 }
                 assigned = true
             } else if statement.kind is SyntaxKind.If {
@@ -316,17 +484,21 @@ func emission_if(state: ref EmissionState, source: SourceFile, node: SyntaxNode,
     let condition: SyntaxNode = node.children.get_first()!
     let then_arm: SyntaxNode = condition.parent.get_next()!
     let alternative: SyntaxNode? = then_arm.parent.get_next()
-    let temporary_start = len(state.temporary_owners)
+    // The first condition belongs to the enclosing statement/value region.
+    // Its temporary holders survive the selected arm and that arm's cleanup.
     let value = emission_expression(ref state, source, condition)?
-    emission_array_cleanup(ref state, len(state.local_owners), temporary_start)
-    state.temporary_owners.truncate(temporary_start)
     append_text(ref state.output, f"if (t{value})\n")
     emission_block(ref state, source, then_arm, value_mode, result)?
     if alternative != null {
         let arm: SyntaxNode = alternative!
         append_text(ref state.output, "else {\n")
         if arm.kind is SyntaxKind.If {
+            let nested_start = len(state.temporary_owners)
             emission_if(ref state, source, arm, value_mode, result)?
+            // Nested conditions run only in this else branch. Release their
+            // holders before the corresponding C declarations leave scope.
+            emission_array_cleanup(ref state, len(state.local_owners), nested_start)
+            state.temporary_owners.truncate(nested_start)
         } else {
             emission_block(ref state, source, arm, value_mode, result)?
         }
@@ -340,8 +512,15 @@ func emission_value_if(state: ref EmissionState, source: SourceFile,
     if node.fact!.semantic_type.kind is ScalarKind.Array {
         emission_array_slot(ref state, node.fact!.semantic_type, result, false)
     } else {
-        let type_name = emission_c_type(node.fact!.semantic_type.kind)
-        append_text(ref state.output, f"{type_name} t{result};\n")
+        let semantic_type = node.fact!.semantic_type
+        let type_name = emission_storage_type(semantic_type)
+        if semantic_type.kind is ScalarKind.Class && semantic_type.class_symbol.get_child()!.counted_class {
+            append_text(ref state.output, f"{type_name} t{result} = 0;\n")
+            // The result belongs to the enclosing expression region, not either arm.
+            emission_counted_owner(ref state, source, node, semantic_type, result, false)
+        } else {
+            append_text(ref state.output, f"{type_name} t{result};\n")
+        }
     }
     return emission_if(ref state, source, node, true, result)
 }

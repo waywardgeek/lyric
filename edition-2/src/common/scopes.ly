@@ -21,7 +21,7 @@ class SemanticScope {
     func SemanticScope(self, analysis: SemanticAnalysis, parent: SemanticScope?)
 }
 
-enum SymbolKind { Type; Function; Parameter; Local; }
+enum SymbolKind { Type; Function; Parameter; Local; Class; Field; }
 
 // Access to selected storage is independent of binding mutability and ownership.
 // Reference aliases remain fixed to that storage for their entire lifetime.
@@ -90,6 +90,8 @@ class SemanticSymbol {
     builtin: BuiltinKind
     semantic_type: SemanticType?
     mutable_binding: bool
+    // True only for value-class declarations; their holders release them.
+    counted_class: bool
     acquisition: Acquisition
     // Borrowed array locals preserve access permission from their initializer.
     // A fresh copy owns writable storage even when its input is read-only.
@@ -136,6 +138,12 @@ relation relations.TailLinked<SemanticSymbol:parameters, SemanticSymbol:paramete
 relation relations.LinkedList<SemanticScope:nested, SemanticScope:lexical_parent> refs
 relation relations.HashIndex<SemanticScope:symbols, SemanticSymbol:scope, Sym> owns
 relation relations.OneToOne<SemanticSymbol:function_scope, SemanticScope:function> owns
+// A class owns its qualified member namespace. Method parameter scopes instead
+// link lexically to globals, so bare field names never enter lexical lookup.
+relation relations.OneToOne<SemanticSymbol:member_scope, SemanticScope:class_owner> owns
+// The member scope owns this method; the class only designates its validated hook.
+// Deleting either symbol automatically detaches this nonowning role.
+relation relations.OneToOne<SemanticSymbol:finalizer, SemanticSymbol:finalizer_owner> refs
 // Analysis owns the scope. This membership retains its counted block; the
 // structural block-to-scope backlink does not retain the ordinary scope.
 relation relations.OneToOne<SemanticScope:block, SyntaxNode:block_scope> refs
@@ -206,3 +214,29 @@ func semantic_value_if(analysis: SemanticAnalysis, source: SourceFile,
 
 // Parentheses/expression wrappers do not change whether a discarded if transfers.
 func semantic_unwrap(node: SyntaxNode) -> SyntaxNode
+
+// User arguments omit the implicit receiver of a class function. The ordered
+// parameter relationship remains authoritative for signatures and substitutions.
+func semantic_explicit_parameters(function: SemanticSymbol) -> SemanticSymbol?
+// Map a formal through the checked call. Method self uses the receiver;
+// constructor self has no caller storage. Other formals use ordered arguments.
+func semantic_call_argument(call: const ref SyntaxNode, function: SemanticSymbol,
+    parameter: SemanticSymbol) -> SyntaxNode?
+
+// Constructor identity follows function -> member scope -> class, never spelling
+// lookup in another namespace. Null denotes an ordinary function or method.
+func semantic_constructor(function: SemanticSymbol) -> SemanticSymbol?
+// Reset temporary field assignment facts and frames before/after constructor checking.
+func semantic_reset_fields(owner: SemanticSymbol)
+// Check constructor completion in declaration order; ordinary functions are no-ops.
+func semantic_complete_constructor(analysis: SemanticAnalysis, source: SourceFile,
+    function: SemanticSymbol, site: SyntaxNode) -> Result<unit>
+
+// Identify the actual constructor receiver, not an alias or a similarly named local.
+func semantic_self_constructor(node: SyntaxNode) -> SemanticSymbol?
+// Resolve an already evaluated receiver. Read mode additionally checks self-field initialization.
+func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
+    node: SyntaxNode, read_value: bool) -> Result<SemanticFact>
+// Whole-self uses require completion; direct field selections check individual fields instead.
+func semantic_self_use(analysis: SemanticAnalysis, source: SourceFile,
+    node: SyntaxNode) -> Result<unit>

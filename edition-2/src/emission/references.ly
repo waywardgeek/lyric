@@ -29,9 +29,9 @@ func emission_index_address(state: ref EmissionState, source: SourceFile,
     let address = state.next_temporary
     state.next_temporary = address + 1u64
     let kind = node.fact!.semantic_type.kind
-    append_text(ref state.output, emission_c_type(kind))
+    append_text(ref state.output, emission_storage_type(node.fact!.semantic_type))
     append_text(ref state.output, f" *t{address} = &((")
-    append_text(ref state.output, emission_c_type(kind))
+    append_text(ref state.output, emission_storage_type(node.fact!.semantic_type))
     append_text(ref state.output, f" *)t{receiver}->data)[")
     emission_array_index(ref state, source, node, receiver, index)
     append_text(ref state.output, "];\n")
@@ -47,16 +47,26 @@ func emission_acquired_address(state: ref EmissionState, source: SourceFile,
         selected = semantic_unwrap(selected.children.get_first()!)
     }
     var indexed = 0u64
+    var receiver = 0u64
     if selected.kind is SyntaxKind.Index {
         indexed = emission_index_address(ref state, source, selected)?
+    } else if selected.kind is SyntaxKind.Member {
+        // Explicit acquisition fixes the address now. Ordinary field assignment
+        // instead retains the handle and selects storage after evaluating RHS.
+        receiver = emission_expression(ref state, source, selected.children.get_first()!)?
     }
     if semantic_acquisition(source, node) is Acquisition.ConstRef {
         append_text(ref state.output, "const ")
     }
-    append_text(ref state.output, emission_c_type(node.fact!.semantic_type.kind))
+    append_text(ref state.output, emission_storage_type(node.fact!.semantic_type))
     append_text(ref state.output, f" *p{temporary} = ")
     if selected.kind is SyntaxKind.Index {
         append_text(ref state.output, f"t{indexed}")
+    } else if selected.kind is SyntaxKind.Member {
+        append_text(ref state.output, "&")
+        let field = selected.binding.get_child()!.symbol.get_parent()!
+        emission_field_place(ref state.output, field, receiver,
+            source.sources.get_parent()!.class_layout)
     } else {
         emission_named_address(ref state.output, source, node)?
     }

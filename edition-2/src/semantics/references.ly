@@ -36,12 +36,20 @@ func semantic_acquired_node(source: SourceFile, node: SyntaxNode) -> SyntaxNode 
 func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, mode: Acquisition) -> Result<SemanticFact> {
     let plain = semantic_unwrap(node)
-    if !(plain.kind is SyntaxKind.Name) && !(plain.kind is SyntaxKind.Index) {
+    if (!(plain.kind is SyntaxKind.Name) && !(plain.kind is SyntaxKind.Index) &&
+        !(plain.kind is SyntaxKind.Member)) {
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
             semantic_position(source, plain), 327u32,
             "ref requires an existing place."))
     }
     let fact = semantic_expression(analysis, source, scope, plain, null)?
+    // Permission follows the selected storage, even for a field whose receiver
+    // is a computed expression rather than a named local.
+    if mode is Acquisition.Ref && fact.read_only_storage {
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            semantic_position(source, plain), 323u32,
+            "Cannot acquire writable ref from const ref storage."))
+    }
     var root: SyntaxNode = plain
     while root.kind is SyntaxKind.Index {
         root = semantic_unwrap(root.children.get_first()!)
@@ -49,11 +57,6 @@ func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
     if root.kind is SyntaxKind.Name {
         let symbol = root.binding.get_child()!.symbol.get_parent()!
         if mode is Acquisition.Ref {
-            if fact.read_only_storage {
-                return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                    semantic_position(source, plain), 323u32,
-                    "Cannot acquire writable ref from const ref storage."))
-            }
             if (plain.kind is SyntaxKind.Name && !symbol.mutable_binding
                 && symbol.acquisition is Acquisition.Value) {
                 let spelling = symbol.name.get_name()

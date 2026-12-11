@@ -1,5 +1,6 @@
-// Conditional assignment state lives on the symbols whose facts it describes.
+// Conditional assignment state lives on locals and active constructor fields.
 // Index traversal changes payload only; branch-local scopes are never included.
+// Constructor members join flow snapshots without becoming lexical names.
 package compiler
 import "common"
 
@@ -17,7 +18,7 @@ func assignment_step(scope: SemanticScope, step: AssignmentStep,
             // Parameters are immutable and assigned on entry in Chapter 4.
             // Select by stable kind, never by mutable assignment flags, so all
             // stages visit exactly the locals whose frames were pushed.
-            if symbol.kind is SymbolKind.Local {
+            if symbol.kind is SymbolKind.Local || symbol.kind is SymbolKind.Field {
                 match step {
                     Begin => {
                         symbol.assignment_frames.push(AssignmentFrame {
@@ -56,7 +57,7 @@ func assignment_step(scope: SemanticScope, step: AssignmentStep,
             }
             entry = symbol.scope.get_next()
         }
-        current = owner.lexical_parent.get_parent()
+        current = assignment_parent(owner)
     }
 }
 
@@ -94,7 +95,7 @@ func loop_validate(scope: SemanticScope, source: SourceFile) -> Result<unit> {
         var entry = owner.symbols.get_first()
         while entry != null {
             let symbol = entry!
-            if symbol.kind is SymbolKind.Local {
+            if symbol.kind is SymbolKind.Local || symbol.kind is SymbolKind.Field {
                 let index = len(symbol.loop_frames) - 1u64
                 let frame = const ref symbol.loop_frames[index]
                 if (frame.has_write && frame.back_possible &&
@@ -106,7 +107,7 @@ func loop_validate(scope: SemanticScope, source: SourceFile) -> Result<unit> {
             }
             entry = symbol.scope.get_next()
         }
-        current = owner.lexical_parent.get_parent()
+        current = assignment_parent(owner)
     }
     if name != null {
         let spelling = name!.get_name()
@@ -134,7 +135,7 @@ func loop_step(scope: SemanticScope, source: SourceFile, step: LoopStep) -> Resu
         var entry = owner.symbols.get_first()
         while entry != null {
             let symbol = entry!
-            if symbol.kind is SymbolKind.Local {
+            if symbol.kind is SymbolKind.Local || symbol.kind is SymbolKind.Field {
                 if step is LoopStep.Begin {
                     symbol.loop_frames.push(LoopFrame {
                         incoming_definite: symbol.definitely_assigned,
@@ -187,7 +188,20 @@ func loop_step(scope: SemanticScope, source: SourceFile, step: LoopStep) -> Resu
             }
             entry = symbol.scope.get_next()
         }
-        current = owner.lexical_parent.get_parent()
+        current = assignment_parent(owner)
     }
     return Result<unit>.Ok(())
+}
+
+// Flow snapshots include constructor fields without making them lexical names.
+// The isolated member scope has no lexical parent, so this detour visits it once.
+func assignment_parent(scope: SemanticScope) -> SemanticScope? {
+    let function = scope.function.get_parent()
+    if function != null {
+        let owner = semantic_constructor(function!)
+        if owner != null {
+            return owner!.member_scope.get_child()
+        }
+    }
+    return scope.lexical_parent.get_parent()
 }

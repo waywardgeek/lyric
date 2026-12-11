@@ -32,7 +32,7 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
         let name = semantic_name(source, node)
         let symbol = scope_lookup_at(scope, name, node.span.start.offset)
         if symbol != null {
-            if (symbol!.kind is SymbolKind.Type) {
+            if (symbol!.kind is SymbolKind.Type || symbol!.kind is SymbolKind.Class) {
                 return Result<SemanticType>.Ok(symbol!.semantic_type!)
             }
         }
@@ -44,7 +44,8 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
         let element = semantic_read_type(analysis, source, scope,
             node.children.get_first()!)?
         if (semantic_integer_width(element.kind) != 0u64 ||
-            element.kind is ScalarKind.Bool || element.kind is ScalarKind.Array) {
+            element.kind is ScalarKind.Bool || element.kind is ScalarKind.Array ||
+            element.kind is ScalarKind.Class) {
             let compilation = analysis.compilation.get_parent()!
             let table = compilation.types.get_parent()!
             return Result<SemanticType>.Ok(canonical_array(table, element))
@@ -116,18 +117,38 @@ func semantic_builtins(analysis: SemanticAnalysis) {
 func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode) -> Result<unit> {
     let function = declaration.declared_symbol.get_parent()!
-    let scope = SemanticScope(analysis, function.scope.get_parent()!)
+    let class_owner = function.scope.get_parent()!.class_owner.get_parent()
+    // Qualified members do not enter lexical lookup. Method scopes see globals.
+    let scope = SemanticScope(analysis, analysis.global_scope.get_child()!)
     function.function_scope.insert(scope)
     let name_node: SyntaxNode = declaration.children.get_first()!
+    var is_final = false
     var child: SyntaxNode? = name_node.parent.get_next()
     while child != null {
         let part: SyntaxNode = child!
         if (part.kind is SyntaxKind.Parameters) {
+            if class_owner != null && part.children.get_first() == null {
+                return Result<unit>.Err(semantic_error(analysis, source,
+                    part.span.start, 306u32, "Unsupported semantic construct: Parameter."))
+            }
             var parameter_node: SyntaxNode? = part.children.get_first()
             while parameter_node != null {
                 let node: SyntaxNode = parameter_node!
                 let name = semantic_name(source, node)
                 semantic_unique(analysis, source, scope, node, name)?
+                if class_owner != null && parameter_node == part.children.get_first() {
+                    if name != `self` || node.children.get_count() != 0 {
+                        return Result<unit>.Err(semantic_error(analysis, source,
+                            node.span.start, 306u32, "Unsupported semantic construct: Parameter."))
+                    }
+                    let receiver = SemanticSymbol(scope, node, name, SymbolKind.Parameter,
+                        class_owner!.semantic_type, false)
+                    receiver.definitely_assigned = true
+                    receiver.possibly_assigned = true
+                    function.parameters.append(receiver)
+                    parameter_node = node.parent.get_next()
+                    continue
+                }
                 if node.children.get_count() != 1 {
                     return Result<unit>.Err(semantic_error(analysis, source,
                         node.span.start, 306u32, "Unsupported semantic construct: Parameter."))
@@ -148,11 +169,88 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
         } else if (part.kind is SyntaxKind.ResultType) {
             function.semantic_type = semantic_read_type(analysis, source, scope,
                 part.children.get_first()!)?
-        } else if !(part.kind is SyntaxKind.Block) && !(part.kind is SyntaxKind.Visibility) {
+        } else if (!(part.kind is SyntaxKind.Block) && !(part.kind is SyntaxKind.Visibility)
+            && !(class_owner != null && part.kind is SyntaxKind.Modifier
+                && semantic_text(source, part, "final"))) {
             return Result<unit>.Err(semantic_error(analysis, source,
                 part.span.start, 306u32, "Unsupported function signature."))
         }
+        if part.kind is SyntaxKind.Modifier && semantic_text(source, part, "final") {
+            is_final = true
+        }
         child = part.parent.get_next()
+    }
+    if is_final {
+        let owner = class_owner!
+        if function.name == owner.name {
+            return Result<unit>.Err(semantic_error(analysis, source,
+                declaration.span.start, 333u32, "A constructor cannot be a final hook."))
+        }
+        if function.parameters.get_count() != 1 || !(function.semantic_type!.kind is ScalarKind.Unit) {
+            return Result<unit>.Err(semantic_error(analysis, source,
+                declaration.span.start, 333u32,
+                "A final hook must take only self and return unit."))
+        }
+        if owner.finalizer.get_child() != null {
+            return Result<unit>.Err(semantic_error(analysis, source,
+                declaration.span.start, 333u32, "A class may have only one final hook."))
+        }
+        // Validate all refusals before attaching the role.
+        owner.finalizer.insert(function)
+    }
+    return Result<unit>.Ok(())
+}
+
+// Install members after every nominal identity exists. Fields resolve types in
+// globals, while their names belong only to the class's qualified namespace.
+func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
+    declaration: SyntaxNode) -> Result<unit> {
+    let symbol = declaration.declared_symbol.get_parent()!
+    let members = symbol.member_scope.get_child()!
+    let global = analysis.global_scope.get_child()!
+    let table = analysis.compilation.get_parent()!.types.get_parent()!
+    var current: SyntaxNode? = declaration.children.get_first()
+    while current != null {
+        let node: SyntaxNode = current!
+        if node.kind is SyntaxKind.Function {
+            let name_node = node.children.get_first()!
+            let name = semantic_name(source, name_node)
+            semantic_unique(analysis, source, members, name_node, name)?
+            let method = SemanticSymbol(members, node, name, SymbolKind.Function,
+                canonical_type(table, ScalarKind.Unit), false)
+            source.semantic_functions.prepend(method)
+        } else if node.kind is SyntaxKind.Field {
+            let name = semantic_name(source, node)
+            semantic_unique(analysis, source, members, node, name)?
+            // The parser appends visibility after the type. An initializer is
+            // a different child and remains outside this chapter's field syntax.
+            let field_children = node.children.get_count()
+            var declaration_only = field_children == 1
+            if field_children == 2 {
+                declaration_only = node.children.get_last()!.kind is SyntaxKind.Visibility
+            }
+            if !declaration_only {
+                return Result<unit>.Err(semantic_error(analysis, source,
+                    node.span.start, 306u32, "Unsupported semantic construct: Field."))
+            }
+            let field_type = semantic_read_type(analysis, source, global,
+                node.children.get_first()!)?
+            var scalar = field_type
+            while scalar.element.get_parent() != null {
+                scalar = scalar.element.get_parent()!
+            }
+            if !(scalar.kind is ScalarKind.Bool) && semantic_integer_width(scalar.kind) == 0u64 {
+                return Result<unit>.Err(semantic_error(analysis, source,
+                    node.span.start, 306u32, "Unsupported semantic construct: Field."))
+            }
+            let field = SemanticSymbol(members, node, name, SymbolKind.Field, field_type, true)
+        } else if node.kind is SyntaxKind.Modifier && semantic_text(source, node, "value") {
+            symbol.counted_class = true
+        } else if !(node.kind is SyntaxKind.DiscardResult) {
+            return Result<unit>.Err(semantic_error(analysis, source,
+                node.span.start, 306u32, "Unsupported semantic construct: Class."))
+        }
+        current = node.parent.get_next()
     }
     return Result<unit>.Ok(())
 }
@@ -172,13 +270,23 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                 declaration = node.parent.get_next()
                 continue
             }
+            if node.kind is SyntaxKind.Class {
+                let name = semantic_name(file, node)
+                semantic_unique(analysis, file, global, node, name)?
+                let nominal = canonical_nominal(table, const ref node, name)
+                let symbol = SemanticSymbol(global, node, name, SymbolKind.Class, nominal, false)
+                nominal.class_symbol.insert(symbol)
+                // The isolated qualified namespace is also owned by analysis;
+                // destruction of either prerequisite detaches the other owner.
+                let members = SemanticScope(analysis, null)
+                symbol.member_scope.insert(members)
+                declaration = node.parent.get_next()
+                continue
+            }
             if !(node.kind is SyntaxKind.Function) {
-                var message: [u8] = "Unsupported top-level semantic construct."
-                if (node.kind is SyntaxKind.Class) {
-                    message = "Unsupported semantic construct: Class."
-                }
                 return Result<unit>.Err(semantic_error(analysis, file,
-                    semantic_position(file, node), 306u32, message))
+                    semantic_position(file, node), 306u32,
+                    "Unsupported top-level semantic construct."))
             }
             let name_node = node.children.get_first()!
             if !(name_node.kind is SyntaxKind.Name) {
@@ -200,7 +308,29 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
         var declaration: SyntaxNode? = file.syntax_root!.children.get_first()
         while declaration != null {
             let node: SyntaxNode = declaration!
-            if !(node.kind is SyntaxKind.DiscardResult) {
+            if node.kind is SyntaxKind.Class {
+                semantic_members(analysis, file, node)?
+            }
+            declaration = node.parent.get_next()
+        }
+        source = file.sources.get_next()
+    }
+    source = compilation.source_files.get_first()
+    while source != null {
+        let file = source!
+        var declaration: SyntaxNode? = file.syntax_root!.children.get_first()
+        while declaration != null {
+            let node: SyntaxNode = declaration!
+            if node.kind is SyntaxKind.Class {
+                var member: SyntaxNode? = node.children.get_first()
+                while member != null {
+                    let part: SyntaxNode = member!
+                    if part.kind is SyntaxKind.Function {
+                        semantic_signature(analysis, file, part)?
+                    }
+                    member = part.parent.get_next()
+                }
+            } else if !(node.kind is SyntaxKind.DiscardResult) {
                 semantic_signature(analysis, file, node)?
             }
             declaration = node.parent.get_next()

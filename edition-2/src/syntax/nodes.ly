@@ -9,6 +9,7 @@ func SyntaxNode.SyntaxNode(self, kind: SyntaxKind, span: Span,
     self.text_length = text_length
     self.has_text = has_text
     self.fact = null
+    self.nominal_type = null
     self.semantic_phase = SEMANTIC_CLEAR
     self.semantic_hint = null
     self.semantic_expected = null
@@ -17,6 +18,9 @@ func SyntaxNode.SyntaxNode(self, kind: SyntaxKind, span: Span,
     self.lifetime_then = false
     self.lifetime_active = false
     self.lifetime_invalid = false
+    self.lifetime_object_invalid = false
+    self.lifetime_occupied = false
+    self.lifetime_temporary = false
     self.lifetime_branches = []
     self.lifetime_loops = []
 }

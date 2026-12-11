@@ -6,48 +6,54 @@ func CanonicalTypes.CanonicalTypes(self) {}
 func semantic_type_key(kind: ScalarKind) -> TypeKey {
     match kind {
         ScalarKind.Unit => {
-            return TypeKey{tag: 0u64, element: null}
+            return TypeKey{tag: 0u64, element: null, nominal: null}
         }
         ScalarKind.Bool => {
-            return TypeKey{tag: 1u64, element: null}
+            return TypeKey{tag: 1u64, element: null, nominal: null}
         }
         ScalarKind.I8 => {
-            return TypeKey{tag: 2u64, element: null}
+            return TypeKey{tag: 2u64, element: null, nominal: null}
         }
         ScalarKind.I16 => {
-            return TypeKey{tag: 3u64, element: null}
+            return TypeKey{tag: 3u64, element: null, nominal: null}
         }
         ScalarKind.I32 => {
-            return TypeKey{tag: 4u64, element: null}
+            return TypeKey{tag: 4u64, element: null, nominal: null}
         }
         ScalarKind.I64 => {
-            return TypeKey{tag: 5u64, element: null}
+            return TypeKey{tag: 5u64, element: null, nominal: null}
         }
         ScalarKind.U8 => {
-            return TypeKey{tag: 6u64, element: null}
+            return TypeKey{tag: 6u64, element: null, nominal: null}
         }
         ScalarKind.U16 => {
-            return TypeKey{tag: 7u64, element: null}
+            return TypeKey{tag: 7u64, element: null, nominal: null}
         }
         ScalarKind.U32 => {
-            return TypeKey{tag: 8u64, element: null}
+            return TypeKey{tag: 8u64, element: null, nominal: null}
         }
         ScalarKind.U64 => {
-            return TypeKey{tag: 9u64, element: null}
+            return TypeKey{tag: 9u64, element: null, nominal: null}
         }
         ScalarKind.F32 => {
-            return TypeKey{tag: 10u64, element: null}
+            return TypeKey{tag: 10u64, element: null, nominal: null}
         }
         ScalarKind.F64 => {
-            return TypeKey{tag: 11u64, element: null}
+            return TypeKey{tag: 11u64, element: null, nominal: null}
         }
         ScalarKind.Array => {
-            return TypeKey{tag: 12u64, element: null}
+            return TypeKey{tag: 12u64, element: null, nominal: null}
+        }
+        ScalarKind.Class => {
+            return TypeKey{tag: 13u64, element: null, nominal: null}
         }
     }
 }
 
 pub func TypeKey.get_hash(self) -> u64 {
+    if self.nominal != null {
+        return self.nominal!.nominal_name!.get_hash() !* 31u64 !+ self.tag
+    }
     if self.element != null {
         return self.element!.get_hash() !* 31u64 !+ self.tag
     }
@@ -58,15 +64,26 @@ pub func SemanticType.get_hash(self) -> u64 {
 }
 pub func SemanticType.key_equals(self, key: TypeKey) -> bool {
     let own_key = semantic_type_key(self.kind)
-    return own_key.tag == key.tag && self.element.get_parent() == key.element
+    if self.kind is ScalarKind.Class {
+        return own_key.tag == key.tag && key.nominal == self && key.element == null
+    }
+    return (own_key.tag == key.tag && self.element.get_parent() == key.element &&
+        key.nominal == null)
 }
 
 func SemanticType.SemanticType(self, table: CanonicalTypes, kind: ScalarKind,
-    element: SemanticType?) {
+    element: SemanticType?, nominal_name: Sym?) {
     self.kind = kind
+    self.nominal_name = nominal_name
     var key = semantic_type_key(kind)
     key.element = element
-    self.hash_value = key.get_hash()
+    // Initialize every field before exposing self in the nominal lookup key.
+    if kind is ScalarKind.Class {
+        self.hash_value = nominal_name!.get_hash() !* 31u64 !+ key.tag
+        key.nominal = self
+    } else {
+        self.hash_value = key.get_hash()
+    }
     if element != null {
         element!.arrays.prepend(self)
     }
@@ -77,13 +94,13 @@ func SemanticType.SemanticType(self, table: CanonicalTypes, kind: ScalarKind,
 }
 
 func canonical_type(table: CanonicalTypes, kind: ScalarKind) -> SemanticType {
-    assert(!(kind is ScalarKind.Array))
+    assert(!(kind is ScalarKind.Array) && !(kind is ScalarKind.Class))
     let key = semantic_type_key(kind)
     let existing = table.entries.get(key)
     if existing != null {
         return existing!
     }
-    return SemanticType(table, kind, null)
+    return SemanticType(table, kind, null, null)
 }
 
 func canonical_array(table: CanonicalTypes, element: SemanticType) -> SemanticType {
@@ -93,7 +110,20 @@ func canonical_array(table: CanonicalTypes, element: SemanticType) -> SemanticTy
     if existing != null {
         return existing!
     }
-    return SemanticType(table, ScalarKind.Array, element)
+    return SemanticType(table, ScalarKind.Array, element, null)
+}
+
+func canonical_nominal(table: CanonicalTypes, declaration: const ref SyntaxNode,
+    name: Sym) -> SemanticType {
+    let existing = declaration.nominal_type
+    if existing != null {
+        return existing!
+    }
+    // A declaration is the uniqueness check: different declarations with the
+    // same spelling deliberately allocate distinct permanent identities.
+    let created = SemanticType(table, ScalarKind.Class, null, name)
+    declaration.nominal_type = created
+    return created
 }
 
 func SemanticFact.SemanticFact(self, semantic_type: SemanticType,
@@ -103,6 +133,7 @@ func SemanticFact.SemanticFact(self, semantic_type: SemanticType,
     self.integer = copy integer
     self.read_only_storage = false
     self.array_operation = ArrayOperation.None
+    self.object_operation = ObjectOperation.None
 }
 
 func semantic_integer_width(kind: ScalarKind) -> u64 {
@@ -205,11 +236,15 @@ func semantic_scalar_name(kind: ScalarKind) -> [u8] {
         F32 => { "f32" }
         F64 => { "f64" }
         Array => { "array" }
+        Class => { "class" }
     }
 }
 
 // Array spelling follows canonical element links; no copied spelling registry.
 func semantic_type_name(semantic_type: SemanticType) -> [u8] {
+    if semantic_type.kind is ScalarKind.Class {
+        return semantic_type.nominal_name!.get_name()
+    }
     if !(semantic_type.kind is ScalarKind.Array) {
         return semantic_scalar_name(semantic_type.kind)
     }
@@ -221,7 +256,11 @@ func semantic_type_name(semantic_type: SemanticType) -> [u8] {
         depth += 1u64
         current = current.element.get_parent()!
     }
-    let scalar = semantic_scalar_name(current.kind)
+    let scalar = if current.kind is ScalarKind.Class {
+        current.nominal_name!.get_name()
+    } else {
+        semantic_scalar_name(current.kind)
+    }
     for byte in scalar {
         result.push(byte)
     }

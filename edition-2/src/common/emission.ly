@@ -25,6 +25,9 @@ func emission_constant(compilation: Compilation, bytes: [u8]) -> EmissionConstan
 // Formatting operations append to the caller's owning output buffer. C strings
 // use fixed-width octal escapes for nonportable bytes, preserving UTF-8 and NUL.
 func emission_c_type(kind: ScalarKind) -> [u8]
+// Storage spelling preserves nominal identity through the per-class C typedef.
+// Requires emission_prepare and an attached checked analysis.
+func emission_storage_type(semantic_type: SemanticType) -> [u8]
 func emission_quote(output: ref [u8], bytes: [u8])
 func emission_integer(output: ref [u8], value: IntegerConstant, kind: ScalarKind)
 
@@ -35,17 +38,29 @@ func emission_runtime(output: ref [u8], unsafe_mode: bool)
 // Requires successfully checked, unchanged syntax and tokens. Assign all user
 // declaration names and collect decoded strings before writing C declarations.
 func emission_prepare(compilation: Compilation)
+// Declare nominal handles before storage and signatures that reference classes.
+func emission_class_handle(output: ref [u8], object_class: SemanticSymbol,
+    layout: ClassLayout)
+// Emit layout storage and checked slot allocator after all handle declarations.
+// Destruction returns slots to this pool.
+func emission_class_storage(output: ref [u8], object_class: SemanticSymbol,
+    layout: ClassLayout)
 // Find a literal's decoded token payload by ordered source offset. The syntax
 // node and token stream must come from the same successful parse.
 func emission_literal(source: SourceFile, node: SyntaxNode) -> EmissionConstant
 
 // Value-only emission state. Output owns bytes; temporary numbers name generated
 // C locals and are never keys for recovering compiler objects.
-// Plain values describing generated storage, not handles to compiler objects.
-// Depth counts every array level, including the outer descriptor (at least one).
+// Plain cleanup records name generated storage and its permanent type. The
+// type supplies array nesting and nominal leaf identity without retaining any
+// disposable analysis symbol or introducing a second ownership registry.
+// Names the actual owning C slot; no second handle copy is introduced.
+enum EmissionStorage { Descriptor; Temporary; Binding }
+
 struct EmissionOwner {
     temporary: u64
-    depth: u64
+    semantic_type: SemanticType
+    storage: EmissionStorage
 }
 
 // Value-only suffix boundaries for the nearest generated loop.
@@ -66,6 +81,11 @@ struct EmissionState {
 // cleanup obligation, lexical for a binding/result slot or temporary otherwise.
 func emission_array_owner(state: ref EmissionState, semantic_type: SemanticType,
     lexical: bool) -> u64
+// Register an already initialized counted holder. Registration does not retain:
+// its caller must supply an acquired or transferred owning value. Save a C site
+// beside the holder for later release without retaining compiler model objects.
+func emission_counted_owner(state: ref EmissionState, source: SourceFile,
+    node: SyntaxNode, semantic_type: SemanticType, temporary: u64, lexical: bool)
 // Emit reverse-order drops without changing the lists: alternate C paths still
 // need those obligations. The generation scope truncates its suffix separately.
 func emission_array_cleanup(state: ref EmissionState, locals_start: u64,
@@ -87,7 +107,7 @@ func emission_array_value(state: ref EmissionState, source: SourceFile,
     temporary: u64) -> Result<unit>
 // Call expression text shared by scalar results and fresh array result slots.
 func emission_call(state: ref EmissionState, source: SourceFile,
-    node: SyntaxNode, values: [u64], start: u64, count: u64) -> Result<unit>
+    node: SyntaxNode, values: [u64], start: u64, count: u64, temporary: u64) -> Result<unit>
 // Append a C site using the shared semantic diagnostic anchor, without changing it.
 func emission_site(output: ref [u8], source: SourceFile, node: SyntaxNode)
 // Emission borrows a live checked source and its analysis. Expression success
@@ -127,3 +147,19 @@ func emission_numeric(state: ref EmissionState, source: SourceFile,
 // The declaration is outside the arms; only a continuing arm assigns its value.
 func emission_value_if(state: ref EmissionState, source: SourceFile,
     node: SyntaxNode, result: u64) -> Result<unit>
+
+// Append a field lvalue using an already evaluated receiver handle. Ordinary
+// stores invoke this after RHS evaluation; explicit acquisition invokes it now.
+func emission_field_place(output: ref [u8], field: SemanticSymbol,
+    receiver: u64, layout: ClassLayout)
+
+// Define slot teardown after callable prototypes. The hook precedes field cleanup;
+// SoA storage is reacquired through the handle after any user-code relocation.
+func emission_class_destroy(output: ref [u8], object_class: SemanticSymbol,
+    layout: ClassLayout)
+
+// Select array ownership operations directly from the permanent leaf type.
+func emission_array_operation(semantic_type: SemanticType, operation: [u8]) -> [u8]
+// Emit layout-specific class leaf copy, cleanup and no-default growth rules.
+func emission_class_arrays(output: ref [u8], source: SourceFile,
+    object_class: SemanticSymbol)

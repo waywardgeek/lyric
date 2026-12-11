@@ -65,21 +65,31 @@ ffi func main() {
     let check_mode = emit_mode || library_mode || same_bytes(option, "--check")
     let parser_mode = expression_mode || inspect_file || same_bytes(option, "--parse") || check_mode
     var unsafe_mode = false
+    var class_layout = ClassLayout.Aos
+    var layout_seen = false
+    var valid_policy = true
     var path_index = 2u64
-    if count == 4u64 && check_mode {
+    // The final argument is always the source path. Each preceding policy is
+    // accepted once, and layout is meaningful only for C emission.
+    while check_mode && path_index + 1u64 < count {
         var policy: [u8] = []
-        policy.resize(host_arg_size(2u64))
-        let copied = host_arg_copy(2u64, ref policy)
+        policy.resize(host_arg_size(path_index))
+        let copied = host_arg_copy(path_index, ref policy)
         if copied != 0 {
             let status = host_status(1)
             return
         }
-        unsafe_mode = same_bytes(policy, "--unsafe")
-        if unsafe_mode {
-            path_index = 3u64
+        if same_bytes(policy, "--unsafe") && !unsafe_mode {
+            unsafe_mode = true
+        } else if emit_mode && !layout_seen && same_bytes(policy, "--soa") {
+            class_layout = ClassLayout.Soa
+            layout_seen = true
+        } else {
+            valid_policy = false
         }
+        path_index = path_index + 1u64
     }
-    if count != path_index + 1u64 || (!same_bytes(option, "--inspect-source") && !unicode_mode && !token_mode && !parser_mode) {
+    if !valid_policy || count != path_index + 1u64 || (!same_bytes(option, "--inspect-source") && !unicode_mode && !token_mode && !parser_mode) {
         let written = write_bytes(2u32, "Usage: Lyric --inspect-source FILE | --unicode-version\n")
         let status = host_status(2)
         return
@@ -92,7 +102,7 @@ ffi func main() {
         return
     }
     let types = CanonicalTypes()
-    let compilation = Compilation(types, unsafe_mode)
+    let compilation = Compilation(types, unsafe_mode, class_layout)
     let source = SourceFile(compilation, path)
     if !source.load() {
         let written = write_bytes(2u32, "error LYC004: Cannot read source file.\n")

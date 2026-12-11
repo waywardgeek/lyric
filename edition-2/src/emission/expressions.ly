@@ -30,7 +30,7 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
         // Erasure precedes traversal: an assertion argument is checked, but none
         // of its runtime effects or temporaries are emitted in unsafe mode.
         var erased_assertion = false
-        if (node.kind is SyntaxKind.Call) && !array_method && source.sources.get_parent()!.unsafe_mode {
+        if (node.kind is SyntaxKind.Call) && !array_method && (fact.object_operation is ObjectOperation.None) && source.sources.get_parent()!.unsafe_mode {
             let callee = node.children.get_first()!
             let symbol = callee.binding.get_child()!.symbol.get_parent()!
             erased_assertion = symbol.builtin is BuiltinKind.Assert
@@ -38,7 +38,12 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
         if entering && !fact.integer.present && !erased_assertion && !acquired && !array_method && !(node.kind is SyntaxKind.If) {
             var first: SyntaxNode? = node.children.get_first()
             if node.kind is SyntaxKind.Call {
-                first = first!.parent.get_next()
+                let callee: SyntaxNode = first!
+                if callee.kind is SyntaxKind.Member {
+                    first = callee.children.get_first()
+                } else {
+                    first = callee.parent.get_next()
+                }
             }
             if first != null {
                 node = first!
@@ -52,7 +57,9 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
                 count = 1u64
             }
             if node.kind is SyntaxKind.Call {
-                count -= 1u64
+                if !(node.children.get_first()!.kind is SyntaxKind.Member) {
+                    count -= 1u64
+                }
             }
         }
         if count > len(values) {
@@ -73,7 +80,7 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
             emission_array_value(ref state, source, node, values, start, count, temporary)?
         } else {
             let kind = fact.semantic_type.kind
-            let c_type = emission_c_type(kind)
+            let c_type = emission_storage_type(fact.semantic_type)
             if semantic_logical(source, node) {
                 // The right temporary is local to the conditional block. Assign the
                 // surviving left temporary before closing that block.
@@ -105,6 +112,10 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
                     append_text(ref state.output, "*")
                 }
                 append_text(ref state.output, f"v{symbol.emission_ordinal}")
+            } else if node.kind is SyntaxKind.Member {
+                let field = node.binding.get_child()!.symbol.get_parent()!
+                emission_field_place(ref state.output, field, values[start],
+                    source.sources.get_parent()!.class_layout)
             } else if node.kind is SyntaxKind.Index {
                 let receiver = values[start]
                 let index = values[start + 1u64]
@@ -193,7 +204,16 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
                         node.children.get_last()!.fact!.semantic_type.kind, left, right, unary)
                 }
             } else if node.kind is SyntaxKind.Call {
-                emission_call(ref state, source, node, values, start, count)?
+                if node.fact!.object_operation is ObjectOperation.Destroy {
+                    let receiver = node.children.get_first()!.children.get_first()!
+                    let object_class = receiver.fact!.semantic_type.class_symbol.get_child()!
+                    append_text(ref state.output, "(ly_unit){0};\n")
+                    append_text(ref state.output, f"ly_c{object_class.emission_ordinal}_destroy(t{values[start]}, ")
+                    emission_site(ref state.output, source, node)
+                    append_text(ref state.output, ")")
+                } else {
+                    emission_call(ref state, source, node, values, start, count, temporary)?
+                }
             } else if ((node.kind is SyntaxKind.Expression || node.kind is SyntaxKind.Group ||
                         node.kind is SyntaxKind.Unary) && count == 1u64) {
                 // Computed negation was handled above; the remaining unary wrapper is copy.
@@ -204,13 +224,39 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
                     "Unsupported expression during emission."))
             }
             append_text(ref state.output, ";\n")
+            if (node.kind is SyntaxKind.Call || node.kind is SyntaxKind.Index) && fact.semantic_type.kind is ScalarKind.Class {
+                let object_class = fact.semantic_type.class_symbol.get_child()!
+                if object_class.counted_class {
+                    if node.kind is SyntaxKind.Index {
+                        // Hold the evaluated value independently of the array slot
+                        // and the container's enclosing cleanup region.
+                        append_text(ref state.output, f"t{temporary} = ly_c{object_class.emission_ordinal}_retain(t{temporary}, ")
+                        emission_site(ref state.output, source, node)
+                        append_text(ref state.output, ");\n")
+                    }
+                    emission_counted_owner(ref state, source, node,
+                        fact.semantic_type, temporary, false)
+                }
+            }
         }
         values.truncate(start)
         values.push(temporary)
         if node == root {
             break
         }
-        let parent = node.parent.get_parent()!
+        var parent: SyntaxNode = node.parent.get_parent()!
+        if parent.kind is SyntaxKind.Member {
+            let call = parent.parent.get_parent()
+            let destruction = call != null && (call!.kind is SyntaxKind.Call) && (call!.fact!.object_operation is ObjectOperation.Destroy)
+            // Reacquire the ordinary binding after counted parent navigation.
+            let binding = parent.binding.get_child()
+            if destruction || (binding != null && binding!.symbol.get_parent()!.kind is SymbolKind.Function) {
+                // Method metadata contributes the evaluated receiver, not a load.
+                // Hookless destruction has no function binding, only its checked tag.
+                node = parent
+                parent = node.parent.get_parent()!
+            }
+        }
         let next: SyntaxNode? = node.parent.get_next()
         // A cast's second child is type syntax, never a runtime operand.
         if next != null && !(parent.kind is SyntaxKind.Cast) {
@@ -346,7 +392,7 @@ func emission_numeric(state: ref EmissionState, source: SourceFile,
 }
 
 func emission_call(state: ref EmissionState, source: SourceFile,
-    node: SyntaxNode, values: [u64], start: u64, count: u64) -> Result<unit> {
+    node: SyntaxNode, values: [u64], start: u64, count: u64, temporary: u64) -> Result<unit> {
     let callee: SyntaxNode = node.children.get_first()!
     let function = callee.binding.get_child()!.symbol.get_parent()!
     if function.builtin is BuiltinKind.Length || function.builtin is BuiltinKind.Capacity {
@@ -367,12 +413,24 @@ func emission_call(state: ref EmissionState, source: SourceFile,
         }
         emission_site(ref state.output, source, node)
     } else {
+        let constructor = semantic_constructor(function)
+        if constructor != null {
+            // The result declaration receives a fresh handle after all arguments
+            // have evaluated. Its constructor body itself returns only unit.
+            append_text(ref state.output, f"ly_c{constructor!.emission_ordinal}_new(")
+            emission_site(ref state.output, source, node)
+            append_text(ref state.output, ");\n")
+        }
         append_text(ref state.output, f"f{function.emission_ordinal}(")
         var index = start
         var parameter: SemanticSymbol? = function.parameters.get_first()
+        if constructor != null {
+            append_text(ref state.output, f"t{temporary}")
+            parameter = semantic_explicit_parameters(function)
+        }
         while index < start + count {
             let argument = values[index]
-            if index != start {
+            if index != start || constructor != null {
                 append_text(ref state.output, ", ")
             }
             if parameter!.acquisition is Acquisition.Value {

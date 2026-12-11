@@ -3,10 +3,14 @@ alias std.relations as relations
 
 // Shared vocabulary only. The compilation owns sources; generated relationship
 // cleanup destroys them and releases their buffers when the compilation dies.
+// Emission layout is immutable compilation policy, independent of unsafe checks.
+enum ClassLayout { Aos; Soa }
+
 class Compilation {
     // Fixed for one compilation; unsafe removes checks, never typing or ownership.
     unsafe_mode: bool
-    func Compilation(self, types: CanonicalTypes, unsafe_mode: bool)
+    class_layout: ClassLayout
+    func Compilation(self, types: CanonicalTypes, unsafe_mode: bool, class_layout: ClassLayout)
 }
 
 // Bytes remain unchanged after loading. Spelling and offsets always refer here.

@@ -16,7 +16,23 @@ func emission_c_type(kind: ScalarKind) -> [u8] {
         F32 => { "float" }
         F64 => { "double" }
         Array => { "ly_array" }
+        Class => {
+            // Nominal identity precedes class lowering. No checked class
+            // expression reaches emission until that integration is complete.
+            assert(false)
+            ""
+        }
     }
+}
+
+// Class typedefs choose a layout-specific handle representation. Their names
+// use the existing emission ordinal, not a second type-number registry.
+func emission_storage_type(semantic_type: SemanticType) -> [u8] {
+    if semantic_type.kind is ScalarKind.Class {
+        let symbol = semantic_type.class_symbol.get_child()!
+        return f"ly_c{symbol.emission_ordinal}"
+    }
+    return emission_c_type(semantic_type.kind)
 }
 
 func emission_quote(output: ref [u8], bytes: [u8]) {

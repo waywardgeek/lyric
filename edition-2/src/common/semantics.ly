@@ -1,18 +1,20 @@
 package compiler
 alias std.relations as relations
 
-// Scalar tags plus canonical arrays. Array element identity lives in the
+// Type kinds, including canonical arrays and nominal identities. Element identity lives in the
 // maintained element relationship, not in a spelling or a numeric type ID.
 enum ScalarKind {
-    Unit; Bool; I8; I16; I32; I64; U8; U16; U32; U64; F32; F64; Array
+    Unit; Bool; I8; I16; I32; I64; U8; U16; U32; U64; F32; F64; Array; Class
 }
 
 // Value-only lookup key, computed before allocating a permanent type. The tag
-// identifies a kind; arrays additionally carry permanent element identity.
+// identifies a kind; arrays carry element identity and classes carry their own
+// permanent nominal identity. Equal names never imply equal nominal types.
 // This value-like temporary key cannot retain an analysis-owned symbol or syntax.
 struct TypeKey {
     tag: u64,
     element: SemanticType?,
+    nominal: SemanticType?,
     pub func get_hash(self) -> u64
 }
 
@@ -25,9 +27,12 @@ create_only class SemanticType {
     kind: ScalarKind
     // Immutable cached hash of the complete canonical key.
     hash_value: u64
+    // Permanent diagnostic spelling; identity is this type, not its name.
+    nominal_name: Sym?
     // Call the canonical factories, not this constructor: lookup precedes
     // allocation. Construction establishes table and element memberships.
-    func SemanticType(self, table: CanonicalTypes, kind: ScalarKind, element: SemanticType?)
+    func SemanticType(self, table: CanonicalTypes, kind: ScalarKind,
+        element: SemanticType?, nominal_name: Sym?)
     pub func get_hash(self) -> u64
     pub func key_equals(self, key: TypeKey) -> bool
 }
@@ -38,6 +43,14 @@ relation relations.LinkedList<CanonicalTypes:compilations, Compilation:types> ow
 func canonical_type(table: CanonicalTypes, kind: ScalarKind) -> SemanticType
 // Canonical arrays share element identity, including string == [u8].
 func canonical_array(table: CanonicalTypes, element: SemanticType) -> SemanticType
+// Reuse the identity saved on surviving declaration syntax. Only a new
+// declaration allocates a nominal identity; no syntax or symbol is retained.
+func canonical_nominal(table: CanonicalTypes, declaration: const ref SyntaxNode,
+    name: Sym) -> SemanticType
+// Current-analysis navigation only. Symbol destruction detaches both endpoints;
+// the permanent identity and declaration association remain valid.
+relation relations.OneToOne<SemanticType:class_symbol, SemanticSymbol:nominal_type> refs
+
 // Permanent element types provide direct reverse navigation to array types.
 relation relations.LinkedList<SemanticType:arrays, SemanticType:element> refs
 func semantic_type_key(kind: ScalarKind) -> TypeKey
@@ -54,6 +67,9 @@ enum ValueCategory { Value; Place; }
 // in emission. None marks expressions that are not mutating array calls.
 enum ArrayOperation { None; Reserve; Resize; Truncate; Push; }
 
+// Explicit object operations are distinct from array backing mutations.
+enum ObjectOperation { None; Destroy; }
+
 // A computed result, retained directly by checking locals and accepted syntax.
 // Fields are initialized together and not mutated after publication. Permanent
 // type handles need no retention. Symbol resolution is a separate binding, not
@@ -65,6 +81,8 @@ value class SemanticFact {
     // Selected storage permission, independent of type and ownership.
     read_only_storage: bool
     array_operation: ArrayOperation
+    // Resolved object intrinsic; never retains an analysis-owned symbol.
+    object_operation: ObjectOperation
     func SemanticFact(self, semantic_type: SemanticType,
         category: ValueCategory, integer: IntegerConstant)
 }
