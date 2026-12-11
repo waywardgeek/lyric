@@ -91,7 +91,7 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
         } else if node.kind is SyntaxKind.Cast {
             let target = node.children.get_last()!
             if target.kind is SyntaxKind.TypeName {
-                let symbol = scope_lookup(scope, semantic_name(source, target))
+                let symbol = scope_lookup_at(scope, semantic_name(source, target), target.span.start.offset)
                 if symbol != null {
                     if symbol!.kind is SymbolKind.Type {
                         node.semantic_hint = symbol!.semantic_type
@@ -112,8 +112,19 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
             if child.kind is SyntaxKind.Integer {
                 node.semantic_hint = semantic_integer_hint(table, source, child)
             }
+        } else if node.kind is SyntaxKind.If {
+            let preview = semantic_preview_if(source, scope, table, node)
+            node.semantic_hint = preview.semantic_type
+        } else if node.kind is SyntaxKind.String {
+            node.semantic_hint = canonical_type(table, ScalarKind.ByteArray)
+        } else if node.kind is SyntaxKind.Unit {
+            node.semantic_hint = canonical_type(table, ScalarKind.Unit)
+        } else if node.kind is SyntaxKind.Literal {
+            if semantic_text(source, node, "true") || semantic_text(source, node, "false") {
+                node.semantic_hint = canonical_type(table, ScalarKind.Bool)
+            }
         } else if node.kind is SyntaxKind.Name {
-            let symbol = scope_lookup(scope, semantic_name(source, node))
+            let symbol = scope_lookup_at(scope, semantic_name(source, node), node.span.start.offset)
             if symbol != null {
                 if (symbol!.kind is SymbolKind.Local) || (symbol!.kind is SymbolKind.Parameter) {
                     node.semantic_hint = symbol!.semantic_type
@@ -122,7 +133,7 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
         } else if node.kind is SyntaxKind.Call {
             let callee: SyntaxNode = node.children.get_first()!
             if callee.kind is SyntaxKind.Name {
-                let symbol = scope_lookup(scope, semantic_name(source, callee))
+                let symbol = scope_lookup_at(scope, semantic_name(source, callee), callee.span.start.offset)
                 if symbol != null {
                     if symbol!.kind is SymbolKind.Function {
                         node.semantic_hint = symbol!.semantic_type
@@ -297,6 +308,9 @@ func semantic_evaluate(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, table: CanonicalTypes, node: SyntaxNode,
     expected: SemanticType?) -> Result<SemanticFact> {
+    if node.kind is SyntaxKind.If {
+        return semantic_value_if(analysis, source, scope, node, expected)
+    }
     if node.kind is SyntaxKind.Integer {
         return semantic_integer(analysis, source, node, node, false, expected)
     }
@@ -322,7 +336,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
     }
     if node.kind is SyntaxKind.Name {
         let name = semantic_name(source, node)
-        let symbol = scope_lookup(scope, name)
+        let symbol = scope_lookup_at(scope, name, node.span.start.offset)
         if symbol == null {
             let spelling = name.get_name()
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -353,7 +367,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, callee))
     }
     let name = semantic_name(source, callee)
-    let function = scope_lookup(scope, name)
+    let function = scope_lookup_at(scope, name, node.span.start.offset)
     if function == null {
         let spelling = name.get_name()
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -384,4 +398,28 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
     return Result<SemanticFact>.Ok(SemanticFact(
         function!.semantic_type!, ValueCategory.Value, absent))
+}
+
+// Branch discovery shares the iterative expression algorithm. Returned canonical
+// types are permanent; clearing node scratch does not invalidate this result.
+func semantic_preview_type(source: SourceFile, scope: SemanticScope,
+    table: CanonicalTypes, node: SyntaxNode) -> SemanticType? {
+    semantic_discover(source, scope, table, node)
+    var hint: SemanticType? = node.semantic_hint
+    semantic_clear_scratch(node)
+    // A standalone local initializer or branch tail has no later-use context.
+    // First allow typed operands to guide normal discovery; only then default
+    // an otherwise untyped integer expression, not an unknown name or type.
+    var plain: SyntaxNode = semantic_unwrap(node)
+    while plain.kind is SyntaxKind.Unary && semantic_text(source, plain, "copy") {
+        plain = semantic_unwrap(plain.children.get_first()!)
+    }
+    if hint == null {
+        if (plain.kind is SyntaxKind.Integer || semantic_binary(source, plain)
+            || (plain.kind is SyntaxKind.Unary
+                && (semantic_text(source, plain, "-") || semantic_text(source, plain, "!-")))) {
+            hint = canonical_type(table, ScalarKind.I32)
+        }
+    }
+    return hint
 }

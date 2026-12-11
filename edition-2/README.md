@@ -20,10 +20,11 @@ in `edition-2/src`; no retired candidate or disposable experiment code is reused
 This is reference-assisted construction, not blind reconstruction. Original C#
 is useful for algorithms and behavior, not a mandate to translate its containers.
 
-Bill initially authorized work through Chapter 3, then Chapter 4 and its cleanup.
-He subsequently authorized autonomous completion and C# comparison through Chapter 5
-while resting. Bill subsequently authorized Chapter 6; the current boundary is
-to stop before Chapter 7.
+Bill initially authorized bounded chapter increments, then extended autonomous
+execution to successive chapters beyond Chapter 8 while resting. Complete chapters
+in order, audit each against the original C#, and make a scoped local commit at
+each completed boundary. Stop for consequential decisions requiring his judgment;
+there is no morning deadline that waives verification or design quality.
 Consequential design questions and bootstrap/language changes require discussion.
 Each chapter includes applicable checks and a personal C# comparison of size,
 efficiency and readability before a scoped local commit and advancement. Passing
@@ -35,7 +36,8 @@ semicolons inside generated C or other literal data. Generator templates follow
 the same Lyric style so regeneration does not restore unnecessary punctuation.
 
 From the repository root, select the approved existing bootstrap and runtime
-recorded in `edition-2/docs/ch01-implementation-review.md`:
+recorded in `edition-2/docs/ch06-build-profile.md` (the original Chapter 1
+input remains documented in its implementation review):
 
 ```sh
 export LYRIC_BOOTSTRAP=/absolute/path/to/approved/Lyric.dll

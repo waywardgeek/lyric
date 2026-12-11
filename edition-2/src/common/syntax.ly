@@ -142,6 +142,9 @@ value class SyntaxNode {
     semantic_phase: u8
     semantic_hint: SemanticType?
     semantic_expected: SemanticType?
+    // Temporary checker extension: whether this checked statement/block can
+    // reach its successor. Emission uses it only after successful checking.
+    semantic_continues: bool
     // Construct a detached draft. Attaching it later retains one child membership.
     func SyntaxNode(self, kind: SyntaxKind, span: Span,
         text_offset: u64, text_length: u64, has_text: bool)

@@ -2,6 +2,7 @@ package compiler
 import "common"
 
 func SemanticAnalysis.SemanticAnalysis(self, compilation: Compilation) {
+    self.next_loop_write = 0u64
     self.diagnostic = ParseResult {
         code: 0u32,
         position: Position { offset: 0u64, line: 1u64, column: 1u64 },
@@ -54,6 +55,7 @@ func SemanticSymbol.SemanticSymbol(self, scope: SemanticScope, declaration: Synt
     self.definitely_assigned = false
     self.possibly_assigned = false
     self.assignment_frames = []
+    self.loop_frames = []
     self.emission_ordinal = EMISSION_UNASSIGNED
     let inserted = scope.symbols.try_insert(self, name)
     assert(inserted)
@@ -78,11 +80,24 @@ pub func SemanticSymbol.key_equals(self, key: Sym) -> bool {
 }
 
 func scope_lookup(scope: SemanticScope, name: Sym) -> SemanticSymbol? {
+    return scope_lookup_at(scope, name, 18446744073709551615u64)
+}
+
+func scope_lookup_at(scope: SemanticScope, name: Sym, offset: u64) -> SemanticSymbol? {
     var current: SemanticScope? = scope
     while current != null {
         let found = current!.symbols.get(name)
         if found != null {
-            return found
+            let symbol = found!
+            var visible = true
+            if symbol.kind is SymbolKind.Local {
+                let declaration = symbol.declaration.get_child()!
+                let end = declaration.span.start.offset + declaration.span.byte_length
+                visible = offset >= end
+            }
+            if visible {
+                return symbol
+            }
         }
         current = current!.lexical_parent.get_parent()
     }

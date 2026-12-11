@@ -62,3 +62,8 @@ func emission_program(compilation: Compilation, state: ref EmissionState) -> Res
 func emission_numeric(state: ref EmissionState, source: SourceFile,
     node: SyntaxNode, kind: ScalarKind, right_kind: ScalarKind,
     left: u64, right: u64, unary: bool)
+
+// Emit a checked value conditional into an already reserved temporary number.
+// The declaration is outside the arms; only a continuing arm assigns its value.
+func emission_value_if(state: ref EmissionState, source: SourceFile,
+    node: SyntaxNode, result: u64) -> Result<unit>

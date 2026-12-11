@@ -338,3 +338,85 @@ checkpoint is partial Chapter 6, not chapter completion: value-if and loops rema
 unimplemented, full O2 compiler/Chapter 6 campaigns and final review remain due.
 It deliberately includes the interleaved newline-style cleanup rather than inventing
 a separate historical implementation boundary. No push or automatic reset is implied.
+
+
+## Value-if integrated; review correction in verification
+
+The real-scope discovery model now integrates with checking and C emission. Scope
+preparation creates immediate local identities once, position lookup enforces
+visibility, and discovery writes only provisional symbol types. A value-only
+SemanticPreview distinguishes type from continuation. Normal checking reuses the
+existing block/if flow path, balances frames before joining types, records checked
+continuation on syntax, and rechecks immutable stores after RHS effects. C emission
+uses one block walker, declares a result outside the conditional, and assigns only
+from a continuing selected arm. No preview map, flow membership graph, result map,
+or extra ownership objects were added.
+
+O0 value-if07: build, existing133 selected conditional/numeric cases (117 execution,
+9 rejection,7 runtime failure), chapter6 semantic82, numeric140, compound18, unsafe53
+all returned0 with empty stderr (job6255; receipt verification6259). First integrated
+run was131/133 and81/82 semantics: my post-RHS diagnostic used wrong code/wording,
+and bare return used wrong location. Restored existing LYC308 wording and function
+anchor; no fixture edits. Several all-before-write guards refused guessed emitter
+shapes; source uses match dispatch and inline operand counting, not imagined helpers.
+
+Review found two uncovered contextual-width errors despite those passes. Disposable
+contextual-arm probe compiled but failed at runtime with u8 addition overflow;
+inferred-local arithmetic probe failed LYC304 Expected u8, got i32. Both should infer
+an independent i32 value before neighboring u8 context. Corrected preview to apply
+integer defaults after normal hints at local/tail inference boundaries, including
+arithmetic initializers; unwrapped discarded nested conditionals for continuation.
+Value-if08 job6260 completed all six stages with exit0/empty stderr. Receipt
+verification6264 also reran both formerly failing probes at generated C O0/O2;
+all four executions returned0 with empty streams. Original failures are preserved. Probes are diagnostic evidence, not new public gates.
+
+No full Chapter6, O2 compiler campaign, loop implementation, final economic review,
+or chapter completion commit yet. The approved lifetime-order bootstrap is unchanged.
+Deferred bootstrap performance work remains queued. Bill authorized autonomous
+successive chapters beyond8, with verification, C# quality/efficiency audit and a
+scoped local commit after each completed chapter; stop for genuine human decisions.
+
+## Loop flow integrated (O0 verified; completion audit pending)
+
+Loop state is a plain-value stack on each enclosing Local symbol. Begin precedes
+condition checking; the post-condition baseline, back-edge possible flags and
+break-exit definite/possible flags remain distinct. Body locals have no frame for
+that loop; a nested loop adds a frame when those same locals surround it. Immutable
+writes update existing frames and carry a checking-order number solely to select
+stable diagnostics across unordered scope-index traversal. Transfers find the
+nearest While through syntax ancestry and use its enclosing prepared block scope.
+No flow membership graph, copied symbol set, active-loop object or lookup map was
+introduced. Finish validates before popping; failure restores incoming state,
+while success merges the mandatory-condition exit with accumulated break/back-edge
+flags. The validation pass adds one enclosing-index traversal per completed loop.
+Native C `while (1)` reevaluates the condition at its top, supporting transfers from
+value-if conditions without labels or copied target metadata.
+
+Failed loops01 build rejected a newline before an assignment's opening parenthesis;
+loops02 compiled. Source/fixture review corrected LYC314 repeat-write wording and
+target anchoring, plus function-declaration anchoring for out-of-loop transfers.
+loops03 failed my guessed local name `left`; actual local is `target`. loops04
+job6308 completed O0 build, full control/numeric250, semantics82 and unsafe53;
+all four saved statuses zero and stderr empty (verified6318). Generated C runs at
+both optimization levels; invalid unsafe fixtures remain emission-only. This is
+not O2 compiler or full retained verification. The unchanged-input full campaign
+is live as job6319 under build/ch06/final01. Full handwritten/reference economic
+review and Chapter6 completion commit remain pending. No grader expectations or
+bootstrap inputs changed. Earlier scope/value-if failures and width probes remain
+part of the record above.
+
+## Chapter 6 completion verification and audit
+
+The preceding live/pending checkpoint is superseded. final01 job6319 completed all
+20 stages with exit0 and empty stderr: retained O0 suites, O2 build and all retained
+plus Chapter6 suites, comparisons and explicit PEG165. Full current handwritten
+semantic/emission paths and integration were reviewed against C#7d01a3f; details,
+matched costs and limits are in ch06-implementation-review.md. Review corrected
+misplaced/stale comments and expanded two runtime selections without changing their
+whitespace-stripped tokens. Several exact-anchor guards refused before writes;
+the corrected final02 job6356 completed all10 stages0/empty stderr: O0/O2 builds,
+semantics82/control250/unsafe53/runtime80 each. The printed walkthrough recipe also
+produced exact expected output; its loop example rejected exit1/LYC314. Human
+walkthrough acceptance remains unperformed. No new bootstrap change or grader
+weakening. Remaining lifetime allocation/GC optimization stays deferred. The scoped
+completion commit follows this audit; no push or installation is authorized.

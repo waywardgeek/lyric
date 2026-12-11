@@ -5,14 +5,7 @@ func emission_statement(state: ref EmissionState, source: SourceFile,
     node: SyntaxNode) -> Result<unit> {
     match node.kind {
         Block => {
-            append_text(ref state.output, "{\n")
-            var child: SyntaxNode? = node.children.get_first()
-            while child != null {
-                let statement: SyntaxNode = child!
-                emission_statement(ref state, source, statement)?
-                child = statement.parent.get_next()
-            }
-            append_text(ref state.output, "}\n")
+            emission_block(ref state, source, node, false, 0u64)?
         }
         Binding => {
             let symbol = node.declared_symbol.get_parent()!
@@ -57,28 +50,33 @@ func emission_statement(state: ref EmissionState, source: SourceFile,
         }
         ExpressionStatement => {
             let expression: SyntaxNode = node.children.get_first()!
-            if expression.kind is SyntaxKind.If {
-                emission_statement(ref state, source, expression)?
+            let plain = semantic_unwrap(expression)
+            if plain.kind is SyntaxKind.If && plain.fact == null {
+                emission_if(ref state, source, plain, false, 0u64)?
             } else {
                 let value = emission_expression(ref state, source, expression)?
-                // Preserve evaluation effects while explicitly discarding the result.
-                append_text(ref state.output, f"    (void)t{value};\n")
+                append_text(ref state.output, f"(void)t{value};\n")
             }
         }
         If => {
+            emission_if(ref state, source, node, false, 0u64)?
+        }
+        While => {
+            // Condition effects repeat at the top of every iteration. Native C
+            // transfers target this loop even when nested in condition branches.
             let condition: SyntaxNode = node.children.get_first()!
+            let body: SyntaxNode = condition.parent.get_next()!
+            append_text(ref state.output, "while (1) {\n")
             let value = emission_expression(ref state, source, condition)?
-            let then_block: SyntaxNode = condition.parent.get_next()!
-            append_text(ref state.output, f"    if (t{value}) ")
-            emission_statement(ref state, source, then_block)?
-            let alternative: SyntaxNode? = then_block.parent.get_next()
-            if alternative != null {
-                // An extra C block allows an else-if condition's temporaries to
-                // execute only on the else path, not before the outer branch.
-                append_text(ref state.output, "    else {\n")
-                emission_statement(ref state, source, alternative!)?
-                append_text(ref state.output, "    }\n")
-            }
+            append_text(ref state.output, f"if (!t{value}) break;\n")
+            emission_block(ref state, source, body, false, 0u64)?
+            append_text(ref state.output, "}\n")
+        }
+        Break => {
+            append_text(ref state.output, "break;\n")
+        }
+        Continue => {
+            append_text(ref state.output, "continue;\n")
         }
         Return => {
             let expression: SyntaxNode? = node.children.get_first()
@@ -183,4 +181,68 @@ func emission_program(compilation: Compilation, state: ref EmissionState) -> Res
     append_text(ref state.output, f"    f{entry.emission_ordinal}(")
     append_text(ref state.output, ");\n    return 0;\n}\n")
     return Result<unit>.Ok(())
+}
+
+// Shared block walk: statement mode discards values; value mode captures only the
+// final undiscarded expression. Checked transfers never fall through to a store.
+func emission_block(state: ref EmissionState, source: SourceFile, node: SyntaxNode,
+    value_mode: bool, result: u64) -> Result<unit> {
+    append_text(ref state.output, "{\n")
+    var current: SyntaxNode? = node.children.get_first()
+    var assigned = false
+    while current != null {
+        let statement: SyntaxNode = current!
+        current = statement.parent.get_next()
+        if value_mode && current == null && statement.semantic_continues {
+            if statement.kind is SyntaxKind.ExpressionStatement {
+                let expression: SyntaxNode = statement.children.get_first()!
+                let value = emission_expression(ref state, source, expression)?
+                append_text(ref state.output, f"t{result} = t{value};\n")
+                assigned = true
+            } else if statement.kind is SyntaxKind.If {
+                emission_if(ref state, source, statement, true, result)?
+                assigned = true
+            } else {
+                emission_statement(ref state, source, statement)?
+            }
+        } else {
+            emission_statement(ref state, source, statement)?
+        }
+        if !statement.semantic_continues {
+            break
+        }
+    }
+    if value_mode && node.semantic_continues && !assigned {
+        append_text(ref state.output, f"t{result} = (ly_unit){{0}};\n")
+    }
+    append_text(ref state.output, "}\n")
+    return Result<unit>.Ok(())
+}
+
+func emission_if(state: ref EmissionState, source: SourceFile, node: SyntaxNode,
+    value_mode: bool, result: u64) -> Result<unit> {
+    let condition: SyntaxNode = node.children.get_first()!
+    let then_arm: SyntaxNode = condition.parent.get_next()!
+    let alternative: SyntaxNode? = then_arm.parent.get_next()
+    let value = emission_expression(ref state, source, condition)?
+    append_text(ref state.output, f"if (t{value})\n")
+    emission_block(ref state, source, then_arm, value_mode, result)?
+    if alternative != null {
+        let arm: SyntaxNode = alternative!
+        append_text(ref state.output, "else {\n")
+        if arm.kind is SyntaxKind.If {
+            emission_if(ref state, source, arm, value_mode, result)?
+        } else {
+            emission_block(ref state, source, arm, value_mode, result)?
+        }
+        append_text(ref state.output, "}\n")
+    }
+    return Result<unit>.Ok(())
+}
+
+func emission_value_if(state: ref EmissionState, source: SourceFile,
+    node: SyntaxNode, result: u64) -> Result<unit> {
+    let type_name = emission_c_type(node.fact!.semantic_type.kind)
+    append_text(ref state.output, f"{type_name} t{result};\n")
+    return emission_if(ref state, source, node, true, result)
 }

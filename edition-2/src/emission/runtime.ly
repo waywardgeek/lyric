@@ -256,9 +256,19 @@ func emission_checked_helpers(output: ref [u8], kind: ScalarKind, unsafe_mode: b
         if unsafe_mode {
             // Unsigned 64-bit operations avoid narrow integer promotions and
             // signed overflow. Reconstruct signed results only after masking.
-            let operator = if operation == 0u64 { "+" } else if operation == 1u64 { "-" } else { "*" }
+            let operator = if operation == 0u64 {
+                "+"
+            } else if operation == 1u64 {
+                "-"
+            } else {
+                "*"
+            }
             let width = semantic_integer_width(kind)
-            let mask = if width == 64u64 { "UINT64_MAX" } else { f"((UINT64_C(1) << {width}) - 1)" }
+            let mask = if width == 64u64 {
+                "UINT64_MAX"
+            } else {
+                f"((UINT64_C(1) << {width}) - 1)"
+            }
             append_text(ref output, f"    uint64_t bits = ((uint64_t)a {operator} (uint64_t)b) & {mask};\n")
             if semantic_signed(kind) {
                 append_text(ref output, f"    return ({c_type})ly_signed_bits(bits, {width});\n")

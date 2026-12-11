@@ -12,6 +12,7 @@ func SyntaxNode.SyntaxNode(self, kind: SyntaxKind, span: Span,
     self.semantic_phase = SEMANTIC_CLEAR
     self.semantic_hint = null
     self.semantic_expected = null
+    self.semantic_continues = true
 }
 
 // Only use this for wrappers that add no punctuation or keyword to the span.

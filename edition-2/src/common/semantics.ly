@@ -75,14 +75,12 @@ func semantic_integer(analysis: SemanticAnalysis, source: SourceFile,
     location: SyntaxNode, literal: SyntaxNode, negative: bool,
     expected: SemanticType?) -> Result<SemanticFact>
 
-// Recognize comparison spelling without copying source bytes.
 // Short-circuit binary operators; both operands are checked as bool.
 func semantic_logical(source: SourceFile, node: SyntaxNode) -> bool
+// Recognize comparison spelling without copying source bytes.
 func semantic_comparison(source: SourceFile, node: SyntaxNode) -> bool
 // Shifts preserve the left type and independently check the integer count.
 func semantic_shift(source: SourceFile, node: SyntaxNode) -> bool
-// Combine checked binary operands. Arithmetic constants must fit their selected
-// type; comparisons return bool without an integer constant payload.
 // Checked casts reject out-of-range constants; wrapping casts retain low bits.
 // The operand has already been checked independently of the target context.
 func semantic_cast_fact(analysis: SemanticAnalysis, source: SourceFile,
@@ -91,6 +89,8 @@ func semantic_cast_fact(analysis: SemanticAnalysis, source: SourceFile,
 // Match an arithmetic operator, excluding the final '=' on Assignment syntax.
 // Reads the source span without copying spelling or changing the syntax tree.
 func semantic_operator(source: SourceFile, node: SyntaxNode, text: [u8]) -> bool
+// Combine checked binary operands. Arithmetic constants must fit their selected
+// type; comparisons return bool without an integer constant payload.
 func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode, left: SemanticFact, right: SemanticFact) -> Result<SemanticFact>
 

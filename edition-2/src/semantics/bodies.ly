@@ -1,7 +1,8 @@
 package compiler
 import "common"
 
-// Locals become visible only after their initializer has been checked. Their
+// Locals are indexed before checking, but source-position lookup keeps them
+// invisible until after their complete declaration (including initializer). Their
 // symbols remain scope-owned for name bindings; leaving a block does not delete
 // declarations or export block-local assignment facts into an outer join.
 func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
@@ -35,8 +36,9 @@ func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
             declared = fact.semantic_type
         }
     }
-    let symbol = SemanticSymbol(scope, node, name, SymbolKind.Local,
-        declared!, semantic_text(source, node, "var"))
+    // Preparation established identity; checking alone publishes its type/state.
+    let symbol = node.declared_symbol.get_parent()!
+    symbol.semantic_type = declared!
     symbol.definitely_assigned = next != null
     symbol.possibly_assigned = next != null
     return Result<unit>.Ok(())
@@ -60,7 +62,7 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_unsupported(analysis, source, node))
     }
     let name = semantic_name(source, target)
-    let found = scope_lookup(scope, name)
+    let found = scope_lookup_at(scope, name, target.span.start.offset)
     if found == null {
         let spelling = name.get_name()
         return Result<unit>.Err(semantic_error(analysis, source,
@@ -102,65 +104,134 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     }
     // Resolution of a destination is not a read or a store. Publish assignment
     // only after checking RHS, so `x = x` cannot initialize an unreadable x.
+    // The RHS may initialize this same immutable binding through a value-if.
+    if !symbol.mutable_binding && symbol.possibly_assigned {
+        let spelling = name.get_name()
+        return Result<unit>.Err(semantic_error(analysis, source, semantic_position(source, target),
+            308u32, f"Cannot assign immutable binding '{spelling}' again."))
+    }
     let binding = IdentifierBinding(const ref target, symbol)
     target.fact = SemanticFact(symbol.semantic_type!, ValueCategory.Place,
         IntegerConstant { present: false, negative: false, magnitude: 0u64 })
+    loop_write(analysis, symbol, semantic_position(source, target))
     symbol.definitely_assigned = true
     symbol.possibly_assigned = true
     return Result<unit>.Ok(())
 }
 
-func semantic_if(analysis: SemanticAnalysis, source: SourceFile,
-    scope: SemanticScope, function: SemanticSymbol, node: SyntaxNode) -> Result<bool> {
+// An if statement and a value-if use the same effects, scopes, and joins.
+// Only value mode asks continuing arms to publish a block-tail fact.
+func semantic_if(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
+    function: SemanticSymbol, node: SyntaxNode, expected: SemanticType?,
+    value_mode: bool) -> Result<bool> {
     let condition: SyntaxNode = node.children.get_first()!
-    let table = analysis.compilation.get_parent()!.types.get_parent()!
-    let boolean = canonical_type(table, ScalarKind.Bool)
-    let fact = semantic_expression(analysis, source, scope, condition, null)?
-    semantic_require_type(analysis, source, condition, boolean, fact.semantic_type)?
     let then_block: SyntaxNode = condition.parent.get_next()!
+    let alternative: SyntaxNode? = then_block.parent.get_next()
+    if value_mode && alternative == null {
+        return Result<bool>.Err(semantic_error(analysis, source, semantic_position(source, node),
+            319u32, "Value-producing if requires an else branch."))
+    }
+    let table = analysis.compilation.get_parent()!.types.get_parent()!
+    let bool_type = canonical_type(table, ScalarKind.Bool)
+    let condition_fact = semantic_expression(analysis, source, scope, condition, bool_type)?
+    semantic_require_type(analysis, source, condition, bool_type, condition_fact.semantic_type)?
     assignment_step(scope, AssignmentStep.Begin, false, false)
-    // Explicit result handling is required here: ? would skip frame cleanup.
-    var then_continues = false
-    match semantic_block(analysis, source, scope, function, then_block) {
-        Ok(value) => {
-            then_continues = value
-        }
-        Err(error) => {
+    let left_result = semantic_block(analysis, source, scope, function,
+        then_block, expected, value_mode)
+    var left_continues = false
+    match left_result {
+        Ok(continues) => { left_continues = continues }
+        Err(status) => {
             assignment_step(scope, AssignmentStep.Finish, false, false)
-            return Result<bool>.Err(error)
+            return Result<bool>.Err(status)
         }
     }
     assignment_step(scope, AssignmentStep.Else, false, false)
-    var else_continues = true
-    let alternative: SyntaxNode? = then_block.parent.get_next()
+    var right_continues = true
     if alternative != null {
         let arm: SyntaxNode = alternative!
-        let result = if arm.kind is SyntaxKind.If {
-            semantic_if(analysis, source, scope, function, arm)
+        var right_result = Result<bool>.Ok(true)
+        if arm.kind is SyntaxKind.If {
+            right_result = semantic_if(analysis, source, scope, function, arm, expected, value_mode)
         } else {
-            semantic_block(analysis, source, scope, function, arm)
+            right_result = semantic_block(analysis, source, scope, function, arm, expected, value_mode)
         }
-        match result {
-            Ok(value) => {
-                else_continues = value
-            }
-            Err(error) => {
+        match right_result {
+            Ok(continues) => { right_continues = continues }
+            Err(status) => {
                 assignment_step(scope, AssignmentStep.Finish, false, false)
-                return Result<bool>.Err(error)
+                return Result<bool>.Err(status)
             }
         }
     }
-    assignment_step(scope, AssignmentStep.Finish, then_continues, else_continues)
-    return Result<bool>.Ok(then_continues || else_continues)
+    assignment_step(scope, AssignmentStep.Finish, left_continues, right_continues)
+    node.semantic_continues = left_continues || right_continues
+    if !value_mode || !node.semantic_continues {
+        return Result<bool>.Ok(node.semantic_continues)
+    }
+    var result_type: SemanticType? = expected
+    if result_type == null {
+        if !left_continues {
+            result_type = alternative!.fact!.semantic_type
+        } else if !right_continues {
+            result_type = then_block.fact!.semantic_type
+        } else {
+            let left_type = then_block.fact!.semantic_type
+            let right_type = alternative!.fact!.semantic_type
+            if left_type == right_type {
+                result_type = left_type
+            } else {
+                result_type = semantic_arithmetic_type(left_type, right_type)
+                if result_type == null {
+                    let left_name = semantic_type_name(left_type.kind)
+                    let right_name = semantic_type_name(right_type.kind)
+                    return Result<bool>.Err(semantic_error(analysis, source,
+                        semantic_position(source, node), 320u32,
+                        f"Incompatible conditional branch types: {left_name} and {right_name}."))
+                }
+            }
+        }
+    }
+    node.fact = SemanticFact(result_type!, ValueCategory.Value, IntegerConstant { present: false, negative: false, magnitude: 0u64 })
+    return Result<bool>.Ok(true)
 }
 
-// One scope per block. The caller's scope chain is unchanged by local symbols.
-// Returned continuation excludes paths terminated by return; it is not a value.
-func semantic_block(analysis: SemanticAnalysis, source: SourceFile,
-    parent: SemanticScope, function: SemanticSymbol, block: SyntaxNode) -> Result<bool> {
-    let scope = SemanticScope(analysis, parent)
-    var continues = true
+func semantic_unwrap(node: SyntaxNode) -> SyntaxNode {
+    var current: SyntaxNode = node
+    while current.kind is SyntaxKind.Expression || current.kind is SyntaxKind.Group {
+        current = current.children.get_first()!
+    }
+    return current
+}
+
+func semantic_value_if(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, node: SyntaxNode, expected: SemanticType?) -> Result<SemanticFact> {
+    var current: SemanticScope? = scope
+    var function: SemanticSymbol? = null
+    while current != null {
+        function = current!.function.get_parent()
+        if function != null {
+            break
+        }
+        current = current!.lexical_parent.get_parent()
+    }
+    assert(function != null)
+    let continues = semantic_if(analysis, source, scope, function!, node, expected, true)?
+    if !continues {
+        // Expression-wide never/transfer propagation is not part of this chapter.
+        return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, node))
+    }
+    return Result<SemanticFact>.Ok(node.fact!)
+}
+
+func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: SemanticScope,
+    function: SemanticSymbol, block: SyntaxNode, expected: SemanticType?,
+    value_mode: bool) -> Result<bool> {
+    let scope = semantic_prepare_block(analysis, source, parent, const ref block)
+    let table = analysis.compilation.get_parent()!.types.get_parent()!
+    var tail_type = canonical_type(table, ScalarKind.Unit)
     var current: SyntaxNode? = block.children.get_first()
+    var continues = true
     while current != null {
         let statement: SyntaxNode = current!
         current = statement.parent.get_next()
@@ -170,46 +241,124 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile,
         if !continues {
             return Result<bool>.Err(semantic_unsupported(analysis, source, statement))
         }
+        let tail = value_mode && current == null
         match statement.kind {
-            If => {
-                continues = semantic_if(analysis, source, scope, function, statement)?
-            }
-            Binding => {
-                semantic_binding(analysis, source, scope, statement)?
-            }
-            Assignment => {
-                semantic_assignment(analysis, source, scope, statement)?
-            }
-            ExpressionStatement => {
-                let expression: SyntaxNode = statement.children.get_first()!
-                if expression.kind is SyntaxKind.If {
-                    continues = semantic_if(analysis, source, scope, function, expression)?
-                } else {
-                    let fact = semantic_expression(analysis, source, scope, expression, null)?
-                }
-            }
+            Binding => { semantic_binding(analysis, source, scope, statement)? }
+            Assignment => { semantic_assignment(analysis, source, scope, statement)? }
             Return => {
                 let value: SyntaxNode? = statement.children.get_first()
+                let return_type = function.semantic_type!
                 if value != null {
-                    let expression: SyntaxNode = value!
-                    let fact = semantic_expression(analysis, source, scope,
-                        expression, function.semantic_type)?
-                    semantic_require_type(analysis, source, expression,
-                        function.semantic_type!, fact.semantic_type)?
+                    let fact = semantic_expression(analysis, source, scope, value!, return_type)?
+                    semantic_require_type(analysis, source, value!, return_type, fact.semantic_type)?
                 } else {
-                    let table = analysis.compilation.get_parent()!.types.get_parent()!
-                    let unit_type = canonical_type(table, ScalarKind.Unit)
                     semantic_require_type(analysis, source, function.declaration.get_child()!,
-                        function.semantic_type!, unit_type)?
+                        return_type, canonical_type(table, ScalarKind.Unit))?
                 }
                 continues = false
             }
-            default => {
-                return Result<bool>.Err(semantic_unsupported(analysis, source, statement))
+            While => {
+                semantic_while(analysis, source, scope, function, statement)?
             }
+            Break => {
+                semantic_loop_transfer(analysis, source, function, statement, LoopStep.Break)?
+                continues = false
+            }
+            Continue => {
+                semantic_loop_transfer(analysis, source, function, statement, LoopStep.Back)?
+                continues = false
+            }
+            If => {
+                continues = semantic_if(analysis, source, scope, function, statement, expected, tail)?
+                if tail && continues {
+                    tail_type = statement.fact!.semantic_type
+                }
+            }
+            ExpressionStatement => {
+                let expression: SyntaxNode = statement.children.get_first()!
+                let plain = semantic_unwrap(expression)
+                if !tail && plain.kind is SyntaxKind.If {
+                    continues = semantic_if(analysis, source, scope, function, plain, null, false)?
+                } else {
+                    let context: SemanticType? = if tail { expected } else { null }
+                    let fact = semantic_expression(analysis, source, scope, expression, context)?
+                    if tail {
+                        tail_type = fact.semantic_type
+                        if expected != null {
+                            semantic_require_type(analysis, source, expression, expected!, tail_type)?
+                        }
+                    }
+                }
+            }
+            default => { return Result<bool>.Err(semantic_unsupported(analysis, source, statement)) }
         }
+        statement.semantic_continues = continues
+    }
+    block.semantic_continues = continues
+    if value_mode && continues {
+        if expected != null {
+            semantic_require_type(analysis, source, block, expected!, tail_type)?
+        }
+        block.fact = SemanticFact(tail_type, ValueCategory.Value, IntegerConstant { present: false, negative: false, magnitude: 0u64 })
     }
     return Result<bool>.Ok(continues)
+}
+
+// Resolve the nearest lexical loop, including transfers in a value-if condition.
+// Syntax ancestry is authoritative; no copied active-loop stack is needed.
+func semantic_loop_transfer(analysis: SemanticAnalysis, source: SourceFile,
+    function: SemanticSymbol, node: SyntaxNode, step: LoopStep) -> Result<unit> {
+    var current: SyntaxNode? = node.parent.get_parent()
+    while current != null {
+        let ancestor: SyntaxNode = current!
+        if ancestor.kind is SyntaxKind.While {
+            var parent: SyntaxNode? = ancestor.parent.get_parent()
+            while parent != null {
+                let enclosing: SyntaxNode = parent!
+                if enclosing.kind is SyntaxKind.Block {
+                    return loop_step(enclosing.block_scope.get_parent()!, source, step)
+                }
+                parent = enclosing.parent.get_parent()
+            }
+        }
+        current = ancestor.parent.get_parent()
+    }
+    let spelling = if step is LoopStep.Break { "break" } else { "continue" }
+    return Result<unit>.Err(semantic_error(analysis, source,
+        semantic_position(source, function.declaration.get_child()!), 315u32, f"{spelling} requires an enclosing loop."))
+}
+
+func semantic_while(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, function: SemanticSymbol, node: SyntaxNode) -> Result<unit> {
+    loop_step(scope, source, LoopStep.Begin)?
+    // Capture before propagating: every error restores entry flags and pops frames.
+    let checked = semantic_while_body(analysis, source, scope, function, node)
+    match checked {
+        Err(error) => {
+            loop_step(scope, source, LoopStep.Abort)?
+            return Result<unit>.Err(error)
+        }
+        Ok(_) => {}
+    }
+    return loop_step(scope, source, LoopStep.Finish)
+}
+
+func semantic_while_body(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, function: SemanticSymbol, node: SyntaxNode) -> Result<unit> {
+    let condition: SyntaxNode = node.children.get_first()!
+    let body: SyntaxNode = condition.parent.get_next()!
+    let table = analysis.compilation.get_parent()!.types.get_parent()!
+    let boolean = canonical_type(table, ScalarKind.Bool)
+    let fact = semantic_expression(analysis, source, scope, condition, boolean)?
+    semantic_require_type(analysis, source, condition, boolean, fact.semantic_type)?
+    loop_step(scope, source, LoopStep.Condition)?
+    let continues = semantic_block(analysis, source, scope, function, body, null, false)?
+    if continues {
+        loop_step(scope, source, LoopStep.Back)?
+    }
+    // Conservatively retain a false-condition exit even for a literal true.
+    node.semantic_continues = true
+    return Result<unit>.Ok(())
 }
 
 func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit> {
@@ -254,7 +403,7 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
                 return Result<unit>.Err(semantic_unsupported(analysis, source, declaration))
             }
             let continues = semantic_block(analysis, source,
-                function.function_scope.get_child()!, function, body!)?
+                function.function_scope.get_child()!, function, body!, null, false)?
             if continues && !(function.semantic_type!.kind is ScalarKind.Unit) {
                 let name = function.name.get_name()
                 let result_name = semantic_type_name(function.semantic_type!.kind)

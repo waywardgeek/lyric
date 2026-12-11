@@ -17,7 +17,7 @@ func semantic_error(analysis: SemanticAnalysis, source: SourceFile,
 
 func semantic_unique(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, name: Sym) -> Result<unit> {
-    if scope_lookup(scope, name) != null {
+    if scope_lookup_at(scope, name, node.span.start.offset) != null {
         let spelling = name.get_name()
         return Result<unit>.Err(semantic_error(analysis, source, node.span.start,
             302u32, f"Name '{spelling}' is already visible."))
@@ -30,7 +30,7 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<SemanticType> {
     if (node.kind is SyntaxKind.TypeName) {
         let name = semantic_name(source, node)
-        let symbol = scope_lookup(scope, name)
+        let symbol = scope_lookup_at(scope, name, node.span.start.offset)
         if symbol != null {
             if (symbol!.kind is SymbolKind.Type) {
                 return Result<SemanticType>.Ok(symbol!.semantic_type!)

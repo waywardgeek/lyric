@@ -8,6 +8,8 @@ class SemanticAnalysis {
     // First located failure of this run. The source link below supplies its path;
     // propagated Result statuses do not duplicate this message.
     diagnostic: ParseResult
+    // Checking-order sequence for deterministic loop-write diagnostics, not lookup.
+    next_loop_write: u64
     // Requires no attached analysis. Attaches this fresh run, then clears
     // accepted facts on surviving syntax; the caller destroys the old run first.
     func SemanticAnalysis(self, compilation: Compilation)
@@ -28,7 +30,9 @@ enum BuiltinKind { None; Print; Println; Assert; }
 const EMISSION_UNASSIGNED: u64 = 18446744073709551615u64
 
 // Value-only branch snapshot: no object handles or independent model lifetime.
-// Each active conditional pushes one frame on every visible local.
+// Each active conditional frames all prepared locals in its enclosing scopes,
+// including future declarations. Those remain invisible to source lookup, and
+// stable membership guarantees balanced pushes and pops on every path.
 struct AssignmentFrame {
     incoming_definite: bool
     incoming_possible: bool
@@ -37,6 +41,31 @@ struct AssignmentFrame {
 }
 
 enum AssignmentStep { Begin; Else; Finish; }
+
+// Temporary per-symbol loop extension. Plain values, not saved symbol sets.
+// One frame per enclosing loop outside this declaration's lifetime. The mandatory
+// condition baseline, repeated paths and break exits have distinct meanings.
+struct LoopFrame {
+    incoming_definite: bool
+    incoming_possible: bool
+    condition_definite: bool
+    condition_possible: bool
+    back_possible: bool
+    has_break: bool
+    break_definite: bool
+    break_possible: bool
+    has_write: bool
+    write_order: u64
+    write_position: Position
+}
+enum LoopStep { Begin; Condition; Back; Break; Finish; Abort; }
+
+// Visit the same enclosing locals on every step; Finish/Abort always pop.
+// Finish diagnoses repeatable immutable writes after restoring all symbol states.
+func loop_step(scope: SemanticScope, source: SourceFile, step: LoopStep) -> Result<unit>
+// Record an immutable assignment in all loops enclosing this declaration.
+func loop_write(analysis: SemanticAnalysis, symbol: SemanticSymbol, position: Position)
+
 
 // Declaration identities are scope-owned, never reference-counted. The type is
 // permanent. Assignment flags are the checker's temporary extension: initialized
@@ -52,6 +81,8 @@ class SemanticSymbol {
     // Temporary extension for nested conditional checking. Empty outside the
     // active branch chain; every success/error exit pops its own frame.
     assignment_frames: [AssignmentFrame]
+    // Empty outside active loops; body-local symbols have no frame for that loop.
+    loop_frames: [LoopFrame]
     // Temporary emission extension: C declaration number, assigned by the
     // preparation pass before any body is emitted. Never used for lookup.
     emission_ordinal: u64
@@ -83,6 +114,9 @@ relation relations.TailLinked<SemanticSymbol:parameters, SemanticSymbol:paramete
 relation relations.LinkedList<SemanticScope:nested, SemanticScope:lexical_parent> refs
 relation relations.HashIndex<SemanticScope:symbols, SemanticSymbol:scope, Sym> owns
 relation relations.OneToOne<SemanticSymbol:function_scope, SemanticScope:function> owns
+// Analysis owns the scope. This membership retains its counted block; the
+// structural block-to-scope backlink does not retain the ordinary scope.
+relation relations.OneToOne<SemanticScope:block, SyntaxNode:block_scope> refs
 relation relations.OneToOne<SemanticSymbol:declaration, SyntaxNode:declared_symbol> refs
 relation relations.OneToOne<SyntaxNode:binding, IdentifierBinding:identifier> owns
 relation relations.LinkedList<SemanticSymbol:uses, IdentifierBinding:symbol> owns
@@ -90,9 +124,18 @@ relation relations.LinkedList<SemanticSymbol:uses, IdentifierBinding:symbol> own
 // Search each scope's owned name index, nearest scope first. No temporary map
 // or copied symbol collection is needed for lexical lookup.
 func scope_lookup(scope: SemanticScope, name: Sym) -> SemanticSymbol?
+// Source lookup excludes locals until their complete initializer has ended.
+// A visible symbol with unknown type still prevents fallback to an outer name.
+func scope_lookup_at(scope: SemanticScope, name: Sym, offset: u64) -> SemanticSymbol?
 // Accepted identifiers already have NFC spelling. Intern the source span once
 // at the caller's name-resolution boundary, then pass the permanent key.
 func semantic_name(source: SourceFile, node: SyntaxNode) -> Sym
+
+// Reuse a block's real scope and prepare immediate local identities exactly once.
+// This does not publish types, diagnostics, use bindings or assignment effects.
+func semantic_prepare_block(analysis: SemanticAnalysis, source: SourceFile,
+    parent: SemanticScope, block: const ref SyntaxNode) -> SemanticScope
+
 
 // Run once on a fresh analysis after every source has an accepted syntax root.
 // Collect all names before signatures; failure leaves partial scope-owned objects
@@ -100,7 +143,9 @@ func semantic_name(source: SourceFile, node: SyntaxNode) -> Sym
 func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit>
 func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<SemanticType>
-// Reject any already-visible name before allocating or attaching a symbol.
+// Reject an already-visible name in source order. Prepared locals may already
+// exist, but this declaration stays invisible until its initializer ends.
+// Global declarations perform this check before construction.
 func semantic_unique(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, name: Sym) -> Result<unit>
 // Record only the first failure. Status propagation carries no duplicate message.
@@ -117,3 +162,25 @@ func semantic_position(source: SourceFile, node: SyntaxNode) -> Position
 // including on failure. Every Begin requires Finish even when an arm fails.
 func assignment_step(scope: SemanticScope, step: AssignmentStep,
                      then_continues: bool, else_continues: bool)
+
+// Value-only type-discovery result. Unknown type and noncontinuation are distinct:
+// an unknown continuing arm still participates in the later checked join.
+struct SemanticPreview {
+    semantic_type: SemanticType?
+    continues: bool
+}
+
+// Discover a provisional type without facts, bindings, assignment, or diagnostics.
+// All expression scratch touched by this operation is cleared before returning.
+func semantic_preview_type(source: SourceFile, scope: SemanticScope,
+    table: CanonicalTypes, node: SyntaxNode) -> SemanticType?
+func semantic_preview_if(source: SourceFile, scope: SemanticScope,
+    table: CanonicalTypes, node: SyntaxNode) -> SemanticPreview
+
+// Check a value conditional using the containing function reached through scope
+// relationships. Assignment snapshots are balanced on every success/error path.
+func semantic_value_if(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, node: SyntaxNode, expected: SemanticType?) -> Result<SemanticFact>
+
+// Parentheses/expression wrappers do not change whether a discarded if transfers.
+func semantic_unwrap(node: SyntaxNode) -> SyntaxNode
