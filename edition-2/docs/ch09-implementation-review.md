@@ -134,3 +134,25 @@ formal of a source method can take that exception; an explicit counted value
 argument to a constructor still transfers. `receiver01` used the development
 bootstrap and O2 candidate: scalar inspection 21/21, class checking 154/154,
 class ownership inspection 35/35. This is not the fully checked campaign.
+
+## Propagating cleanup effects
+
+At `a4118528`, `compiler/Semantics/Check.cs` initializes per-function sets
+of effects, ordered obligations and class effects, then repeats `CheckBorrows`
+over **all** functions while any changed. The small loop is easier to read;
+checking final hooks against the completed summaries before stale uses also
+makes the diagnostic priority clear. But an unrelated function participates
+in every round. Edition 2 pays for reverse memberships and queue maintenance
+instead. `lifetime_schedule_callers` follows IR users for calls and filters
+the affected class’s reverse effects for destruction. That can still visit
+many growth facts. Lookup scans the formal’s facts or, for shared fields and
+classes, the exporting body’s facts. Unlike a hash lookup this can make
+inserting many distinct effects in one body quadratic.
+
+`d39ef65` removes another repeated cost. `ir_require_path` can only export a
+use rooted at a borrowed formal. In a body with no such formal, one parameter
+scan replaces a full structured walk per effect per visit. No extra resident
+flag. This does not remove discovery, local diagnostics or duplicate searches.
+`formal-focus01` used the development bootstrap and O2 candidate: 21/21 scalar,
+154/154 class checks, 35/35 class ownership and 112/112 arrays. No new timing
+claim; the earlier benchmark predates this change.

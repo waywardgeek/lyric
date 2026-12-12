@@ -253,7 +253,27 @@ Extend Chapter 8’s structured IR traversal and change-driven interprocedural f
 
 Keep selected-storage invalidity, ordinary-object death, possible counted occupancy, and holder availability as separate direct scratch facts. Plain branch and loop frames preserve them; merge only continuing paths and include occupancy-only and availability-only loop changes. Touched membership records unconditional scratch cleanup, not ownership. Capture the traversal result before detaching and clearing all touched nodes on success or failure.
 
-Export durable facts only where callers need them. Storage effects belong jointly to function and storage root; ordered requirements link an effect to a used parameter path. Class effects belong jointly to function and class and keep allocation and destruction flags separate. Lookup precedes allocation, and maintained relationships remove facts when a prerequisite disappears. Existing call bindings provide caller navigation. An intrusive TailLinked pending relationship gives FIFO scheduling and duplicate suppression; remove before processing so recursive discoveries may requeue the function. Stable functions run again only when relevant exported callee or finalizer facts change, not through global sweeps. Focused per-effect walks and repeated region scans are real costs to review, not evidence of measured performance parity.
+Give each effect two owners: the exporting body’s declaration and the affected
+formal, field or class. Look up the fact before creating it. Keep payload change,
+class growth and destruction as distinct causes. Suppose a helper allocates a
+`C`, uses a reference, then destroys a `C`. The use follows growth but not
+destruction. Combining the two causes would wrongly reject a reference into
+the separately allocated payload of a `C` array field that survives growth. Attach each ordered
+requirement to its particular effect and the used formal, with the use depth.
+
+Schedule every body once. Remove the front declaration from the pending queue
+**before** walking it so recursive changes can enqueue it again. Only a new
+effect or requirement wakes dependents. Follow the selected function’s IR users
+back to callers. For a final hook, that reaches the generated destruction body.
+Who calls that body when a local goes out of scope? There is no source call.
+Follow the class’s effects backward to bodies reporting destruction, skipping
+those that only allocate. Pending membership coalesces repeated notifications.
+
+Always discover effects. Then walk the body once per effect to find uses after
+that effect, but only if there is a borrowed formal to name in a requirement.
+Remember that an array parameter can borrow without an explicit `ref`. A
+parameterless helper can still destroy an object. Its callers need that fact,
+and its own local uses still need checking after the queue drains.
 
 A whole-array local replacement is not an element read. It can establish a fresh value after the old ordinary objects were destroyed. In contrast, indexing into that old array, copying its handles, or reusing it after a slot is recycled remains invalid. Distinguish descriptor depth zero from contained-object use rather than exempting all array selections.
 
