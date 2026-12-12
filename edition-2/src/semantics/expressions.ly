@@ -512,8 +512,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             // not manufacture a function merely to satisfy call traversal.
             let hook = owner.finalizer.get_child()
             if hook != null {
-                let binding = IdentifierBinding(const ref callee, hook!)
-                lifetime_call(binding, scope)
+                IdentifierBinding(const ref callee, hook!)
             }
             let table = analysis.compilation.get_parent()!.types.get_parent()!
             let fact = SemanticFact(canonical_type(table, ScalarKind.Unit),
@@ -583,8 +582,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             semantic_position(source, callee), 303u32,
             f"Function '{spelling}' expects {required} argument(s), got {count}."))
     }
-    let binding = IdentifierBinding(const ref callee, function!)
-    lifetime_call(binding, scope)
+    IdentifierBinding(const ref callee, function!)
     if function!.builtin is BuiltinKind.Length || function!.builtin is BuiltinKind.Capacity {
         let argument: SyntaxNode = callee.parent.get_next()!
         let fact = semantic_expression(analysis, source, scope, argument, null)?

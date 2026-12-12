@@ -148,25 +148,6 @@ value class SyntaxNode {
     // Temporary checker extension: whether this checked statement/block can
     // reach its successor. Emission uses it only after successful checking.
     semantic_continues: bool
-    // Temporary lifetime-analysis extension. One nonoverlapping traversal owns
-    // these fields. Acquisition resets only this borrow's invalidation; cleanup
-    // membership remains until the traversal clears flags and branch frames.
-    // Temporary traversal extension, valid only inside lifetime_check_borrows.
-    // Phase is the next operand/control step; active protects a pending store.
-    lifetime_phase: u8
-    lifetime_then: bool
-    lifetime_active: bool
-    lifetime_invalid: bool
-    // Ordinary object death is independent of storage relocation. The lifetime
-    // walk and its frames restore this temporary state on every exit.
-    lifetime_object_invalid: bool
-    // Possible counted-leaf occupancy of this owning holder during lifetime analysis.
-    // Independent of borrow validity; aliases update their resolved storage holder.
-    lifetime_occupied: bool
-    // Outstanding expression-owned release, independent of possible contents.
-    lifetime_temporary: bool
-    lifetime_branches: [LifetimeBranchFrame]
-    lifetime_loops: [LifetimeLoopFrame]
     // Construct a detached draft. Attaching it later retains one child membership.
     func SyntaxNode(self, kind: SyntaxKind, span: Span,
         text_offset: u64, text_length: u64, has_text: bool)

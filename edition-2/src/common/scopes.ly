@@ -220,10 +220,6 @@ func semantic_unwrap(node: SyntaxNode) -> SyntaxNode
 // User arguments omit the implicit receiver of a class function. The ordered
 // parameter relationship remains authoritative for signatures and substitutions.
 func semantic_explicit_parameters(function: SemanticSymbol) -> SemanticSymbol?
-// Map a formal through the checked call. Method self uses the receiver;
-// constructor self has no caller storage. Other formals use ordered arguments.
-func semantic_call_argument(call: const ref SyntaxNode, function: SemanticSymbol,
-    parameter: SemanticSymbol) -> SyntaxNode?
 
 // Constructor identity follows function -> member scope -> class, never spelling
 // lookup in another namespace. Null denotes an ordinary function or method.

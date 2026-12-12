@@ -559,3 +559,16 @@ or execution frame; verified struct copy at both sites. Not isolated timings
 for the two sites. scale03–05 fast bootstrap O0 builds each passed 82 semantic,
 112 array, 21 scalar and 57 ownership cases. Not a memory measurement,
 checked bootstrap, O2, C# acceptance comparison or general complexity proof.
+
+### Retire syntax lifetime reconstruction
+
+After production cutover, remove the unused syntax walk and branch/loop state,
+including the two frame arrays and scalar scratch fields on every SyntaxNode.
+Drop the frontend caller registrations: a redirected IR call must schedule its
+actual enclosing function, not the caller inferred from a syntax binding.
+Keep the pending queue and two-owner effects and requirements. Chapter 9 must
+model implicit release dependencies too; explicit calls alone won't cover them.
+
+build/ch08-ir/retire01: fast bootstrap O0 build, semantics 82/82, arrays 112/112,
+scalar IR 21/21 and ownership IR 57/57, all statuses zero and stderr empty.
+No peak memory measurement, optimized candidate or IR-backed C evidence yet.

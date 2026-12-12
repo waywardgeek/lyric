@@ -168,25 +168,3 @@ func semantic_explicit_parameters(function: SemanticSymbol) -> SemanticSymbol? {
     }
     return first
 }
-
-func semantic_call_argument(call: const ref SyntaxNode, function: SemanticSymbol,
-    parameter: SemanticSymbol) -> SyntaxNode? {
-    let callee: SyntaxNode = call.children.get_first()!
-    let first = function.parameters.get_first()
-    if first == parameter && function.scope.get_parent()!.class_owner.get_parent() != null {
-        if callee.kind is SyntaxKind.Member {
-            return callee.children.get_first()
-        }
-        return null
-    }
-    var formal = semantic_explicit_parameters(function)
-    var argument: SyntaxNode? = callee.parent.get_next()
-    while formal != null && argument != null {
-        if formal! == parameter {
-            return argument
-        }
-        formal = formal!.parameter_function.get_next()
-        argument = argument!.parent.get_next()
-    }
-    return null
-}
