@@ -156,3 +156,37 @@ flag. This does not remove discovery, local diagnostics or duplicate searches.
 `formal-focus01` used the development bootstrap and O2 candidate: 21/21 scalar,
 154/154 class checks, 35/35 class ownership and 112/112 arrays. No new timing
 claim; the earlier benchmark predates this change.
+
+## Native storage and teardown
+
+The class increment from `d23e9a1` through `01e439f` changes 19 handwritten
+source files (+1,481 / −207, including comments and formatting). This is a
+patch size, not a ratio: `a4118528` has class checking and direct emission,
+`1aa497c` adds IR, and later C# has a different runtime scope. Adding those
+files together would count parts of the same job twice.
+
+In `compiler/Emission/Compilation.cs` at `a4118528`, a counted holder uses a
+64-bit index with `UINT64_MAX` empty. Release decrements to zero and enters
+destruction. Compare `b947fee` lines 2052–2088: restore one only on zero and
+never reuse the count pointer after dispatch. `emission_class_lifetime` uses
+that later rule. Reclaim checks destroying state and the single hold before
+putting the slot on the free list. `emission_place` resolves a field from the
+saved receiver at use. No hook or field loop is hidden in the wrapper.
+
+AoS gets metadata directly from a record, paying a pointer per handle and
+up to 63 unused records in the last chunk. SoA uses four-byte handles but
+growth can relocate metadata and every column. `emission_columns` generates
+one reservation per field for a new index; reuse bypasses reservation, not
+initialization. `ly_class_reserve` asks the existing checked array allocator
+for a doubled target. Neither layout writes a free chain through spare slots.
+The high-water cost persists even after every slot is returned.
+
+C# calls `CountedArrays` for every counted declaration. Its multiline C
+makes the loops easier to scan than repeated Lyric output calls. In Lyric
+we separated `emission_counted_arrays` from scalar dispatch, shared shrink
+and drop, and used the existing canonical element backlink to skip impossible
+cases. This is not reachability analysis. `helpers01` (development O2) found
+neither recursive definition for scalar Ticket and exactly one copy and one
+resize definition for nested Ticket. Class IR-to-C, basic execution, 12 balance
+comparisons and 212 layout executions passed. No measured speed or resident
+memory claim follows from removing unused text.

@@ -241,6 +241,20 @@ An ordinary object-array copy duplicates handles into independent slots. Mutatin
 
 For counted leaves, generate class-specific recursive copy/drop helpers. Above the leaf, copy or drop nested descriptors as before. At the leaf, copy retains each handle and drop releases each holder. The class is known at compile time: call its existing retain/release helpers, without a runtime type registry or a second reference-count implementation. Spare capacity owns no elements.
 
+Before emitting these recursive helpers for a counted class `C`, follow
+`nominal_type` to the permanent type and inspect its `arrays` children.
+Even `[[C]]` requires the canonical type `[C]`. If there is no child, omit
+both helpers. The converse need not hold: a previous analysis can leave a
+permanent array type behind. Emitting an unused helper then costs some C
+text but needs neither a new pass nor a flag to reset after failed emission.
+
+Implement a full drop as a resize to zero. Save the old descriptor by value,
+not a copy of its elements. Clear the public descriptor for a full drop, or
+publish the shorter length for a truncate, before the first release. Walk
+backward from the saved length to the new length, recursing into removed
+children or releasing leaf holders. Free the saved backing only on full drop,
+even if the saved length was already zero.
+
 Reading a counted element must retain that selected handle before the temporary parent array is cleaned up. Moving elements into a literal, binding, argument, return, or conditional result empties the moved source. Array replacement computes the independent RHS before releasing the old contents. Keep builtin lowering honest: calls borrow aggregate arguments, and inline `len` likewise leaves its evaluated array temporary owned by the caller. `capacity` observes selected storage without copying; a computed argument still has normal temporary ownership.
 
 Non-nullable object handles have no default value. `reserve` allocates capacity without creating live elements; `push` supplies a valid handle. `resize` may shrink such an array but must fail before increasing its length, with `LYR011: array element has no default value`. This initialization guard remains in unsafe mode. An outer array whose elements are themselves arrays may grow, because those elements default to empty arrays rather than invented objects.

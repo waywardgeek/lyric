@@ -18,3 +18,21 @@ not subclasses.
 - Storage effects depend on a function and storage root; class effects depend on
   a function and class. Allocation and destruction are separate causes. Neither
   runtime reclamation nor a holder release destroys compiler IR nodes.
+
+## Following a release
+
+```text
+caller declaration ──storage_effects──► LifetimeEffect ◄──lifetime_effects── class C
+                                          │ Destruction
+                                          └──requirements──► LifetimeRequirement
+                                                               ▲
+used formal ────────────────────────lifetime_requirements──────┘
+```
+
+Both incoming edges at each fact own it. For growth the class stays the same
+but the cause and its requirements change. For payload mutation the right
+owner is a formal or field. The call dependency runs the other way: when the
+hook summary grows, its IR caller (the generated destruction body) must be
+revisited. When that body's summary grows, follow `C.lifetime_effects` to
+exporters of destruction, including callers whose only release is implicit.
+The pending queue owns none of those declarations.
