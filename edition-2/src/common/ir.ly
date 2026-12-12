@@ -36,6 +36,12 @@ struct IrStorageFrame {
     incoming: bool,
     joined: bool,
     backedge: bool,
+    occupied: bool,
+    joined_occupied: bool,
+    back_occupied: bool,
+    dead: bool,
+    joined_dead: bool,
+    back_dead: bool,
 }
 
 class IrNode {
@@ -52,6 +58,12 @@ class IrNode {
     storage_active: bool
     storage_seen: bool
     storage_invalid: bool
+    // Temporary lifetime fact on a holder root: at least one counted
+    // leaf may require release. A valid descriptor can still be empty.
+    occupied: bool
+    // Temporary lifetime fact: an ordinary handle or saved field
+    // receiver may have died, independently of address relocation.
+    object_dead: bool
     storage_frames: [IrStorageFrame]
     // Temporary function-local label for inspection or C. Zero between outputs.
     output_id: u64

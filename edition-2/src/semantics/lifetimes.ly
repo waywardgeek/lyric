@@ -1,7 +1,8 @@
 package compiler
 import "common"
 
-func LifetimeEffect.LifetimeEffect(self, function: SemanticSymbol, storage_root: SemanticSymbol, depth: u64) {
+func LifetimeEffect.LifetimeEffect(self, function: SemanticSymbol, storage_root: SemanticSymbol, depth: u64, cause: LifetimeCause) {
+    self.cause = cause
     self.depth = depth
     function.storage_effects.prepend(self)
     storage_root.lifetime_effects.prepend(self)
@@ -24,6 +25,19 @@ func lifetime_schedule(function: SemanticSymbol) {
 
 // Multiple calls from one caller coalesce through its pending membership.
 func lifetime_schedule_callers(function: SemanticSymbol) {
+    // A class owns its destruction body. Its consumers include implicit
+    // releases with no Call node, but not expressions that merely allocate.
+    if function.kind is SymbolKind.Class {
+        var dependent = function.lifetime_effects.get_first()
+        while dependent != null {
+            let effect: LifetimeEffect = dependent!
+            if effect.cause is Destruction {
+                lifetime_schedule(effect.function.get_parent()!)
+            }
+            dependent = effect.storage_root.get_next()
+        }
+        return
+    }
     // IR calls are authoritative even after a redirect. No source caller list.
     var current = function.ir_users.get_first()
     while current != null {
@@ -33,18 +47,25 @@ func lifetime_schedule_callers(function: SemanticSymbol) {
     }
 }
 
-// Start at the known root, not every parameter mutated by this function.
-// The root fixes one part of the triple; compare the other two before allocating.
-func lifetime_effect(function: SemanticSymbol, storage_root: SemanticSymbol, depth: u64) -> LifetimeEffect {
+// A formal belongs to one function. A field or class can occur in many
+// functions, so look for those facts on the exporting body instead.
+func lifetime_effect(function: SemanticSymbol, storage_root: SemanticSymbol, depth: u64, cause: LifetimeCause) -> LifetimeEffect {
+    let shared = storage_root.kind is Class || storage_root.kind is Field
     var current = storage_root.lifetime_effects.get_first()
+    if shared { current = function.storage_effects.get_first() }
     while current != null {
         let effect = current!
-        if effect.function.get_parent() == function && effect.depth == depth {
+        if (effect.function.get_parent() == function && effect.storage_root.get_parent() == storage_root &&
+            effect.depth == depth && same_cause(effect.cause, cause)) {
             return effect
         }
-        current = effect.storage_root.get_next()
+        if shared {
+            current = effect.function.get_next()
+        } else {
+            current = effect.storage_root.get_next()
+        }
     }
-    let effect = LifetimeEffect(function, storage_root, depth)
+    let effect = LifetimeEffect(function, storage_root, depth, cause)
     lifetime_schedule_callers(function)
     return effect
 }
@@ -79,4 +100,12 @@ func lifetime_require(effect: LifetimeEffect, parameter: SemanticSymbol, depth: 
     LifetimeRequirement(effect, parameter, depth)
     lifetime_schedule_callers(effect.function.get_parent()!)
     return true
+}
+
+func same_cause(left: LifetimeCause, right: LifetimeCause) -> bool {
+    match left {
+        Payload => { return right is Payload }
+        Growth => { return right is Growth }
+        Destruction => { return right is Destruction }
+    }
 }

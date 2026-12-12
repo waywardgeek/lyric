@@ -1,13 +1,16 @@
 package compiler
 alias std.relations as relations
 
-// A storage effect depends on both its function and its root (formal or field).
-// Both parents own the fact, so removing either prerequisite removes the summary.
-// Depth zero names root storage; each index adds one depth. The fact records
-// possible invalidation, independently of whether a later use exists.
+// One body and one affected root own each possible invalidation. Growth
+// and destruction of a class have different subsequent uses, so each
+// has its own requirements. Payload depth counts indices from a formal
+// or field; class-wide effects use the class itself at depth zero.
+enum LifetimeCause { Payload, Growth, Destruction }
+func same_cause(left: LifetimeCause, right: LifetimeCause) -> bool
 class LifetimeEffect {
+    cause: LifetimeCause
     depth: u64
-    func LifetimeEffect(self, function: SemanticSymbol, storage_root: SemanticSymbol, depth: u64)
+    func LifetimeEffect(self, function: SemanticSymbol, storage_root: SemanticSymbol, depth: u64, cause: LifetimeCause)
 }
 relation relations.LinkedList<SemanticSymbol:lifetime_effects, LifetimeEffect:storage_root> owns
 relation relations.LinkedList<SemanticSymbol:storage_effects, LifetimeEffect:function> owns
@@ -35,7 +38,7 @@ relation relations.TailLinked<SemanticAnalysis:lifetime_pending, SemanticSymbol:
 
 // Lookup before allocation. New effects/requirements schedule affected callers;
 // observing an existing fact does not. The requirement result reports insertion.
-func lifetime_effect(function: SemanticSymbol, storage_root: SemanticSymbol, depth: u64) -> LifetimeEffect
+func lifetime_effect(function: SemanticSymbol, storage_root: SemanticSymbol, depth: u64, cause: LifetimeCause) -> LifetimeEffect
 func lifetime_require(effect: LifetimeEffect, parameter: SemanticSymbol, depth: u64) -> bool
 func lifetime_schedule(function: SemanticSymbol)
 func lifetime_schedule_callers(function: SemanticSymbol)
