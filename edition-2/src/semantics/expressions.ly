@@ -1,6 +1,27 @@
 package compiler
 import "common"
 
+func semantic_literal_token(source: SourceFile, node: SyntaxNode) -> Token {
+    // Tokens stay ordered and unchanged after parsing. Lower-bound search avoids
+    // a full token scan for every literal, without storing another node payload.
+    var low = 0u64
+    var high = source.tokens.get_length()
+    while low < high {
+        let middle = low + (high - low) / 2u64
+        let token = source.tokens.get_at(middle)
+        if token.span.start.offset < node.text_offset {
+            low = middle + 1u64
+        } else {
+            high = middle
+        }
+    }
+    assert(low < source.tokens.get_length())
+    let token = source.tokens.get_at(low)
+    assert(token.span.start.offset == node.text_offset)
+    assert(token.has_value)
+    return token
+}
+
 func semantic_text(source: SourceFile, node: SyntaxNode, text: [u8]) -> bool {
     if !node.has_text || node.text_length != len(text) {
         return false

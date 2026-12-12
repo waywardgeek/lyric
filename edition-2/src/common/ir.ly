@@ -12,7 +12,7 @@ enum IrRole { None, Body, Condition, Then, Else }
 enum IrResult { None, Value, Address }
 
 // Immutable value payloads, not syntax spellings or additional IR identities.
-enum IrLiteral { None; Boolean(value: bool); Integer(negative: bool, magnitude: u64); }
+enum IrLiteral { None; Boolean(value: bool); Integer(negative: bool, magnitude: u64); Bytes(spelling: Sym); }
 enum IrOperator {
     None, Widen, Cast, WrapCast, Not, Add, Subtract, Multiply, Divide, Remainder,
     WrapAdd, WrapSubtract, WrapMultiply, LeftShift, RightShift, BitAnd, BitOr,

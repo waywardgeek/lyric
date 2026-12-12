@@ -135,6 +135,8 @@ func semantic_expression(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_require_type(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode, expected: SemanticType, actual: SemanticType) -> Result<unit>
 // Compare a source anchor without copying its spelling.
+func semantic_literal_token(source: SourceFile, node: SyntaxNode) -> Token
+
 func semantic_text(source: SourceFile, node: SyntaxNode, text: [u8]) -> bool
 // Suffix-only discovery; unsuffixed integers return no hint and are not checked.
 func semantic_integer_hint(table: CanonicalTypes, source: SourceFile,

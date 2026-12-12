@@ -189,7 +189,12 @@ func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
         append_number(ref output, loop!.inspection_id)
     }
     append_text(ref output, ",\"literal\":")
+    var payload: [u8] = []
     match node.literal {
+        Bytes(spelling) => {
+            append_text(ref output, "null")
+            payload = spelling.get_name()
+        }
         None => { append_text(ref output, "null") }
         Boolean(value) => {
             if value {
@@ -207,7 +212,16 @@ func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
             output.push(34u8)
         }
     }
-    append_text(ref output, ",\"bytes\":[],\"children\":[")
+    append_text(ref output, ",\"bytes\":[")
+    var index = 0u64
+    while index < len(payload) {
+        if index != 0u64 {
+            output.push(44u8)
+        }
+        append_number(ref output, payload[index] as u64)
+        index = index + 1u64
+    }
+    append_text(ref output, "],\"children\":[")
     var child = node.children.get_first()
     while child != null {
         let nested: IrNode = child!

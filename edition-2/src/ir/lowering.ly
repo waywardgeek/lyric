@@ -504,6 +504,14 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     value = symbol.ir_users.get_first()!
                     continue
                 }
+                if selected.kind is Array && expression.kind is SyntaxKind.String {
+                    let token = semantic_literal_token(source, expression)
+                    let literal = IrNode(function, IrKind.NewArray, IrRole.None, IrResult.Value, selected, expression)
+                    literal.literal = IrLiteral.Bytes(std.sym(token.value))
+                    ir_complete(region, literal, ref owners)?
+                    value = literal
+                    continue
+                }
                 if (selected.kind is Class || (selected.kind is Array && !(expression.kind is SyntaxKind.Array ||
                     expression.kind is SyntaxKind.Call || expression.kind is SyntaxKind.Unary))) {
                     return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar expression"))

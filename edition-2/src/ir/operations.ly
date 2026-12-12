@@ -68,7 +68,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     }
     let symbol = node.symbol.get_parent()
     let count = node.operands.get_count()
-    if !(kind is Constant) && !(node.literal is None) {
+    if !(kind is Constant || kind is NewArray) && !(node.literal is None) {
         return false
     }
     if !(kind is Unary || kind is Binary || kind is Convert) && !(node.operation is None) {
@@ -97,6 +97,9 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return false
         }
         let element = selected!.element.get_parent()!
+        if !(node.literal is None) {
+            return node.literal is Bytes && element.kind is ScalarKind.U8 && count == 0u64
+        }
         var cursor = node.operands.get_first()
         while cursor != null {
             let slot: IrOperand = cursor!
@@ -271,6 +274,7 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
 
 func ir_valid_constant(literal: IrLiteral, kind: ScalarKind) -> bool {
     match literal {
+        Bytes(spelling) => { return false }
         None => { return kind is Unit }
         Boolean(value) => { return kind is Bool }
         Integer(negative, magnitude) => {

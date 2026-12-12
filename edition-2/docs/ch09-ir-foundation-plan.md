@@ -409,3 +409,18 @@ a loop. Under build/ch08-ir/regions01 the O0 build, 50 non-string ownership
 cases (including copy, replacement and index mutations) and 21 scalar cases
 (including snapshot mutation) passed, zero statuses and empty stderr. Not a
 pending-transfer proof, IR lifetime analysis or C emission result.
+
+### Decoded byte payloads and full inspection suites
+
+Use the checked SyntaxKind.String, not SyntaxKind.Literal. Shared
+semantic_literal_token locates the decoded token by offset. Intern exact
+bytes as an immutable Sym payload of NewArray; inspection reads its bytes
+once. Require [u8] and no element operands. Each execution still constructs
+an independent mutable array. The original emission path uses that same
+token lookup until IR cutover; the IR backend must use the payload directly.
+
+build/ch08-ir/bytes01 built but got 50/57: the Literal guard missed all
+seven string cases; scalar stage skipped. Corrected bytes02 O0 build and
+unchanged graders/ch08/{ownership,ir}.py passed 57/57 and 21/21 plus index,
+copy, replacement and snapshot mutation checks; all three statuses zero and
+stderr empty. No O2, pending-transfer validation, IR lifetime or IR C proof.
