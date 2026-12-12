@@ -130,8 +130,19 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             node == node.function.get_parent()!.body.get_child()!.children.get_first())
     }
     if kind is NewObject {
-        return (count == 0u64 && node.result is Value && symbol != null &&
-            symbol!.kind is Class && symbol!.nominal_type.get_parent() == selected)
+        if (count != 0u64 || !(node.result is Value) || symbol == null ||
+            !(symbol!.kind is Class) || symbol!.nominal_type.get_parent() != selected) {
+            return false
+        }
+        // Do not publish an allocation without its initialization. The call
+        // checks the reverse direction, including its actual receiver.
+        let next = node.parent.get_next()
+        if next == null || !(next!.kind is Call) {
+            return false
+        }
+        let call: IrNode = next!
+        let target = call.symbol.get_parent()
+        return target != null && target!.kind is Function && semantic_constructor(target!) == symbol
     }
     if kind is DestroyObject {
         if (symbol == null || !(symbol!.kind is Class) || symbol!.counted_class ||
@@ -166,7 +177,21 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return false
         }
         if kind is Call {
-            return node.result is Value && ir_valid_call(node, symbol!)
+            if !(node.result is Value) || !ir_valid_call(node, symbol!) {
+                return false
+            }
+            let target: SemanticSymbol = symbol!
+            let hook_owner = target.finalizer_owner.get_parent()
+            if hook_owner != null {
+                return hook_owner == declaration
+            }
+            // Constructor effects assume self cannot alias an older object.
+            if semantic_constructor(target) != null {
+                let previous = node.parent.get_previous()
+                return (previous != null && previous!.kind is NewObject && count != 0u64 &&
+                    node.operands.get_first()!.definition.get_parent() == previous)
+            }
+            return true
         }
         return node.result is Address && ir_valid_storage(node, symbol!, declaration)
     }
