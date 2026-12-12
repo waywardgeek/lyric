@@ -63,7 +63,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     let selected = node.semantic_type.get_parent()
     if (selected != null && selected!.kind is Array &&
         !(kind is NewArray || kind is Borrow || kind is AddressOf || kind is Local ||
-            kind is Copy || kind is Move || kind is Call)) {
+            kind is Copy || kind is Move || kind is Call || kind is SelectIndex)) {
         return false
     }
     let symbol = node.symbol.get_parent()
@@ -97,14 +97,12 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return false
         }
         let element = selected!.element.get_parent()!
-        if element.kind is Array {
-            return false
-        }
         var cursor = node.operands.get_first()
         while cursor != null {
             let slot: IrOperand = cursor!
             let item: IrNode = slot.definition.get_parent()!
-            if !(item.result is Value) || item.semantic_type.get_parent() != element {
+            if (!(item.result is Value) || item.semantic_type.get_parent() != element ||
+                (element.kind is Array && !(item.kind is Move))) {
                 return false
             }
             cursor = slot.consumer.get_next()
@@ -128,7 +126,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
         let use: IrOperand = node.uses.get_first()!
         let sink: IrNode = use.consumer.get_parent()!
-        return sink.kind is Return || (sink.kind is Store && sink.operands.get_last() == use)
+        return sink.kind is NewArray || sink.kind is Return || (sink.kind is Store && sink.operands.get_last() == use)
     }
     if kind is FreeArray || kind is Copy || kind is ArrayLength || kind is ArrayCapacity {
         if !(source.kind is Array) || !(input.result is Address || ir_array_temporary(input)) {

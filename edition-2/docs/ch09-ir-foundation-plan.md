@@ -372,3 +372,15 @@ existing emitted runtime/allocator implementations where behavior already agrees
 No measured performance or code-size reduction is promised. The purpose of this
 reordering is to remove duplicate accounts of execution, and then measure/review
 what was actually simplified.
+
+### Indexed storage and nested literal inspection
+
+Address selection now yields the element slot. Only scalar reads schedule a
+Load. BeginStore attaches that exact address before scheduling the RHS. For a
+nested literal, copy a borrowed child at evaluation time but delay moves until
+all children have completed. Redirect each draft operand to its transfer, not
+the owner. This separates snapshot order from transfer order without an extra
+argument array. Under build/ch08-ir/index01 the O0 build, 14 ownership cases
+(ref-, index- and nested, including index-order mutation), and 21 scalar cases
+(with snapshot mutation) passed, zero statuses and empty stderr. Root-body
+subset only; no early-exit, pending-transfer or IR lifetime proof.
