@@ -187,7 +187,23 @@ This is local standalone destruction, not the future relationship teardown algor
 
 ## Counted holders reuse the ownership machinery
 
-A newly allocated counted object starts with one owning holder. A value read retains before making another holder. A move transfers the handle and empties the source. Release first empties the holder, then decrements the count; reaching zero invokes the same generated destructor. In safe mode, guard count overflow before incrementing, with the distinct `LYR012` fatal diagnostic. This applies the normal no-overflow rule to reference counting; it is not a different arithmetic policy. The retain helper emits C directly, bypassing ordinary Lyric addition lowering, so it must explicitly emit this check for both AoS and SoA representations. In unsafe mode, omit the overflow guard but preserve the increment and all retain/release behavior. Empty internal holders release nothing.
+A newly allocated counted object starts with one owning holder. A value read retains before making another holder. A move transfers the handle and empties the source. Release first empties the holder, then decrements the count; on zero, restore one **destruction hold** before entering the same generated destructor. In safe mode, guard count overflow before incrementing, with the distinct `LYR012` fatal diagnostic. This applies the normal no-overflow rule to reference counting; it is not a different arithmetic policy. The retain helper emits C directly, bypassing ordinary Lyric addition lowering, so it must explicitly emit this check for both AoS and SoA representations. In unsafe mode, omit the overflow guard but preserve the increment and all retain/release behavior. Empty internal holders release nothing.
+
+Zero triggers destruction. It is not the count at which we run user code.
+Suppose the last application holder releases a box. Decrement from one to
+zero, restore one for teardown, and mark the slot destroying. If cleanup needs
+a temporary counted holder, its retain and release take the count from one to
+two and back to one. No retain ever has to resurrect an object at zero. The
+hold spans the hook and all generated cleanup. It does not make the object
+live again or permit a holder to escape. The destroying state still prevents
+reentry. A borrowed field read needs no retain in the first place.
+
+At `ReclaimObject`, exactly one reference must remain: the hold. The independent
+IR evaluator checks this now; the later debug runtime checks it too. Reclaim the
+slot directly, discarding the hold. Releasing it in the ordinary way would reach
+zero again and start destruction a second time. Establish the hold in both safe
+and unsafe code, not just in debug builds. Only the last release pays for the
+extra write. Chapter 13 uses the same rule during relationship teardown.
 
 Use Chapter 8’s lowering stack for arrays and counted holders together. Release in reverse acquisition order, not in groups by type. Emission translates these operations; it keeps no scope owner list. Counted scalar value parameters own transferred holders. Aggregate parameters borrow; fresh aggregate arguments remain caller-owned through the call, and the result is registered before their cleanup. Ordinary method `self` owns the counted receiver supplied by the caller. Constructor and final-hook `self` are borrowed; neither creates another owner merely to execute that body.
 

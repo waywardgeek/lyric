@@ -187,11 +187,19 @@ def execute(document, expected_objects=None, expected_hooks=None):
         assert references.get(handle, 0) > 0, 'release dead object'
         references[handle] -= 1
         if references[handle] == 0:
+            # Only the last release pays for the destruction hold. Never run
+            # user code at zero or release this hold through the normal path.
+            references[handle] = 1
             call(objects[handle][0], [handle], destruction=True)
 
     def call(symbol, actuals, destruction=False):
         nonlocal hook_calls
         function = (destructors if destruction else functions)[symbol]
+        if destruction:
+            handle, = actuals
+            nominal, fields, destroying = objects[handle]
+            assert nominal == symbol and not destroying, 'invalid or recursive destruction'
+            objects[handle] = (nominal, fields, True)
         if not destruction and function['name'] == 'finish':
             hook_calls += 1
         nodes = {n['id']: n for n in function['nodes']}
@@ -211,7 +219,7 @@ def execute(document, expected_objects=None, expected_hooks=None):
             reference = addresses[ident]
             handle, field = reference[:2]
             assert handle in objects, 'field access on destroyed object'
-            nominal, fields = objects[handle]
+            nominal, fields, _ = objects[handle]
             if len(reference) == 3:
                 assert reference[2] == generations[nominal], 'stale captured field address'
             return fields, field
@@ -281,20 +289,24 @@ def execute(document, expected_objects=None, expected_hooks=None):
                 nominal = n['symbolId']
                 assert nominal == n['classId'], 'allocation class/type mismatch'
                 generations[nominal] = generations.get(nominal, 0) + 1
-                objects[object_serial] = (nominal, {})
+                objects[object_serial] = (nominal, {}, False)
                 values[ident] = object_serial
                 if n['counted']:
                     references[object_serial] = 1
             elif kind == 'DestroyObject':
-                values[ident] = call(n['symbolId'], [get(operands[0])], destruction=True)
+                handle = get(operands[0])
+                assert handle not in references, 'explicit counted destruction'
+                values[ident] = call(n['symbolId'], [handle], destruction=True)
             elif kind == 'ReclaimObject':
                 assert function['kind'] == 'Destruction', 'reclamation outside destruction body'
                 assert function['symbolId'] == n['symbolId'], 'wrong generated body'
                 handle = get(operands[0])
                 assert handle in objects, 'double destruction or invalid object'
                 assert objects[handle][0] == n['symbolId'], 'wrong destruction class'
-                assert references.get(handle, 0) == 0, 'reclaim with live counted holders'
-                references.pop(handle, None)
+                assert handle == actuals[0] and objects[handle][2], 'wrong destruction receiver'
+                if handle in references:
+                    assert references[handle] == 1, 'unbalanced destruction references'
+                    del references[handle]  # Discard the hold with the slot, not another release.
                 del objects[handle]
                 values[ident] = None
             elif kind == 'SelectField':

@@ -275,8 +275,11 @@ count. Deliberate missing-retain and missing-release graphs must be rejected.
 A node's `counted` inspection flag exposes its nominal type's checked class role.
 `Ref` reads a live handle and increments its count, producing an owning holder.
 `Move` empties the source holder without a count update. `Unref` empties its operand
-before decrementing; an empty holder is harmless and zero calls the generated
-class destruction body. The body calls the hook, releases fields, then reclaims.
+before decrementing; an empty holder is harmless. On zero, restore one destruction
+hold before entering the generated body. The hook and field cleanup may balance
+temporary retains against that hold. Reclamation requires exactly one remaining
+reference and discards it directly. Recursive destruction and explicit counted
+destruction are invalid. Ordinary slots have no count.
 `Ref` is not a storage borrow; `Borrow` remains the non-owning address operation.
 
 Counted scalar value parameters consume transferred holders; ordinary aggregate
