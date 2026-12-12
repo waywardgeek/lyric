@@ -44,4 +44,3 @@ func emission_prepare(compilation: Compilation)
 func emission_program(compilation: Compilation, output: ref [u8]) -> Result<unit>
 func emission_checked(compilation: Compilation, output: ref [u8]) -> Result<unit>
 func emission_site(output: ref [u8], source: SourceFile, node: SyntaxNode)
-func emission_array_depth(semantic_type: SemanticType) -> u64

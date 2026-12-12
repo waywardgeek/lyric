@@ -2,16 +2,6 @@ package compiler
 
 import "common"
 
-func emission_array_depth(semantic_type: SemanticType) -> u64 {
-    var element = semantic_type
-    var depth = 0u64
-    while element.kind is ScalarKind.Array {
-        depth += 1u64
-        element = element.element.get_parent()!
-    }
-    return depth
-}
-
 // A Local is a slot. Every other Address already holds a C pointer.
 func emission_pointer(node: IrNode) -> bool {
     return node.result is Address && !(node.kind is Local)
@@ -63,17 +53,13 @@ func emission_array(output: ref [u8], source: SourceFile, node: IrNode) -> Resul
     if kind is Move {
         let empty = if array.kind is Class { "0" } else { "(ly_array){0}" }
         append_text(ref output, f"t{id} = {place};\n{place} = {empty};\n")
-    } else if kind is FreeArray {
-        let depth = emission_array_depth(array)
-        append_text(ref output, f"ly_array_drop(&{place}, {depth});\n")
     } else if kind is ArrayLength || kind is ArrayCapacity {
         let field = if kind is ArrayLength { "length" } else { "capacity" }
         append_text(ref output, f"t{id} = {place}.{field};\n")
     } else {
-        if node.origin == null {
+        if node.origin == null && !(kind is FreeArray) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing array operation site"))
         }
-        let origin: SyntaxNode = node.origin!
         let last: IrNode = node.operands.get_last()!.definition.get_parent()!
         let value = last.output_id
         let element = array.element.get_parent()!
@@ -83,18 +69,18 @@ func emission_array(output: ref [u8], source: SourceFile, node: IrNode) -> Resul
             let signed = semantic_signed(last.semantic_type.get_parent()!.kind)
             append_text(ref output, if signed { f"t{value} < 0" } else { "false" })
             append_text(ref output, ", ")
-            emission_site(ref output, source, origin)
+            emission_site(ref output, source, node.origin!)
             append_text(ref output, ")];\n")
         } else if kind is ArrayPush || kind is ArrayReserve {
             // The second operand is already a value, even for a.push(a[0]).
             if kind is ArrayPush {
                 append_text(ref output, f"if ({place}.length == UINT64_MAX) ly_fail(\"LYR007\", ")
-                emission_site(ref output, source, origin)
+                emission_site(ref output, source, node.origin!)
                 append_text(ref output, ", \"array size is not representable\");\n")
             }
             let required = if kind is ArrayPush { f"{place}.length + 1" } else { f"t{value}" }
             append_text(ref output, f"ly_array_reserve(&{place}, {required}, sizeof({c_type}), ")
-            emission_site(ref output, source, origin)
+            emission_site(ref output, source, node.origin!)
             append_text(ref output, ");\n")
             if kind is ArrayPush {
                 append_text(ref output, f"(({c_type} *){place}.data)[{place}.length] = t{value};\n{place}.length++;\n")
@@ -107,18 +93,35 @@ func emission_array(output: ref [u8], source: SourceFile, node: IrNode) -> Resul
                 leaf = leaf.element.get_parent()!
                 depth += 1u64
             }
+            let counted = leaf.kind is Class && leaf.class_symbol.get_child()!.counted_class
+            if kind is FreeArray && !counted {
+                append_text(ref output, f"ly_array_drop(&{place}, {depth});\n")
+                return Result<unit>.Ok(())
+            }
+            if node.origin == null {
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing counted release site"))
+            }
             let scalar = emission_storage_type(leaf)
+            let prefix = if counted { scalar } else { "ly" }
+            let size = if counted { "" } else { f"sizeof({scalar}), " }
             if kind is Copy {
-                append_text(ref output, f"t{id} = ly_array_copy({place}, {depth}, sizeof({scalar}), ")
-            } else if kind is ArrayResize || kind is ArrayTruncate {
+                append_text(ref output, f"t{id} = {prefix}_array_copy({place}, {depth}, {size}")
+            } else if kind is ArrayResize || kind is ArrayTruncate || kind is FreeArray {
+                // Only direct handle elements lack a default, even in unsafe code.
+                if kind is ArrayResize && element.kind is Class {
+                    append_text(ref output, f"if (t{value} > {place}.length) ly_fail(\"LYR011\", ")
+                    emission_site(ref output, source, node.origin!)
+                    append_text(ref output, ", \"array element has no default value\");\n")
+                }
                 let truncate = if kind is ArrayTruncate { "true" } else { "false" }
-                append_text(ref output, f"ly_array_resize(&{place}, t{value}, {depth}, sizeof({scalar}), {truncate}, ")
+                let length = if kind is FreeArray { "0" } else { f"t{value}" }
+                append_text(ref output, f"{prefix}_array_resize(&{place}, {length}, {depth}, {size}{truncate}, ")
             } else {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Unknown IR array operation"))
             }
-            emission_site(ref output, source, origin)
+            emission_site(ref output, source, node.origin!)
             append_text(ref output, ");\n")
-            if !(kind is Copy) {
+            if !(kind is Copy) && !(kind is FreeArray) {
                 append_text(ref output, f"t{id} = (ly_unit){{0}};\n")
             }
         }
