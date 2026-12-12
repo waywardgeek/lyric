@@ -94,3 +94,7 @@ rejection boundary. No O2 compiler run or new IR implementation is implied.
   his scratch source untouched. Array-slot borrows must not span buffer relocation.
 - Temporary-array backing-store cache is queued for later benchmark work, not part
   of this refactoring or a reason to change the bootstrap/runtime allocator now.
+
+### Class C helper recovery
+
+Chapter 8 has no class operations to emit. The uncalled layout, field, destruction and class-array helper drafts are recoverable at `238dfca` in `edition-2/src/emission/classes.ly`, with the leaf selector in `src/emission/arrays.ly` and declarations in `src/common/emission.ly`. For Chapter 9, review them against the IR contracts before adapting them. In particular, verify zero-count guards before decrement, reacquisition after hooks and explicit cleanup ordering. Their presence in that tree is not evidence of integrated class support.

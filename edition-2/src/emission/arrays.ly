@@ -1,6 +1,7 @@
 package compiler
 
 import "common"
+
 func emission_array_depth(semantic_type: SemanticType) -> u64 {
     var element = semantic_type
     var depth = 0u64
@@ -9,19 +10,6 @@ func emission_array_depth(semantic_type: SemanticType) -> u64 {
         element = element.element.get_parent()!
     }
     return depth
-}
-// Scalar arrays keep the generic runtime; nominal leaves use their declared
-// class helper family. No runtime registry or per-element indirect call exists.
-func emission_array_operation(semantic_type: SemanticType, operation: [u8]) -> [u8] {
-    var leaf = semantic_type
-    while leaf.kind is ScalarKind.Array {
-        leaf = leaf.element.get_parent()!
-    }
-    if leaf.kind is ScalarKind.Class {
-        let object_class = leaf.class_symbol.get_child()!
-        return f"ly_c{object_class.output_id}_array_{operation}"
-    }
-    return f"ly_array_{operation}"
 }
 
 // A Local is a slot. Every other Address already holds a C pointer.

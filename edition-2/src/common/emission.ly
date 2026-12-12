@@ -37,13 +37,7 @@ func emission_runtime(output: ref [u8], unsafe_mode: bool)
 
 // Collect interned literal payloads from checked IR before writing declarations.
 func emission_prepare(compilation: Compilation)
-// Declare nominal handles before storage and signatures that reference classes.
-func emission_class_handle(output: ref [u8], object_class: SemanticSymbol,
-    layout: ClassLayout)
-// Emit layout storage and checked slot allocator after all handle declarations.
-// Destruction returns slots to this pool.
-func emission_class_storage(output: ref [u8], object_class: SemanticSymbol,
-    layout: ClassLayout)
+
 // The buffer is provisional until publication. Execution, labels and cleanup
 // belong to the IR, not to a second stack of emission obligations.
 struct EmissionState {
@@ -57,19 +51,3 @@ func emission_program(compilation: Compilation, state: ref EmissionState) -> Res
 func emission_checked(compilation: Compilation, state: ref EmissionState) -> Result<unit>
 func emission_site(output: ref [u8], source: SourceFile, node: SyntaxNode)
 func emission_array_depth(semantic_type: SemanticType) -> u64
-
-// Append a field lvalue using an already evaluated receiver handle. Ordinary
-// stores invoke this after RHS evaluation; explicit acquisition invokes it now.
-func emission_field_place(output: ref [u8], field: SemanticSymbol,
-    receiver: u64, layout: ClassLayout)
-
-// Define slot teardown after callable prototypes. The hook precedes field cleanup;
-// SoA storage is reacquired through the handle after any user-code relocation.
-func emission_class_destroy(output: ref [u8], object_class: SemanticSymbol,
-    layout: ClassLayout)
-
-// Select array ownership operations directly from the permanent leaf type.
-func emission_array_operation(semantic_type: SemanticType, operation: [u8]) -> [u8]
-// Emit layout-specific class leaf copy, cleanup and no-default growth rules.
-func emission_class_arrays(output: ref [u8], source: SourceFile,
-    object_class: SemanticSymbol)
