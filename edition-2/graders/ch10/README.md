@@ -155,11 +155,11 @@ caller locals. Every declared default is type-checked even when overridden.
 Default calls participate in transitive destruction and borrow-invalidation checks;
 conditional defaults also preserve returned ownership through local cleanup.
 
-Method checks cover value-copy receivers, explicit writable reference receivers,
+Method checks cover borrowed receivers and explicit copies, explicit writable reference receivers,
 static calls, receiver snapshots, and later-argument borrow invalidation. Separate
 qualified bodies match the original member by canonical parameter/result types,
-reference modes, and receiver status. Ordinary parameter names may differ: the
-body uses its own names, while both declarations and bodies obey no-shadowing.
+reference modes, and receiver status. Parameter names must match exactly.
+Both declarations and bodies obey no-shadowing.
 All signatures must match exactly; there is one callable, not a wrapper or a new
 overload. `LYC342` rejects missing, duplicate, undeclared, or mismatched bodies.
 These fixtures place declarations and bodies in one input file; they do not

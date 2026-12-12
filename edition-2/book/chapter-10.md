@@ -2,16 +2,16 @@
 
 <!-- common-revisions:start -->
 
-**Extended model — Chapter 10.** Type identity is already analysis-owned. This chapter extends the canonical model with tuple positions, and extends scopes and body identities.
+**Extended model — Chapter 10.** Chapter 4 gave us permanent type identities shared across compilations. This chapter extends the canonical model with tuple positions, and extends scopes and body identities.
 
 **Canonical identity and tuple positions.**
 
 ![Canonical identity and tuple positions; extended Chapter 10 model.](figures/ch10-canonical.svg)
 
-- **SemanticType:** One analysis-owned canonical identity. Immutable keys depend on element, nominal declaration, or ordered tuple components; retirement invalidates users, never shared ingredients.
-- **SemanticTypeComponent:** One tuple-owned position, with a non-owning dependency on its shared component type. Repeated component identities still have distinct positions.
+- **SemanticType:** A permanent identity in the driver’s `CanonicalTypes` table. A tuple key is its ordered sequence of canonical component identities.
+- **SemanticTypeComponent:** One permanent position in that sequence. Two positions can name the same type.
 
-[Exact source fields, predecessors, and retirement rules](figures/ch10-relationships.md).
+[Type relationships and analysis teardown](figures/ch10-relationships.md).
 
 **Member and initializer scopes.**
 
@@ -49,7 +49,7 @@ This chapter builds both foundations on Chapter 9's execution representation. We
 
 ## TL;DR
 
-Intern types within each semantic analysis. Scalars use their scalar kind; arrays use their canonical element type; tuples use their ordered canonical component types; nominal types use the actual declaration identity. Hashes select candidates, not answers. Published keys do not change.
+Intern types in the same permanent table across compilations. Scalars use their scalar kind; arrays use their canonical element type; tuples use their ordered canonical component types; nominal types use the actual declaration identity. Hashes select candidates, not answers. Published keys do not change.
 
 Construct aggregates in the language's evaluation order, then assemble fields in declaration order. Copy owned components according to their existing ownership rules. Copy reference fields as aliases, never as owners of their referents. Keep a value snapshot distinct from an address that observes live storage.
 
@@ -59,29 +59,25 @@ Allow contained borrows in local values and synchronous calls, with lifetime che
 
 Suppose two expressions independently produce the type `(i32, [u8])`. Their source syntax differs, but their structural type is the same: the same two component types, in the same order. Conversely, two structs with identical fields remain different types when they have different declarations. Shape is not nominal identity.
 
-Extend the canonical declarations in Common with ordered tuple components. A `SemanticType` is an identity-bearing object strongly owned by one `SemanticAnalysis`, not a disposable value descriptor. Its live key contains the kind and applicable scalar tag, element type, nominal declaration, or ordered tuple components. The analysis owns the interning index. `Common/SemanticTypes.cs` is the historical C# location: preserve the Common/module responsibility in Lyric, not the C# file mechanics. Do not add a global table or another mutable descriptor that must be synchronized with the canonical object.
+Extend `SemanticType` in Common, not `SemanticAnalysis`. The driver supplies one `CanonicalTypes` table. Both classes are `create_only`. Checking another function, or even another compilation with that table, must not allocate another `(i32, [u8])`.
 
-Implement lookup in the semantic module. Validate that every dependency is live and belongs to this analysis before publishing a new type. Compute a hash, select the bucket, then compare every candidate's complete key. For a tuple, compare both component count and each component identity in order. For a nominal type, compare the actual declaration object, not its spelling. Return the existing object on a match; construct and register one new object on a miss.
+Use the same boundary as `canonical_array` in `src/semantics/types.ly`. Gather the canonical components in order and check that each belongs to the destination table before publishing anything. Hash the ordered key and look it up in `entries`. Compare the kind, length and every component identity in order. A hash collision is not a match. On a hit, return the existing type without allocating **any permanent positions**. Only on a miss construct the type and its positions. Finish the key before inserting it. Never edit a published key; ask for another type instead.
 
-The hash is only a bucket selector. Different keys may have the same hash. Correctness comes from the complete comparison. Once all types are constructed through this boundary, ordinary object identity answers type equality within the analysis. This is a representation guarantee, not a measured performance claim.
+For nominal types, `canonical_nominal` saves the permanent identity on the declaration syntax. Rechecking that declaration reuses the identity. A new declaration with the same spelling gets a different identity. The diagnostic name can contribute to the hash without deciding equality.
 
 Canonical identity answers exact type equality, not whether a language conversion is permitted. Preserve the existing scalar widening rules at checked conversion boundaries. A scalar value with no address or contained-alias slots carries no alias state to transport; do not make an exact-type assertion in that transport path reject an already-validated scalar conversion. Reference and aggregate occurrence shapes still require their exact contracts.
 
 ### Ordered occurrences are relationships too
 
-The type `(i32, i32)` has two component occurrences even though both point to the same canonical scalar type. Represent the positions with distinct ordered `SemanticTypeComponent` links. The tuple owns these links; each component type records its reverse uses. Do not deduplicate the positions merely because their targets are identical.
+Follow `(i32, i32)` in the figure. The tuple has two ordered `SemanticTypeComponent` occurrences, at positions zero and one. Each links to the same permanent `i32`. Walking back from `i32` reaches both uses. Deduplicating the positions would turn a pair into a singleton. All three kinds of participant are permanent, so these links provide navigation, not destruction ownership.
 
-Array-element and nominal-declaration dependencies also have reverse memberships. Symbols, semantic facts and IR nodes retain their type relationships through declared operations. These links let retirement find dependents directly instead of searching the entire compilation or leaving stale references behind.
+### Retire the analysis, not its vocabulary
 
-Published keys cannot be edited in place. Changing a key would both invalidate the hash index and change the meaning seen by existing users. Request another canonical type instead.
+Suppose we discard a checked program but keep its syntax for another check. Retire the derived IR and the analysis’s facts, symbols and scopes as before. Destroying a nominal symbol detaches its live `class_symbol` link. The permanent identity retains neither the syntax nor the symbol. A surviving declaration still knows its identity, but inspecting a field requires a live declaration in the current analysis. Even a nested array of that type cannot recover an ownership policy from the name alone.
 
-### Retire users, not shared ingredients
+The price is that distinct keys and their positions accumulate for the process lifetime. A rejected foreign component must leave the table and all memberships unchanged. Repeated successful lookups must not add positions. Check these properties in the model; serialized IDs cannot prove them.
 
-Canonical type retirement first clears derived IR. While the type is live, prevent reentrant retirement and detach the nominal dependency through its complete two-way relationship operation before walking dependents. This keeps member invalidation from reentering the same nominal relationship through its owner. Retire dependent tuples and arrays and attached facts and symbols, destroy owned component links, and complete removal from the element and analysis memberships. Fetch each next dependent from a surviving live collection; cascading retirement can destroy other pending users. A saved handle does not retain a destroyed Lyric object, and no retired flag permits inspecting it afterward. Coordinate explicit retirement with generated relationship cleanup so each detach happens once.
-
-Destroying a tuple does not destroy its component types. Other types and symbols may still use them. Dependency retirement runs toward users, not toward shared ingredients. Each relationship operation updates both ends, and a refused cross-analysis attachment must leave the existing model unchanged.
-
-This gives the student two separate checks to make: equivalent live keys return the same object, and retiring an object leaves no live dependent holding a stale type relationship. An inspection document can expose canonical IDs and ordered dependencies, but serialized IDs alone do not prove the in-memory lifecycle is correct.
+For `--inspect-ir`, start at the current program’s typed nodes and follow array elements and tuple positions. Emit just that closure, not the permanent table. A previous compilation may have interned types that this program never mentions. Assign document-local labels and clear them after use.
 
 ## 2. Build tuples without losing evaluation or ownership
 
@@ -351,7 +347,7 @@ Start from your accepted Chapter 9 implementation in your assigned solution work
 
 Implement the increment in checked stages:
 
-1. Extend the analysis-owned canonical identities from Chapters 4 and 7 with this chapter’s compound types. Preserve complete keys, collision checks, two-way dependency relationships, refusal without mutation, and retirement. Extend `--inspect-ir` with the documented type table without breaking older inspection fields.
+1. Extend the permanent canonical identities from Chapters 4, 7 and 9 with compound types. Preserve complete keys, collision checks, reciprocal links, refusal without mutation and analysis teardown without type retirement. Extend `--inspect-ir` with the documented type table without breaking older inspection fields.
 2. Add ordered tuple types and values, numeric selection, and nested declaration destructuring. Preserve one evaluation, exact shape checks, no shadowing, and named ownership before discard cleanup.
 3. Add nominal struct declarations, finite-layout validation, named construction, fresh declaration-scoped defaults, and independent value copies. Keep written evaluation order separate from declaration storage order.
 4. Implement the established borrowing, explicit-copy, and explicit-reference receiver modes and separate qualified bodies on the original callable identity. Match complete signatures, including parameter names and acquisition modes. Retain the existing CLI scope; these checks do not require inventing a package loader.
