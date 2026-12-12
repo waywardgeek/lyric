@@ -329,27 +329,57 @@ Structural review remains necessary: trace nominal backlinks, constructor refusa
 
 ## Take it for a Spin
 
-The following command and observations belong to the original C# edition. Adapt invocation at chapter entry before using this walkthrough with the Lyric implementation; no Edition 2 run is claimed here. From the original repository root, run:
+From the Edition 2 root with `build/O2/lyric` built, run this in a fresh shell.
+Predict who releases the ticket if `take` never starts. The temporary directory
+keeps the source, IR, C and binaries for inspection.
 
 ```sh
-make spin08 DOTNET=/absolute/path/to/dotnet
+set -eu
+work=$(mktemp -d)
+cat >"$work/ticket.ly" <<'LYRIC'
+value class Ticket {
+    func Ticket(self) {}
+    final func finish(self) { print("drop;") }
+}
+func take(ticket: Ticket, n: i32) { print("call;") }
+func attempt(stop: bool) {
+    take(Ticket(), if stop { return } else { 1 })
+}
+func main() {
+    attempt(true)
+    print("|")
+    attempt(false)
+}
+LYRIC
+build/O2/lyric --inspect-ir "$work/ticket.ly" >"$work/ir.json"
+for layout in aos soa; do
+    set --
+    if [ "$layout" = soa ]; then set -- --soa; fi
+    build/O2/lyric --emit-c "$@" "$work/ticket.ly" >"$work/$layout.c"
+    cc -O2 "$work/$layout.c" -lm -o "$work/$layout"
+    "$work/$layout"
+    printf '\n'
+done
+printf 'Inspect %s/ir.json\n' "$work"
 ```
 
-Or use `make spin08` when the SDK is on PATH. This builds Release first, prints the example programs, emits C for both AoS and SoA, compiles with your installed `CC` at `-O2`, and executes disposable local binaries. Python 3 and the exercise toolchain are required. No credentials, network services, installations, or service costs are involved. Temporary source, C, and executable files are removed automatically.
-
-The successful example constructs one counted Counter, copies an array containing its handle, and mutates that object through the second array. Assertions verify that the first array sees the same object mutation, and that releasing its own storage does not destroy the object retained elsewhere. For each layout, expect:
+Expect `drop;|call;drop;` twice, once per layout, then the inspection path.
+The bar separates two calls to `attempt`. Follow the region's `children` in
+execution order, not the labels in the arena. Follow `operands` back to the
+holder. Here is the ownership path, omitting the scalar instructions:
 
 ```text
-Independent arrays, shared object
-Finalized once
-Helper returned
+Ticket() → caller owns temporary
+    stop → Unref temporary → return
+    else → yield 1 → Move temporary → take owns parameter
+                                    → print call; → Unref parameter
+                                    → caller cleans empty temporary
 ```
 
-The single finalization occurs when the helper's remaining holders are released. This illustrates the implemented immediate-release backend, not an ordering guarantee between unrelated objects.
-
-The second example borrows a scalar field, allocates another object of that class, and then attempts to write through the old borrow. It must report `LYC326` at that later write and print `Expected static rejection observed.` Both layouts reject it, even though this AoS allocator happens not to move its chunks. Move the write before the allocation in a disposable copy to explore last-use acceptance.
-
-Read the printed programs and explain which objects are shared, which array slots are independent, and why an index handle survives allocation while a selected field pointer may not. The scripted walkthrough has passed; your own use and acceptance remain separate from that automated evidence.
+The first `drop;` comes from the caller. The second comes from `take`.
+Moving as soon as the first argument finished would leave a transfer without
+a consumer on early return. Delaying construction instead would skip its
+side effects. Evaluate now, transfer only when every argument is ready.
 
 ### Sources for the virtual-memory discussion
 

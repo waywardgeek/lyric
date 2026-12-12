@@ -91,3 +91,21 @@ ownership IR cases. In `pair02` a private O0 driver redirected the second
 constructor's receiver to the first allocation of the same class. Validation
 refused the edit at operation checking and accepted the repair. This did not
 independently inject a misplaced final hook or exercise native execution.
+
+## An interrupted call
+
+`1aa497c` `compiler/IR/Lowering.cs` (around 640–725) stages results in an
+`IrNode[]`, transfers after evaluation, then attaches inputs. The array makes
+receiver slot zero easy to see. Edition 2's `ir_transfer_inputs` walks the
+actual operand occurrences alongside the formals, skipping borrowed inputs.
+It redirects each owning occurrence to its Move, paying for reverse-use link
+updates but avoiding a second argument buffer. Both completion loops do work
+linear in arity. The compiler's owner stack is still needed: it answers a
+different question, what to release if we never reach completion.
+
+In `args01` the development compiler's `attempt` dump showed early Unref 10,
+Move 15 and trailing Unref 16 all naming allocation 5. Call 3 consumes 15,
+not 5. In `take`, Unref releases the incoming parameter. These labels describe
+one dump, not the interface. `spin01` ran the chapter shell block with the
+same O2 development binary and native `cc -O2`: each layout printed
+`drop;|call;drop;`. Output alone cannot identify the releasing instruction.
