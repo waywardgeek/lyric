@@ -103,6 +103,8 @@ func semantic_single_assignment(symbol: SemanticSymbol) -> bool
 
 // Scalar queries derive from the canonical kind; no cached duplicate metadata.
 // Width returns zero for nonintegers. Range checks reject nonintegers.
+// Aggregate parameters borrow storage, even when no contents need cleanup.
+func semantic_aggregate(kind: ScalarKind) -> bool
 func semantic_integer_width(kind: ScalarKind) -> u64
 func semantic_signed(kind: ScalarKind) -> bool
 func semantic_float(kind: ScalarKind) -> bool

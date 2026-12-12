@@ -2,7 +2,7 @@ package compiler
 import "common"
 
 func ir_borrowed_storage(symbol: SemanticSymbol) -> bool {
-    return !(symbol.acquisition is Value) || (symbol.semantic_type!.kind is Array && !symbol.owns_array)
+    return !(symbol.acquisition is Value) || (semantic_aggregate(symbol.semantic_type!.kind) && !symbol.owns_aggregate)
 }
 
 func ir_counted(t: SemanticType) -> bool {
@@ -22,7 +22,7 @@ func ir_borrowed_receiver(declaration: SemanticSymbol) -> bool {
 
 func ir_owning_binding(symbol: SemanticSymbol) -> bool {
     if !ir_counted(symbol.semantic_type!) {
-        return symbol.owns_array
+        return symbol.owns_aggregate
     }
     if !(symbol.acquisition is Value) {
         return false

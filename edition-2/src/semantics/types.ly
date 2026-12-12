@@ -154,6 +154,10 @@ func SemanticFact.SemanticFact(self, semantic_type: SemanticType,
     self.object_operation = ObjectOperation.None
 }
 
+func semantic_aggregate(kind: ScalarKind) -> bool {
+    return kind is ScalarKind.Array || kind is ScalarKind.Tuple
+}
+
 func semantic_integer_width(kind: ScalarKind) -> u64 {
     if kind is ScalarKind.I8 || kind is ScalarKind.U8 {
         return 8u64

@@ -31,11 +31,11 @@ func semantic_acquired_node(source: SourceFile, node: SyntaxNode) -> SyntaxNode 
     return semantic_unwrap(plain)
 }
 
-// A fixed array binding selects a descriptor. Replacing its contents is a
+// A fixed aggregate binding selects storage. Replacing its contents is a
 // storage write, not a change of binding. Check read-only permission separately.
 func semantic_single_assignment(symbol: SemanticSymbol) -> bool {
     return (symbol.acquisition is Acquisition.Value && !symbol.mutable_binding &&
-        (symbol.semantic_type == null || !(symbol.semantic_type!.kind is ScalarKind.Array)))
+        (symbol.semantic_type == null || !semantic_aggregate(symbol.semantic_type!.kind)))
 }
 
 // Check the existing place, never manufacture a temporary to satisfy ref.
@@ -75,7 +75,7 @@ func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
 // This is storage provenance, not access permission. A computed conditional
 // produces a fresh owner even when its selected tail borrows existing storage;
 // lowering must copy that tail before its source scope is cleaned up.
-func semantic_fresh_array(source: SourceFile, node: SyntaxNode) -> bool {
+func semantic_fresh_aggregate(source: SourceFile, node: SyntaxNode) -> bool {
     let plain = semantic_unwrap(node)
     if (plain.kind is SyntaxKind.Array || plain.kind is SyntaxKind.String
         || plain.kind is SyntaxKind.Call || plain.kind is SyntaxKind.If) {

@@ -63,7 +63,7 @@ func SemanticSymbol.SemanticSymbol(self, scope: SemanticScope, declaration: Synt
     self.counted_class = false
     self.acquisition = Acquisition.Value
     self.read_only_storage = false
-    self.owns_array = false
+    self.owns_aggregate = false
     // An incoming self is assigned even when its fields are not.
     self.definitely_assigned = kind is SymbolKind.Parameter
     self.possibly_assigned = self.definitely_assigned

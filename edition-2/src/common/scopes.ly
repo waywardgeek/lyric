@@ -31,7 +31,7 @@ enum SymbolKind { Type; Function; Parameter; Local; Class; Field; }
 enum Acquisition { Value, Ref, ConstRef }
 // True only for syntax that produces fresh array storage after successful
 // checking. Transparent groups preserve the role; names and projections borrow.
-func semantic_fresh_array(source: SourceFile, node: SyntaxNode) -> bool
+func semantic_fresh_aggregate(source: SourceFile, node: SyntaxNode) -> bool
 func semantic_acquisition(source: SourceFile, node: SyntaxNode) -> Acquisition
 func semantic_acquired_node(source: SourceFile, node: SyntaxNode) -> SyntaxNode
 func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
@@ -93,13 +93,13 @@ class SemanticSymbol {
     // True only for value-class declarations; their holders release them.
     counted_class: bool
     acquisition: Acquisition
-    // Borrowed array locals preserve access permission from their initializer.
+    // Borrowed aggregate locals preserve access permission from their initializer.
     // A fresh copy owns writable storage even when its input is read-only.
     read_only_storage: bool
-    // Array storage role fixed by the checked declaration. Borrowed names and
+    // Aggregate storage role fixed by the checked declaration. Borrowed names and
     // projections never become owners merely because the binding is writable.
     // Parameters remain nonowning; fresh results and empty local slots own.
-    owns_array: bool
+    owns_aggregate: bool
     definitely_assigned: bool
     possibly_assigned: bool
     // Temporary extension for nested conditional checking. Empty outside the

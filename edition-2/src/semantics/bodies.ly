@@ -72,14 +72,14 @@ func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
     symbol.semantic_type = declared!
     symbol.acquisition = mode
     symbol.read_only_storage = mode is Acquisition.ConstRef
-    if next != null && declared!.kind is ScalarKind.Array {
+    if next != null && semantic_aggregate(declared!.kind) {
         symbol.read_only_storage = symbol.read_only_storage || next!.fact!.read_only_storage
     }
-    symbol.owns_array = false
-    if declared!.kind is ScalarKind.Array && mode is Acquisition.Value {
-        symbol.owns_array = next == null
+    symbol.owns_aggregate = false
+    if semantic_aggregate(declared!.kind) && mode is Acquisition.Value {
+        symbol.owns_aggregate = next == null
         if next != null {
-            symbol.owns_array = semantic_fresh_array(source, next!)
+            symbol.owns_aggregate = semantic_fresh_aggregate(source, next!)
         }
     }
     symbol.definitely_assigned = next != null
@@ -333,12 +333,12 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
                 if value != null {
                     let fact = semantic_expression(analysis, source, scope, value!, return_type)?
                     semantic_require_type(analysis, source, value!, return_type, fact.semantic_type)?
-                    if return_type.kind is ScalarKind.Array {
+                    if semantic_aggregate(return_type.kind) {
                         let returned = semantic_unwrap(value!)
-                        var transferable = semantic_fresh_array(source, returned)
+                        var transferable = semantic_fresh_aggregate(source, returned)
                         if returned.kind is SyntaxKind.Name {
                             let symbol = returned.binding.get_child()!.symbol.get_parent()!
-                            transferable = symbol.owns_array
+                            transferable = symbol.owns_aggregate
                         }
                         if !transferable {
                             return Result<bool>.Err(semantic_unsupported(analysis, source, returned))
