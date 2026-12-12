@@ -99,6 +99,8 @@ func ir_write_type(output: ref [u8], program: IrProgram, item: SemanticType) {
     append_text(ref output, ",\"kind\":")
     if item.kind is Array {
         append_text(ref output, "\"Array\",\"scalar\":null")
+    } else if item.kind is Tuple {
+        append_text(ref output, "\"Tuple\",\"scalar\":null")
     } else if item.kind is Class {
         append_text(ref output, "\"Nominal\",\"scalar\":null")
     } else {
@@ -109,7 +111,17 @@ func ir_write_type(output: ref [u8], program: IrProgram, item: SemanticType) {
     ir_write_type_id(ref output, program, item.element.get_parent())
     append_text(ref output, ",\"classId\":")
     ir_write_class(ref output, item.class_symbol.get_child())
-    append_text(ref output, ",\"componentTypeIds\":[]}")
+    append_text(ref output, ",\"componentTypeIds\":[")
+    var index = 0u64
+    while index < item.components.get_length() {
+        if index != 0u64 {
+            output.push(44u8)
+        }
+        let position = item.components.get_at(index)
+        ir_write_type_id(ref output, program, position.target.get_parent())
+        index += 1u64
+    }
+    append_text(ref output, "]}")
 }
 
 func ir_write_scalar(output: ref [u8], kind: ScalarKind) {

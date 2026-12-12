@@ -259,33 +259,67 @@ func semantic_scalar_name(kind: ScalarKind) -> [u8] {
     }
 }
 
-// Array spelling follows canonical element links; no copied spelling registry.
+// Each pending tuple position tells us which sibling comes next. A null
+// entry closes an array. Shared component types have no unique way back.
 func semantic_type_name(semantic_type: SemanticType) -> [u8] {
     if semantic_type.kind is ScalarKind.Class {
         return semantic_type.nominal_name!.get_name()
     }
-    if !(semantic_type.kind is ScalarKind.Array) {
+    if !(semantic_type.kind is ScalarKind.Array || semantic_type.kind is ScalarKind.Tuple) {
         return semantic_scalar_name(semantic_type.kind)
     }
     var result: [u8] = []
+    var pending: [SemanticTypeComponent?] = []
     var current = semantic_type
-    var depth = 0u64
-    while current.kind is ScalarKind.Array {
-        result.push(91u8)
-        depth += 1u64
-        current = current.element.get_parent()!
-    }
-    let scalar = if current.kind is ScalarKind.Class {
-        current.nominal_name!.get_name()
-    } else {
-        semantic_scalar_name(current.kind)
-    }
-    for byte in scalar {
-        result.push(byte)
-    }
-    while depth != 0u64 {
-        result.push(93u8)
-        depth -= 1u64
+    while true {
+        if current.kind is ScalarKind.Array {
+            result.push(91u8)
+            pending.push(null)
+            current = current.element.get_parent()!
+            continue
+        }
+        if current.kind is ScalarKind.Tuple {
+            result.push(40u8)
+            let first = current.components.get_at(0u64)
+            pending.push(first)
+            current = first.target.get_parent()!
+            continue
+        }
+        let name = if current.kind is ScalarKind.Class {
+            current.nominal_name!.get_name()
+        } else {
+            semantic_scalar_name(current.kind)
+        }
+        for byte in name {
+            result.push(byte)
+        }
+        while true {
+            if len(pending) == 0u64 {
+                return result
+            }
+            let top = len(pending) - 1u64
+            let entry = pending[top]
+            pending.truncate(top)
+            if entry == null {
+                result.push(93u8)
+                continue
+            }
+            let position: SemanticTypeComponent = entry!
+            let parent = position.tuple_type.get_parent()!
+            let next = position.tuple_type.get_index() + 1u64
+            if next < parent.components.get_length() {
+                result.push(44u8)
+                result.push(32u8)
+                let sibling = parent.components.get_at(next)
+                pending.push(sibling)
+                current = sibling.target.get_parent()!
+                break
+            }
+            if next == 1u64 {
+                result.push(44u8)
+            }
+            result.push(41u8)
+        }
     }
     return result
 }
