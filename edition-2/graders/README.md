@@ -6,6 +6,13 @@ They do not read its source, invoke the table generator, or depend on a referenc
 solution location. Explicit source-level model checks, such as the Chapter 32
 argument-dependency probe, document their separate candidate-source entry point.
 
+## Edition 2 execution and ownership
+
+Run the [Chapter 8 IR foundation](ch08/README.md) before the
+[Chapter 9 class extension](ch09/README.md). The shared IR evaluators live in
+`graders/ir/`; use the chapter runners to select cases. The .NET build recipe
+below describes the original compiler, not the Edition 2 candidate.
+
 ## Run retained tests
 
 From the repository root, `make test` builds Debug and Release and runs the

@@ -1,239 +1,212 @@
-# Chapter 9 — structured IR and C emission contracts
+# Chapter 9 class graders
 
-Implementation languages are C# and the planned Lyric edition. Grading logic is
-Python, outside both solution languages. Students may read this entire directory.
-The grader accepts an independently supplied compiler command; it does not read
-implementation source, use generated symbol spellings, or invoke a reference compiler.
+Six retained initial cases exercise ordinary constructors, scalar fields, shared
+identity, methods, explicit destruction/final, and counted local/alias cleanup.
+They are required behavior under development, not implemented-feature claims.
+Counted cases use the initial backend's immediate-release cleanup boundary;
+they do not mandate a total ordering of unrelated finalizers for all Lyric backends.
 
-From the repository root, with Python 3 and a built compiler:
-
-The scripts accept a compiler command directly, without a `--` separator. For the
-native candidate, use `python3 edition-2/graders/ch09/ir.py /path/to/candidate`
-and likewise for `c_emission.py`, `ownership.py`, and `discarded_result.py`.
-The following is the historical .NET bootstrap form:
+From `edition-2`, repeat with `build/O2/lyric`:
 
 ```sh
-python3 graders/ch09/ir.py /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch09/run.py build/O0/lyric
 ```
 
-`make test DOTNET=/path/to/dotnet` includes the retained cases in both configurations.
-The historical `--scalar-milestone` option remains accepted, but its temporary
-rejection cases are now retired; it runs the same retained scalar checks.
+The Chapter 5 execution harness requires successful C emission and compilation,
+then exact stdout, empty stderr and exit0 at both O0 and O2. Each process is bounded
+by its existing timeout. All fixtures are readable and student-read-only. The additional checks below cover lifetime
+rejections, slot reuse, and AoS/SoA equivalence. Full cumulative verification and
+Chapter 9 completion remain separate obligations.
 
-Success requires exit 0, empty stderr, and one complete JSON document on stdout.
-Object-key order, whitespace, and the particular node ID numbers are immaterial.
-Array order is significant. Failure requires exit 1, empty stdout, and the specified
-single located diagnostic with the exact code/message and a self-consistent byte,
-line, and column. Crash, timeout, or unrelated failure does not count as rejection.
-Each compiler invocation has a 30-second timeout. All cases must pass.
+## Initial layout execution checks
 
-## Inspection contract
-
-`--inspect-ir [--unsafe] FILE` checks a library (main is optional), lowers it, then
-writes format `lyric-ir-1`. No output is published if checking or lowering fails.
-Unsafe policy is explicit in the top-level `unsafe` flag. Layout selection does not
-belong to this representation; `--soa` is not an inspection option.
-
-`functions` contains source functions, class methods, and generated destruction bodies.
-Each has `kind` (`Source` or `Destruction`), `name`, document-wide `symbolId`,
-`ownerClass` (null for top-level functions),
-`borrowedReceiver` (whether receiver ownership stays with the caller),
-`body` (a node ID), and a flat `nodes` array. Each node has:
-
-- `id`, `kind`, `role`, `result`, and `type` (null for no typed result).
-- `symbol`: the selected declaration's name for display, never re-resolution.
-- `symbolId`: selected declaration ID, `ownerClass`: that declaration's class ID,
-  and `classId`: the result type's nominal class ID; null where absent.
-- `operator`: lexical operator spelling, or `widen` for implicit conversion.
-- `offset`: original syntax byte anchor; -1 denotes unanchored structural syntax.
-- `literal`: decimal integer, `true`/`false`, or null (including unit).
-- `bytes`: numeric byte payload for a literal NewArray; empty for other nodes.
-- `children`: ordered structural children; `operands`: ordered definition IDs.
-- `target`: actual loop ID for break/continue; otherwise null.
-
-Node IDs have meaning only within one function. Symbol IDs are document-wide.
-All IDs are output labels, not
-persistent model identity. Model relationships use actual objects. Function identity
-is the selected semantic declaration, not the display name or a parameter signature.
-Calls select functions by symbolId, never by display name: different classes may
-have identically named methods. These output IDs do not add a compiler name table.
-
-Later-stage context, not a Chapter 9 optimization requirement: since Chapter 13,
-mandatory ownership simplification can infer an observing
-receiver contract for a counted method. It removes receiver ownership only when
-uses do not escape, and keeps ordinary caller holders live across the call with
-cleanup immediately afterward. Destructor self already has valid storage through
-cleanup; its redundant temporary retain/release pair is removed instead. Other
-arguments and membership reference counts retain their ordinary ownership rules.
-Identity-only reads can become nonowning Load operations when no intervening
-effect requires a holder. Unrecognized or effectful patterns are not optimized.
-The published receiver contract is checked again before emission.
-
-A function body begins with parameter Local or Borrow address definitions in declaration
-order. Local/Load/Store distinguish storage from value snapshots. Calls evaluate
-arguments left to right. Binary operands also retain their own types: comparisons,
-shifts and checked arithmetic must use the language's existing numeric contracts,
-not blindly apply C's usual conversions. Implicit whole-range conversions at binding,
-argument, return and branch-result boundaries are explicit Convert/widen operations.
-
-If consumes a boolean operand, executes only its Then or Else region, and receives
-that region's Yield value if it continues. A returning/transferring arm does not
-yield. Short-circuit boolean operations use the same structure. While has Condition
-and Body regions: Condition yields a boolean on every test, Body repeats on ordinary
-completion, continue repeats the test, and break exits its actual target loop.
-Function Return differs from region Yield. A for-loop vocabulary exists, but the
-current semantic language subset does not yet admit for-loops; this refactor does
-not add them.
-
-The grader's small scalar interpreter tests the control-flow contract independently
-of C emission. It is not a full Lyric interpreter or evidence that ownership,
-numeric failure behavior, or IR-backed C emission is implemented. Structural checks
-and concrete execution expectations are both required. A deliberately reordered
-snapshot must fail the grader self-check.
-
-## Inventory
-
-Stable retained IDs (prefixed `ch09-ir-`): constant, snapshot, call-order, short-and,
-short-or, value-if, else-if, loop, compound, widen, cast, unit, branch-return,
-recursive, skipped-call, assert, deep, semantic-first, condition-break,
-condition-continue, condition-return. `deep` lowers 1,500 nonconstant
-operations; constant folding cannot disguise recursive traversal.
-
-The milestone-only unsupported-array, all-class, counted-class, and object-array
-rejections are retired in favor of positive ownership checks. Their historical
-baselines remain preserved; they were implementation limits, not language rules.
-All source fixtures, expected execution results and comparison rules are in `ir.py`.
-
-No full Chapter 9 completion claim: ownership lowering and IR-only C emission are
-implemented and reference-tested, with bounded validation. Chapter prose is drafted;
-reviews, independent reconstruction and human acceptance remain.
-
-
-## Initial array ownership contract
-
-Run from the same repository root, supplying any independently built compiler:
+From `edition-2` with a built candidate:
 
 ```sh
-python3 graders/ch09/ownership.py /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch09/layout.py build/O0/lyric
 ```
 
-The same exit, stream, JSON and timeout contract applies. All cases in `ownership.py` are
-retained, with stable prefix `ch09-ownership-`: literal, copy, replace, return,
-parameter, nested, branch, early-return, loop-repeat, loop-break, loop-continue,
-loop-return, loop-nested-return, loop-false, loop-nested, index-order, index-read,
-index-write, index-copy, index-nested, index-replace, index-call, ref-local,
-ref-forward, ref-array, ref-copy, ref-return, ref-index-order, push, push-copy,
-reserve, resize, shrink, truncate, resize-zero, mutate-ref, mutate-nested,
-capacity-reserve, capacity-copy, capacity-truncate, capacity-resize-zero,
-capacity-nested, capacity-computed, string-bytes, string-utf8, string-empty,
-string-copy, string-return, string-nested, string-loop, plus the thirteen class
-cases listed below. `make test` runs them in both builds.
-The evaluator counts simulated live allocations, recursively copies nested
-arrays, and rejects leaks, double releases and replacement without prior release.
-Self-checks must reject a shared read substituted for Copy and removed cleanup.
-This is independent IR evidence, not evidence about the C allocator.
+Requires
+an installed C compiler (`CC`, default `cc`). Forty-nine retained successful cases each run in AoS
+and SoA at `-O0` and `-O2`: 196 successful executions. Two default-growth failure
+cases also run in both safe and unsafe modes, both layouts and both optimization
+levels: 16 expected failures, giving 212 executions in total. Compiler success requires exit 0 and
+empty stderr; generated executables require exit 0, stdout exactly `ok`, and empty
+stderr. Temporary sources and executables are removed automatically. These cases
+check construction, shared identity, growth, field selection after RHS growth,
+explicit destruction, reconstruction, helper destruction, and final hooks
+(including other-class destruction and same-class growth during the hook). Counted cases also check alias mutation, owned method receivers, returns,
+conditional transfers, empty holders, self-assignment/replacement, loop exits,
+and computed receiver cleanup. Allocation balance is checked separately below.
+Cleanup-order cases exercise this immediate-release backend; they do not impose
+a universal total order on unrelated finalizers.
+The layout option is `--emit-c --soa FILE`; ordinary `--emit-c FILE` selects AoS.
 
-Owning array locals start empty. NewArray, explicit Copy, array-valued Call and
-computed If results produce owners; ordinary array parameters and selected-storage
-reads borrow instead. Borrowed parameters do not receive caller ownership or own
-its cleanup. Copy recursively duplicates live contents into independent storage.
-Move empties an owning holder and produces an actual transfer value, for example
-for an owning Store, an array element, Return or Yield. Ordinary aggregate call
-arguments borrow; caller-owned temporaries remain live through result capture.
-Replacement acquires the incoming value before freeing old storage and storing the
-replacement, including when source and destination alias. FreeArray recursively
-releases an owner and empties it; empty is harmless. ArrayLength observes its
-operand without consuming it.
+### Class-wide destruction checks
 
-Ordinary region exits transfer their yielded result before releasing region-owned holders
-in reverse declaration order. Return additionally releases enclosing region holders.
-A conditional result becomes owned by its enclosing region only after the
-selected branch yields. This preserves early returns from inside a branch.
-Ordinary array reads borrow selected storage; explicit Copy produces an independent
-owner. Ordinary aggregate call arguments borrow, while counted scalar value
-arguments transfer an acquired holder. Output builtins borrow evaluated values.
-Caller-owned aggregate temporaries remain in the enclosing region through result
-capture and explicit cleanup. Reference arguments forward selected addresses.
-No optimization removes empty-holder cleanup yet.
+`check.py` now also checks ordinary `object.destroy()` and its class-wide lifetime effects. A subsequent use of a potentially invalidated object reports `LYC330: Object reference may have been invalidated.` This includes aliases, saved call arguments and field destinations, conditional destruction, transitive helpers, and construction's implicit receiver result. Fresh construction may establish a new usable handle but cannot revive an old alias. Allocation without destruction preserves indexed handles. Explicit destruction of a counted value object reports LYC331; destruction takes no arguments.
 
-A true while condition keeps its holders through the selected body. Explicit cleanup
-follows the body on a normal backedge and precedes break/continue. The false-condition
-path releases its holders before yielding false. Cleanup is not unconditional after
-the loop: a condition break may bypass later holder definitions entirely. An empty
-holder can be cleaned harmlessly; a nonexistent holder cannot. Return releases all
-enclosing body and condition scopes. Nested-loop transfers clean only exited scopes.
-The grader has a 10,000-node execution budget and rejects overwriting a live holder
-on another iteration. Structural checks prevent premature true-path cleanup.
+These are retained static checks. Separate layout tests now exercise scalar ordinary-class destruction and reconstruction in both AoS and SoA. Ordinary final hooks now run before reclamation. Array and string field reads borrow the descriptor; explicit `copy` creates independent recursive storage. Owned fields release after the hook. Counted scalar holders now retain on copy, transfer on moves, and release on cleanup; scalar and array-field borrows are supported. Ordinary and counted class-handle arrays are supported in locals, parameters, returns and nested arrays; object-to-object fields remain outside this chapter. These checks are bounded evidence, not a proof of the complete lifetime system.
 
-SelectIndex takes an array holder or descriptor address and an evaluated index.
-It checks initialized-length bounds in safe mode and captures the actual element
-address, without owning or copying the array. Load reads a scalar; Copy reads an
-array element independently. Writable nested selection traverses original storage,
-not copied values, and captures each intermediate address before the next index.
-Assignment selects its destination before evaluating its RHS. The index-order
-structural check and deliberately reordered self-check enforce that ordering even
-when a particular test's numeric result would not expose it. Indexed compound
-assignment remains outside the current semantic subset, not an IR extension.
+## Free-slot allocation check
 
-This bounded implementation supports array literals, local bindings/replacement,
-ordinary parameters/calls, returns, conditional results, indexed reads/writes and
-while-loop ownership, reference aliases/parameters, array mutations and capacity.
-String literals and ordinary/counted classes with scalar/owned-array fields are supported. Object arrays are also supported. Interpolation remains outside the current
-semantic subset, not a new Chapter 9 feature. The IR-backed C emitter preserves the previous full supported subset;
-this refactor adds no source-language feature.
+```sh
+python3 graders/ch09/allocation.py build/O0/lyric
+```
 
-### Non-owning references
+This retained check wraps real generated-C `malloc` and `realloc` calls. One
+create/destroy cycle and 257 cycles must perform the same positive number of
+allocation calls, separately for AoS/SoA and O0/O2. Successful executions require
+exit 0, empty stdout, and only the wrapper's decimal count on stderr. This checks
+free-slot reuse without depending on private generated names or exposing indices
+in Lyric. It does not establish leak freedom or shutdown storage reclamation.
+Temporary files are removed; `CC` and the prerequisites above apply.
 
-Six retained reference cases are: `ref-local`,
-`ref-forward`, `ref-array`, `ref-copy`, `ref-return`, and `ref-index-order`.
-`Borrow` has an Address result. At function entry a parameter Borrow receives
-an address from the caller; otherwise its single operand is an already selected
-address, which it aliases. It does not own, move, or release the referent.
-Reading through it uses Load for scalars and Copy for arrays. Assignment through
-it releases an old array value before installing the replacement, without
-changing which storage the reference denotes. Reference arguments forward
-addresses, unlike owning value arguments. The checked parameter symbol is the
-authority for this distinction. Ref/Unref remain counted-object operations.
+### Retained class-doubling policy check
 
-The evaluator passes mutable addresses between independent call frames. The
-index-order case captures an element reference before a later argument changes
-the index variable; the original element must still be updated. The grader also
-rejects Move consuming Borrow directly. FreeArray through a Borrow is valid
-when replacing its owned referent, but never as reference-scope cleanup. These checks exercise checked
-programs, not a replacement lifetime checker or evidence about the C emitter.
+`allocation.py` also runs 257 simultaneously live one-scalar-field objects, without
+source-level array allocations, in both layouts at O0/O2. The generated program
+must exit 0, write no stdout, and report exactly `9\n` allocation calls for AoS
+or `18\n` for SoA on stderr. AoS allocates five 64-record chunks and grows its
+pointer directory through capacities 1, 2, 4, and 8; it has no index metadata.
+SoA reserves slot zero, so the first request is two slots. Its metadata and field
+buffers each grow through capacities 2 to 512, nine allocations apiece.
+Stable check identifier: `class-doubling-growth` (retained).
+This deliberately checks the documented bootstrap allocator policy, not private
+helper names, peak resident memory, demand paging, or benchmark performance.
+An intentional allocator-policy change requires updating this contract explicitly.
 
-### Array mutation and metadata
+## Final-hook contract
 
-ArrayReserve, ArrayResize, ArrayTruncate and ArrayPush consume a descriptor
-address selected before their second operand is evaluated. Their result is unit.
-Push receives a supplied element, transferring ownership for array elements.
-Reserve changes neither length nor live values. Resize initializes newly live
-scalar/nested values with typed defaults; shrink releases removed owned values.
-Resize(0) releases backing storage even after reserve on an empty array. Truncate
-only shrinks, retains capacity, and is a no-op above current length.
+A class has at most one final hook, taking only `self` and returning unit. Source
+calls to the hook are rejected (LYC332); only generated destruction invokes it.
+Use an ordinary method for application-controlled close operations. Invalid hook
+signatures, duplicate hooks, and final constructors report LYC333. Transitive
+destruction of the hook's own class reports LYC334, including cycles through
+other classes' hooks. Permitted other-class destruction effects also invalidate
+caller handles; generated invocation is not invisible to analysis.
 
-ArrayCapacity reads selected names/indexed descriptors without Copy; grouped
-expressions preserve that selection. Computed expressions are evaluated once and
-retain ordinary temporary ownership. Ordinary value copies retain live contents
-and length, not spare reservation. ArrayLength still observes its normally
-evaluated operand without transferring it. These choices preserve the current
-backend's behavior; avoiding additional length-read copies is not this refactor.
+Runtime layout cases verify that fields remain usable during the hook, bare return
+continues teardown, and allocation during a hook does not leave stale backing or
+metadata pointers. Slots become reusable only after generated cleanup completes.
+Mark the slot unavailable before invoking user code. Reacquire field storage
+from the handle afterward: the hook can relocate SoA columns. Clean fields in
+reverse declaration order, then reclaim. A runtime guard cannot replace checking.
 
-The evaluator models reservation separately from live values. It does not model
-real allocation growth, OOM, numeric overflow, or C invalidation. Those remain
-existing runtime/checker obligations exercised separately by C execution graders.
+## Owned-field cleanup check
 
-### Byte-array literals
+```sh
+python3 graders/ch09/ownership.py build/O0/lyric
+```
 
-A string literal lowers to NewArray with an immutable Bytes payload and no
-element operands. The payload contains already-decoded source bytes, not source
-spelling or Unicode text. Each execution creates a fresh owning [u8] with exactly
-those bytes and no trailing sentinel. JSON exposes numeric bytes, preserving NUL
-and invalid UTF-8 without encoding ambiguity. Empty payloads create empty arrays.
-The immutable IR payload is not shared mutable runtime storage. Copies, moves,
-indexing, mutation and cleanup use the ordinary array operations. The loop fixture
-checks repeated execution; the copy fixture checks independent mutable storage.
+This retained check wraps real `malloc`, `realloc`, and `free`, counting outstanding
+blocks after one and 257 construct/replace/finalize/destroy cycles. Each workload (ordinary explicit destruction, counted scope cleanup, and counted arrays),
+in each layout at O0/O2, must leave the same positive count: class backing is retained, but nested
+array and string payloads must not accumulate. It checks self-assignment,
+replacement, and copies read inside final hooks. Each executable must exit zero,
+write empty stdout, and write only the decimal count on stderr. The C compiler,
+timeouts, temporary cleanup, and compiler invocation follow `allocation.py`.
+This bounded balance check is not a claim of universal leak freedom or class
+backing reclamation at shutdown.
 
+## Counted checking boundaries
+
+```sh
+python3 graders/ch09/check.py build/O0/lyric
+```
+
+The 154 retained cases require exit 0 and empty output for accepted programs, or
+exit 1, empty stdout, and the listed diagnostic code and message for rejected
+programs. They include implicit release effects at replacement, return, block and
+loop exits, short-circuit right operands, and else-if condition cleanup. Empty
+holders have no finalization effects. A retained counted alias remains usable;
+ordinary objects affected by a possible final hook do not. Conservative effects
+can reject programs whose exact alias counts would prevent finalization.
+
+Optional bounded sanitizer check (requires a C compiler with these sanitizers):
+
+```sh
+CC='cc -fsanitize=address,undefined -fno-sanitize-recover=all' python3 graders/ch09/layout.py build/O0/lyric
+```
+
+This uses the same public cases and exact result contract. It is not a leak-freedom
+proof or a substitute for the required graders.
+
+## Scalar field references
+
+`ref object.field` selects the actual initialized scalar storage, not a copied
+value. A `let` object handle does not make its fields immutable. A still-needed
+field reference cannot cross allocation of its class, including allocation in a
+helper, constructor, or final hook. This conservative rule is identical for AoS
+and SoA, even though AoS chunks do not move. Object references survive growth (stable record pointers in AoS, indices in SoA);
+plain field assignment preserves object identity and resolves its destination after the RHS.
+Destruction invalidates owner-dependent field references. Rejections use LYC326.
+
+The checks retain last-use acceptance, fresh acquisition, unrelated-class growth,
+reference forwarding, ordered use-before-growth helpers, later-argument effects,
+constructor allocation, and loop backedges. A helper receiving `ref i32` does not
+know whether its caller supplied a local or a class field; ordered obligations
+are checked against the actual storage at the call. Array-field descriptor and payload dependencies are specified below.
+
+## Array-field storage dependencies
+
+The 154 retained checking cases include array-field references and mutations.
+A field descriptor is class-backed storage; an element or nested descriptor is
+in separately allocated array payload. Class growth invalidates descriptor
+borrows in both layouts, but not independently allocated payload borrows.
+Replacement or growth of that payload invalidates its interior references;
+class destruction invalidates all owner-dependent depths. Descriptor aliases
+survive payload replacement. Last-use and unrelated-field controls must pass.
+
+Helper summaries carry field identity and nesting depth, including ordered
+mutation-before-use obligations when a formal reference could alias a field.
+Constructor stores into fresh self remain locally checked but do not imply
+replacement of older instances' payloads. The constructor-local negative case
+ensures this distinction does not suppress local borrow checks.
+
+The layout cases execute writes through field aliases, payload references across
+repeated class growth, descriptor aliases across replacement, nested descriptors,
+and field capacity/reset operations, in both layouts and optimization levels.
+
+## Object arrays and non-defaultable growth
+
+An array copy creates independent slots and nested array values, not new objects.
+Ordinary handles do not retain objects; later element reads/copies must respect
+class-wide destruction, including helper calls and slot reuse. Whole-array
+replacement can establish a fresh value without reading stale old handles.
+Counted elements retain on copy and release on removal or recursive cleanup.
+Element reads produce their own counted holder before a temporary parent array
+is cleaned up. Transfers into literals, bindings, calls, returns and value tails
+empty the moved temporary. Inline `len` keeps its evaluated array temporary in
+the caller's scope; `capacity` observes selected storage without copying it.
+
+Non-nullable object handles have no default value. `reserve` changes capacity
+without constructing objects; `push` supplies a valid handle. `resize` may shrink
+but must fail before increasing length. Nested array elements default to empty
+arrays, so `[[C]]` can grow its outer length without constructing a `C`.
+The runtime failures require exit 1, empty stdout, and exactly the located
+`LYR011: array element has no default value` diagnostic followed by the sole
+`main` frame. Source line and column must be positive; no arbitrary failure,
+crash or extra diagnostic is accepted. This guard remains in `--unsafe` mode.
+
+The static fixtures test release effects from shrink, replacement, scope exit
+and temporary cleanup, including short-circuit branches and builtin calls.
+Known-empty literal arrays have no counted leaves to finalize, but later pushes,
+nested stores and helper mutations may populate them. The analysis remains
+conservative about unknown lengths, aliases and class-wide destruction; these
+cases are not a proof of all lifetime behavior.
+
+## Class extension to the Chapter 8 IR checks
+
+Retain [the foundation checks](../ch08/README.md) and use `--chapter=9` for
+the semantic and unsafe selectors. The shared evaluators add 35 ownership and
+three C cases, including the named mutation checks. `ownership.py` above tests
+native payload balance; `ir_ownership.py` interprets inspected operations.
+
+```sh
+python3 graders/ch09/ir_ownership.py build/O0/lyric
+python3 graders/ch09/ir_c_emission.py build/O0/lyric
+```
 
 ### Ordinary classes and selected fields
 
@@ -285,10 +258,10 @@ accepted `b.n = b.n + grow()` form instead.
 ### Owned array fields
 
 Generated destruction calls the final hook, then selects and frees owned array
-fields in declaration order, then reclaims the slot. Each selection uses the
+fields in reverse declaration order, then reclaims the slot. Each selection uses the
 stable receiver handle after the hook. Constructor stores replace initially empty
-array holders; subsequent stores release the old array. Ordinary reads copy the
-field value recursively. Four retained cases cover independent copies, nested
+array holders; subsequent stores release the old array. Ordinary reads borrow; explicit
+`copy` duplicates live storage recursively. Four retained cases cover independent copies, nested
 replacement, multiple fields, and final-hook access/replacement. A deliberately
 removed generated release must be detected as a leak by the independent evaluator.
 
@@ -329,24 +302,7 @@ independent evaluator models this rule; the current positive inspection cases do
 not themselves certify the IR-backed C diagnostic path; retained runtime graders
 exercise that failure separately.
 
-### Validation boundary during construction
-
-`LowerIr` validates structure, operation contracts and reachable execution order
-before publishing its graph.
-Structure checks require complete arena/tree membership, live operand definitions,
-implemented region shapes, and enclosing-loop transfer targets. Operation checks
-require arity, result categories, typed results, and appropriate storage operands.
-Exact types are required across Load, AddressOf, Copy, Move, Ref, and alias Borrow;
-Store requires a value of the selected storage's exact type. NewArray requires
-matching value elements (or a byte payload for `[u8]`); SelectIndex requires an
-array, integer value index, and the exact type one array layer below its parent.
-Semantic type equality includes nominal declaration identity, not class spelling.
-Conversions must be explicit operations, not hidden effects of these operations.
-Array mutations require selected array storage and return unit. Push receives an
-exactly typed element value; reserve, resize, and truncate receive integer values.
-Length and capacity require arrays and return u64. Length consumes an evaluated
-value, while capacity may observe selected storage or a computed array owner;
-copying the descriptor's contents first would incorrectly discard reservation.
+### Additional validation
 
 Class operations preserve actual nominal identities. SelectField requires a value
 handle of the field's owning class and the field's exact declared type. NewObject
@@ -354,126 +310,11 @@ must produce the selected class's instance type. DestroyObject receives that
 class's value handle and returns unit. ReclaimObject receives receiver storage and
 is permitted only inside the matching generated destruction function.
 
-Call validation uses the selected function's actual parameter scope: exact arity,
-result type and argument types. Explicit reference parameters receive selected
-addresses; ordinary aggregate parameters borrow storage; ordinary scalar parameters
-receive values, with acquired holder transfer for counted scalars. Constructor body
-calls return unit; the separately
-allocated object handle remains the source construction expression's result.
-
-Ownership operation types are checked separately: Copy and FreeArray require
-arrays; Ref and Unref require a scalar counted-class instance; Move requires an
-array or counted scalar. Move additionally requires an owning holder definition,
-not Borrow, selected storage, a non-owning Load, or another Move. Constructor/final
-self and generated destruction parameters are borrowed, not owning locals. Each
-transfer has exactly one ownership-consuming use: Store/Push value, array element,
-owning value argument (such as a counted scalar), Return, or Yield. Conversely,
-every ownership-consuming operand for an array or counted scalar must receive an
-explicit Move. Cleanup may
-intervene between the Move and its consumer; adjacency is not required. These local checks do not prove the
-holder is live or that ownership is balanced on every path. Releasing old storage
-through a reference during replacement is legal, so a borrowed address is not by
-itself evidence of an invalid release.
-
-Unary operators require value operands: logical negation is bool-to-bool;
-ordinary and wrapping negation preserve the integer operand type. Conversion
-operators distinguish `widen` (the shared whole-range inclusion rule) from `as`
-and `!as` (integer-to-integer). Unknown tags are refused; wrapping semantics
-must not be silently replaced by checked arithmetic.
-
-Binary operations require typed values. Integer arithmetic selects the shared
-ArithmeticType; shifts preserve the left integer type. Integer comparisons allow
-mixed ranges and return bool; boolean operands allow only equality/inequality.
-Unknown tags and eager short-circuit operators are refused: `&&` and `||` use
-structured If regions. Checked and wrapping tags remain distinct.
-
-Control value contracts require a boolean Value condition for If. Return carries
-an exact Value of the declared function result type (unit for generated destruction).
-Yield carries the owning If result type from a Then/Else region, or bool from a
-While Condition region. Other yield destinations are refused. These checks do not
-establish whether all required paths yield or return.
-
-The execution pass requires definitions before reachable uses. Branch-local definitions
-remain private; the explicit If result becomes available on continuing paths. Loop
-condition definitions remain available to the body and after the loop only when
-all relevant exits execute them. Lowering releases condition holders in the false
-condition arm, not unconditionally after the loop: a condition break can bypass
-later holder definitions. True conditions retain holders through the body. Break exits intersect with the false-condition
-exit; continue paths do not exit the loop. Body-only definitions do not escape. Reachable function exits require Return, and branch/condition
-exits require Yield unless control transfers elsewhere. Loop bodies may fall through.
-Unreachable suffixes still receive structure/type checks, but not execution-order checks.
-The iterative walk and queued completions do not recurse through nested regions.
-
-The execution pass separately tracks pending Move results. Consumption follows
-an operand's ownership role, not an incomplete opcode whitelist. Owning array
-construction elements and owning region Yield operands consume explicit Move
-results, as do owning stores, pushes, returns and counted-scalar call arguments.
-Ordinary aggregate call arguments borrow; primitive scalar elements and Boolean loop
-condition yields do not consume ownership transfers. No additional opcode is
-needed to express these rules. A consuming operand removes its pending transfer.
-For an owning Yield, consume its result before checking the region's remaining
-pending transfers. Return must leave none; Yield cannot abandon a
-transfer created within that region, although inherited transfers may remain
-pending for a later enclosing-region consumer. Continuing branches merge pending
-obligations; terminated branches do not. Loop conditions, backedges, break and
-continue preserve the transfers pending at loop entry. Transfers created during
-an iteration must therefore be consumed before leaving or repeating it. These are
-structured-IR contracts, not constant-condition reasoning or general ownership
-proofs. Ordinary calls evaluate arguments before generating their transfers.
-
-These are bounded checks, not a complete validator. Storage initialization, ownership
-liveness/balance, full provenance, and eventual loop termination are not established. The real-model probe in `tools/probes/check_ir_model.py` tests
-malformed graph refusal and repair separately from executing inspected programs.
-
-## C-emission migration checks
-
-From the repository root, after building the selected configuration:
-
-```sh
-python3 graders/ch09/c_emission.py /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
-```
-
-Requires Python 3 and supported Clang (`CC`, default `clang`). The grader invokes
-the supplied compiler, compiles temporary emitted C at `-O0` and `-O2`, runs it,
-and removes temporary files. No dependencies are downloaded. Each subprocess has
-a 30-second timeout. `make test` runs this grader in both configurations.
-
-Every named case in `c_emission.py` is a stable retained runtime check with prefix
-`ir-c/`. The current 33 cases cover scalar operations and failures, structured
-control, array ownership and mutation, fixed references/indexing, ordinary and
-counted objects, and generated finalization. The fixture list is the exact inventory.
-Successful compilation requires exit zero and empty stderr; C compilation must exit
-zero. Positive programs require exit zero and exact stdout (empty except explicitly
-specified output cases), with empty stderr. `assertion` requires exit one, empty
-stdout, LYR010 assertion-failure text and both fail/main trace names. `index-bounds`
-requires exit one, empty stdout, LYR006 bounds text and both fail/main trace names.
-Subprocess streams are captured with Python text mode: decoding uses the host default
-text encoding and universal-newline translation maps CRLF and CR to LF. Comparisons
-then require exact strings; no additional stripping or whitespace normalization is
-applied. These are not raw-byte comparisons. A crash or unrelated nonzero exit is
-not a pass. The spin09 walkthrough separately compares its program output as bytes.
-
-The exact emitted-body marker counts are **chapter-only** checks: they establish
-that all bodies exercised the newly constructed path, including generated destruction.
-The temporary syntax fallback has been removed; these markers are not a permanent
-public C ABI or a requirement on later optimization. Runtime expectations remain
-retained. Numeric success and final-hook counts alone do not prove leak freedom;
-the independent ownership interpreter and retained allocation/balance checks provide
-separate evidence, with their documented limits.
-
-
-### Discarded statement results (retained)
-
-`discarded_result.py` checks that unterminated final expressions in unit-valued
-branches still execute, without attempting an invalid IR widening. Semicolon-terminated
-calls take a different lowering path and did not expose the original defect. It runs emitted C at native
-O0/O2 and requires exit zero, exact stdout `called\ncalled\nafter\n`, and empty
-stderr. Run from the repository root with a compiler command:
-
-```sh
-python3 graders/ch09/discarded_result.py /path/to/dotnet compiler/bin/Release/net10.0/Lyric.dll
-```
-
-For Edition 2, use `edition-2/graders/ch09/discarded_result.py` and the accepted
-candidate command at chapter entry; this recipe is bootstrap evidence, not a
-candidate invocation claim.
+Constructor calls return unit. Ref and Unref require counted scalars. Extend
+Move and its single consuming use to counted scalar holders, including value
+arguments. Constructor and finalizer self and generated destruction parameters
+are borrowed. Ordinary aggregate arguments still borrow descriptors. Include
+implicit releases and generated destruction in lifetime/effect analysis before
+publishing any result. A first if-condition holder survives the selected arm;
+a nested else-if condition holder is cleaned within its alternative. Capture
+outgoing ownership before reverse acquisition-order cleanup at each exit.
