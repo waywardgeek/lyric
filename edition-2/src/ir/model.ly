@@ -40,6 +40,7 @@ func IrNode.IrNode(self, function: IrFunction, kind: IrKind, role: IrRole,
     self.result = result
     self.literal = IrLiteral.None
     self.operation = IrOperator.None
+    self.execution_available = false
     self.origin = origin
     function.nodes.append(self)
     if semantic_type != null {

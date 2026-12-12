@@ -173,6 +173,39 @@ resolved operands and present loop targets, not operation validity or execution.
 No public inspection, negative case, independent interpreter, IR lifetime pass,
 IR-backed emission or chapter completion is established by that probe.
 
+### Scalar validation checkpoint (not yet inspection)
+
+`ir_validate` checks source body coverage and each fixed function. Walk the
+parentless root by child/sibling/backlink. A maintained child has just one
+parent, so the rooted walk cannot visit it twice. Require the right function
+at every visit and the same total as the arena. Check operand and reverse use
+endpoints, region shapes and enclosing loop targets. Check typed definitions
+before using their types in local operation contracts, including unreachable
+suffixes. Use the existing numeric rules, parameter sequence and storage symbols.
+
+For reachable execution, an available definition has one temporary flag. A
+stack records definition order so leaving an arm clears exactly its suffix.
+Only the If result escapes. Keep the whole yielded condition prefix through
+the body. At the first reachable break in a condition, save the depth before
+entering the direct child containing the break (or the current depth for a
+direct break). Later exits can only extend that prefix: neither arm-private nor
+body-private definitions escape. Otherwise the false test is the first exit.
+Continue is not an exit. Keep immutable control entry depth separate from loop
+exit depth for transfers targeting an outer loop. Capture the walk result and
+clear all remaining flags on success or failure. This is not a pending-Move,
+initialization or lifetime proof. No performance measurement.
+
+Reference `1aa497c` Validation.cs, ExecutionValidation.cs and execution scenarios
+in tools/probes/ir-model.cs. Under build/ch08-ir, execution01 tested the execution
+pass separately. validation01 builds 1 and 2 failed LYC306 Member on optional
+node parent navigation. Typed locals for the parameter cursor, root and ancestor
+worked (build03 O0). Copied driver probe01 matched 71 inputs before hooking;
+build plus 20 positive scalar sources and two mutation sources passed with empty
+stderr. Mutations exercised a detached constant, missing payload after Return,
+forward and branch-private uses, break vs continue before a condition result,
+repair and scratch clearing. Not the public grader, independent evaluation,
+all malformed graphs, O2, ownership, or IR lifetime analysis.
+
 ## Cleanup registration belongs to ownership creation
 
 When lowering establishes an owning IR holder, that operation must also push

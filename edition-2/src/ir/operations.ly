@@ -1,0 +1,213 @@
+package compiler
+import "common"
+
+// Check all definitions before consulting their types through operands. A
+// consumer can precede its inputs in arena order, even in a valid function.
+func ir_validate_operations(function: IrFunction) -> Result<unit> {
+    let declaration = function.declaration.get_parent()!
+    let root: IrNode = function.body.get_child()!
+    var address = root.children.get_first()
+    var parameter = declaration.parameters.get_first()
+    while parameter != null {
+        let formal: SemanticSymbol = parameter!
+        if address == null || address!.symbol.get_parent() != formal || !(formal.kind is Parameter) {
+            return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing IR parameter address"))
+        }
+        let storage: IrNode = address!
+        address = storage.parent.get_next()
+        parameter = formal.parameter_function.get_next()
+    }
+    let source = declaration.declaring_source.get_parent()!
+    let table = source.sources.get_parent()!.types.get_parent()!
+    var cursor = function.nodes.get_first()
+    while cursor != null {
+        let node: IrNode = cursor!
+        let selected = node.semantic_type.get_parent()
+        if node.result is None {
+            if selected != null {
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected IR result type"))
+            }
+        } else if (selected == null || selected!.table.get_parent() != table ||
+            !(selected!.kind is Bool || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
+            return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid scalar IR result type"))
+        }
+        cursor = node.function.get_next()
+    }
+    cursor = function.nodes.get_first()
+    while cursor != null {
+        let node: IrNode = cursor!
+        if !ir_valid_operation(node, declaration) {
+            return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid scalar IR operation"))
+        }
+        cursor = node.function.get_next()
+    }
+    return Result<unit>.Ok(())
+}
+
+func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
+    let kind = node.kind
+    let symbol = node.symbol.get_parent()
+    let count = node.operands.get_count()
+    let selected = node.semantic_type.get_parent()
+    if !(kind is Constant) && !(node.literal is None) {
+        return false
+    }
+    if !(kind is Unary || kind is Binary || kind is Convert) && !(node.operation is None) {
+        return false
+    }
+    if kind is Call || kind is Local || kind is Borrow {
+        if symbol == null || symbol!.semantic_type != selected {
+            return false
+        }
+        if kind is Call {
+            return node.result is Value && ir_valid_call(node, symbol!)
+        }
+        return node.result is Address && count == 0u64 && ir_valid_storage(node, symbol!, declaration)
+    }
+    if symbol != null {
+        return false
+    }
+    if kind is Region || kind is While || kind is Break || kind is Continue {
+        return count == 0u64 && node.result is None
+    }
+    if kind is Constant {
+        return count == 0u64 && node.result is Value && ir_valid_constant(node.literal, selected!.kind)
+    }
+    let pair = kind is Store || kind is Binary
+    if count != (if pair { 2u64 } else { 1u64 }) {
+        return false
+    }
+    let first: IrOperand = node.operands.get_first()!
+    let input: IrNode = first.definition.get_parent()!
+    let source = input.semantic_type.get_parent()!
+    if kind is Load {
+        return input.result is Address && node.result is Value && selected == source
+    }
+    if pair {
+        let last: IrOperand = node.operands.get_last()!
+        let right: IrNode = last.definition.get_parent()!
+        if !(right.result is Value) {
+            return false
+        }
+        let other = right.semantic_type.get_parent()!
+        if kind is Store {
+            return node.result is None && input.result is Address && source == other
+        }
+        return (node.result is Value && input.result is Value &&
+            ir_valid_binary(node.operation, source, other, selected!))
+    }
+    if !(input.result is Value) {
+        return false
+    }
+    if kind is Return {
+        return node.result is None && source == declaration.semantic_type
+    }
+    if kind is Yield {
+        let region: IrNode = node.parent.get_parent()!
+        if !(node.result is None) || region.role is Body {
+            return false
+        }
+        if region.role is Condition {
+            return source.kind is Bool
+        }
+        let choice: IrNode = region.parent.get_parent()!
+        return source == choice.semantic_type.get_parent()
+    }
+    if !(node.result is Value) {
+        return false
+    }
+    if kind is If {
+        return source.kind is Bool
+    }
+    let tag = node.operation
+    if kind is Unary && selected == source {
+        if tag is Not {
+            return source.kind is Bool
+        }
+        return (tag is Subtract || tag is WrapSubtract) && semantic_integer_width(source.kind) != 0u64
+    }
+    if kind is Convert {
+        if tag is Widen {
+            return semantic_can_widen(source, selected!)
+        }
+        return ((tag is Cast || tag is WrapCast) && semantic_integer_width(source.kind) != 0u64 &&
+            semantic_integer_width(selected!.kind) != 0u64)
+    }
+    return false
+}
+
+func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: SemanticSymbol) -> bool {
+    if symbol.ir_users.get_first() != node || symbol.ir_users.get_last() != node {
+        return false
+    }
+    if symbol.kind is Parameter {
+        let borrowed = !(symbol.acquisition is Value)
+        return symbol.parameter_function.get_parent() == declaration && borrowed == (node.kind is Borrow)
+    }
+    if !(symbol.kind is Local && symbol.acquisition is Value && node.kind is Local) {
+        return false
+    }
+    var scope = symbol.scope.get_parent()
+    while scope != null && scope!.function.get_parent() == null {
+        scope = scope!.lexical_parent.get_parent()
+    }
+    return scope != null && scope!.function.get_parent() == declaration
+}
+
+func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
+    let function: IrFunction = node.function.get_parent()!
+    if (!(target.kind is Function) || target.function_scope.get_child() == null ||
+        !ir_same_analysis(function.program.get_parent()!, target)) {
+        return false
+    }
+    if target.builtin is None && target.ir_body.get_child() == null {
+        return false
+    }
+    var input = node.operands.get_first()
+    var parameter = target.parameters.get_first()
+    while input != null && parameter != null {
+        let slot: IrOperand = input!
+        let argument: IrNode = slot.definition.get_parent()!
+        let formal: SemanticSymbol = parameter!
+        if (argument.semantic_type.get_parent() != formal.semantic_type ||
+            (argument.result is Value) != (formal.acquisition is Value)) {
+            return false
+        }
+        input = slot.consumer.get_next()
+        parameter = formal.parameter_function.get_next()
+    }
+    return input == null && parameter == null
+}
+
+func ir_valid_constant(literal: IrLiteral, kind: ScalarKind) -> bool {
+    match literal {
+        None => { return kind is Unit }
+        Boolean(value) => { return kind is Bool }
+        Integer(negative, magnitude) => {
+            return semantic_represents(kind, IntegerConstant {
+                present: true, negative: negative, magnitude: magnitude })
+        }
+    }
+}
+
+func ir_valid_binary(tag: IrOperator, left: SemanticType, right: SemanticType, result: SemanticType) -> bool {
+    let integers = semantic_integer_width(left.kind) != 0u64 && semantic_integer_width(right.kind) != 0u64
+    if tag is Equal || tag is NotEqual {
+        return result.kind is Bool && (integers || (left.kind is Bool && right == left))
+    }
+    if !integers {
+        return false
+    }
+    if tag is Less || tag is LessEqual || tag is Greater || tag is GreaterEqual {
+        return result.kind is Bool
+    }
+    if tag is LeftShift || tag is RightShift {
+        return result == left
+    }
+    if (tag is Add || tag is Subtract || tag is Multiply || tag is Divide || tag is Remainder ||
+        tag is WrapAdd || tag is WrapSubtract || tag is WrapMultiply ||
+        tag is BitAnd || tag is BitOr || tag is BitXor) {
+        return semantic_arithmetic_type(left, right) == result
+    }
+    return false
+}

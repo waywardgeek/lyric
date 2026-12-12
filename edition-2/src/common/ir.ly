@@ -33,6 +33,9 @@ class IrNode {
     result: IrResult
     literal: IrLiteral
     operation: IrOperator
+    // Temporary execution-validation extension. True only while this
+    // definition is available on the path under inspection, not a liveness fact.
+    execution_available: bool
     // Retain the actual syntax, not a cached location. The enclosing declaration
     // supplies its source. Keep accepted syntax stable for the analysis lifetime.
     origin: SyntaxNode?
@@ -77,3 +80,6 @@ func ir_redirect(operand: IrOperand, definition: IrNode) -> Result<unit>
 func ir_declare_bodies(program: IrProgram) -> Result<unit>
 // Lower all checked bodies on a fresh candidate; never publish a partial graph.
 func ir_lower(program: IrProgram) -> Result<unit>
+// Validate the current fixed graph, not a cached lowering result. Does not
+// replace alias-sensitive lifetime analysis. Refusal preserves the candidate.
+func ir_validate(program: IrProgram) -> Result<unit>
