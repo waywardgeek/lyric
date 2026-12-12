@@ -42,6 +42,9 @@ struct IrStorageFrame {
     dead: bool,
     joined_dead: bool,
     back_dead: bool,
+    unavailable: bool,
+    joined_unavailable: bool,
+    back_unavailable: bool,
 }
 
 class IrNode {
@@ -64,6 +67,9 @@ class IrNode {
     // Temporary lifetime fact: an ordinary handle or saved field
     // receiver may have died, independently of address relocation.
     object_dead: bool
+    // Local lifetime walk: a holder may lack a readable value even
+    // though its slot still exists and accepts cleanup or initialization.
+    unavailable: bool
     storage_frames: [IrStorageFrame]
     // Temporary function-local label for inspection or C. Zero between outputs.
     output_id: u64

@@ -66,22 +66,26 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                 node.storage_frames.push(IrStorageFrame {
                     active: node.storage_active, incoming: node.storage_invalid, joined: false, backedge: false,
                     occupied: node.occupied, joined_occupied: false, back_occupied: false,
-                    dead: node.object_dead, joined_dead: false, back_dead: false
+                    dead: node.object_dead, joined_dead: false, back_dead: false,
+                    unavailable: node.unavailable, joined_unavailable: false, back_unavailable: false
                 })
             }
             ElseArm => {
                 node.object_dead = node.storage_frames[index].dead
+                node.unavailable = node.storage_frames[index].unavailable
                 node.occupied = node.storage_frames[index].occupied
                 node.storage_active = node.storage_frames[index].active
                 ir_restore_selection(node, node.storage_frames[index].incoming)
             }
             Join => {
                 if node.object_dead { node.storage_frames[index].joined_dead = true }
+                if node.unavailable { node.storage_frames[index].joined_unavailable = true }
                 if node.occupied { node.storage_frames[index].joined_occupied = true }
                 if node.storage_invalid { node.storage_frames[index].joined = true }
             }
             Backedge => {
                 if node.object_dead { node.storage_frames[index].back_dead = true }
+                if node.unavailable { node.storage_frames[index].back_unavailable = true }
                 if node.occupied { node.storage_frames[index].back_occupied = true }
                 if node.storage_invalid { node.storage_frames[index].backedge = true }
             }
@@ -90,7 +94,12 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                     node.storage_frames[index].dead = true
                     changed = true
                 }
+                if node.storage_frames[index].back_unavailable && !node.storage_frames[index].unavailable {
+                    node.storage_frames[index].unavailable = true
+                    changed = true
+                }
                 node.object_dead = node.storage_frames[index].dead
+                node.unavailable = node.storage_frames[index].unavailable
                 if node.storage_frames[index].back_occupied && !node.storage_frames[index].occupied {
                     node.storage_frames[index].occupied = true
                     changed = true
@@ -105,6 +114,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
             }
             Leave => {
                 node.object_dead = node.storage_frames[index].joined_dead
+                node.unavailable = node.storage_frames[index].joined_unavailable
                 node.occupied = node.storage_frames[index].joined_occupied
                 node.storage_active = node.storage_frames[index].active
                 ir_restore_selection(node, node.storage_frames[index].joined)
@@ -113,6 +123,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
             Mutate => { node.storage_invalid = true }
             Clear => {
                 node.object_dead = false
+                node.unavailable = false
                 node.occupied = false
                 function.captures.remove(node)
                 cursor = function.captures.get_first()
@@ -400,19 +411,28 @@ func ir_object_inputs(function: IrFunction, node: IrNode) -> Result<unit> {
         let input: IrOperand = current!
         current = input.consumer.get_next()
         let value = input.definition.get_parent()!
-        if ir_leaf_class(value) == null && !(value.kind is SelectField) { continue }
+        let kind = value.semantic_type.get_parent()!.kind
+        if value.result is Value && !(kind is Class || kind is Array) { continue }
         var depth = 0u64
         let root = ir_storage_root(value, ref depth)
-        // Dropping ordinary array storage does not dereference its handles.
-        // A whole assignment establishes a new value even after destruction.
+        // Empty cleanup is harmless. Whole stores initialize even through
+        // aliases. An indexed store still needs its containing array.
         if depth == 0u64 && !(root.kind is SelectField) {
-            if node.kind is FreeArray { continue }
+            if node.kind is FreeArray || node.kind is Unref {
+                if ir_owner(root) { root.unavailable = true }
+                continue
+            }
             if node.kind is Store && input == node.operands.get_first() {
+                root.unavailable = false
                 root.object_dead = false
                 continue
             }
         }
+        if root.unavailable {
+            return Result<unit>.Err(Status.error(StatusCode.Internal, "Unavailable IR holder"))
+        }
         if root.object_dead { return ir_object_error(function, node) }
+        if node.kind is Move { root.unavailable = true }
     }
     if node.kind is Return {
         let declaration = function.declaration.get_parent()!
@@ -468,6 +488,9 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
     }
     if local {
         ir_object_inputs(function, node)?
+        if ir_owner(node) {
+            node.unavailable = node.kind is Local && node.symbol.get_parent()!.parameter_function.get_parent() == null
+        }
         if node.kind is Call && ir_call_overlaps(node) {
             return ir_storage_error(function, node, null, false)
         }
@@ -570,7 +593,7 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) 
             needed = needed || address.kind is Borrow || address.kind is SelectIndex
         }
         if local {
-            needed = needed || leaf != null || address.kind is SelectField || address.kind is AddressOf
+            needed = needed || ir_owner(address) || leaf != null || address.kind is SelectField || address.kind is AddressOf
         }
         if needed { function.captures.prepend(address) }
         candidate = address.function.get_next()
@@ -615,6 +638,7 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) 
             }
             if control.kind is If {
                 control.object_dead = false
+                control.unavailable = false
                 ir_occupancy(control)
             }
             continuing = frames[top].continues || (control.kind is If && continuing)
