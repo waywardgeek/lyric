@@ -129,8 +129,8 @@ func semantic_name(source: SourceFile, node: SyntaxNode) -> Sym {
 }
 
 func semantic_position(source: SourceFile, node: SyntaxNode) -> Position {
-    // Structural wrappers have no diagnostic anchor of their own. Search in
-    // child order without escaping this subtree or recursing down a long spine.
+    // Prefer the first text in this subtree without recursing down a long
+    // spine. A textless statement such as bare return still has a source span.
     var anchor: SyntaxNode = node
     while !anchor.has_text {
         let child = anchor.children.get_first()
@@ -141,7 +141,7 @@ func semantic_position(source: SourceFile, node: SyntaxNode) -> Position {
                 anchor = anchor.parent.get_parent()!
             }
             if anchor == node {
-                return Position { offset: 0u64, line: 1u64, column: 1u64 }
+                return copy node.span.start
             }
             anchor = anchor.parent.get_next()!
         }
