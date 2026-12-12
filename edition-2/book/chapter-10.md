@@ -91,9 +91,15 @@ Keep reads and destinations distinct in IR. A selected address identifies the co
 
 ### Destructuring introduces names
 
-For `let ((x, y), _) = expression`, evaluate and type-check the initializer before introducing any of the new names. Walk the pattern and initializer type together. A tuple pattern requires a tuple of the same arity; push corresponding children in reverse order on a work stack to visit them left to right. A name records a proposed binding and its component type. A wildcard records no binding.
+Creating a local symbol, making its name visible and proving it has an initialized value are three different operations. Use the same block preparation as for an ordinary local. Branch assignment frames need stable scope membership, and a branch preview may need a component's type before checking reaches the declaration.
 
-Check every proposed name against the enclosing scope and against the other names in this pattern. Only after the whole pattern is valid should the checker construct the local symbols. This is how `CheckDestructuring` in `Semantics/Check.cs` avoids publishing the first few bindings of an invalid pattern. `let` and `var` choose the new locals' mutability; this syntax never assigns to existing variables.
+**Prepare identities.** For `let ((x, y), _) = expression`, walk the pattern left to right in `semantic_prepare_block`. The block scope owns `x` and `y` through its existing name index. Link each symbol to its own named pattern leaf: the whole binding cannot be the one-to-one declaration of both symbols. A wildcard gets no symbol. Keep only the first declaration of each spelling in this scope. Leave later occurrences unlinked for checking to diagnose in source order; never give them the first declaration's type.
+
+**Decide visibility.** In `scope_lookup_at`, follow a leaf's syntax parents to the enclosing binding. All its names become visible at the end of that statement, not at the ends of their individual leaves. Thus `let (a, b) = (1, a)` fails with `LYC301` when there is no earlier `a`. A preview may distribute initializer type hints to the prepared leaves, but a hint proves neither visibility nor definite assignment.
+
+**Check before publishing.** Type-check the initializer first. Walk the pattern and initializer type together, visiting children left to right (push them in reverse on a work stack). Each tuple pattern requires a tuple of exactly the same arity, including wildcard positions. Reject a missing declaration link for a duplicate name and check for visible enclosing declarations. For example, `let (a, (b, a)) = (1, (2, 3))` fails with `LYC302` at the second `a`, even though the first is not yet visible. The scope index already distinguishes the two occurrences; no separate collection of names is needed.
+
+Only after the entire pattern succeeds, give each named leaf its checked component type and mark it assigned. `let` and `var` choose the new locals' mutability; neither assigns to existing variables. The original C# `CheckDestructuring` postpones symbol construction itself. Edition 2 postpones the checked facts instead, so a failed pattern cannot leave a partially initialized group of locals.
 
 Lower the initializer once into an aggregate snapshot. Walk the same pattern shape, selecting component addresses from that snapshot. Copy each named leaf according to its type and store it in its newly declared local. A wildcard needs no destination. After all named leaves have their own ownership, release the aggregate snapshot if it owns contents.
 
