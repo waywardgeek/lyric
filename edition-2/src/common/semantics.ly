@@ -42,7 +42,7 @@ relation relations.LinkedList<CanonicalTypes:compilations, Compilation:types> ow
 // Lookup compares the complete key and creates exactly once on a miss.
 func canonical_type(table: CanonicalTypes, kind: ScalarKind) -> SemanticType
 // Canonical arrays share element identity, including string == [u8].
-func canonical_array(table: CanonicalTypes, element: SemanticType) -> SemanticType
+func canonical_array(element: SemanticType) -> SemanticType
 // Reuse the identity saved on surviving declaration syntax. Only a new
 // declaration allocates a nominal identity; no syntax or symbol is retained.
 func canonical_nominal(table: CanonicalTypes, declaration: const ref SyntaxNode,

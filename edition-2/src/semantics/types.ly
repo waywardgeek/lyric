@@ -103,7 +103,8 @@ func canonical_type(table: CanonicalTypes, kind: ScalarKind) -> SemanticType {
     return SemanticType(table, kind, null, null)
 }
 
-func canonical_array(table: CanonicalTypes, element: SemanticType) -> SemanticType {
+func canonical_array(element: SemanticType) -> SemanticType {
+    let table = element.table.get_parent()!
     var key = semantic_type_key(ScalarKind.Array)
     key.element = element
     let existing = table.entries.get(key)

@@ -124,7 +124,7 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
         } else if node.kind is SyntaxKind.Array {
             let first = node.children.get_first()
             if first != null && first!.semantic_hint != null {
-                node.semantic_hint = canonical_array(table, first!.semantic_hint!)
+                node.semantic_hint = canonical_array(first!.semantic_hint!)
             }
         } else if node.kind is SyntaxKind.Cast {
             let target = node.children.get_last()!
@@ -165,7 +165,7 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
             let preview = semantic_preview_if(source, scope, table, node)
             node.semantic_hint = preview.semantic_type
         } else if node.kind is SyntaxKind.String {
-            node.semantic_hint = canonical_array(table, canonical_type(table, ScalarKind.U8))
+            node.semantic_hint = canonical_array(canonical_type(table, ScalarKind.U8))
         } else if node.kind is SyntaxKind.Unit {
             node.semantic_hint = canonical_type(table, ScalarKind.Unit)
         } else if node.kind is SyntaxKind.Literal {
@@ -439,11 +439,11 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
                 "An empty array literal requires an array context."))
         }
         return Result<SemanticFact>.Ok(SemanticFact(
-            canonical_array(table, element!), ValueCategory.Value, absent))
+            canonical_array(element!), ValueCategory.Value, absent))
     }
     if node.kind is SyntaxKind.String {
         return Result<SemanticFact>.Ok(SemanticFact(
-            canonical_array(table, canonical_type(table, ScalarKind.U8)), ValueCategory.Value, absent))
+            canonical_array(canonical_type(table, ScalarKind.U8)), ValueCategory.Value, absent))
     }
     if node.kind is SyntaxKind.Unit {
         return Result<SemanticFact>.Ok(SemanticFact(

@@ -46,9 +46,7 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
         if (semantic_integer_width(element.kind) != 0u64 ||
             element.kind is ScalarKind.Bool || element.kind is ScalarKind.Array ||
             element.kind is ScalarKind.Class) {
-            let compilation = analysis.compilation.get_parent()!
-            let table = compilation.types.get_parent()!
-            return Result<SemanticType>.Ok(canonical_array(table, element))
+            return Result<SemanticType>.Ok(canonical_array(element))
         }
     }
     return Result<SemanticType>.Err(semantic_error(analysis, source,
@@ -99,7 +97,7 @@ func semantic_builtins(analysis: SemanticAnalysis) {
     semantic_builtin_type(scope, table, `usize`, ScalarKind.U64)
     semantic_builtin_type(scope, table, `f32`, ScalarKind.F32)
     semantic_builtin_type(scope, table, `f64`, ScalarKind.F64)
-    let bytes = canonical_array(table, canonical_type(table, ScalarKind.U8))
+    let bytes = canonical_array(canonical_type(table, ScalarKind.U8))
     let string_type = SemanticSymbol(scope, null, `string`, SymbolKind.Type, bytes, false)
     semantic_builtin_function(analysis, scope, table, `print`, bytes, BuiltinKind.Print)
     semantic_builtin_function(analysis, scope, table, `println`, bytes, BuiltinKind.Println)
