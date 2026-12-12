@@ -10,276 +10,80 @@ func emission_site(output: ref [u8], source: SourceFile, node: SyntaxNode) {
     append_text(ref output, f", UINT64_C({position.line}), UINT64_C({position.column})}}")
 }
 
-func emission_expression(state: ref EmissionState, source: SourceFile,
-    root: SyntaxNode) -> Result<u64> {
-    // Postorder uses maintained navigation, not recursive arithmetic calls or a
-    // node-result map. The value stack contains only emitted temporary numbers.
-    let analysis = source.sources.get_parent()!.analysis.get_child()!
-    var values: [u64] = []
-    var logical_temporary_starts: [u64] = []
-    var node: SyntaxNode = root
-    var entering = true
-    while true {
-        if node.fact == null {
-            return Result<u64>.Err(semantic_error(analysis, source, semantic_position(source, node), 401u32,
-                "Missing checked expression fact during emission."))
-        }
-        let fact = node.fact!
-        let array_method = !(fact.array_operation is ArrayOperation.None)
-        let acquired = !(semantic_acquisition(source, node) is Acquisition.Value)
-        if entering && !fact.integer.present && !acquired && !array_method && !(node.kind is SyntaxKind.If) {
-            var first: SyntaxNode? = node.children.get_first()
-            if node.kind is SyntaxKind.Call {
-                let callee: SyntaxNode = first!
-                if callee.kind is SyntaxKind.Member {
-                    first = callee.children.get_first()
-                } else {
-                    first = callee.parent.get_next()
-                }
-            }
-            if first != null {
-                node = first!
-                continue
-            }
-        }
-        var count = 0u64
-        if !fact.integer.present && !acquired && !array_method && !(node.kind is SyntaxKind.If) {
-            count = node.children.get_count()
-            if node.kind is SyntaxKind.Cast {
-                count = 1u64
-            }
-            if node.kind is SyntaxKind.Call {
-                if !(node.children.get_first()!.kind is SyntaxKind.Member) {
-                    count -= 1u64
-                }
-            }
-        }
-        if count > len(values) {
-            return Result<u64>.Err(semantic_error(analysis, source, semantic_position(source, node), 401u32,
-                "Missing expression operand during emission."))
-        }
-        let start = len(values) - count
-        let temporary = state.next_temporary
-        state.next_temporary = state.next_temporary + 1u64
-        if acquired {
-            emission_acquired_address(ref state, source, node, temporary)?
-        }
-        if array_method {
-            emission_array_method(ref state, source, node, temporary)?
-        } else if node.kind is SyntaxKind.If {
-            emission_value_if(ref state, source, node, temporary)?
-        } else if fact.semantic_type.kind is ScalarKind.Array {
-            emission_array_value(ref state, source, node, values, start, count, temporary)?
-        } else {
-            let kind = fact.semantic_type.kind
-            let c_type = emission_storage_type(fact.semantic_type)
-            if semantic_logical(source, node) {
-                // The right temporary is local to the conditional block. Assign the
-                // surviving left temporary before closing that block.
-                let left = values[start]
-                let right = values[start + 1u64]
-                append_text(ref state.output, f"    t{left} = t{right};\n")
-                let boundary = logical_temporary_starts[len(logical_temporary_starts) - 1u64]
-                emission_array_cleanup(ref state, len(state.local_owners), boundary)
-                state.temporary_owners.truncate(boundary)
-                logical_temporary_starts.truncate(len(logical_temporary_starts) - 1u64)
-                append_text(ref state.output, "    }\n")
-            }
-            append_text(ref state.output, f"    {c_type} t{temporary} = ")
-            if acquired {
-                append_text(ref state.output, f"*p{temporary}")
-            } else if semantic_logical(source, node) {
-                let left = values[start]
-                append_text(ref state.output, f"t{left}")
-            } else if (node.kind is SyntaxKind.Unary) && semantic_text(source, node, "!") {
-                let operand = values[start]
-                append_text(ref state.output, f"!t{operand}")
-            } else if fact.integer.present {
-                emission_integer(ref state.output, fact.integer, kind)
-            } else if node.kind is SyntaxKind.Name {
-                let symbol = node.binding.get_child()!.symbol.get_parent()!
-                if !(symbol.acquisition is Acquisition.Value) {
-                    append_text(ref state.output, "*")
-                }
-                append_text(ref state.output, f"v{symbol.output_id}")
-            } else if node.kind is SyntaxKind.Member {
-                let field = node.binding.get_child()!.symbol.get_parent()!
-                emission_field_place(ref state.output, field, values[start],
-                    source.sources.get_parent()!.class_layout)
-            } else if node.kind is SyntaxKind.Index {
-                let receiver = values[start]
-                let index = values[start + 1u64]
-                append_text(ref state.output, f"(({c_type} *)t{receiver}->data)[")
-                emission_array_index(ref state, source, node, receiver, index)
-                append_text(ref state.output, "]")
-            } else if node.kind is SyntaxKind.Literal {
-                if semantic_text(source, node, "true") {
-                    append_text(ref state.output, "true")
-                } else {
-                    append_text(ref state.output, "false")
-                }
-            } else if node.kind is SyntaxKind.Unit {
-                append_text(ref state.output, "(ly_unit){0}")
-            } else if node.kind is SyntaxKind.Cast {
-                let operand = node.children.get_first()!
-                let value = values[start]
-                let width = semantic_integer_width(kind)
-                let target_signed = semantic_signed(kind)
-                let source_signed = semantic_signed(operand.fact!.semantic_type.kind)
-                let checked = !semantic_text(source, node, "!as")
-                if target_signed {
-                    append_text(ref state.output, "ly_signed_bits(")
-                }
-                append_text(ref state.output, f"ly_convert((uint64_t)t{value}, ")
-                if source_signed {
-                    append_text(ref state.output, f"t{value} < 0")
-                } else {
-                    append_text(ref state.output, "false")
-                }
-                append_text(ref state.output, f", {width}, ")
-                append_text(ref state.output, if target_signed { "true" } else { "false" })
-                append_text(ref state.output, ", ")
-                append_text(ref state.output, if checked { "true" } else { "false" })
-                append_text(ref state.output, ", ")
-                emission_quote(ref state.output, semantic_scalar_name(kind))
-                append_text(ref state.output, ", ")
-                emission_site(ref state.output, source, node)
-                append_text(ref state.output, ")")
-                if target_signed {
-                    append_text(ref state.output, f", {width})")
-                }
-            } else if ((node.kind is SyntaxKind.Binary) ||
-                       ((node.kind is SyntaxKind.Unary) &&
-                        (semantic_text(source, node, "-") || semantic_text(source, node, "!-")))) {
-                let unary = node.kind is SyntaxKind.Unary
-                let left = values[start]
-                let right = if unary { left } else { values[start + 1u64] }
-                if semantic_comparison(source, node) {
-                    let left_node: SyntaxNode = node.children.get_first()!
-                    let right_node: SyntaxNode = node.children.get_last()!
-                    let left_kind = left_node.fact!.semantic_type.kind
-                    let right_kind = right_node.fact!.semantic_type.kind
-                    if left_kind is ScalarKind.Bool {
-                        append_text(ref state.output, f"t{left}")
-                    } else {
-                        // Defined unsigned conversion preserves ordering within a
-                        // sign group. The helper compares sign groups first.
-                        append_text(ref state.output, "ly_compare_integer(")
-                        if semantic_signed(left_kind) {
-                            append_text(ref state.output, f"t{left} < 0")
-                        } else {
-                            append_text(ref state.output, "0")
-                        }
-                        append_text(ref state.output, f", (uint64_t)t{left}, ")
-                        if semantic_signed(right_kind) {
-                            append_text(ref state.output, f"t{right} < 0")
-                        } else {
-                            append_text(ref state.output, "0")
-                        }
-                        append_text(ref state.output, f", (uint64_t)t{right})")
-                    }
-                    append_text(ref state.output, " ")
-                    var index = node.text_offset
-                    while index < node.text_offset + node.text_length {
-                        state.output.push(source.bytes[index])
-                        index += 1u64
-                    }
-                    if left_kind is ScalarKind.Bool {
-                        append_text(ref state.output, f" t{right}")
-                    } else {
-                        append_text(ref state.output, " 0")
-                    }
-                } else {
-                    emission_numeric(ref state, source, node, kind,
-                        node.children.get_last()!.fact!.semantic_type.kind, left, right, unary)
-                }
-            } else if node.kind is SyntaxKind.Call {
-                if node.fact!.object_operation is ObjectOperation.Destroy {
-                    let receiver = node.children.get_first()!.children.get_first()!
-                    let object_class = receiver.fact!.semantic_type.class_symbol.get_child()!
-                    append_text(ref state.output, "(ly_unit){0};\n")
-                    append_text(ref state.output, f"ly_c{object_class.output_id}_destroy(t{values[start]}, ")
-                    emission_site(ref state.output, source, node)
-                    append_text(ref state.output, ")")
-                } else {
-                    emission_call(ref state, source, node, values, start, count, temporary)?
-                }
-            } else if ((node.kind is SyntaxKind.Expression || node.kind is SyntaxKind.Group ||
-                        node.kind is SyntaxKind.Unary) && count == 1u64) {
-                // Computed negation was handled above; the remaining unary wrapper is copy.
-                let value = values[start]
-                append_text(ref state.output, f"t{value}")
-            } else {
-                return Result<u64>.Err(semantic_error(analysis, source, semantic_position(source, node), 401u32,
-                    "Unsupported expression during emission."))
-            }
-            append_text(ref state.output, ";\n")
-            if (node.kind is SyntaxKind.Call || node.kind is SyntaxKind.Index) && fact.semantic_type.kind is ScalarKind.Class {
-                let object_class = fact.semantic_type.class_symbol.get_child()!
-                if object_class.counted_class {
-                    if node.kind is SyntaxKind.Index {
-                        // Hold the evaluated value independently of the array slot
-                        // and the container's enclosing cleanup region.
-                        append_text(ref state.output, f"t{temporary} = ly_c{object_class.output_id}_retain(t{temporary}, ")
-                        emission_site(ref state.output, source, node)
-                        append_text(ref state.output, ");\n")
-                    }
-                    emission_counted_owner(ref state, source, node,
-                        fact.semantic_type, temporary, false)
-                }
-            }
-        }
-        values.truncate(start)
-        values.push(temporary)
-        if node == root {
-            break
-        }
-        var parent: SyntaxNode = node.parent.get_parent()!
-        if parent.kind is SyntaxKind.Member {
-            let call = parent.parent.get_parent()
-            let destruction = call != null && (call!.kind is SyntaxKind.Call) && (call!.fact!.object_operation is ObjectOperation.Destroy)
-            // Reacquire the ordinary binding after counted parent navigation.
-            let binding = parent.binding.get_child()
-            if destruction || (binding != null && binding!.symbol.get_parent()!.kind is SymbolKind.Function) {
-                // Method metadata contributes the evaluated receiver, not a load.
-                // Hookless destruction has no function binding, only its checked tag.
-                node = parent
-                parent = node.parent.get_parent()!
-            }
-        }
-        let next: SyntaxNode? = node.parent.get_next()
-        // A cast's second child is type syntax, never a runtime operand.
-        if next != null && !(parent.kind is SyntaxKind.Cast) {
-            if semantic_logical(source, parent) {
-                // This is the completed left operand. Its unique temporary
-                // remains in the enclosing C scope and on the value stack.
-                logical_temporary_starts.push(len(state.temporary_owners))
-                append_text(ref state.output, "    if (")
-                if semantic_text(source, parent, "||") {
-                    append_text(ref state.output, "!")
-                }
-                append_text(ref state.output, f"t{temporary}) {{\n")
-            }
-            node = next!
-            entering = true
-        } else {
-            node = node.parent.get_parent()!
-            entering = false
-        }
+// Operands are already evaluated snapshots. Even a compound store has a
+// separate numeric instruction, so no operator is recovered from source text.
+func emission_numeric(state: ref EmissionState, source: SourceFile, node: IrNode) -> Result<unit> {
+    let first: IrNode = node.operands.get_first()!.definition.get_parent()!
+    let last: IrNode = node.operands.get_last()!.definition.get_parent()!
+    let left = first.output_id
+    let right = last.output_id
+    let tag = node.operation
+    let kind = node.semantic_type.get_parent()!.kind
+    let left_kind = first.semantic_type.get_parent()!.kind
+    let right_kind = last.semantic_type.get_parent()!.kind
+    let unary = node.kind is Unary
+    if tag is Widen || tag is Not {
+        if tag is Not { state.output.push(33u8) }
+        append_text(ref state.output, f"t{left}")
+        return Result<unit>.Ok(())
     }
-    if len(values) != 1u64 {
-        return Result<u64>.Err(semantic_error(analysis, source, semantic_position(source, root), 401u32,
-            "Invalid expression result during emission."))
+    if kind is Bool {
+        // Never promote a negative operand to unsigned before choosing its sign group.
+        if left_kind is Bool {
+            append_text(ref state.output, f"t{left}")
+        } else {
+            append_text(ref state.output, "ly_compare_integer(")
+            append_text(ref state.output, if semantic_signed(left_kind) { f"t{left} < 0" } else { "0" })
+            append_text(ref state.output, f", (uint64_t)t{left}, ")
+            append_text(ref state.output, if semantic_signed(right_kind) { f"t{right} < 0" } else { "0" })
+            append_text(ref state.output, f", (uint64_t)t{right})")
+        }
+        match tag {
+            Equal => { append_text(ref state.output, " == ") }
+            NotEqual => { append_text(ref state.output, " != ") }
+            Less => { append_text(ref state.output, " < ") }
+            Greater => { append_text(ref state.output, " > ") }
+            LessEqual => { append_text(ref state.output, " <= ") }
+            GreaterEqual => { append_text(ref state.output, " >= ") }
+            _ => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR comparison")) }
+        }
+        append_text(ref state.output, if left_kind is Bool { f"t{right}" } else { "0" })
+        return Result<unit>.Ok(())
     }
-    return Result<u64>.Ok(values[0u64])
-}
-
-// Append one numeric C expression. Operands already name evaluated temporaries;
-// callers own the declaration and trailing semicolon. Shared with compound stores.
-func emission_numeric(state: ref EmissionState, source: SourceFile,
-    node: SyntaxNode, kind: ScalarKind, right_kind: ScalarKind,
-    left: u64, right: u64, unary: bool) {
-    if semantic_shift(source, node) {
+    if node.origin == null {
+        return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing numeric site"))
+    }
+    let origin: SyntaxNode = node.origin!
+    if node.kind is Convert {
+        let value = left
+        let width = semantic_integer_width(kind)
+        let target_signed = semantic_signed(kind)
+        let source_signed = semantic_signed(left_kind)
+        let checked = tag is Cast
+        if target_signed {
+            append_text(ref state.output, "ly_signed_bits(")
+        }
+        append_text(ref state.output, f"ly_convert((uint64_t)t{value}, ")
+        if source_signed {
+            append_text(ref state.output, f"t{value} < 0")
+        } else {
+            append_text(ref state.output, "false")
+        }
+        append_text(ref state.output, f", {width}, ")
+        append_text(ref state.output, if target_signed { "true" } else { "false" })
+        append_text(ref state.output, ", ")
+        append_text(ref state.output, if checked { "true" } else { "false" })
+        append_text(ref state.output, ", ")
+        emission_quote(ref state.output, semantic_scalar_name(kind))
+        append_text(ref state.output, ", ")
+        emission_site(ref state.output, source, origin)
+        append_text(ref state.output, ")")
+        if target_signed {
+            append_text(ref state.output, f", {width})")
+        }
+        return Result<unit>.Ok(())
+    }
+    if tag is LeftShift || tag is RightShift {
         let width = semantic_integer_width(kind)
         if semantic_signed(kind) {
             append_text(ref state.output, "ly_signed_bits(")
@@ -290,17 +94,17 @@ func emission_numeric(state: ref EmissionState, source: SourceFile,
         } else {
             append_text(ref state.output, "0")
         }
-        let is_right = if semantic_operator(source, node, ">>") { 1 } else { 0 }
+        let is_right = if tag is RightShift { 1 } else { 0 }
         let is_signed = if semantic_signed(kind) { 1 } else { 0 }
         append_text(ref state.output, f", {width}, {is_right}, {is_signed}, ")
-        emission_site(ref state.output, source, node)
+        emission_site(ref state.output, source, origin)
         append_text(ref state.output, ")")
         if semantic_signed(kind) {
             append_text(ref state.output, f", {width})")
         }
-    } else if (semantic_operator(source, node, "!+") || semantic_operator(source, node, "!-") ||
-               semantic_operator(source, node, "!*") || semantic_operator(source, node, "&") ||
-               semantic_operator(source, node, "|") || semantic_operator(source, node, "^")) {
+    } else if (tag is WrapAdd || tag is WrapSubtract ||
+               tag is WrapMultiply || tag is BitAnd ||
+               tag is BitOr || tag is BitXor) {
         let width = semantic_integer_width(kind)
         var mask = 18446744073709551615u64
         if width < 64u64 {
@@ -318,29 +122,32 @@ func emission_numeric(state: ref EmissionState, source: SourceFile,
             append_text(ref state.output, f"(uint64_t)t{left}")
         }
         append_text(ref state.output, " ")
-        let operator_offset = if source.bytes[node.text_offset] == 33u8 {
-            node.text_offset + 1u64
-        } else {
-            node.text_offset
+        match tag {
+            WrapAdd => { state.output.push(43u8) }
+            WrapSubtract => { state.output.push(45u8) }
+            WrapMultiply => { state.output.push(42u8) }
+            BitAnd => { state.output.push(38u8) }
+            BitOr => { state.output.push(124u8) }
+            BitXor => { state.output.push(94u8) }
+            _ => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid wrapping operation")) }
         }
-        state.output.push(source.bytes[operator_offset])
         append_text(ref state.output, f" (uint64_t)t{right}) & UINT64_C({mask}))")
         if semantic_signed(kind) {
             append_text(ref state.output, f", {width})")
         }
     } else {
-        let operation = if semantic_operator(source, node, "+") {
+        let operation = if tag is Add {
             "add"
-        } else if semantic_operator(source, node, "-") {
+        } else if tag is Subtract {
             "sub"
-        } else if semantic_operator(source, node, "/") {
+        } else if tag is Divide {
             "div"
-        } else if semantic_operator(source, node, "%") {
+        } else if tag is Remainder {
             "rem"
         } else {
             "mul"
         }
-        let division = semantic_operator(source, node, "/") || semantic_operator(source, node, "%")
+        let division = tag is Divide || tag is Remainder
         let signed = semantic_signed(kind)
         let name = semantic_scalar_name(kind)
         if division {
@@ -376,62 +183,8 @@ func emission_numeric(state: ref EmissionState, source: SourceFile,
             emission_quote(ref state.output, name)
             append_text(ref state.output, ", ")
         }
-        emission_site(ref state.output, source, node)
+        emission_site(ref state.output, source, origin)
         append_text(ref state.output, ")")
     }
-}
-
-func emission_call(state: ref EmissionState, source: SourceFile,
-    node: SyntaxNode, values: [u64], start: u64, count: u64, temporary: u64) -> Result<unit> {
-    let callee: SyntaxNode = node.children.get_first()!
-    let function = callee.binding.get_child()!.symbol.get_parent()!
-    if function.builtin is BuiltinKind.Length || function.builtin is BuiltinKind.Capacity {
-        // Arguments already evaluated once; inspect the actual descriptor.
-        let argument = values[start]
-        let field = if function.builtin is BuiltinKind.Length { "length" } else { "capacity" }
-        append_text(ref state.output, f"t{argument}->{field}")
-        return Result<unit>.Ok(())
-    }
-    if !(function.builtin is BuiltinKind.None) {
-        // Semantic checking has limited the remaining builtins to these signatures.
-        let argument = values[start]
-        if function.builtin is BuiltinKind.Assert {
-            append_text(ref state.output, f"ly_assert(t{argument}, ")
-        } else {
-            let newline = if function.builtin is BuiltinKind.Println { "true" } else { "false" }
-            append_text(ref state.output, f"ly_print(t{argument}, {newline}, ")
-        }
-        emission_site(ref state.output, source, node)
-    } else {
-        let constructor = semantic_constructor(function)
-        if constructor != null {
-            // The result declaration receives a fresh handle after all arguments
-            // have evaluated. Its constructor body itself returns only unit.
-            append_text(ref state.output, f"ly_c{constructor!.output_id}_new(")
-            emission_site(ref state.output, source, node)
-            append_text(ref state.output, ");\n")
-        }
-        append_text(ref state.output, f"f{function.output_id}(")
-        var index = start
-        var parameter: SemanticSymbol? = function.parameters.get_first()
-        if constructor != null {
-            append_text(ref state.output, f"t{temporary}")
-            parameter = semantic_explicit_parameters(function)
-        }
-        while index < start + count {
-            let argument = values[index]
-            if index != start || constructor != null {
-                append_text(ref state.output, ", ")
-            }
-            if parameter!.acquisition is Acquisition.Value {
-                append_text(ref state.output, f"t{argument}")
-            } else {
-                append_text(ref state.output, f"p{argument}")
-            }
-            parameter = parameter!.parameter_function.get_next()
-            index += 1u64
-        }
-    }
-    append_text(ref state.output, ")")
     return Result<unit>.Ok(())
 }

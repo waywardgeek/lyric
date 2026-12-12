@@ -599,3 +599,23 @@ body still visits the declaration's Block. No IR C marker or editable C entry ye
 Private fast O0 signatures01 failed LYC201 after collapsing two loops and
 leaving one extra brace. signatures02 corrected the join: build, semantics 82,
 arrays 112, scalar 21, ownership 57 passed, statuses zero and stderr empty.
+
+### C bodies from validated execution
+
+Walk the arena for declarations, then the execution tree by child, sibling
+and parent for control and assignments. The tree gives the return path without
+an action stack. Local is a C slot, other addresses are pointers. No inferred
+cleanup, syntax body path, token literal lookup or second naming table. The
+numeric helpers take IR tags and types. The driver uses emission_checked only
+immediately after checking. Editable emission_program reruns ir_check first.
+Reference: 1aa497c compiler/Emission/Compilation.cs IR dispatcher; ordinary
+arrays here borrow caller descriptors rather than transferring at calls.
+
+build/ch08-ir/body01 fast O0 build, semantics 82, arrays 112, scalar 21,
+ownership 57, IR C 30, discarded result both C levels, runtime 80, control
+250, unsafe 56. Copied probe matched 70 inputs before the driver hook. Emit,
+refuse malformed payload, refuse missing allocation site, verify empty buffer
+and cleared sample labels, restore site and emit changed byte Sym. Source
+still said original; native O0 and O2 printed edited. All 16 saved stages
+zero with empty stderr. Not checked bootstrap, O2 candidate, lifetime edit
+coverage, leak proof, acceptance benchmark, whole audit or chapter completion.

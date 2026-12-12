@@ -1,11 +1,6 @@
 package compiler
 import "common"
 
-func emission_literal(source: SourceFile, node: SyntaxNode) -> EmissionConstant {
-    let token = semantic_literal_token(source, node)
-    return source.sources.get_parent()!.constants.get(std.sym(token.value))!
-}
-
 func emission_prepare(compilation: Compilation) {
     // Rebuild from the current graph, including literals introduced by edits.
     while compilation.constants.get_first() != null {

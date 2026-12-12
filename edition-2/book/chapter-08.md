@@ -155,7 +155,7 @@ Short-circuit boolean operations lower to this same structure. Do not admit eage
 
 `While` has Condition and Body regions. The condition executes for every test. `Continue` targets a particular loop and repeats that loop's condition; `Break` exits its particular target. `Return` leaves the function, whereas `Yield` leaves a result-producing region.
 
-Use iterative work stacks for lowering and emission. Schedule tasks in reverse execution order when using a LIFO stack, but create operands and append operations in language order. This is not a cosmetic implementation choice: the retained deep-expression case contains 1,500 nonconstant operations, so constant folding cannot hide recursive traversal.
+Use iterative traversals for lowering and emission. Lowering schedules tasks in reverse execution order on a LIFO stack, but creates operands and appends operations in language order. During emission the ordered tree already tells us where to resume. This is not a cosmetic implementation choice: the retained deep-expression case contains 1,500 nonconstant operations, so constant folding cannot hide recursive traversal.
 
 ## 4. Make ownership visible before emitting C
 
@@ -281,7 +281,11 @@ Keep the existing C runtime, checked arithmetic helpers, array copy/drop functio
 
 Give each IR definition a C spelling. Declare temporaries outside nested C blocks where validated uses require visibility; execute their assignments at the IR position. Locals are actual slots. Fixed addresses are pointer variables whose dereferenced spelling denotes the selected storage.
 
-Translate regions with an iterative action stack. C labels may implement region exits and target-specific loop transfers; they are emission details, not arbitrary jump edges added to our IR. Yield assigns the region result and exits that region. Return follows the already-emitted cleanup and leaves the function. Do not add another scope-cleanup policy.
+Walk the arena once for declarations. A parameter already has a C name in the signature: follow its unique storage definition and use that definition’s label. A Local is a slot; pass its address with `&`. A Borrow or SelectIndex already contains the pointer; forward it unchanged. A Load through it saves the value in a different temporary. This is why a subsequent call can change the slot without changing the earlier read.
+
+Now walk the ordered execution tree. Emit the opening action and descend to the first child. When a subtree finishes, emit its closing action, move to its next sibling if present, otherwise climb to its parent and repeat the closing step. Stop after closing the root. Every edge is traversed a bounded number of times. No recursion, separate action stack, parameter set or table of C names is needed.
+
+An If opens a C conditional. Entering Else switches arms. Each Yield assigns the If result and jumps to the label after the conditional. A loop instead has test, body and exit labels: the condition’s Yield branches to body or exit, and closing the loop jumps back to the test. Break and Continue use their actual target’s labels. These are C implementation details, not arbitrary jump edges added to our IR. Return restores the runtime frame after the already-emitted cleanup and leaves the function. Do not add another scope-cleanup policy.
 
 Reuse numerical helpers rather than relying on C promotions. Preserve negative-versus-unsigned comparison behavior, checked shift counts, wrapping operations, diagnostics, and stack-trace locations. Emit all source body prototypes before definitions to support recursion.
 

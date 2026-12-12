@@ -181,13 +181,7 @@ ffi func main() {
             return
         }
         if parser_mode {
-            var emission = EmissionState {
-                output: [],
-                next_temporary: 0u64,
-                local_owners: [],
-                temporary_owners: [],
-                loops: []
-            }
+            var emission = EmissionState { output: [] }
             var inspection: [u8] = []
             var parsed = parse_syntax(source, expression_mode)
             if parsed.code == 0u32 && check_mode {
@@ -208,7 +202,7 @@ ffi func main() {
                     ir_write_checked(analysis.ir.get_child()!, ref inspection)
                 }
                 if emit_mode && parsed.code == 0u32 {
-                    match emission_program(compilation, ref emission) {
+                    match emission_checked(compilation, ref emission) {
                         Ok(ignored) => {}
                         Err(error) => {
                             parsed = copy analysis.diagnostic
