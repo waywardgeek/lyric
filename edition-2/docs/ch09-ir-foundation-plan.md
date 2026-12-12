@@ -384,3 +384,14 @@ argument array. Under build/ch08-ir/index01 the O0 build, 14 ownership cases
 (ref-, index- and nested, including index-order mutation), and 21 scalar cases
 (with snapshot mutation) passed, zero statuses and empty stderr. Root-body
 subset only; no early-exit, pending-transfer or IR lifetime proof.
+
+### Array mutation inspection
+
+Use the checked method tag. Select the receiver under Member before visiting
+the call's argument, skipping the member name. A nested push needs an independent
+element before growth: snapshot borrowed input, move the owner into the push.
+Require address receiver, unit result and integer size or exact element type.
+Under build/ch08-ir, methods01 failed LYC201 on unbraced match arms; methods02
+used a statement match. O0 build and 15 ownership fixtures (capacity-, push,
+reserve, resize, shrink, truncate and mutate- prefixes) passed with empty stderr.
+Not yet structured-region cleanup, IR lifetime analysis or C emission.

@@ -51,7 +51,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
     Block, Statement, Expression, Address, Input, Choice, ResultValue, FinishBinding,
-    BeginStore, LoadIndex, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough
+    BeginStore, Receiver, LoadIndex, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough
 }
 struct LowerTask {
     step: LowerStep,
@@ -398,6 +398,12 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 let symbol = place.binding.get_child()!.symbol.get_parent()!
                 value = symbol.ir_users.get_first()!
             }
+            Receiver => {
+                // The Member's name is metadata. Its sibling is the argument.
+                let method: IrNode = task.consumer!
+                ir_operand(method, value!)?
+                schedule_input(ref work, region, node.children.get_last()!, method, null)
+            }
             LoadIndex => {
                 ir_load(region, node, value!)?
                 value = region.children.get_last()!
@@ -411,6 +417,22 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 }
                 let fact = expression.fact!
                 let selected = fact.semantic_type
+                if !(fact.array_operation is None) {
+                    var method_kind = IrKind.ArrayPush
+                    match fact.array_operation {
+                        Reserve => { method_kind = IrKind.ArrayReserve }
+                        Resize => { method_kind = IrKind.ArrayResize }
+                        Truncate => { method_kind = IrKind.ArrayTruncate }
+                        Push => {}
+                        None => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing array operation")) }
+                    }
+                    let method = IrNode(function, method_kind, IrRole.None, IrResult.Value, selected, expression)
+                    work.push(LowerTask { step: LowerStep.Receiver, region: region,
+                        syntax: expression, consumer: method, parameter: null, depth: 0u64 })
+                    let member: SyntaxNode = expression.children.get_first()!
+                    schedule(ref work, LowerStep.Address, region, member.children.get_first()!)
+                    continue
+                }
                 if expression.kind is SyntaxKind.Index {
                     if !(selected.kind is Array) {
                         schedule(ref work, LowerStep.LoadIndex, region, expression)
@@ -523,11 +545,20 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                         return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar argument"))
                     }
                     formal = parameter.parameter_function.get_next()
-                } else if consumer.kind is NewArray {
-                    let array = consumer.semantic_type.get_parent()!
+                } else if consumer.kind is NewArray || consumer.kind is ArrayPush {
+                    var array = consumer.semantic_type.get_parent()!
+                    if consumer.kind is ArrayPush {
+                        let receiver: IrNode = consumer.operands.get_first()!.definition.get_parent()!
+                        array = receiver.semantic_type.get_parent()!
+                    }
                     let element = array.element.get_parent()!
                     if element.kind is Array && value!.result is Address {
                         ir_stage_array(region, value!, node, ref owners)?
+                        value = region.children.get_last()!
+                    }
+                    if consumer.kind is ArrayPush && element.kind is Array {
+                        // Copy a selected child before growing its containing array.
+                        ir_move(region, value!, node)?
                         value = region.children.get_last()!
                     }
                     ir_value_input(region, consumer, value!, element)?

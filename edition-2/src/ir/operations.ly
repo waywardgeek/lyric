@@ -109,7 +109,8 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
         return true
     }
-    let pair = kind is Store || kind is Binary || kind is SelectIndex
+    let mutation = kind is ArrayPush || kind is ArrayReserve || kind is ArrayResize || kind is ArrayTruncate
+    let pair = mutation || kind is Store || kind is Binary || kind is SelectIndex
     if count != (if pair { 2u64 } else { 1u64 }) {
         return false
     }
@@ -126,7 +127,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
         let use: IrOperand = node.uses.get_first()!
         let sink: IrNode = use.consumer.get_parent()!
-        return sink.kind is NewArray || sink.kind is Return || (sink.kind is Store && sink.operands.get_last() == use)
+        return sink.kind is NewArray || sink.kind is Return || ((sink.kind is Store || sink.kind is ArrayPush) && sink.operands.get_last() == use)
     }
     if kind is FreeArray || kind is Copy || kind is ArrayLength || kind is ArrayCapacity {
         if !(source.kind is Array) || !(input.result is Address || ir_array_temporary(input)) {
@@ -153,6 +154,15 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return false
         }
         let other = right.semantic_type.get_parent()!
+        if mutation {
+            if !(node.result is Value && selected!.kind is Unit && input.result is Address && source.kind is Array) {
+                return false
+            }
+            if kind is ArrayPush {
+                return other == source.element.get_parent() && (!(other.kind is Array) || right.kind is Move)
+            }
+            return semantic_integer_width(other.kind) != 0u64
+        }
         if kind is SelectIndex {
             return (node.result is Address && source.kind is Array &&
                 (input.result is Address || ir_array_temporary(input)) &&
