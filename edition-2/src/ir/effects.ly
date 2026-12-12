@@ -120,7 +120,13 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                 ir_restore_selection(node, node.storage_frames[index].joined)
                 node.storage_frames.truncate(index)
             }
-            Mutate => { node.storage_invalid = true }
+            Mutate => {
+                // Only these paths can reach a formal Borrow. Counted
+                // values share the list for occupancy, not address order.
+                if node.kind is Borrow || node.kind is SelectIndex {
+                    node.storage_invalid = true
+                }
+            }
             Clear => {
                 node.object_dead = false
                 node.unavailable = false
