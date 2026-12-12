@@ -13,6 +13,13 @@ func ir_transferred(t: SemanticType) -> bool {
     return t.kind is Array || ir_counted(t)
 }
 
+// The class owns its generated destruction body. Source bodies borrow self
+// only during construction and the final hook. Inspection reports this same rule.
+func ir_borrowed_receiver(declaration: SemanticSymbol) -> bool {
+    return (declaration.kind is Class || declaration.finalizer_owner.get_parent() != null ||
+        semantic_constructor(declaration) != null)
+}
+
 func ir_owning_binding(symbol: SemanticSymbol) -> bool {
     if !ir_counted(symbol.semantic_type!) {
         return symbol.owns_array
@@ -25,7 +32,7 @@ func ir_owning_binding(symbol: SemanticSymbol) -> bool {
         return true
     }
     // Only constructor and final-hook self borrow a counted value parameter.
-    return semantic_constructor(function!) == null && function!.finalizer_owner.get_parent() == null
+    return !ir_borrowed_receiver(function!)
 }
 
 func ir_owner(node: IrNode) -> bool {

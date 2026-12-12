@@ -37,8 +37,7 @@ func ir_write_checked(program: IrProgram, output: ref [u8]) {
         append_number(ref output, declaration.output_id)
         append_text(ref output, ",\"ownerClass\":")
         ir_write_class(ref output, owner)
-        if (declaration.kind is Class || declaration.finalizer_owner.get_parent() != null ||
-            semantic_constructor(declaration) != null) {
+        if ir_borrowed_receiver(declaration) {
             append_text(ref output, ",\"borrowedReceiver\":true,\"body\":")
         } else {
             append_text(ref output, ",\"borrowedReceiver\":false,\"body\":")
