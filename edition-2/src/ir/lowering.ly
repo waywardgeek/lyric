@@ -4,18 +4,18 @@ import "common"
 // Only the defining Local or Borrow selects a local/parameter symbol. Loads
 // and stores instead use that definition as an operand. Thus ir_users gives
 // lowering the address directly without a second symbol-to-storage index.
-func ir_define_storage(region: IrNode, symbol: SemanticSymbol, borrowed: bool) -> Result<unit> {
+func ir_define_storage(region: IrNode, symbol: SemanticSymbol, owners: ref [IrNode]) -> Result<unit> {
     if symbol.ir_users.get_first() != null {
         return Result<unit>.Err(Status.error(StatusCode.Internal, "Duplicate IR storage definition"))
     }
     var kind = IrKind.Local
-    if borrowed {
+    if ir_borrowed_storage(symbol) {
         kind = IrKind.Borrow
     }
     let storage = IrNode(region.function.get_parent()!, kind, IrRole.None,
         IrResult.Address, symbol.semantic_type, symbol.declaration.get_child())
     ir_select(storage, symbol)?
-    return ir_append(region, storage)
+    return ir_complete(region, storage, ref owners)
 }
 
 // Establish every callee before lowering any expression. Source order comes
@@ -40,13 +40,6 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
             let function: IrFunction = symbol.ir_body.get_child()!
             let body = IrNode(function, IrKind.Region, IrRole.Body, IrResult.None, null, node)
             ir_body(function, body)?
-            var parameter: SemanticSymbol? = symbol.parameters.get_first()
-            while parameter != null {
-                let formal = parameter!
-                let borrowed = !(formal.acquisition is Value) || formal.semantic_type!.kind is Array
-                ir_define_storage(body, formal, borrowed)?
-                parameter = formal.parameter_function.get_next()
-            }
         }
         current = source.sources.get_next()
     }
@@ -86,8 +79,8 @@ func schedule_input(work: ref [LowerTask], region: IrNode, argument: SyntaxNode,
 }
 
 func ir_lower(program: IrProgram) -> Result<unit> {
-    ir_declare_bodies(program)?
     var owners: [IrNode] = []
+    ir_declare_bodies(program)?
     var current = program.functions.get_first()
     while current != null {
         let function: IrFunction = current!
@@ -103,10 +96,18 @@ func ir_lower(program: IrProgram) -> Result<unit> {
 // awaiting inputs has not executed and must not be cleaned on an earlier exit.
 func ir_complete(region: IrNode, node: IrNode, owners: ref [IrNode]) -> Result<unit> {
     ir_append(region, node)?
-    if ir_array_temporary(node) {
+    if ir_array_owner(node) {
         owners.push(node)
     }
     return Result<unit>.Ok(())
+}
+
+// A transfer, unlike its source, never has its own cleanup obligation.
+func ir_move(region: IrNode, holder: IrNode, origin: SyntaxNode) -> Result<unit> {
+    let transfer = IrNode(region.function.get_parent()!, IrKind.Move, IrRole.None,
+        IrResult.Value, holder.semantic_type.get_parent(), origin)
+    ir_operand(transfer, holder)?
+    return ir_append(region, transfer)
 }
 
 func ir_cleanup(region: IrNode, owners: const ref [IrNode], depth: u64) -> Result<unit> {
@@ -129,6 +130,12 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
     let unit_type = canonical_type(table, ScalarKind.Unit)
     let boolean = canonical_type(table, ScalarKind.Bool)
     let body: IrNode = function.body.get_child()!
+    var entry_parameter: SemanticSymbol? = declaration.parameters.get_first()
+    while entry_parameter != null {
+        let formal = entry_parameter!
+        ir_define_storage(body, formal, ref owners)?
+        entry_parameter = formal.parameter_function.get_next()
+    }
     var block: SyntaxNode? = declaration.declaration.get_child()!.children.get_first()
     while block != null && !(block!.kind is SyntaxKind.Block) {
         block = block!.parent.get_next()
@@ -174,6 +181,17 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 owners.truncate(task.depth)
             }
             Statement => {
+                // The empty slot belongs to the block. Save the statement depth
+                // after creating it, before evaluating any initializer temporary.
+                if node.kind is SyntaxKind.Binding {
+                    let local = node.declared_symbol.get_parent()!
+                    if local.owns_array {
+                        if region != body {
+                            return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Nested array local"))
+                        }
+                        ir_define_storage(region, local, ref owners)?
+                    }
+                }
                 if region == body {
                     work.push(LowerTask { step: LowerStep.FinishStatement, region: region,
                         syntax: node, consumer: null, parameter: null, depth: len(owners) })
@@ -203,11 +221,16 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                             }
                         }
                         let symbol = node.declared_symbol.get_parent()!
-                        if symbol.semantic_type!.kind is Array {
-                            return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar local"))
-                        }
                         if initializer == null {
-                            ir_define_storage(region, symbol, false)?
+                            if !symbol.owns_array {
+                                ir_define_storage(region, symbol, ref owners)?
+                            }
+                        } else if symbol.owns_array {
+                            let store = IrNode(function, IrKind.Store, IrRole.None, IrResult.None, null, node)
+                            ir_operand(store, symbol.ir_users.get_first()!)?
+                            work.push(LowerTask { step: LowerStep.FinishStore, region: region,
+                                syntax: node, consumer: store, parameter: null, depth: 0u64 })
+                            schedule(ref work, LowerStep.Expression, region, initializer!)
                         } else {
                             schedule(ref work, LowerStep.FinishBinding, region, node)
                             let step = if symbol.acquisition is Value { LowerStep.Expression } else { LowerStep.Address }
@@ -257,9 +280,8 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
             }
             FinishBinding => {
                 let symbol = node.declared_symbol.get_parent()!
-                let alias = !(symbol.acquisition is Value)
-                ir_define_storage(region, symbol, alias)?
-                if alias {
+                ir_define_storage(region, symbol, ref owners)?
+                if ir_borrowed_storage(symbol) {
                     ir_operand(symbol.ir_users.get_first()!, value!)?
                     continue
                 }
@@ -271,7 +293,29 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
             FinishStore => {
                 let store: IrNode = task.consumer!
                 let address: IrNode = store.operands.get_first()!.definition.get_parent()!
-                ir_value_input(region, store, value!, address.semantic_type.get_parent()!)?
+                let expected = address.semantic_type.get_parent()!
+                if expected.kind is Array {
+                    if region != body {
+                        return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Nested array replacement"))
+                    }
+                    // Even self-assignment needs the incoming contents before release.
+                    var incoming: IrNode = value!
+                    if incoming.result is Address {
+                        let snapshot = IrNode(function, IrKind.Copy, IrRole.None, IrResult.Value, expected, node)
+                        ir_operand(snapshot, incoming)?
+                        ir_complete(region, snapshot, ref owners)?
+                        incoming = snapshot
+                    }
+                    ir_move(region, incoming, node)?
+                    ir_operand(store, region.children.get_last()!)?
+                    if node.kind is SyntaxKind.Assignment {
+                        let release = IrNode(function, IrKind.FreeArray, IrRole.None, IrResult.None, null, node)
+                        ir_operand(release, address)?
+                        ir_append(region, release)?
+                    }
+                } else {
+                    ir_value_input(region, store, value!, expected)?
+                }
                 ir_append(region, store)?
             }
             Fallthrough => {
@@ -280,6 +324,10 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 schedule(ref work, step, region, node)
             }
             ReturnValue => {
+                if declaration.semantic_type!.kind is Array {
+                    ir_move(region, value!, node)?
+                    value = region.children.get_last()!
+                }
                 ir_cleanup(region, const ref owners, 0u64)?
                 ir_end(region, node, IrKind.Return, value, declaration.semantic_type!)?
             }
@@ -350,7 +398,8 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     value = symbol.ir_users.get_first()!
                     continue
                 }
-                if expression.kind is SyntaxKind.Array {
+                if selected.kind is Array && (expression.kind is SyntaxKind.Array ||
+                    expression.kind is SyntaxKind.Call || expression.kind is SyntaxKind.Unary) {
                     if region != body || selected.element.get_parent()!.kind is Array {
                         return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Nested array lifetime"))
                     }
@@ -398,11 +447,16 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                         value = erased
                         continue
                     }
-                    kind = IrKind.Call
                     argument = callee.parent.get_next()
-                    formal = target!.parameters.get_first()
+                    if target!.builtin is Length || target!.builtin is Capacity {
+                        kind = if target!.builtin is Length { IrKind.ArrayLength } else { IrKind.ArrayCapacity }
+                        target = null
+                    } else {
+                        kind = IrKind.Call
+                        formal = target!.parameters.get_first()
+                    }
                 } else if expression.kind is SyntaxKind.Unary {
-                    kind = IrKind.Unary
+                    kind = if selected.kind is Array { IrKind.Copy } else { IrKind.Unary }
                 } else if expression.kind is SyntaxKind.Cast {
                     kind = IrKind.Convert
                 } else if !(expression.kind is SyntaxKind.Binary) {
@@ -411,7 +465,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 let operation = IrNode(function, kind, IrRole.None, result, selected, expression)
                 if target != null {
                     ir_select(operation, target!)?
-                } else if !(kind is NewArray || kind is SelectIndex) {
+                } else if kind is Unary || kind is Binary || kind is Convert {
                     operation.operation = ir_operator(source, expression)
                     if operation.operation is IrOperator.None {
                         return Result<unit>.Err(Status.error(StatusCode.Internal, "Unknown checked operator"))

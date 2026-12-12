@@ -265,6 +265,31 @@ mutated a dump, not source or the compiler validator. This increment handles
 scalar-element literals in the root body and scalar indexed reads. Nested owner
 regions, local array ownership, moves, IR lifetimes and C emission remain open.
 
+### Root array slots and transfers in inspection
+
+Predeclare function identities and roots, then define parameters at the start
+of each function walk, with its own cleanup context. This supersedes the first
+pass parameter setup in entries01. Use checked owns_array for local storage.
+Create the empty owning slot before saving statement depth. The initializer's
+owners are above that boundary and cleaned at statement end; the slot survives.
+A borrowed address on the RHS needs Copy before replacement even for a=a.
+Move the incoming owner before freeing the old contents. Return can instead
+move an eligible whole local before cleanup. Check Move source and single use
+and require Move for owning Store and Return. Pending-transfer execution checks,
+nested owner regions and IR lifetime analysis remain outstanding.
+
+build/ch08-ir/local01: LYC342 after changing the implementation signature alone,
+then LYC302 from shadowing the call parameter cursor. Restored the public
+signature and named the entry cursor separately. O0 build03, owners (9/9:
+ref-local, ref-forward, ref-array, index-read, literal, copy, replace, return,
+parameter; copy/replacement mutations), scalar (21/21 plus snapshot mutation)
+passed with empty stderr. Common comment corrected after build. Probes 3/4:
+self-replacement, returning a local and late initialization passed. The checker
+rejected `var a=[4]; let b=a; b=[8]` with LYC308 before lowering. The separate
+mutable probe with `var b=a` returned 8 through a. Preserve the discrepancy with
+aggregate write-through semantics for resolution, not a changed expectation.
+No optimized compiler, C or chapter acceptance claim.
+
 ## Cleanup registration belongs to ownership creation
 
 When lowering establishes an owning IR holder, that operation must also push

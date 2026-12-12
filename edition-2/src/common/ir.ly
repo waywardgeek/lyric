@@ -77,8 +77,9 @@ func ir_operand(consumer: IrNode, definition: IrNode) -> Result<unit>
 // Redirect in place, including repair of an unresolved input.
 func ir_redirect(operand: IrOperand, definition: IrNode) -> Result<unit>
 
-// First lowering pass on a fresh candidate. Establish all function identities,
-// body regions and parameter addresses. Caller retires the candidate on error.
+// First lowering pass on a fresh candidate. Establish all function identities
+// and body regions. Parameter storage begins each function’s own lowering.
+// Caller retires the candidate on error.
 func ir_declare_bodies(program: IrProgram) -> Result<unit>
 // Lower all checked bodies on a fresh candidate; never publish a partial graph.
 func ir_lower(program: IrProgram) -> Result<unit>
