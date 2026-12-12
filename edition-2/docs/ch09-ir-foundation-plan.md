@@ -141,6 +141,38 @@ detached drafts on program teardown. Not evidence of source replacement, leak
 freedom, validation, lowering or IR execution. C# model reference: `1aa497c`,
 `compiler/Common/IR.cs` and `compiler/IR/Model.cs` in this repository.
 
+### Scalar construction checkpoint (not yet a publication path)
+
+`ir_lower` first establishes source bodies and parameter addresses. A local or
+parameter selects its unique Local or Borrow via `ir_users`; reads and writes
+use that node through operands, not another symbol selection. Function symbols
+still have many Call users. No storage dictionary or second backlink is needed.
+Check unique storage at construction and publication, not by banning incomplete
+replacement drafts in the graph editor.
+
+One iterative work stack covers expressions, statements and structured control.
+An unfinished consumer is already in its arena. Attach its ordered operands as
+children complete; append it to execution order only after the last input. This
+means arena order need not be definition order. Capture a compound assignment's
+old value before its RHS. Keep the current result distinct from the most recently
+appended instruction: cleanup can follow a result without replacing it. A skipped
+short-circuit arm yields the saved left operand. An else-if executes inside Else.
+The nearest enclosing While is the target in both its condition and its body.
+Reference: scalar portions of `1aa497c:compiler/IR/Lowering.cs`, not its collection
+model or ordinary aggregate argument transfers.
+
+Local evidence under `build/ch08-ir`: entries01 checked parameter roles and
+teardown in a copied driver. An eager-only expression draft built but was
+superseded by the shared walk. structured01/build failed LYC306 Member advancing
+an optional initializer cursor; binding the checked annotation to a typed local
+before following its sibling fixed the build (build02, O0). No bootstrap edits.
+structured01/probe01 copied 68 inputs before its driver change. The build and
+20 positive scalar sources each exited zero with empty stderr; the marker after
+lowering and teardown matched for each. It checked attached non-root nodes,
+resolved operands and present loop targets, not operation validity or execution.
+No public inspection, negative case, independent interpreter, IR lifetime pass,
+IR-backed emission or chapter completion is established by that probe.
+
 ## Cleanup registration belongs to ownership creation
 
 When lowering establishes an owning IR holder, that operation must also push

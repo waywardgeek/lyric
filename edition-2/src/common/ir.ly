@@ -11,6 +11,14 @@ enum IrKind {
 enum IrRole { None, Body, Condition, Then, Else }
 enum IrResult { None, Value, Address }
 
+// Immutable value payloads, not syntax spellings or additional IR identities.
+enum IrLiteral { None; Boolean(value: bool); Integer(negative: bool, magnitude: u64); }
+enum IrOperator {
+    None, Widen, Cast, WrapCast, Not, Add, Subtract, Multiply, Divide, Remainder,
+    WrapAdd, WrapSubtract, WrapMultiply, LeftShift, RightShift, BitAnd, BitOr,
+    BitXor, Equal, NotEqual, Less, LessEqual, Greater, GreaterEqual
+}
+
 // Constructors require preflighted endpoints. Use the checked operations below
 // for edits. Generated teardown removes every membership at both ends.
 class IrProgram {
@@ -23,6 +31,8 @@ class IrNode {
     kind: IrKind
     role: IrRole
     result: IrResult
+    literal: IrLiteral
+    operation: IrOperator
     // Retain the actual syntax, not a cached location. The enclosing declaration
     // supplies its source. Keep accepted syntax stable for the analysis lifetime.
     origin: SyntaxNode?
@@ -61,3 +71,9 @@ func ir_target(transfer: IrNode, loop: IrNode) -> Result<unit>
 func ir_operand(consumer: IrNode, definition: IrNode) -> Result<unit>
 // Redirect in place, including repair of an unresolved input.
 func ir_redirect(operand: IrOperand, definition: IrNode) -> Result<unit>
+
+// First lowering pass on a fresh candidate. Establish all function identities,
+// body regions and parameter addresses. Caller retires the candidate on error.
+func ir_declare_bodies(program: IrProgram) -> Result<unit>
+// Lower all checked bodies on a fresh candidate; never publish a partial graph.
+func ir_lower(program: IrProgram) -> Result<unit>

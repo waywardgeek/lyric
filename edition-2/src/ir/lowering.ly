@@ -1,0 +1,399 @@
+package compiler
+import "common"
+
+// Only the defining Local or Borrow selects a local/parameter symbol. Loads
+// and stores instead use that definition as an operand. Thus ir_users gives
+// lowering the address directly without a second symbol-to-storage index.
+func ir_define_storage(region: IrNode, symbol: SemanticSymbol, borrowed: bool) -> Result<unit> {
+    if symbol.ir_users.get_first() != null {
+        return Result<unit>.Err(Status.error(StatusCode.Internal, "Duplicate IR storage definition"))
+    }
+    var kind = IrKind.Local
+    if borrowed {
+        kind = IrKind.Borrow
+    }
+    let storage = IrNode(region.function.get_parent()!, kind, IrRole.None,
+        IrResult.Address, symbol.semantic_type, symbol.declaration.get_child())
+    ir_select(storage, symbol)?
+    return ir_append(region, storage)
+}
+
+// Establish every callee before lowering any expression. Source order comes
+// from syntax, not the reverse order of the source's function membership.
+func ir_declare_bodies(program: IrProgram) -> Result<unit> {
+    let compilation = program.analysis.get_parent()!.compilation.get_parent()!
+    var current: SourceFile? = compilation.source_files.get_first()
+    while current != null {
+        let source = current!
+        var declaration: SyntaxNode? = source.syntax_root!.children.get_first()
+        while declaration != null {
+            let node: SyntaxNode = declaration!
+            declaration = node.parent.get_next()
+            if node.kind is SyntaxKind.Class {
+                return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Classes require Chapter 9 IR"))
+            }
+            if !(node.kind is SyntaxKind.Function) {
+                continue
+            }
+            let symbol = node.declared_symbol.get_parent()!
+            ir_function(program, symbol)?
+            let function: IrFunction = symbol.ir_body.get_child()!
+            let body = IrNode(function, IrKind.Region, IrRole.Body, IrResult.None, null, node)
+            ir_body(function, body)?
+            var parameter: SemanticSymbol? = symbol.parameters.get_first()
+            while parameter != null {
+                let formal = parameter!
+                let borrowed = !(formal.acquisition is Value) || formal.semantic_type!.kind is Array
+                ir_define_storage(body, formal, borrowed)?
+                parameter = formal.parameter_function.get_next()
+            }
+        }
+        current = source.sources.get_next()
+    }
+    return Result<unit>.Ok(())
+}
+
+// One iterative traversal for statements and expressions. A child completes
+// before the next task consumes its value. Earlier inputs already belong to
+// their consumer. The function arena outlives this non-destructive walk.
+enum LowerStep {
+    Block, Statement, Expression, Input, Choice, ResultValue, FinishBinding,
+    FinishStore, ReturnValue, YieldValue, Fallthrough
+}
+struct LowerTask {
+    step: LowerStep,
+    region: IrNode,
+    syntax: SyntaxNode,
+    consumer: IrNode?,
+    parameter: SemanticSymbol?,
+}
+
+func schedule(work: ref [LowerTask], step: LowerStep, region: IrNode, syntax: SyntaxNode) {
+    work.push(LowerTask { step: step, region: region, syntax: syntax,
+        consumer: null, parameter: null })
+}
+
+func ir_lower(program: IrProgram) -> Result<unit> {
+    ir_declare_bodies(program)?
+    var current = program.functions.get_first()
+    while current != null {
+        let function: IrFunction = current!
+        ir_lower_function(function)?
+        current = function.program.get_next()
+    }
+    return Result<unit>.Ok(())
+}
+
+func ir_lower_function(function: IrFunction) -> Result<unit> {
+    let declaration = function.declaration.get_parent()!
+    let source = declaration.declaring_source.get_parent()!
+    let table = source.sources.get_parent()!.types.get_parent()!
+    let unit_type = canonical_type(table, ScalarKind.Unit)
+    let boolean = canonical_type(table, ScalarKind.Bool)
+    let body: IrNode = function.body.get_child()!
+    var block: SyntaxNode? = declaration.declaration.get_child()!.children.get_first()
+    while block != null && !(block!.kind is SyntaxKind.Block) {
+        block = block!.parent.get_next()
+    }
+    var work: [LowerTask] = []
+    schedule(ref work, LowerStep.Block, body, block!)
+    var value: IrNode? = null
+    while len(work) != 0u64 {
+        let top = len(work) - 1u64
+        // Copy before truncation. The next push can relocate the work buffer.
+        let task = copy work[top]
+        work.truncate(top)
+        let node: SyntaxNode = task.syntax
+        let region: IrNode = task.region
+        match task.step {
+            Block => {
+                // Only a continuing block gets a fallthrough. A value tail
+                // schedules its own Yield; a loop body just repeats.
+                let last = node.children.get_last()
+                var tail = false
+                if node.fact != null && last != null {
+                    tail = last!.kind is SyntaxKind.ExpressionStatement || last!.kind is SyntaxKind.If
+                }
+                if node.semantic_continues && !tail && (region == body || !(region.role is Body)) {
+                    schedule(ref work, LowerStep.Fallthrough, region, node)
+                }
+                var statement = last
+                while statement != null {
+                    let item: SyntaxNode = statement!
+                    if tail && item == last {
+                        schedule(ref work, LowerStep.YieldValue, region, item)
+                    }
+                    schedule(ref work, LowerStep.Statement, region, item)
+                    statement = item.parent.get_previous()
+                }
+            }
+            Statement => {
+                match node.kind {
+                    DiscardResult => {}
+                    ExpressionStatement => {
+                        schedule(ref work, LowerStep.Expression, region, semantic_unwrap(node.children.get_first()!))
+                    }
+                    If => { schedule(ref work, LowerStep.Expression, region, node) }
+                    Return => {
+                        let returned = node.children.get_first()
+                        schedule(ref work, LowerStep.ReturnValue, region, node)
+                        if returned != null {
+                            schedule(ref work, LowerStep.Expression, region, returned!)
+                        } else {
+                            value = null
+                        }
+                    }
+                    Binding => {
+                        let pattern: SyntaxNode = node.children.get_first()!
+                        var initializer: SyntaxNode? = pattern.parent.get_next()
+                        if initializer != null {
+                            let next: SyntaxNode = initializer!
+                            if next.kind is SyntaxKind.Annotation {
+                                initializer = next.parent.get_next()
+                            }
+                        }
+                        let symbol = node.declared_symbol.get_parent()!
+                        if !(symbol.acquisition is Value) || symbol.semantic_type!.kind is Array {
+                            return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar local"))
+                        }
+                        if initializer == null {
+                            ir_define_storage(region, symbol, false)?
+                        } else {
+                            schedule(ref work, LowerStep.FinishBinding, region, node)
+                            schedule(ref work, LowerStep.Expression, region, initializer!)
+                        }
+                    }
+                    Assignment => {
+                        let target: SyntaxNode = node.children.get_first()!
+                        if !(target.kind is SyntaxKind.Name) {
+                            return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected named destination"))
+                        }
+                        let symbol = target.binding.get_child()!.symbol.get_parent()!
+                        let address: IrNode = symbol.ir_users.get_first()!
+                        let store = IrNode(function, IrKind.Store, IrRole.None, IrResult.None, null, node)
+                        ir_operand(store, address)?
+                        work.push(LowerTask { step: LowerStep.FinishStore, region: region,
+                            syntax: node, consumer: store, parameter: null })
+                        let rhs: SyntaxNode = node.children.get_last()!
+                        if !semantic_text(source, node, "=") {
+                            ir_load(region, target, address)?
+                            let combined = IrNode(function, IrKind.Binary, IrRole.None,
+                                IrResult.Value, symbol.semantic_type, node)
+                            combined.operation = ir_operator(source, node)
+                            ir_operand(combined, region.children.get_last()!)?
+                            work.push(LowerTask { step: LowerStep.Input, region: region,
+                                syntax: rhs, consumer: combined, parameter: null })
+                        }
+                        schedule(ref work, LowerStep.Expression, region, rhs)
+                    }
+                    While => {
+                        let loop = IrNode(function, IrKind.While, IrRole.None, IrResult.None, null, node)
+                        ir_append(region, loop)?
+                        let test: SyntaxNode = node.children.get_first()!
+                        let contents: SyntaxNode = node.children.get_last()!
+                        let condition = IrNode(function, IrKind.Region, IrRole.Condition, IrResult.None, null, test)
+                        let iteration = IrNode(function, IrKind.Region, IrRole.Body, IrResult.None, null, contents)
+                        ir_append(loop, condition)?
+                        ir_append(loop, iteration)?
+                        schedule(ref work, LowerStep.Block, iteration, contents)
+                        schedule(ref work, LowerStep.YieldValue, condition, test)
+                        schedule(ref work, LowerStep.Expression, condition, test)
+                    }
+                    Break => { ir_loop_exit(region, node, IrKind.Break)? }
+                    Continue => { ir_loop_exit(region, node, IrKind.Continue)? }
+                    default => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Unknown checked statement")) }
+                }
+            }
+            FinishBinding => {
+                let symbol = node.declared_symbol.get_parent()!
+                ir_define_storage(region, symbol, false)?
+                let store = IrNode(function, IrKind.Store, IrRole.None, IrResult.None, null, node)
+                ir_operand(store, symbol.ir_users.get_first()!)?
+                ir_value_input(region, store, value!, symbol.semantic_type!)?
+                ir_append(region, store)?
+            }
+            FinishStore => {
+                let store: IrNode = task.consumer!
+                let address: IrNode = store.operands.get_first()!.definition.get_parent()!
+                ir_value_input(region, store, value!, address.semantic_type.get_parent()!)?
+                ir_append(region, store)?
+            }
+            Fallthrough => {
+                value = null
+                let step = if region == body { LowerStep.ReturnValue } else { LowerStep.YieldValue }
+                schedule(ref work, step, region, node)
+            }
+            ReturnValue => { ir_end(region, node, IrKind.Return, value, declaration.semantic_type!)? }
+            YieldValue => {
+                let parent: IrNode = region.parent.get_parent()!
+                let expected = if region.role is Condition { boolean } else { parent.semantic_type.get_parent()! }
+                ir_end(region, node, IrKind.Yield, value, expected)?
+            }
+            ResultValue => { value = task.consumer! }
+            Choice => {
+                let left: IrNode = value!
+                var result_type = unit_type
+                if node.fact != null {
+                    result_type = node.fact!.semantic_type
+                }
+                let choice = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, result_type, node)
+                ir_operand(choice, left)?
+                ir_append(region, choice)?
+                let yes = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, node)
+                let no = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, node)
+                ir_append(choice, yes)?
+                ir_append(choice, no)?
+                work.push(LowerTask { step: LowerStep.ResultValue, region: region,
+                    syntax: node, consumer: choice, parameter: null })
+                let first: SyntaxNode = node.children.get_first()!
+                let second: SyntaxNode = first.parent.get_next()!
+                if node.kind is SyntaxKind.Binary {
+                    let conjunction = semantic_text(source, node, "&&")
+                    let skipped = if conjunction { no } else { yes }
+                    let evaluated = if conjunction { yes } else { no }
+                    ir_end(skipped, node, IrKind.Yield, left, boolean)?
+                    schedule(ref work, LowerStep.YieldValue, evaluated, second)
+                    schedule(ref work, LowerStep.Expression, evaluated, second)
+                } else {
+                    let alternative = second.parent.get_next()
+                    if alternative == null {
+                        ir_end(no, node, IrKind.Yield, null, unit_type)?
+                    } else if alternative!.kind is SyntaxKind.If {
+                        if alternative!.semantic_continues {
+                            schedule(ref work, LowerStep.YieldValue, no, alternative!)
+                        }
+                        schedule(ref work, LowerStep.Expression, no, alternative!)
+                    } else {
+                        schedule(ref work, LowerStep.Block, no, alternative!)
+                    }
+                    schedule(ref work, LowerStep.Block, yes, second)
+                }
+            }
+            Expression => {
+                let expression = semantic_unwrap(node)
+                if expression.kind is SyntaxKind.If || semantic_logical(source, expression) {
+                    schedule(ref work, LowerStep.Choice, region, expression)
+                    schedule(ref work, LowerStep.Expression, region, expression.children.get_first()!)
+                    continue
+                }
+                let fact = expression.fact!
+                let selected = fact.semantic_type
+                if selected.kind is Array || selected.kind is Class {
+                    return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar expression"))
+                }
+                if fact.integer.present || expression.kind is SyntaxKind.Literal || expression.kind is SyntaxKind.Unit {
+                    let constant = IrNode(function, IrKind.Constant, IrRole.None,
+                        IrResult.Value, selected, expression)
+                    if fact.integer.present {
+                        constant.literal = IrLiteral.Integer(fact.integer.negative, fact.integer.magnitude)
+                    } else if expression.kind is SyntaxKind.Literal {
+                        constant.literal = IrLiteral.Boolean(semantic_text(source, expression, "true"))
+                    }
+                    ir_append(region, constant)?
+                    value = constant
+                    continue
+                }
+                if expression.kind is SyntaxKind.Name {
+                    let symbol = expression.binding.get_child()!.symbol.get_parent()!
+                    ir_load(region, expression, symbol.ir_users.get_first()!)?
+                    value = region.children.get_last()!
+                    continue
+                }
+                var kind = IrKind.Binary
+                var argument = expression.children.get_first()
+                var target: SemanticSymbol? = null
+                var formal: SemanticSymbol? = null
+                if expression.kind is SyntaxKind.Call {
+                    let callee: SyntaxNode = argument!
+                    if !(callee.kind is SyntaxKind.Name) {
+                        return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar function"))
+                    }
+                    target = callee.binding.get_child()!.symbol.get_parent()!
+                    if target!.builtin is BuiltinKind.Assert && source.sources.get_parent()!.unsafe_mode {
+                        // Erase before scheduling any argument effects.
+                        let erased = IrNode(function, IrKind.Constant, IrRole.None, IrResult.Value, unit_type, expression)
+                        ir_append(region, erased)?
+                        value = erased
+                        continue
+                    }
+                    kind = IrKind.Call
+                    argument = callee.parent.get_next()
+                    formal = target!.parameters.get_first()
+                } else if expression.kind is SyntaxKind.Unary {
+                    kind = IrKind.Unary
+                } else if expression.kind is SyntaxKind.Cast {
+                    kind = IrKind.Convert
+                } else if !(expression.kind is SyntaxKind.Binary) {
+                    return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar operation"))
+                }
+                let operation = IrNode(function, kind, IrRole.None, IrResult.Value, selected, expression)
+                if target != null {
+                    ir_select(operation, target!)?
+                } else {
+                    operation.operation = ir_operator(source, expression)
+                    if operation.operation is IrOperator.None {
+                        return Result<unit>.Err(Status.error(StatusCode.Internal, "Unknown checked operator"))
+                    }
+                }
+                if argument == null {
+                    ir_append(region, operation)?
+                    value = operation
+                } else {
+                    work.push(LowerTask { step: LowerStep.Input, region: region,
+                        syntax: argument!, consumer: operation, parameter: formal })
+                    schedule(ref work, LowerStep.Expression, region, argument!)
+                }
+            }
+            Input => {
+                let consumer: IrNode = task.consumer!
+                var formal = task.parameter
+                if consumer.kind is IrKind.Call {
+                    let parameter: SemanticSymbol = formal!
+                    if !(parameter.acquisition is Value) || parameter.semantic_type == null {
+                        return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar argument"))
+                    }
+                    ir_value_input(region, consumer, value!, parameter.semantic_type!)?
+                    formal = parameter.parameter_function.get_next()
+                } else {
+                    ir_operand(consumer, value!)?
+                }
+                // The second child of a cast is type syntax, not an operand.
+                let next = node.parent.get_next()
+                if next != null && !(consumer.kind is IrKind.Convert) {
+                    work.push(LowerTask { step: LowerStep.Input, region: region,
+                        syntax: next!, consumer: consumer, parameter: formal })
+                    schedule(ref work, LowerStep.Expression, region, next!)
+                } else {
+                    ir_append(region, consumer)?
+                    value = consumer
+                }
+            }
+        }
+    }
+    return Result<unit>.Ok(())
+}
+
+func ir_loop_exit(region: IrNode, node: SyntaxNode, kind: IrKind) -> Result<unit> {
+    var loop: IrNode = region
+    while !(loop.kind is IrKind.While) {
+        loop = loop.parent.get_parent()!
+    }
+    let transfer = IrNode(region.function.get_parent()!, kind, IrRole.None, IrResult.None, null, node)
+    ir_target(transfer, loop)?
+    return ir_append(region, transfer)
+}
+
+func ir_end(region: IrNode, origin: SyntaxNode, kind: IrKind, value: IrNode?,
+    expected: SemanticType) -> Result<unit> {
+    let function = region.function.get_parent()!
+    let end = IrNode(function, kind, IrRole.None, IrResult.None, null, origin)
+    if expected.kind is Unit && (value == null || value!.semantic_type.get_parent() != expected) {
+        // A statement arm executes its last expression but yields unit.
+        let empty = IrNode(function, IrKind.Constant, IrRole.None, IrResult.Value, expected, origin)
+        ir_append(region, empty)?
+        ir_operand(end, empty)?
+    } else {
+        ir_value_input(region, end, value!, expected)?
+    }
+    return ir_append(region, end)
+}

@@ -38,6 +38,8 @@ func IrNode.IrNode(self, function: IrFunction, kind: IrKind, role: IrRole,
     self.kind = kind
     self.role = role
     self.result = result
+    self.literal = IrLiteral.None
+    self.operation = IrOperator.None
     self.origin = origin
     function.nodes.append(self)
     if semantic_type != null {
