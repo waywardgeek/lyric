@@ -586,3 +586,16 @@ labels will need their own traversal when Chapter 9 admits classes again.
 build/ch08-ir/output01 fast O0 build and semantics 82, arrays 112, scalar 21,
 ownership 57 passed, five statuses zero and empty stderr. Removed one obsolete
 comment afterward. No edited graph, failure-path or IR C proof from these runs.
+
+### Function signatures from validated IR
+
+Walk program.functions twice, prototypes before definitions. Follow each
+parameter's unique validated storage user to distinguish Borrow pointers from
+Local slots. No parameter search per instruction. Remove class syntax scans
+at the Chapter 8 boundary. Chapter 9 needs class declarations and explicit
+counted-parameter actions on IR, not restored syntax cleanup. The transitional
+body still visits the declaration's Block. No IR C marker or editable C entry yet.
+
+Private fast O0 signatures01 failed LYC201 after collapsing two loops and
+leaving one extra brace. signatures02 corrected the join: build, semantics 82,
+arrays 112, scalar 21, ownership 57 passed, statuses zero and stderr empty.
