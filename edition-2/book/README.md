@@ -10,6 +10,18 @@ Edition 2 prepares construction of a Lyric compiler in Lyric from the accepted E
 
 Authoring collaboration follows the [recorded agreements](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/authoring.md).
 
+## Current Edition 2 execution order
+
+The active restart has completed Chapters 1–7. Bill approved using the structured
+IR foundation from Chapter 9 next, including lifetime analysis on IR, then
+re-executing the class/finalizer extension from Chapter 8 on that foundation.
+The approved rewrite makes Chapter 8 the IR foundation and Chapter 9 classes
+on IR. Files, grader IDs and links have not yet been migrated; retain historical
+receipt labels and document the mapping when that coordinated migration occurs.
+The tested pre-IR class implementation is preserved, not declared complete.
+See [the approved sequence and core IR model](../docs/ch09-ir-foundation-plan.md)
+and [the order investigation](../docs/ch08-ch09-order-investigation.md).
+
 ## Edition 1 production history
 
 The status sections below retain original implementation and acceptance records. Their commands, approvals, and verification receipts do not certify Edition 2 or authorize new work.

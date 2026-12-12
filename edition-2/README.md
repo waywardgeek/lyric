@@ -12,6 +12,23 @@ Preparation is not execution evidence. Graders remain the copied originals; migr
 
 The prior draft and review are preserved privately. They are reference material, not active requirements. Baseline restoration and the restarted bounded prose/diagram pass through Chapters 00–33 are complete. The detailed record is in `docs/absorption.md`. This is not a claim of exhaustive source coverage or execution readiness; grader migration, reconstruction, and Edition 2 human walkthrough acceptance remain unperformed.
 
+## Current execution boundary: IR before classes
+
+Bill approved introducing structured execution/ownership IR for the completed
+Chapter 7 language, moving lifetime analysis and C emission onto that IR, then
+re-executing the class/finalizer extension. The approved rewrite makes Chapter 8
+the IR foundation and Chapter 9 classes on IR, rather than mechanically swapping
+the existing files. Filenames and grader IDs have not yet been migrated; preserve
+historical receipt labels and record the mapping when migration occurs. See
+[the execution plan and core model](docs/ch09-ir-foundation-plan.md).
+
+The tested fresh Chapter 8 work is preserved in local pre-IR checkpoint
+`c13dd4260371891f615b424c8f73eb6ab69958ab`. It is explicitly incomplete, not a
+Chapter 8 completion or acceptance of the old lifetime architecture. No reset or
+retired candidate reuse is involved. Bill approved the core IR model: deleting a
+definition preserves its operand occurrences and consumers as an invalid draft.
+No IR implementation or chapter renumbering has begun at this checkpoint.
+
 ## Execution agreement
 
 Cadence personally implements and orchestrates with Bill, using the project-local
