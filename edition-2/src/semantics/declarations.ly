@@ -71,8 +71,7 @@ func semantic_builtin_function(analysis: SemanticAnalysis, scope: SemanticScope,
     let function = SemanticSymbol(scope, null, name, SymbolKind.Function,
         canonical_type(table, result_kind), false)
     function.builtin = builtin
-    let parameters = SemanticScope(analysis, scope)
-    function.function_scope.insert(parameters)
+    let parameters = SemanticScope(analysis, scope, function)
     let parameter = SemanticSymbol(parameters, null, `value`, SymbolKind.Parameter,
         parameter_type, false)
     parameter.definitely_assigned = true
@@ -85,7 +84,7 @@ func semantic_builtin_function(analysis: SemanticAnalysis, scope: SemanticScope,
 func semantic_builtins(analysis: SemanticAnalysis) {
     let compilation = analysis.compilation.get_parent()!
     let table = compilation.types.get_parent()!
-    let scope = SemanticScope(analysis, null)
+    let scope = SemanticScope(analysis, null, null)
     analysis.global_scope.insert(scope)
     semantic_builtin_type(scope, table, `unit`, ScalarKind.Unit)
     semantic_builtin_type(scope, table, `bool`, ScalarKind.Bool)
@@ -117,8 +116,7 @@ func semantic_builtins(analysis: SemanticAnalysis) {
 func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode) -> Result<unit> {
     let function = declaration.declared_symbol.get_parent()!
-    let scope = SemanticScope(analysis, analysis.global_scope.get_child()!)
-    function.function_scope.insert(scope)
+    let scope = SemanticScope(analysis, analysis.global_scope.get_child()!, function)
     let name_node: SyntaxNode = declaration.children.get_first()!
     var child: SyntaxNode? = name_node.parent.get_next()
     while child != null {

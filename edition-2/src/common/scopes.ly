@@ -16,9 +16,12 @@ class SemanticAnalysis {
 }
 
 // Analysis owns every scope; the lexical relation is navigation, not a second
-// registry or ownership chain. A function additionally owns its parameter scope.
+// registry or ownership chain. Supply the function for a parameter scope or the
+// class for a member scope, with the corresponding child slot vacant. The
+// constructor attaches both owners and their backlinks. Global and block
+// scopes have no symbol owner.
 class SemanticScope {
-    func SemanticScope(self, analysis: SemanticAnalysis, parent: SemanticScope?)
+    func SemanticScope(self, analysis: SemanticAnalysis, parent: SemanticScope?, owner: SemanticSymbol?)
 }
 
 enum SymbolKind { Type; Function; Parameter; Local; Class; Field; }

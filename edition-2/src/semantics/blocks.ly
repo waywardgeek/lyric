@@ -10,7 +10,7 @@ func semantic_prepare_block(analysis: SemanticAnalysis, source: SourceFile,
     if existing != null {
         return existing!
     }
-    let scope = SemanticScope(analysis, parent)
+    let scope = SemanticScope(analysis, parent, null)
     scope.block.insert(block)
     var current = block.children.get_first()
     while current != null {

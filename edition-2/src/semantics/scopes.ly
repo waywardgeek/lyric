@@ -37,10 +37,18 @@ func SemanticAnalysis.SemanticAnalysis(self, compilation: Compilation) {
     }
 }
 
-func SemanticScope.SemanticScope(self, analysis: SemanticAnalysis, parent: SemanticScope?) {
+func SemanticScope.SemanticScope(self, analysis: SemanticAnalysis, parent: SemanticScope?, owner: SemanticSymbol?) {
     analysis.scopes.prepend(self)
     if parent != null {
         parent!.nested.prepend(self)
+    }
+    if owner != null {
+        let symbol = owner!
+        if symbol.kind is SymbolKind.Class {
+            symbol.member_scope.insert(self)
+        } else {
+            symbol.function_scope.insert(self)
+        }
     }
 }
 
