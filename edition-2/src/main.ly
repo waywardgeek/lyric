@@ -181,8 +181,7 @@ ffi func main() {
             return
         }
         if parser_mode {
-            var emission = EmissionState { output: [] }
-            var inspection: [u8] = []
+            var document: [u8] = []
             var parsed = parse_syntax(source, expression_mode)
             if parsed.code == 0u32 && check_mode {
                 let analysis = SemanticAnalysis(compilation)
@@ -199,10 +198,10 @@ ffi func main() {
                     }
                 }
                 if ir_mode && parsed.code == 0u32 {
-                    ir_write_checked(analysis.ir.get_child()!, ref inspection)
+                    ir_write_checked(analysis.ir.get_child()!, ref document)
                 }
                 if emit_mode && parsed.code == 0u32 {
-                    match emission_checked(compilation, ref emission) {
+                    match emission_checked(compilation, ref document) {
                         Ok(ignored) => {}
                         Err(error) => {
                             parsed = copy analysis.diagnostic
@@ -238,10 +237,8 @@ ffi func main() {
             var emitted = true
             if inspect_expression || inspect_file {
                 emitted = inspect_syntax(source, true)
-            } else if ir_mode {
-                emitted = write_bytes(1u32, inspection)
-            } else if emit_mode {
-                emitted = write_bytes(1u32, emission.output)
+            } else if ir_mode || emit_mode {
+                emitted = write_bytes(1u32, document)
             }
             compilation.destroy()
             if !emitted {

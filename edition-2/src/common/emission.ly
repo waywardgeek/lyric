@@ -38,16 +38,10 @@ func emission_runtime(output: ref [u8], unsafe_mode: bool)
 // Collect interned literal payloads from checked IR before writing declarations.
 func emission_prepare(compilation: Compilation)
 
-// The buffer is provisional until publication. Execution, labels and cleanup
-// belong to the IR, not to a second stack of emission obligations.
-struct EmissionState {
-    output: [u8]
-}
-
 // Recheck editable IR before publication. The driver can use emission_checked
 // directly after semantic_check with no intervening edits. Both leave empty
 // output on failure and clear temporary labels before returning.
-func emission_program(compilation: Compilation, state: ref EmissionState) -> Result<unit>
-func emission_checked(compilation: Compilation, state: ref EmissionState) -> Result<unit>
+func emission_program(compilation: Compilation, output: ref [u8]) -> Result<unit>
+func emission_checked(compilation: Compilation, output: ref [u8]) -> Result<unit>
 func emission_site(output: ref [u8], source: SourceFile, node: SyntaxNode)
 func emission_array_depth(semantic_type: SemanticType) -> u64
