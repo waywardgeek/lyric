@@ -68,6 +68,15 @@ node ordinals, membership wrappers or indexed arrays. An ordinary reference
 collection can contain stale handles; a relation-based copy of that collection can
 still be the wrong model. Genuine keyed lookup requires a demonstrated reason.
 
+Design for speed from the first implementation, even without a latency target.
+Before choosing a representation, explain what one ordinary operation visits,
+allocates and copies, how often it runs, and which costs multiply as inputs grow.
+For example, scanning a whole function at every mutation can make a linear-sized
+program take quadratic work. Ask which objects can actually be affected and how
+to reach them directly. Challenge unnecessary work while the design is small;
+measure uncertain tradeoffs rather than adding speculative machinery. The final
+benchmark checks that judgment; it is not when performance work begins.
+
 Design from domain facts, ownership and traversal first. Algorithm-specific flags
 normally belong on the domain objects. Assume them clear on entry and restore them
 on every exit. A nonowning visited relationship records pending cleanup, not lookup
@@ -139,11 +148,10 @@ Compare equivalent responsibilities, not just repository totals. Ask explicitly:
   generated tables, comments, formatting, actual scope differences and temporary
   migration overlap from extra handwritten algorithms, objects and scaffolding.
   Do not use those distinctions to excuse unexplained expansion.
-- **Is it as fast?** Compare algorithmic complexity, traversals, lookup costs,
-  allocations, copying and repeated work on ordinary execution paths. Distinguish
-  source-based cost analysis from measured speed; do not claim performance parity
-  without evidence. Where an important uncertainty needs measurement, discuss a
-  proportionate check with Bill rather than inventing a benchmark campaign.
+- **Why should it be substantially faster?** Lyric is a systems language. Audit
+  algorithmic complexity, traversals, locality, lookup costs, allocations, copying
+  and repeated work on ordinary paths. Test that explanation against the mandatory
+  compiler benchmark below. Neither the audit nor the timing replaces the other.
 - **Is it as readable?** Can a student follow the authoritative facts, relationships,
   control flow, failures and cleanup at least as readily as in C#? Preserve clear
   teaching comments and layout; shrinking line counts by hiding operations is not
@@ -163,13 +171,37 @@ its cost, and whether the limitation is demonstrated or merely assumed. Apply th
 set/map MUST STOP rule above; do not disguise a container as memberships or ordinal
 arrays. Legal relationships and passing tests do not establish a good model.
 
-If it is unclear how to match C# in speed, size or readability, stop advancement
+If it is unclear how to match C# in size or readability, stop advancement
 and discuss the specific gap with Bill. Do not silently accept an inferior
 workaround, add a language feature, or waive the comparison. Explain tradeoffs
 while Bill can steer; an explicitly agreed difference may be justified, but record
 its reason and evidence limits. Acknowledge uncertainty rather than asserting
 parity from intuition. Satisfaction must rest on this review and any decisions
 made with Bill, not solely on green tests or the desire to finish the chapter.
+
+## Benchmark every chapter before acceptance
+
+Bill requires **both** the detailed whole-chapter audit above **and** a measured,
+substantial, repeatable speed advantage over the original C# compiler running
+`--fast`. Benchmark the optimized new Lyric compiler in its normal mode, with
+all its checks enabled. Only C# gets `--fast`, deliberately giving it the advantage
+of skipping lifetime analysis. Do not use `--unsafe` or weaken the new compiler.
+Parity, a marginal win or a noisy result is not acceptance.
+
+- Time the two built compilers doing the same work on identical, representative
+  valid sources that exercise the chapter. Use comparable commands and output
+  handling. Verify success and the intended results for both before counting a
+  timing. Exclude compiler builds, downstream C compilation and program execution.
+  A faster bootstrap build is not evidence that the new compiler is faster.
+- Use enough work to distinguish compiler throughput from process startup and JIT
+  costs. On the same machine, alternate repeated runs without competing jobs.
+  Record both revisions, build options, exact commands, inputs and sizes, timing
+  boundaries, raw samples, medians, spread and C# time divided by Lyric time.
+  Report workload differences and regressions, not just the best ratio.
+- If the win is not decisive, profile the bottleneck, improve the design, rerun
+  affected correctness checks and remeasure. Keep the earlier evidence. If a fair
+  comparison is unavailable or the gap remains unresolved, stop advancement and
+  discuss it with Bill. Do not silently relax the target or invent a multiplier.
 
 ## Commit and continue within authority
 
