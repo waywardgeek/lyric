@@ -62,7 +62,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         if kind is Call {
             return node.result is Value && ir_valid_call(node, symbol!)
         }
-        return node.result is Address && count == 0u64 && ir_valid_storage(node, symbol!, declaration)
+        return node.result is Address && ir_valid_storage(node, symbol!, declaration)
     }
     if symbol != null {
         return false
@@ -140,12 +140,22 @@ func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: Semanti
     if symbol.ir_users.get_first() != node || symbol.ir_users.get_last() != node {
         return false
     }
-    if symbol.kind is Parameter {
-        let borrowed = !(symbol.acquisition is Value)
-        return symbol.parameter_function.get_parent() == declaration && borrowed == (node.kind is Borrow)
-    }
-    if !(symbol.kind is Local && symbol.acquisition is Value && node.kind is Local) {
+    let borrowed = !(symbol.acquisition is Value)
+    if borrowed != (node.kind is Borrow) {
         return false
+    }
+    let count = node.operands.get_count()
+    if symbol.kind is Parameter {
+        return count == 0u64 && symbol.parameter_function.get_parent() == declaration
+    }
+    if !(symbol.kind is Local) || count != (if borrowed { 1u64 } else { 0u64 }) {
+        return false
+    }
+    if borrowed {
+        let address: IrNode = node.operands.get_first()!.definition.get_parent()!
+        if !(address.result is Address) || address.semantic_type.get_parent() != symbol.semantic_type {
+            return false
+        }
     }
     var scope = symbol.scope.get_parent()
     while scope != null && scope!.function.get_parent() == null {

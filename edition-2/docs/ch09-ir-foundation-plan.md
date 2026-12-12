@@ -229,6 +229,23 @@ This is not same-process reinspection evidence, O2, ownership, IR lifetime
 analysis or IR C emission. Audit fixed JSON fragment allocation and enum spelling
 costs with the whole chapter. No bootstrap changes.
 
+### Scalar references in inspection
+
+The consumer determines whether to load or forward an address. Unwrap checked
+acquisition and grouping with `semantic_acquired_node` but advance from the
+original argument to its sibling. A reference parameter receives the caller's
+address (zero operands); a local alias takes one exact-type address operand.
+Forward that definition directly. No extra anonymous Borrow per `ref` marker,
+no Store to initialize an alias. Compare `1aa497c:compiler/IR/Lowering.cs`.
+
+`build/ch08-ir/refs01`: O0 build, scalar 21/21 plus snapshot self-check,
+unchanged ownership evaluator subset ref-local and ref-forward (2/2), and
+three diagnostic cases passed, zero status and empty stderr. From n=2 before
+a later argument writes 9, passing `ref n` to a value formal returned 2;
+`const ref n` to a const reference formal observed 9. A const alias loaded for
+return also passed. The public ref-return fixture uses arrays, not covered here.
+No IR lifetime, C emission or optimized compiler claim.
+
 ## Cleanup registration belongs to ownership creation
 
 When lowering establishes an owning IR holder, that operation must also push

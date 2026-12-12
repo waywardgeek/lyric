@@ -57,7 +57,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // before the next task consumes its value. Earlier inputs already belong to
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
-    Block, Statement, Expression, Input, Choice, ResultValue, FinishBinding,
+    Block, Statement, Expression, Address, Input, Choice, ResultValue, FinishBinding,
     FinishStore, ReturnValue, YieldValue, Fallthrough
 }
 struct LowerTask {
@@ -71,6 +71,17 @@ struct LowerTask {
 func schedule(work: ref [LowerTask], step: LowerStep, region: IrNode, syntax: SyntaxNode) {
     work.push(LowerTask { step: step, region: region, syntax: syntax,
         consumer: null, parameter: null })
+}
+
+// The consumer decides whether to snapshot or forward an address. Keep the
+// original argument for sibling navigation even when acquisition is grouped.
+func schedule_input(work: ref [LowerTask], region: IrNode, argument: SyntaxNode,
+    consumer: IrNode, formal: SemanticSymbol?) {
+    work.push(LowerTask { step: LowerStep.Input, region: region,
+        syntax: argument, consumer: consumer, parameter: formal })
+    let address = formal != null && !(formal!.acquisition is Value)
+    let step = if address { LowerStep.Address } else { LowerStep.Expression }
+    schedule(ref work, step, region, argument)
 }
 
 func ir_lower(program: IrProgram) -> Result<unit> {
@@ -153,14 +164,15 @@ func ir_lower_function(function: IrFunction) -> Result<unit> {
                             }
                         }
                         let symbol = node.declared_symbol.get_parent()!
-                        if !(symbol.acquisition is Value) || symbol.semantic_type!.kind is Array {
+                        if symbol.semantic_type!.kind is Array {
                             return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar local"))
                         }
                         if initializer == null {
                             ir_define_storage(region, symbol, false)?
                         } else {
                             schedule(ref work, LowerStep.FinishBinding, region, node)
-                            schedule(ref work, LowerStep.Expression, region, initializer!)
+                            let step = if symbol.acquisition is Value { LowerStep.Expression } else { LowerStep.Address }
+                            schedule(ref work, step, region, initializer!)
                         }
                     }
                     Assignment => {
@@ -206,7 +218,12 @@ func ir_lower_function(function: IrFunction) -> Result<unit> {
             }
             FinishBinding => {
                 let symbol = node.declared_symbol.get_parent()!
-                ir_define_storage(region, symbol, false)?
+                let alias = !(symbol.acquisition is Value)
+                ir_define_storage(region, symbol, alias)?
+                if alias {
+                    ir_operand(symbol.ir_users.get_first()!, value!)?
+                    continue
+                }
                 let store = IrNode(function, IrKind.Store, IrRole.None, IrResult.None, null, node)
                 ir_operand(store, symbol.ir_users.get_first()!)?
                 ir_value_input(region, store, value!, symbol.semantic_type!)?
@@ -269,8 +286,16 @@ func ir_lower_function(function: IrFunction) -> Result<unit> {
                     schedule(ref work, LowerStep.Block, yes, second)
                 }
             }
+            Address => {
+                let place = semantic_acquired_node(source, node)
+                if !(place.kind is SyntaxKind.Name) {
+                    return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected named reference"))
+                }
+                let symbol = place.binding.get_child()!.symbol.get_parent()!
+                value = symbol.ir_users.get_first()!
+            }
             Expression => {
-                let expression = semantic_unwrap(node)
+                let expression = semantic_acquired_node(source, node)
                 if expression.kind is SyntaxKind.If || semantic_logical(source, expression) {
                     schedule(ref work, LowerStep.Choice, region, expression)
                     schedule(ref work, LowerStep.Expression, region, expression.children.get_first()!)
@@ -339,9 +364,7 @@ func ir_lower_function(function: IrFunction) -> Result<unit> {
                     ir_append(region, operation)?
                     value = operation
                 } else {
-                    work.push(LowerTask { step: LowerStep.Input, region: region,
-                        syntax: argument!, consumer: operation, parameter: formal })
-                    schedule(ref work, LowerStep.Expression, region, argument!)
+                    schedule_input(ref work, region, argument!, operation, formal)
                 }
             }
             Input => {
@@ -349,10 +372,13 @@ func ir_lower_function(function: IrFunction) -> Result<unit> {
                 var formal = task.parameter
                 if consumer.kind is IrKind.Call {
                     let parameter: SemanticSymbol = formal!
-                    if !(parameter.acquisition is Value) || parameter.semantic_type == null {
+                    if !(parameter.acquisition is Value) {
+                        ir_operand(consumer, value!)?
+                    } else if parameter.semantic_type != null {
+                        ir_value_input(region, consumer, value!, parameter.semantic_type!)?
+                    } else {
                         return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar argument"))
                     }
-                    ir_value_input(region, consumer, value!, parameter.semantic_type!)?
                     formal = parameter.parameter_function.get_next()
                 } else {
                     ir_operand(consumer, value!)?
@@ -360,9 +386,7 @@ func ir_lower_function(function: IrFunction) -> Result<unit> {
                 // The second child of a cast is type syntax, not an operand.
                 let next = node.parent.get_next()
                 if next != null && !(consumer.kind is IrKind.Convert) {
-                    work.push(LowerTask { step: LowerStep.Input, region: region,
-                        syntax: next!, consumer: consumer, parameter: formal })
-                    schedule(ref work, LowerStep.Expression, region, next!)
+                    schedule_input(ref work, region, next!, consumer, formal)
                 } else {
                     ir_append(region, consumer)?
                     value = consumer
