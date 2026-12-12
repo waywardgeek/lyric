@@ -8,7 +8,7 @@ func ir_storage_root(address: IrNode, depth: ref u64) -> IrNode {
     while true {
         if node.kind is SelectIndex {
             depth += 1u64
-        } else if !(node.kind is AddressOf || (node.kind is Borrow && node.operands.get_first() != null)) {
+        } else if !(node.kind is AddressOf || node.kind is SelectTuple || (node.kind is Borrow && node.operands.get_first() != null)) {
             return node
         }
         node = node.operands.get_first()!.definition.get_parent()!
@@ -123,7 +123,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
             Mutate => {
                 // Only these paths can reach a formal Borrow. Counted
                 // values share the list for occupancy, not address order.
-                if node.kind is Borrow || node.kind is SelectIndex {
+                if node.kind is Borrow || node.kind is SelectIndex || node.kind is SelectTuple {
                     node.storage_invalid = true
                 }
             }
@@ -596,7 +596,7 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) 
         let leaf = ir_leaf_class(address)
         var needed = leaf != null && leaf!.counted_class
         if local || focus != null {
-            needed = needed || address.kind is Borrow || address.kind is SelectIndex
+            needed = needed || address.kind is Borrow || address.kind is SelectIndex || address.kind is SelectTuple
         }
         if local {
             needed = needed || ir_owner(address) || leaf != null || address.kind is SelectField || address.kind is AddressOf

@@ -91,10 +91,45 @@ func semantic_self_use(analysis: SemanticAnalysis, source: SourceFile,
     return semantic_complete_constructor(analysis, source, function!, node)
 }
 
+// An impossible position returns the arity. Bound each decimal prefix
+// before consuming the next digit, even for very long selectors.
+func semantic_tuple_index(source: SourceFile, node: SyntaxNode, arity: u64) -> u64 {
+    var index = 0u64
+    var offset = 0u64
+    while offset < node.text_length {
+        let digit = source.bytes[node.text_offset + offset]
+        if digit < 48u8 || digit > 57u8 {
+            return arity
+        }
+        let value = (digit - 48u8) as u64
+        if (index > arity / 10u64 || (index == arity / 10u64 && value >= arity % 10u64)) {
+            return arity
+        }
+        index = index * 10u64 + value
+        offset += 1u64
+    }
+    return index
+}
+
 func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode, read_value: bool) -> Result<SemanticFact> {
     let receiver: SyntaxNode = node.children.get_first()!
     let receiver_fact = receiver.fact!
+    let tuple = receiver_fact.semantic_type
+    if tuple.kind is Tuple {
+        let arity = tuple.components.get_length()
+        let index = semantic_tuple_index(source, node, arity)
+        if index >= arity {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                semantic_position(source, node), 304u32, "Invalid tuple position."))
+        }
+        let position = tuple.components.get_at(index)
+        let fact = SemanticFact(position.target.get_parent()!, ValueCategory.Place,
+            IntegerConstant { present: false, negative: false, magnitude: 0u64 })
+        fact.read_only_storage = receiver_fact.read_only_storage
+        node.fact = fact
+        return Result<SemanticFact>.Ok(fact)
+    }
     let owner = receiver_fact.semantic_type.class_symbol.get_child()
     let name = semantic_name(source, node)
     var field: SemanticSymbol? = null

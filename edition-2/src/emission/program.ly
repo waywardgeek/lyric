@@ -222,6 +222,15 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
             Bytes(spelling) => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid constant")) }
         }
         append_text(ref output, ";\n")
+    } else if kind is SelectTuple {
+        let receiver: IrNode = node.operands.get_first()!.definition.get_parent()!
+        let place = emission_place(source, receiver)
+        match node.literal {
+            Integer(negative, index) => {
+                append_text(ref output, f"t{id} = &({place}).f{index};\n")
+            }
+            default => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing tuple position")) }
+        }
     } else if kind is NewTuple {
         // All component expressions have already executed in source order.
         var index = 0u64

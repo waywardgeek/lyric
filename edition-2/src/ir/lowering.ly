@@ -61,7 +61,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
     Block, Statement, Expression, Address, Input, Choice, ResultValue, FinishBinding,
-    BeginStore, Receiver, FieldReceiver, SelectField, FieldAddress, LoadSelection, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
+    BeginStore, Receiver, FieldReceiver, SelectField, SelectTuple, FieldAddress, LoadSelection, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
 struct LowerTask {
     step: LowerStep,
@@ -83,7 +83,8 @@ func schedule_input(work: ref [LowerTask], region: IrNode, argument: SyntaxNode,
     consumer: IrNode, formal: SemanticSymbol?) {
     work.push(LowerTask { step: LowerStep.Input, region: region,
         syntax: argument, consumer: consumer, parameter: formal, depth: 0u64 })
-    let address = formal != null && !(formal!.acquisition is Value)
+    let address = formal != null && (!(formal!.acquisition is Value) ||
+        (formal!.semantic_type != null && formal!.semantic_type!.kind is Tuple && argument.fact!.category is Place))
     let step = if address { LowerStep.Address } else { LowerStep.Expression }
     schedule(ref work, step, region, argument)
 }
@@ -547,6 +548,16 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 ir_load(region, node, symbol.ir_users.get_first()!)?
                 value = region.children.get_last()!
             }
+            SelectTuple => {
+                let tuple = value!.semantic_type.get_parent()!
+                let index = semantic_tuple_index(source, node, tuple.components.get_length())
+                let selection = IrNode(function, IrKind.SelectTuple, IrRole.None,
+                    IrResult.Address, node.fact!.semantic_type, node)
+                selection.literal = IrLiteral.Integer(false, index)
+                ir_operand(selection, value!)?
+                ir_append(region, selection)?
+                value = selection
+            }
             SelectField => {
                 let field = node.binding.get_child()!.symbol.get_parent()!
                 let selection = IrNode(function, IrKind.SelectField, IrRole.None,
@@ -568,6 +579,13 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 let target = if assignment { node.children.get_first()! } else { node }
                 let place = semantic_acquired_node(source, target)
                 if place.kind is SyntaxKind.Member {
+                    let receiver: SyntaxNode = place.children.get_first()!
+                    if receiver.fact!.semantic_type.kind is Tuple {
+                        schedule(ref work, LowerStep.SelectTuple, region, place)
+                        let step = if receiver.fact!.category is Place { LowerStep.Address } else { LowerStep.Expression }
+                        schedule(ref work, step, region, receiver)
+                        continue
+                    }
                     if !assignment {
                         schedule(ref work, LowerStep.FieldAddress, region, place)
                     }
@@ -623,6 +641,12 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     continue
                 }
                 if expression.kind is SyntaxKind.Member {
+                    let receiver: SyntaxNode = expression.children.get_first()!
+                    if receiver.fact!.semantic_type.kind is Tuple {
+                        schedule(ref work, LowerStep.LoadSelection, region, expression)
+                        schedule(ref work, LowerStep.Address, region, expression)
+                        continue
+                    }
                     let step = if selected.kind is Array { LowerStep.FieldAddress } else { LowerStep.LoadSelection }
                     schedule(ref work, step, region, expression)
                     schedule_field(ref work, region, expression)
@@ -757,7 +781,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     let parameter: SemanticSymbol = formal!
                     if !(parameter.acquisition is Value) {
                         ir_operand(consumer, value!)?
-                    } else if parameter.semantic_type != null && parameter.semantic_type!.kind is Array {
+                    } else if parameter.semantic_type != null && semantic_aggregate(parameter.semantic_type!.kind) {
                         let argument: IrNode = value!
                         if argument.result is Address {
                             ir_operand(consumer, argument)?

@@ -152,7 +152,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     }
     let symbol = node.symbol.get_parent()
     let count = node.operands.get_count()
-    if !(kind is Constant || kind is NewArray) && !(node.literal is None) {
+    if !(kind is Constant || kind is NewArray || kind is SelectTuple) && !(node.literal is None) {
         return false
     }
     if !(kind is Unary || kind is Binary || kind is Convert) && !(node.operation is None) {
@@ -288,8 +288,23 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     let first: IrOperand = node.operands.get_first()!
     let input: IrNode = first.definition.get_parent()!
     let source = input.semantic_type.get_parent()!
+    if kind is SelectTuple {
+        if !(node.result is Address && source.kind is Tuple && (input.result is Address || input.result is Value)) {
+            return false
+        }
+        match node.literal {
+            Integer(negative, index) => {
+                if negative || index >= source.components.get_length() {
+                    return false
+                }
+                let position = source.components.get_at(index)
+                return selected == position.target.get_parent()
+            }
+            default => { return false }
+        }
+    }
     if kind is AddressOf {
-        return node.result is Address && selected == source && (input.result is Place || ir_array_temporary(input))
+        return node.result is Address && selected == source && (input.result is Place || ir_array_temporary(input) || (source.kind is Tuple && input.result is Value))
     }
     if kind is Ref {
         return (ir_counted(source) && input.result is Address &&
@@ -412,7 +427,7 @@ func ir_writable(address: IrNode) -> bool {
         if current.kind is Local || current.kind is Borrow && symbol != null {
             return symbol != null && !symbol!.read_only_storage && !semantic_single_assignment(symbol!)
         }
-        if !(current.kind is Borrow || current.kind is SelectIndex) {
+        if !(current.kind is Borrow || current.kind is SelectIndex || current.kind is SelectTuple) {
             return current.kind is SelectField || current.kind is AddressOf || ir_array_temporary(current)
         }
         let first = current.operands.get_first()

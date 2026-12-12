@@ -53,6 +53,12 @@ func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
     // Permission follows the selected storage, even for a field whose receiver
     // is a computed expression rather than a named local.
     if mode is Acquisition.Ref && fact.read_only_storage {
+        if plain.kind is SyntaxKind.Member {
+            let receiver: SyntaxNode = plain.children.get_first()!
+            if receiver.fact!.semantic_type.kind is Tuple {
+                semantic_writable(analysis, source, plain, fact)?
+            }
+        }
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
             semantic_position(source, plain), 323u32,
             "Cannot acquire writable ref from const ref storage."))
@@ -93,7 +99,7 @@ func semantic_writable(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Ok(())
     }
     var root = semantic_acquired_node(source, semantic_unwrap(node))
-    while root.kind is SyntaxKind.Index {
+    while root.kind is SyntaxKind.Index || root.kind is SyntaxKind.Member {
         root = semantic_acquired_node(source, semantic_unwrap(root.children.get_first()!))
     }
     if root.kind is SyntaxKind.Name {
