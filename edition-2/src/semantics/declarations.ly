@@ -141,8 +141,6 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
                     }
                     let receiver = SemanticSymbol(scope, node, name, SymbolKind.Parameter,
                         class_owner!.semantic_type, false)
-                    receiver.definitely_assigned = true
-                    receiver.possibly_assigned = true
                     function.parameters.append(receiver)
                     parameter_node = node.parent.get_next()
                     continue
@@ -159,22 +157,18 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
                     parameter_type, false)
                 parameter.acquisition = mode
                 parameter.read_only_storage = mode is Acquisition.ConstRef
-                parameter.definitely_assigned = true
-                parameter.possibly_assigned = true
                 function.parameters.append(parameter)
                 parameter_node = node.parent.get_next()
             }
         } else if (part.kind is SyntaxKind.ResultType) {
             function.semantic_type = semantic_read_type(analysis, source, scope,
                 part.children.get_first()!)?
-        } else if (!(part.kind is SyntaxKind.Block) && !(part.kind is SyntaxKind.Visibility)
-            && !(class_owner != null && part.kind is SyntaxKind.Modifier
-                && semantic_text(source, part, "final"))) {
+        } else if (class_owner != null && part.kind is SyntaxKind.Modifier
+            && semantic_text(source, part, "final")) {
+            is_final = true
+        } else if (!(part.kind is SyntaxKind.Block) && !(part.kind is SyntaxKind.Visibility)) {
             return Result<unit>.Err(semantic_error(analysis, source,
                 part.span.start, 306u32, "Unsupported function signature."))
-        }
-        if part.kind is SyntaxKind.Modifier && semantic_text(source, part, "final") {
-            is_final = true
         }
         child = part.parent.get_next()
     }
