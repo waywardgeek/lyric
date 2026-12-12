@@ -74,6 +74,11 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     if !(kind is Unary || kind is Binary || kind is Convert) && !(node.operation is None) {
         return false
     }
+    if kind is Borrow && symbol == null {
+        if count != 1u64 || !(node.result is Address) { return false }
+        let captured: IrNode = node.operands.get_first()!.definition.get_parent()!
+        return captured.result is Address && captured.semantic_type.get_parent() == selected
+    }
     if kind is Call || kind is Local || kind is Borrow {
         if symbol == null || symbol!.semantic_type != selected {
             return false

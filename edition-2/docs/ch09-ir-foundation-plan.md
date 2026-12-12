@@ -489,3 +489,31 @@ from syntax lifetime. Exact effect and requirement checks on forward, before,
 after, stop, join and repeat; marker and six JSON names checked. Empty queue
 and cleared scratch verified. Not public diagnostics, local validity, IR C
 emission, optimized verification or chapter completion.
+
+### Local stale storage and active selections (isolated checker)
+
+Use the same structured walk after ordered summaries converge. Validate each
+address input before acquisition. Check all mapped requirements before applying
+call mutations. A local mutation invalidates previously executed captures of the
+same root at greater depth. Seen guards provenance traversal, not validity.
+Do not walk unexecuted operand chains. Clear per-node scratch even on refusal.
+
+An alias declaration tells us which slot, not when a later assignment or method
+selected it. Use a single-input unnamed Borrow for this selection of a named
+alias. SelectIndex already marks an indexed destination. Follow uses to the
+first input of the consumer. Protect through evaluation of the remaining inputs,
+restore enclosing protection when leaving nested control, and end protection
+before the consumer mutates. Diagnose the invalidator immediately (LYC324), not
+a subsequent stale use (LYC326). Keep the actual argument or selected syntax on
+the operand when its occurrence, not the operation token, is the diagnostic site.
+
+Under build/ch08-ir/stale01 the initial build hit LYC309 (explicit return needed
+after the loop); build02 passed. First syntax-disabled probe: 95/112, fourteen
+wrong stale sites and three active-selection errors misreported as stale.
+After correction, production O0 build03 and stale02 inspection 57/57 ownership,
+21/21 scalar passed. In stale02/probe all 73 inputs matched before replacing the
+two syntax lifetime calls with lower, validate, check storage and scratch checks.
+Copied build and unchanged Chapter 7 runner 112/112 passed. All five final
+receipts zero, stderr empty. Verified generated call followed by both scratch
+assertions. Not production cutover, edited-graph reanalysis, unsafe policy audit,
+O2 compiler, IR-backed C or chapter completion.

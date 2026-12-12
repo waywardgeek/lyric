@@ -41,10 +41,13 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
         match step {
             Enter => {
                 node.storage_frames.push(IrStorageFrame {
-                    incoming: node.storage_invalid, joined: false, backedge: false
+                    active: node.storage_active, incoming: node.storage_invalid, joined: false, backedge: false
                 })
             }
-            ElseArm => { node.storage_invalid = node.storage_frames[index].incoming }
+            ElseArm => {
+                node.storage_active = node.storage_frames[index].active
+                node.storage_invalid = node.storage_frames[index].incoming
+            }
             Join => {
                 if node.storage_invalid { node.storage_frames[index].joined = true }
             }
@@ -52,6 +55,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                 if node.storage_invalid { node.storage_frames[index].backedge = true }
             }
             Repeat => {
+                node.storage_active = node.storage_frames[index].active
                 if node.storage_frames[index].backedge && !node.storage_frames[index].incoming {
                     node.storage_frames[index].incoming = true
                     changed = true
@@ -59,11 +63,14 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                 node.storage_invalid = node.storage_frames[index].incoming
             }
             Leave => {
+                node.storage_active = node.storage_frames[index].active
                 node.storage_invalid = node.storage_frames[index].joined
                 node.storage_frames.truncate(index)
             }
             Mutate => { node.storage_invalid = true }
             Clear => {
+                node.storage_active = false
+                node.storage_seen = false
                 node.storage_invalid = false
                 node.storage_frames.truncate(0u64)
             }
@@ -103,32 +110,143 @@ func ir_mutation(function: IrFunction, address: IrNode, offset: u64,
     ir_storage_step(function, IrStorageStep.Mutate, 0u64)
 }
 
-func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect?) {
-    if focus != null {
-        // All arguments are used before applying any callee mutation. A
-        // fresh capture must first validate the address it was derived from.
+// Requirements compare the paths at the call boundary, before any outgoing
+// mutation is applied. A descriptor survives changes to its own payload.
+func ir_call_overlaps(call: IrNode) -> bool {
+    var cursor = call.symbol.get_parent()!.storage_effects.get_first()
+    while cursor != null {
+        let effect: LifetimeEffect = cursor!
+        cursor = effect.function.get_next()
+        var pending = effect.requirements.get_first()
+        if pending == null { continue }
+        var depth = effect.depth
+        let changed = ir_actual(call, effect.storage_root.get_parent()!)
+        let root = ir_storage_root(changed, ref depth)
+        while pending != null {
+            let requirement: LifetimeRequirement = pending!
+            let used = ir_actual(call, requirement.parameter.get_parent()!)
+            var selected = requirement.depth
+            if ir_storage_root(used, ref selected) == root && selected > depth {
+                return true
+            }
+            pending = requirement.effect.get_next()
+        }
+    }
+    return false
+}
+
+func ir_destination_use(kind: IrKind) -> bool {
+    return (kind is Store || kind is ArrayReserve || kind is ArrayResize ||
+        kind is ArrayTruncate || kind is ArrayPush)
+}
+
+// Protection spans evaluation of the remaining inputs. A capture belongs to
+// the enclosing region; leaving an abandoned arm restores its entry selections.
+func ir_protected_capture(node: IrNode) -> bool {
+    if !(node.kind is SelectIndex || (node.kind is Borrow && node.symbol.get_parent() == null)) {
+        return false
+    }
+    var cursor = node.uses.get_first()
+    while cursor != null {
+        let slot: IrOperand = cursor!
+        let consumer = slot.consumer.get_parent()!
+        if ir_destination_use(consumer.kind) && slot == consumer.operands.get_first() {
+            return true
+        }
+        cursor = slot.definition.get_next()
+    }
+    return false
+}
+
+func ir_storage_error(function: IrFunction, node: IrNode, slot: IrOperand?, active: bool) -> Result<unit> {
+    var origin = node.origin
+    if slot != null && slot!.origin != null { origin = slot!.origin }
+    if origin == null {
+        return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing storage diagnostic origin"))
+    }
+    let source = function.declaration.get_parent()!.declaring_source.get_parent()!
+    let analysis = function.program.get_parent()!.analysis.get_parent()!
+    let position = semantic_position(source, origin!)
+    if active {
+        return Result<unit>.Err(semantic_error(analysis, source, position, 324u32,
+            "Cannot modify an array while its storage is selected."))
+    }
+    return Result<unit>.Err(semantic_error(analysis, source, position, 326u32,
+        "Borrowed storage may have been invalidated."))
+}
+
+func ir_invalidate(function: IrFunction, address: IrNode, offset: u64) -> bool {
+    var depth = offset
+    let root = ir_storage_root(address, ref depth)
+    var cursor = function.nodes.get_first()
+    while cursor != null {
+        let selected: IrNode = cursor!
+        cursor = selected.function.get_next()
+        // Seen guards provenance, not validity: a sibling's definition may
+        // have been visited but cannot be used here without re-execution.
+        if !selected.storage_seen || selected.storage_invalid { continue }
+        var level = 0u64
+        if ir_storage_root(selected, ref level) == root && level > depth {
+            if selected.storage_active { return false }
+            selected.storage_invalid = true
+        }
+    }
+    return true
+}
+
+func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect?, local: bool) -> Result<unit> {
+    if focus != null || local {
         var cursor = node.operands.get_first()
         while cursor != null {
             let operand: IrOperand = cursor!
             let address = operand.definition.get_parent()!
-            if address.storage_invalid { ir_require_path(focus!, address, 0u64) }
+            if address.storage_invalid {
+                if local {
+                    return ir_storage_error(function, node, operand, false)
+                }
+                ir_require_path(focus!, address, 0u64)
+            }
             cursor = operand.consumer.get_next()
         }
-        if node.result is Address { node.storage_invalid = false }
+        if node.result is Address {
+            node.storage_active = local && ir_protected_capture(node)
+            node.storage_seen = true
+            node.storage_invalid = false
+        }
+    }
+    if local && ir_destination_use(node.kind) {
+        let target: IrNode = node.operands.get_first()!.definition.get_parent()!
+        target.storage_active = false
     }
     if node.kind is Call {
+        if local && ir_call_overlaps(node) {
+            return ir_storage_error(function, node, null, false)
+        }
         var current = node.symbol.get_parent()!.storage_effects.get_first()
         while current != null {
             let effect: LifetimeEffect = current!
             let actual = ir_actual(node, effect.storage_root.get_parent()!)
-            ir_mutation(function, actual, effect.depth, focus, node, effect)
+            if local {
+                if !ir_invalidate(function, actual, effect.depth) {
+                    return ir_storage_error(function, node, null, true)
+                }
+            } else {
+                ir_mutation(function, actual, effect.depth, focus, node, effect)
+            }
             current = effect.function.get_next()
         }
     } else if (node.kind is FreeArray || node.kind is ArrayReserve || node.kind is ArrayResize ||
         node.kind is ArrayTruncate || node.kind is ArrayPush) {
         let address = node.operands.get_first()!.definition.get_parent()!
-        ir_mutation(function, address, 0u64, focus, null, null)
+        if local {
+            if !ir_invalidate(function, address, 0u64) {
+                return ir_storage_error(function, node, node.operands.get_first(), true)
+            }
+        } else {
+            ir_mutation(function, address, 0u64, focus, null, null)
+        }
     }
+    return Result<unit>.Ok(())
 }
 
 struct IrLifetimeFrame {
@@ -138,7 +256,8 @@ struct IrLifetimeFrame {
 
 // Only reachable operations contribute. Both alternatives are possible; a
 // yielding condition can be false. No constant-condition reasoning here.
-func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?) {
+func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) -> Result<unit> {
+    let tracking = local || focus != null
     var frames: [IrLifetimeFrame] = []
     var region = function.body.get_child()!
     var cursor = region.children.get_first()
@@ -146,11 +265,11 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?) {
     while true {
         if cursor == null {
             if len(frames) == 0u64 {
-                return
+                break
             }
             let top = len(frames) - 1u64
             let control: IrNode = frames[top].control
-            if focus != null && continuing {
+            if tracking && continuing {
                 if control.kind is While && !(region.role is Condition) {
                     ir_storage_step(function, IrStorageStep.Backedge, top)
                 } else {
@@ -158,7 +277,7 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?) {
                 }
             }
             if region.role is Then || (region.role is Condition && continuing) {
-                if region.role is Then && focus != null {
+                if region.role is Then && tracking {
                     ir_storage_step(function, IrStorageStep.ElseArm, top)
                 }
                 frames[top].continues = continuing
@@ -167,7 +286,7 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?) {
                 continuing = true
                 continue
             }
-            if focus != null {
+            if tracking {
                 if control.kind is While && ir_storage_step(function, IrStorageStep.Repeat, top) {
                     region = control.children.get_first()!
                     cursor = region.children.get_first()
@@ -186,7 +305,7 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?) {
         }
         let node: IrNode = cursor!
         if node.kind is If || node.kind is While {
-            if focus != null { ir_storage_step(function, IrStorageStep.Enter, len(frames)) }
+            if tracking { ir_storage_step(function, IrStorageStep.Enter, len(frames)) }
             frames.push(IrLifetimeFrame { control: node, continues: false })
             region = node.children.get_first()!
             cursor = region.children.get_first()
@@ -198,23 +317,24 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?) {
                 }
                 if node.kind is Break {
                     frames[index].continues = true
-                    if focus != null { ir_storage_step(function, IrStorageStep.Join, index) }
-                } else if focus != null {
+                    if tracking { ir_storage_step(function, IrStorageStep.Join, index) }
+                } else if tracking {
                     ir_storage_step(function, IrStorageStep.Backedge, index)
                 }
             }
             continuing = node.kind is Yield
             cursor = null
         } else {
-            ir_storage_effects(function, node, focus)
+            ir_storage_effects(function, node, focus, local)?
             cursor = node.parent.get_next()
         }
     }
+    return Result<unit>.Ok(())
 }
 
 // Requires validated execution and fresh summaries. Removing before the walk
 // lets newly discovered recursive effects schedule another visit.
-func ir_discover_storage(program: IrProgram) {
+func ir_discover_storage(program: IrProgram) -> Result<unit> {
     let analysis = program.analysis.get_parent()!
     var cursor = program.functions.get_first()
     while cursor != null {
@@ -226,13 +346,28 @@ func ir_discover_storage(program: IrProgram) {
         let declaration = analysis.lifetime_pending.get_first()!
         analysis.lifetime_pending.remove(declaration)
         let body = declaration.ir_body.get_child()!
-        ir_walk_storage(body, null)
+        ir_walk_storage(body, null, false)?
         var current = declaration.storage_effects.get_first()
         while current != null {
             let effect: LifetimeEffect = current!
-            ir_walk_storage(body, effect)
+            let result = ir_walk_storage(body, effect, false)
             ir_storage_step(body, IrStorageStep.Clear, 0u64)
+            result?
             current = effect.function.get_next()
         }
     }
+    return Result<unit>.Ok(())
+}
+
+func ir_check_storage(program: IrProgram) -> Result<unit> {
+    ir_discover_storage(program)?
+    var cursor = program.functions.get_first()
+    while cursor != null {
+        let function: IrFunction = cursor!
+        let result = ir_walk_storage(function, null, true)
+        ir_storage_step(function, IrStorageStep.Clear, 0u64)
+        result?
+        cursor = function.program.get_next()
+    }
+    return Result<unit>.Ok(())
 }

@@ -137,6 +137,22 @@ func ir_cleanup(region: IrNode, owners: const ref [IrNode], depth: u64) -> Resul
     return Result<unit>.Ok(())
 }
 
+// An indexed destination already has a distinct capture instruction. A named
+// alias needs one too: its declaration can precede this selection by many uses.
+func ir_destination(region: IrNode, consumer: IrNode, address: IrNode, site: SyntaxNode) -> Result<unit> {
+    var selected = address
+    if address.kind is Borrow {
+        selected = IrNode(region.function.get_parent()!, IrKind.Borrow, IrRole.None,
+            IrResult.Address, address.semantic_type.get_parent(), site)
+        ir_operand(selected, address)?
+        ir_append(region, selected)?
+    }
+    ir_operand(consumer, selected)?
+    let slot: IrOperand = consumer.operands.get_first()!
+    slot.origin = site
+    return Result<unit>.Ok(())
+}
+
 func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<unit> {
     let declaration = function.declaration.get_parent()!
     let source = declaration.declaring_source.get_parent()!
@@ -307,7 +323,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 let target: SyntaxNode = node.children.get_first()!
                 let address: IrNode = value!
                 let store = IrNode(function, IrKind.Store, IrRole.None, IrResult.None, null, node)
-                ir_operand(store, address)?
+                ir_destination(region, store, address, target)?
                 work.push(LowerTask { step: LowerStep.FinishStore, region: region,
                     syntax: node, consumer: store, parameter: null, depth: 0u64 })
                 let rhs: SyntaxNode = node.children.get_last()!
@@ -338,6 +354,8 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     if node.kind is SyntaxKind.Assignment {
                         let release = IrNode(function, IrKind.FreeArray, IrRole.None, IrResult.None, null, node)
                         ir_operand(release, address)?
+                        let released: IrOperand = release.operands.get_first()!
+                        released.origin = store.operands.get_first()!.origin
                         ir_append(region, release)?
                     }
                 } else {
@@ -460,7 +478,8 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
             Receiver => {
                 // The Member's name is metadata. Its sibling is the argument.
                 let method: IrNode = task.consumer!
-                ir_operand(method, value!)?
+                let member: SyntaxNode = node.children.get_first()!
+                ir_destination(region, method, value!, member.children.get_first()!)?
                 schedule_input(ref work, region, node.children.get_last()!, method, null)
             }
             LoadIndex => {
@@ -607,6 +626,8 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     } else {
                         return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar argument"))
                     }
+                    let input: IrOperand = consumer.operands.get_last()!
+                    if input.definition.get_parent()!.result is Address { input.origin = node }
                     formal = parameter.parameter_function.get_next()
                 } else if consumer.kind is NewArray || consumer.kind is ArrayPush {
                     var array = consumer.semantic_type.get_parent()!

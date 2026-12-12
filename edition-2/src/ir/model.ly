@@ -41,6 +41,8 @@ func IrNode.IrNode(self, function: IrFunction, kind: IrKind, role: IrRole,
     self.literal = IrLiteral.None
     self.operation = IrOperator.None
     self.execution_available = false
+    self.storage_active = false
+    self.storage_seen = false
     self.storage_invalid = false
     self.storage_frames = []
     self.inspection_id = 0u64
@@ -118,6 +120,7 @@ func ir_operand(consumer: IrNode, definition: IrNode) -> Result<unit> {
 }
 
 func IrOperand.IrOperand(self, consumer: IrNode, definition: IrNode) {
+    self.origin = null
     consumer.operands.append(self)
     definition.uses.append(self)
 }
