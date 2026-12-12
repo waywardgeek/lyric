@@ -12,7 +12,7 @@ func ir_validate(program: IrProgram) -> Result<unit> {
     var file = compilation.source_files.get_first()
     while file != null {
         let source: SourceFile = file!
-        var selected = source.semantic_functions.get_first()
+        var selected = source.body_owners.get_first()
         while selected != null {
             let symbol: SemanticSymbol = selected!
             let body = symbol.ir_body.get_child()

@@ -24,7 +24,9 @@ relation relations.LinkedList<LifetimeEffect:requirements, LifetimeRequirement:e
 relation relations.LinkedList<SemanticSymbol:lifetime_requirements, LifetimeRequirement:parameter> owns
 
 // Source navigation for queued functions; scope ownership is unchanged.
-relation relations.LinkedList<SourceFile:semantic_functions, SemanticSymbol:declaring_source> refs
+// Source functions and classes with generated destruction bodies both need
+// source positions and coverage checks, even when nobody calls them.
+relation relations.LinkedList<SourceFile:body_owners, SemanticSymbol:declaring_source> refs
 
 // An intrusive pending membership is also the queued bit. Scheduling an already
 // pending function is a no-op; removing it before analysis permits recursion to

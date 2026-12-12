@@ -223,7 +223,7 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
             semantic_unique(analysis, source, members, name_node, name)?
             let method = SemanticSymbol(members, node, name, SymbolKind.Function,
                 canonical_type(table, ScalarKind.Unit), false)
-            source.semantic_functions.prepend(method)
+            source.body_owners.prepend(method)
         } else if node.kind is SyntaxKind.Field {
             let name = semantic_name(source, node)
             semantic_unique(analysis, source, members, node, name)?
@@ -281,6 +281,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                 let nominal = canonical_nominal(table, const ref node, name)
                 let symbol = SemanticSymbol(global, node, name, SymbolKind.Class, nominal, false)
                 nominal.class_symbol.insert(symbol)
+                file.body_owners.prepend(symbol)
                 // The isolated qualified namespace is also owned by analysis;
                 // destruction of either prerequisite detaches the other owner.
                 let members = SemanticScope(analysis, null, symbol)
@@ -301,7 +302,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
             semantic_unique(analysis, file, global, name_node, name)?
             let function = SemanticSymbol(global, node, name, SymbolKind.Function,
                 canonical_type(table, ScalarKind.Unit), false)
-            file.semantic_functions.prepend(function)
+            file.body_owners.prepend(function)
             declaration = node.parent.get_next()
         }
         source = file.sources.get_next()
