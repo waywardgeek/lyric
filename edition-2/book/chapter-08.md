@@ -253,6 +253,28 @@ Given `var a = [1]`, either call can pass `a, ref a[0]` to its parameters as far
 3. Export mutations by function, storage root and depth. Record directional requirements for potentially overlapping formal paths used after each effect. Substitute actual roots and depths at calls; check ordered requirements before applying the callee’s outgoing mutations. Use the checked calls to schedule dependents when facts grow. Remove a pending function before processing so recursion can enqueue it again. Converge summaries before diagnosing callers.
 4. Restore incoming facts for each alternative; join continuing paths only. Grow a loop header from entry, normal backedges and continues to a fixed point. Join false exits with breaks, each after its own cleanup. Do not carry scratch from a failed check into the next function. Walk fixed IR, changing facts, not creating or destroying instructions. Save the result before clearing scratch on every exit. An executed `FreeArray` destroys runtime storage, not an `IrNode`.
 
+### Choose the relationship first. Profile the representation later.
+
+The function owns every instruction, but a growing array does not endanger every instruction. Which object has the dependents? The storage root does. Put the parent first. The name after each colon tells you what that participant can reach:
+
+```lyric
+relation relations.DoublyLinkedList<IrNode:selections, IrNode:storage_root> refs
+```
+
+In the local lifetime walk, attach a captured interior address to its root. A mutation of the root invalidates all its interior selections. For a nested mutation, check depths first. Detach invalidated selections so the next mutation need not visit them. Restoring validity for a sibling or loop path must restore membership too. Clear the temporary relationship on success and failure. The function still owns both nodes.
+
+Start with a doubly linked list when you need to visit children and remove individual members. Once the system works, profile it. Revisit the cost in time **and** bytes per participant. Don't spend a week saving a pointer while another line copies a thousand objects per iteration.
+
+That happened to us. We profiled the compiler checking thousands of `a.push(a[0])` statements. The surprise was in lowering. Our bootstrap generated a copy of the entire pending task array for `copy work[top]`. Parentheses around `work[top]` didn't help. We wanted one independent task before changing the stack:
+
+```lyric
+let top_slot = work[top]
+let task = copy top_slot
+work.truncate(top)
+```
+
+The borrow ends with the copy. Check the generated C: the index must select a slot in the original buffer and only the task should be copied. Then double the number of statements and measure again. A regression test that checks only the answer won't catch this mistake.
+
 ## 7. Translate the IR, not the source again
 
 Keep the existing C runtime, checked arithmetic helpers, array copy/drop functions, and allocation guards. Replace the syntax-body traversal and its ownership inventory.

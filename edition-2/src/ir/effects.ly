@@ -27,6 +27,30 @@ func ir_actual(call: IrNode, formal: SemanticSymbol) -> IrNode {
     return slot.definition.get_parent()!
 }
 
+// Only the local walk records executed interior captures. In focused
+// summary walks, invalid means a cause occurred, not that storage died.
+func ir_track_selection(node: IrNode) {
+    var level = 0u64
+    let root = ir_storage_root(node, ref level)
+    if level != 0u64 {
+        root.selections.append(node)
+        node.storage_seen = true
+    }
+}
+
+// The sibling or loop exit can restore a selection invalidated on another
+// path. Never resolve provenance of an unexecuted (possibly cyclic) draft.
+func ir_restore_selection(node: IrNode, invalid: bool) {
+    if node.storage_invalid == invalid { return }
+    node.storage_invalid = invalid
+    if !node.storage_seen { return }
+    if invalid {
+        node.storage_root.get_parent()!.selections.remove(node)
+    } else {
+        ir_track_selection(node)
+    }
+}
+
 enum IrStorageStep { Enter, ElseArm, Join, Backedge, Repeat, Leave, Mutate, Clear }
 
 // A focused walk tracks whether this one cause has occurred since each
@@ -46,7 +70,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
             }
             ElseArm => {
                 node.storage_active = node.storage_frames[index].active
-                node.storage_invalid = node.storage_frames[index].incoming
+                ir_restore_selection(node, node.storage_frames[index].incoming)
             }
             Join => {
                 if node.storage_invalid { node.storage_frames[index].joined = true }
@@ -60,16 +84,18 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                     node.storage_frames[index].incoming = true
                     changed = true
                 }
-                node.storage_invalid = node.storage_frames[index].incoming
+                ir_restore_selection(node, node.storage_frames[index].incoming)
             }
             Leave => {
                 node.storage_active = node.storage_frames[index].active
-                node.storage_invalid = node.storage_frames[index].joined
+                ir_restore_selection(node, node.storage_frames[index].joined)
                 node.storage_frames.truncate(index)
             }
             Mutate => { node.storage_invalid = true }
             Clear => {
                 node.storage_active = false
+                let root = node.storage_root.get_parent()
+                if root != null { root!.selections.remove(node) }
                 node.storage_seen = false
                 node.storage_invalid = false
                 node.storage_frames.truncate(0u64)
@@ -175,21 +201,22 @@ func ir_storage_error(function: IrFunction, node: IrNode, slot: IrOperand?, acti
         "Borrowed storage may have been invalidated."))
 }
 
-func ir_invalidate(function: IrFunction, address: IrNode, offset: u64) -> bool {
+func ir_invalidate(address: IrNode, offset: u64) -> bool {
     var depth = offset
     let root = ir_storage_root(address, ref depth)
-    var cursor = function.nodes.get_first()
+    var cursor = root.selections.get_first()
     while cursor != null {
         let selected: IrNode = cursor!
-        cursor = selected.function.get_next()
-        // Seen guards provenance, not validity: a sibling's definition may
-        // have been visited but cannot be used here without re-execution.
-        if !selected.storage_seen || selected.storage_invalid { continue }
-        var level = 0u64
-        if ir_storage_root(selected, ref level) == root && level > depth {
-            if selected.storage_active { return false }
-            selected.storage_invalid = true
+        // Removal detaches without destruction in this fixed arena.
+        cursor = selected.storage_root.get_next()
+        if depth != 0u64 {
+            var level = 0u64
+            ir_storage_root(selected, ref level)
+            if level <= depth { continue }
         }
+        if selected.storage_active { return false }
+        root.selections.remove(selected)
+        selected.storage_invalid = true
     }
     return true
 }
@@ -210,8 +237,10 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
         }
         if node.result is Address {
             node.storage_active = local && ir_protected_capture(node)
-            node.storage_seen = true
-            node.storage_invalid = false
+            if local && !node.storage_seen && (node.kind is SelectIndex || node.kind is Borrow) {
+                ir_track_selection(node)
+            }
+            ir_restore_selection(node, false)
         }
     }
     if local && ir_destination_use(node.kind) {
@@ -227,7 +256,7 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
             let effect: LifetimeEffect = current!
             let actual = ir_actual(node, effect.storage_root.get_parent()!)
             if local {
-                if !ir_invalidate(function, actual, effect.depth) {
+                if !ir_invalidate(actual, effect.depth) {
                     return ir_storage_error(function, node, null, true)
                 }
             } else {
@@ -239,7 +268,7 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
         node.kind is ArrayTruncate || node.kind is ArrayPush) {
         let address = node.operands.get_first()!.definition.get_parent()!
         if local {
-            if !ir_invalidate(function, address, 0u64) {
+            if !ir_invalidate(address, 0u64) {
                 return ir_storage_error(function, node, node.operands.get_first(), true)
             }
         } else {

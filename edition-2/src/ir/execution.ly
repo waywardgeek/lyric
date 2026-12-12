@@ -72,7 +72,9 @@ func ir_walk_execution(root: IrNode, definitions: ref [IrNode]) -> Result<unit> 
                 return Result<unit>.Ok(())
             }
             let top = len(frames) - 1u64
-            let frame = copy frames[top]
+            // Borrow first: the bootstrap copies the entire array for copy frames[top].
+            let top_slot = frames[top]
+            let frame = copy top_slot
             let control: IrNode = frame.control
             if control.kind is If {
                 ir_forget(ref definitions, frame.entry_depth)

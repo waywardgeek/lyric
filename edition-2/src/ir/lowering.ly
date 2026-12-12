@@ -177,7 +177,9 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
     while len(work) != 0u64 {
         let top = len(work) - 1u64
         // Copy before truncation. The next push can relocate the work buffer.
-        let task = copy work[top]
+        // Borrow first: the bootstrap copies the entire array for copy work[top].
+        let top_slot = work[top]
+        let task = copy top_slot
         work.truncate(top)
         let node: SyntaxNode = task.syntax
         let region: IrNode = task.region

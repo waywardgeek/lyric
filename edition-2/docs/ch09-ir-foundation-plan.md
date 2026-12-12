@@ -539,3 +539,23 @@ direct subprocess run passed 56/56 unsafe checks. Dump confirmed condition,
 assert, print in order with the condition result feeding assert once. Seven
 successful receipts zero with empty stderr. Not a checked bootstrap build,
 edited-graph test, performance comparison, O2 candidate or chapter acceptance.
+
+### Profile the stack pop, not just the list
+
+Bill's method: default to doubly linked, profile the working system, revisit
+representation for memory and speed, and apply the lesson on the next design.
+Automatic removal of parent fields used only by relationship maintenance is a
+future compiler idea, not implemented here. Local selections use both directions.
+Control transitions and focused summary passes still visit the arena.
+
+Private build/ch08-ir/scale01 rejected a package declaration (LYC306).
+scale02/time.py: median of three separate O0 --check invocations in ms on one
+main with a=[1] and 1,000 pushes. Plain 7 / a[0]: before 121.92 / 218.94;
+root selections 96.86 / 170.48; parentheses 95.93 / 169.53; named slot
+27.67 / 42.82. Last 500: 14.89 / 22.22. macOS sample on 6,000 read/push
+statements after the relationship change identified lowering. Generated C
+showed the whole stack copy even with parentheses. Borrow then copy one task
+or execution frame; verified struct copy at both sites. Not isolated timings
+for the two sites. scale03–05 fast bootstrap O0 builds each passed 82 semantic,
+112 array, 21 scalar and 57 ownership cases. Not a memory measurement,
+checked bootstrap, O2, C# acceptance comparison or general complexity proof.
