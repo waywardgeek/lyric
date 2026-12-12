@@ -61,7 +61,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
     Block, Statement, Expression, Address, Input, Choice, ResultValue, FinishBinding,
-    BeginStore, Receiver, LoadIndex, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
+    BeginStore, Receiver, SelectField, FieldAddress, LoadSelection, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
 struct LowerTask {
     step: LowerStep,
@@ -86,6 +86,13 @@ func schedule_input(work: ref [LowerTask], region: IrNode, argument: SyntaxNode,
     let address = formal != null && !(formal!.acquisition is Value)
     let step = if address { LowerStep.Address } else { LowerStep.Expression }
     schedule(ref work, step, region, argument)
+}
+
+// Save the receiver once. Direct assignment keeps the logical Place across
+// the RHS; a borrow resolves it immediately, before later effects can move it.
+func schedule_field(work: ref [LowerTask], region: IrNode, member: SyntaxNode) {
+    schedule(ref work, LowerStep.SelectField, region, member)
+    schedule(ref work, LowerStep.Expression, region, member.children.get_first()!)
 }
 
 func schedule_exit(work: ref [LowerTask], step: LowerStep, region: IrNode, syntax: SyntaxNode, depth: u64) {
@@ -336,7 +343,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     }
                     Assignment => {
                         schedule(ref work, LowerStep.BeginStore, region, node)
-                        schedule(ref work, LowerStep.Address, region, node.children.get_first()!)
+                        schedule(ref work, LowerStep.Address, region, node)
                     }
                     While => {
                         let loop = IrNode(function, IrKind.While, IrRole.None, IrResult.None, null, node)
@@ -377,7 +384,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 ir_append(region, store)?
             }
             BeginStore => {
-                // Capture the actual address now, not an index recipe for after the RHS.
+                // An index is fixed now. A field keeps its saved receiver, not a pointer.
                 let target: SyntaxNode = node.children.get_first()!
                 let address: IrNode = value!
                 let store = IrNode(function, IrKind.Store, IrRole.None, IrResult.None, null, node)
@@ -519,8 +526,33 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     schedule(ref work, LowerStep.Block, yes, second)
                 }
             }
+            SelectField => {
+                let field = node.binding.get_child()!.symbol.get_parent()!
+                let selection = IrNode(function, IrKind.SelectField, IrRole.None,
+                    IrResult.Place, field.semantic_type, node)
+                ir_select(selection, field)?
+                ir_operand(selection, value!)?
+                ir_append(region, selection)?
+                value = selection
+            }
+            FieldAddress => {
+                let address = IrNode(function, IrKind.AddressOf, IrRole.None,
+                    IrResult.Address, node.fact!.semantic_type, node)
+                ir_operand(address, value!)?
+                ir_append(region, address)?
+                value = address
+            }
             Address => {
-                let place = semantic_acquired_node(source, node)
+                let assignment = node.kind is SyntaxKind.Assignment
+                let target = if assignment { node.children.get_first()! } else { node }
+                let place = semantic_acquired_node(source, target)
+                if place.kind is SyntaxKind.Member {
+                    if !assignment {
+                        schedule(ref work, LowerStep.FieldAddress, region, place)
+                    }
+                    schedule_field(ref work, region, place)
+                    continue
+                }
                 if place.kind is SyntaxKind.Index {
                     let selection = IrNode(function, IrKind.SelectIndex, IrRole.None,
                         IrResult.Address, place.fact!.semantic_type, place)
@@ -540,7 +572,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 ir_destination(region, method, value!, member.children.get_first()!)?
                 schedule_input(ref work, region, node.children.get_last()!, method, null)
             }
-            LoadIndex => {
+            LoadSelection => {
                 ir_load(region, node, value!)?
                 value = region.children.get_last()!
             }
@@ -569,9 +601,15 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     schedule(ref work, LowerStep.Address, region, member.children.get_first()!)
                     continue
                 }
+                if expression.kind is SyntaxKind.Member {
+                    let step = if selected.kind is Array { LowerStep.FieldAddress } else { LowerStep.LoadSelection }
+                    schedule(ref work, step, region, expression)
+                    schedule_field(ref work, region, expression)
+                    continue
+                }
                 if expression.kind is SyntaxKind.Index {
                     if !(selected.kind is Array) {
-                        schedule(ref work, LowerStep.LoadIndex, region, expression)
+                        schedule(ref work, LowerStep.LoadSelection, region, expression)
                     }
                     schedule(ref work, LowerStep.Address, region, expression)
                     continue
@@ -589,7 +627,8 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     value = literal
                     continue
                 }
-                if (selected.kind is Class || (selected.kind is Array && !(expression.kind is SyntaxKind.Array ||
+                if ((selected.kind is Class && !(expression.kind is SyntaxKind.Name)) ||
+                    (selected.kind is Array && !(expression.kind is SyntaxKind.Array ||
                     expression.kind is SyntaxKind.Call || expression.kind is SyntaxKind.Unary))) {
                     return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar expression"))
                 }
