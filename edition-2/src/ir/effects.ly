@@ -703,6 +703,17 @@ func ir_discover_storage(program: IrProgram) -> Result<unit> {
         ir_storage_step(body, IrStorageStep.Clear, 0u64)
         discovery?
         var current = declaration.storage_effects.get_first()
+        if current == null { continue }
+
+        // Only a borrowed formal can supply the used path in ir_require_path.
+        // Without one, keep the discovered effects but skip per-effect walks.
+        var parameter = declaration.parameters.get_first()
+        while parameter != null {
+            let formal: SemanticSymbol = parameter!
+            if ir_borrowed_storage(formal) { break }
+            parameter = formal.parameter_function.get_next()
+        }
+        if parameter == null { continue }
         while current != null {
             let effect: LifetimeEffect = current!
             let result = ir_walk_storage(body, effect, false)
