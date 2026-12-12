@@ -240,3 +240,23 @@ was just the output buffer. At `53d330d` the driver owns one document and lends
 it directly to the selected writer. `document01` exercised both paths with the
 optimized development compiler, including native C execution and discarded
 results. This simplifies the interface; it is not a measured speedup.
+
+## Publication requires the right analysis
+
+At `1aa497c`, `compiler/Driver/Program.cs` passes the executable requirement
+into `Check` before `LowerIr` and `EmitC`. In `src/main.ly` the same choice
+is made by `semantic_check(analysis, !library_mode)`. Inspection can omit
+`main`; C emission cannot. The latter requires an attached IR from a successful
+**executable** analysis, with declarations and source still intact. In
+particular, `emission_program` rechecks an edited graph, not the entry signature.
+Do not send it a library analysis: `emission_translation_unit` assumes the
+entry exists. The driver calls `emission_checked` without an intervening edit,
+avoiding a second validation and lifetime walk.
+
+A failed result with no numbered source diagnostic is still a failure. The
+driver reports an internal error instead of treating code zero as permission
+to write. Missing operation origins at required runtime sites can fail even
+after declarations have been buffered. Save the result, clear labels and
+discard the partial document before propagating the failure. This costs the
+space for a complete output document but keeps an incomplete translation
+unit off stdout; it does not guarantee atomic delivery by the operating system.
