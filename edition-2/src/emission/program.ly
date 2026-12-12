@@ -39,6 +39,17 @@ func emission_translation_unit(compilation: Compilation, output: ref [u8]) -> Re
     let analysis = compilation.analysis.get_child()!
     let entry = scope_lookup(analysis.global_scope.get_child()!, std.sym("main"))!
     let program = analysis.ir.get_child()!
+    // Handle typedefs precede even a function declaring a later class.
+    var body = program.functions.get_first()
+    while body != null {
+        let item: IrFunction = body!
+        body = item.program.get_next()
+        let owner = item.declaration.get_parent()!
+        if owner.kind is Class {
+            emission_class_storage(ref output, owner, compilation.class_layout)
+            emission_class_lifetime(ref output, owner, compilation.class_layout)
+        }
+    }
     var pass = 0u64
     while pass < 2u64 {
         var current = program.functions.get_first()
@@ -53,29 +64,41 @@ func emission_translation_unit(compilation: Compilation, output: ref [u8]) -> Re
                 emission_site(ref output, source, node)
                 append_text(ref output, ";\n")
             }
-            let c_type = emission_storage_type(function.semantic_type!)
-            append_text(ref output, f"static {c_type} f{function.output_id}(")
-            var parameter: SemanticSymbol? = function.parameters.get_first()
-            while parameter != null {
-                let symbol = parameter!
-                let parameter_type = emission_storage_type(symbol.semantic_type!)
-                if parameter != function.parameters.get_first() {
-                    append_text(ref output, ", ")
+            if function.kind is Class {
+                // The lifetime helper already emitted the prototype. The first
+                // Local is the incoming unnamed receiver, not an empty slot.
+                if pass == 0u64 {
+                    continue
                 }
-                if emission_const_scalar(symbol) {
-                    append_text(ref output, "const ")
+                let root: IrNode = body_ir.body.get_child()!
+                let receiver = root.children.get_first()!.output_id
+                let id = function.output_id
+                append_text(ref output, f"static ly_unit f{id}(ly_c{id} t{receiver}, ly_site site")
+            } else {
+                let c_type = emission_storage_type(function.semantic_type!)
+                append_text(ref output, f"static {c_type} f{function.output_id}(")
+                var parameter: SemanticSymbol? = function.parameters.get_first()
+                while parameter != null {
+                    let symbol = parameter!
+                    let parameter_type = emission_storage_type(symbol.semantic_type!)
+                    if parameter != function.parameters.get_first() {
+                        append_text(ref output, ", ")
+                    }
+                    if emission_const_scalar(symbol) {
+                        append_text(ref output, "const ")
+                    }
+                    append_text(ref output, parameter_type)
+                    // The validated storage definition selects the calling convention.
+                    let storage: IrNode = symbol.ir_users.get_first()!
+                    if storage.kind is IrKind.Borrow {
+                        append_text(ref output, " *")
+                    }
+                    append_text(ref output, f" t{storage.output_id}")
+                    parameter = symbol.parameter_function.get_next()
                 }
-                append_text(ref output, parameter_type)
-                // The validated storage definition selects the calling convention.
-                let storage: IrNode = symbol.ir_users.get_first()!
-                if storage.kind is IrKind.Borrow {
-                    append_text(ref output, " *")
+                if function.parameters.get_first() == null {
+                    append_text(ref output, "void")
                 }
-                append_text(ref output, f" t{storage.output_id}")
-                parameter = symbol.parameter_function.get_next()
-            }
-            if function.parameters.get_first() == null {
-                append_text(ref output, "void")
             }
             if pass == 0u64 {
                 append_text(ref output, ");\n")
@@ -112,7 +135,7 @@ func emission_body(output: ref [u8], source: SourceFile, function: IrFunction) -
     while cursor != null {
         let node: IrNode = cursor!
         cursor = node.function.get_next()
-        if node.result is None {
+        if node.result is None || node.kind is SelectField || (node.kind is Local && node.symbol.get_parent() == null) {
             continue
         }
         let symbol = node.symbol.get_parent()
@@ -172,9 +195,20 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
         let label = if kind is Break { "done" } else { "test" }
         append_text(ref output, f"goto {label}{target};\n")
     } else if kind is Local {
-        if node.semantic_type.get_parent()!.kind is Array {
+        let symbol = node.symbol.get_parent()
+        if symbol == null || symbol!.kind is Parameter {
+            return Result<unit>.Ok(())
+        }
+        if node.semantic_type.get_parent()!.kind is Class {
+            append_text(ref output, f"t{id} = 0;\n")
+        } else if node.semantic_type.get_parent()!.kind is Array {
             append_text(ref output, f"t{id} = (ly_array){{0}};\n")
         }
+    } else if kind is SelectField {
+        // The receiver is already saved. Resolve the field at the use.
+        return Result<unit>.Ok(())
+    } else if kind is NewObject || kind is DestroyObject || kind is ReclaimObject || kind is Ref || kind is Unref {
+        return emission_object(ref output, source, node)
     } else if kind is Constant {
         append_text(ref output, f"t{id} = ")
         match node.literal {
@@ -245,15 +279,15 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
                 append_text(ref output, f"t{owner} = t{value};\ngoto done{owner};\n")
             }
         } else if kind is AddressOf || kind is Borrow {
-            let address = if emission_pointer(input) { "" } else { "&" }
-            append_text(ref output, f"t{id} = {address}t{value};\n")
+            let selected = emission_place(source, input)
+            append_text(ref output, f"t{id} = &{selected};\n")
         } else {
-            let deref = if emission_pointer(input) { "*" } else { "" }
+            let selected = emission_place(source, input)
             if kind is Store {
                 let right = node.operands.get_last()!.definition.get_parent()!.output_id
-                append_text(ref output, f"{deref}t{value} = t{right};\n")
+                append_text(ref output, f"{selected} = t{right};\n")
             } else {
-                append_text(ref output, f"t{id} = {deref}t{value};\n")
+                append_text(ref output, f"t{id} = {selected};\n")
             }
         }
     } else {

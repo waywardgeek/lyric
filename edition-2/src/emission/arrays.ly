@@ -59,11 +59,10 @@ func emission_array(output: ref [u8], source: SourceFile, node: IrNode) -> Resul
     }
     let holder: IrNode = node.operands.get_first()!.definition.get_parent()!
     let array = holder.semantic_type.get_parent()!
-    let receiver = holder.output_id
-    let pointer = emission_pointer(holder)
-    let place = if pointer { f"(*t{receiver})" } else { f"t{receiver}" }
+    let place = emission_place(source, holder)
     if kind is Move {
-        append_text(ref output, f"t{id} = {place};\n{place} = (ly_array){{0}};\n")
+        let empty = if array.kind is Class { "0" } else { "(ly_array){0}" }
+        append_text(ref output, f"t{id} = {place};\n{place} = {empty};\n")
     } else if kind is FreeArray {
         let depth = emission_array_depth(array)
         append_text(ref output, f"ly_array_drop(&{place}, {depth});\n")

@@ -1,0 +1,184 @@
+package compiler
+import "common"
+
+// Only the directory can move in AoS. In SoA keep the index, never a column
+// address, across calls. Neither allocator touches spare records to link them.
+func emission_class_storage(output: ref [u8], object_class: SemanticSymbol,
+    layout: ClassLayout) {
+    let id = object_class.output_id
+    let declaration: SyntaxNode = object_class.declaration.get_child()!
+    let aos = layout is ClassLayout.Aos
+    if aos {
+        append_text(ref output, f"typedef struct ly_c{id}_record *ly_c{id};\nstruct ly_c{id}_record {{\n")
+    } else {
+        append_text(ref output, f"typedef uint32_t ly_c{id};\ntypedef struct {{\n")
+    }
+    if object_class.counted_class {
+        append_text(ref output, "    uint64_t refs;\n")
+    }
+    append_text(ref output, f"    ly_c{id} next;\n    unsigned char state;\n")
+    if !aos {
+        append_text(ref output, f"}} ly_c{id}_meta;\nstatic ly_array ly_c{id}_slots;\n")
+    }
+    var cursor = declaration.children.get_first()
+    while cursor != null {
+        let member: SyntaxNode = cursor!
+        cursor = member.parent.get_next()
+        if member.kind is SyntaxKind.Field {
+            let field = member.declared_symbol.get_parent()!
+            if aos {
+                append_text(ref output, "    ")
+                append_text(ref output, emission_storage_type(field.semantic_type!))
+                append_text(ref output, f" f{field.output_id};\n")
+            } else {
+                append_text(ref output, f"static ly_array ly_f{field.output_id};\n")
+            }
+        }
+    }
+    if aos {
+        append_text(ref output, f"}};\nstatic ly_array ly_c{id}_chunks;\nstatic unsigned ly_c{id}_used = 64;\n")
+    } else {
+        append_text(ref output, f"static uint64_t ly_c{id}_used = 1;\n")
+    }
+    append_text(ref output, f"static ly_c{id} ly_c{id}_free;\n")
+    append_text(ref output, f"static ly_c{id} ly_c{id}_new(ly_site site) {{\n")
+    append_text(ref output, f"    ly_c{id} value = ly_c{id}_free;\n")
+    if aos {
+        append_text(ref output, f"    if (value) {{\n        ly_c{id}_free = value->next;\n    }} else {{\n")
+        append_text(ref output, f"        ly_array *chunks = &ly_c{id}_chunks;\n")
+        append_text(ref output, f"        if (ly_c{id}_used == 64) {{\n")
+        append_text(ref output, f"            ly_class_reserve(chunks, chunks->length + 1, sizeof(ly_c{id}), site);\n")
+        append_text(ref output, f"            ly_c{id} chunk = ly_array_new(64, sizeof(*chunk), site).data;\n")
+        append_text(ref output, f"            ((ly_c{id} *)chunks->data)[chunks->length++] = chunk;\n")
+        append_text(ref output, f"            ly_c{id}_used = 0;\n        }}\n")
+        append_text(ref output, f"        value = ((ly_c{id} *)chunks->data)[chunks->length - 1] + ly_c{id}_used++;\n    }}\n")
+        append_text(ref output, f"    *value = (struct ly_c{id}_record){{.state = 1")
+    } else {
+        append_text(ref output, f"    if (value) {{\n        ly_c{id}_free = ((ly_c{id}_meta *)ly_c{id}_slots.data)[value].next;\n    }} else {{\n")
+        append_text(ref output, f"        uint64_t index = ly_c{id}_used;\n")
+        append_text(ref output, "        if (index > UINT32_MAX) ly_fail(\"LYR007\", site, \"allocation too large\");\n")
+        append_text(ref output, f"        ly_class_reserve(&ly_c{id}_slots, index + 1, sizeof(ly_c{id}_meta), site);\n")
+        emission_columns(ref output, declaration, true)
+        append_text(ref output, f"        value = (uint32_t)index;\n        ++ly_c{id}_used;\n    }}\n")
+        emission_columns(ref output, declaration, false)
+        append_text(ref output, f"    ((ly_c{id}_meta *)ly_c{id}_slots.data)[value] = (ly_c{id}_meta){{.state = 1")
+    }
+    if object_class.counted_class {
+        append_text(ref output, ", .refs = 1")
+    }
+    append_text(ref output, "};\n    return value;\n}\n")
+}
+
+// New indices need capacity; both new and recycled slots need clean storage.
+func emission_columns(output: ref [u8], declaration: SyntaxNode, reserve: bool) {
+    var cursor = declaration.children.get_first()
+    while cursor != null {
+        let member: SyntaxNode = cursor!
+        cursor = member.parent.get_next()
+        if member.kind is SyntaxKind.Field {
+            let field = member.declared_symbol.get_parent()!
+            let name = emission_storage_type(field.semantic_type!)
+            let id = field.output_id
+            if reserve {
+                append_text(ref output, f"        ly_class_reserve(&ly_f{id}, index + 1, sizeof({name}), site);\n")
+            } else {
+                append_text(ref output, f"    (({name} *)ly_f{id}.data)[value] = ({name}){{0}};\n")
+            }
+        }
+    }
+}
+
+// Only a saved handle crosses the call to the IR destruction body. Spell the
+// metadata selection again on reclamation: a hook can grow its own class.
+func emission_class_lifetime(output: ref [u8], owner: SemanticSymbol, layout: ClassLayout) {
+    let id = owner.output_id
+    let slot = if layout is Aos { "value->" } else { f"((ly_c{id}_meta *)ly_c{id}_slots.data)[value]." }
+    let missing = if layout is Aos { "!value" } else { f"!value || value >= ly_c{id}_used" }
+    append_text(ref output, f"static ly_unit f{id}(ly_c{id}, ly_site);\n")
+    if owner.counted_class {
+        append_text(ref output, f"static ly_c{id} ly_c{id}_retain(ly_c{id} value, ly_site site) {{\n")
+        append_text(ref output, f"    if ({missing} || !{slot}refs) {{\n")
+        append_text(ref output, "        ly_fail(\"LYR009\", site, \"invalid object retain\");\n    }\n")
+        append_text(ref output, f"#if LY_SAFE\n    if ({slot}refs == UINT64_MAX) {{\n")
+        append_text(ref output, "        ly_fail(\"LYR012\", site, \"reference count overflow\");\n    }\n#endif\n")
+        append_text(ref output, f"    ++{slot}refs;\n    return value;\n}}\n")
+        append_text(ref output, f"static void ly_c{id}_release(ly_c{id} *holder, ly_site site) {{\n")
+        append_text(ref output, f"    ly_c{id} value = *holder;\n    *holder = 0;\n    if (!value) return;\n")
+        append_text(ref output, f"    if ({missing} || !{slot}refs) {{\n")
+        append_text(ref output, "        ly_fail(\"LYR009\", site, \"invalid object release\");\n    }\n")
+        append_text(ref output, f"    if (--{slot}refs) return;\n")
+        // A temporary retain during teardown balances against the hold, not zero.
+        append_text(ref output, f"    {slot}refs = 1;\n    if ({slot}state != 1) {{\n")
+    } else {
+        append_text(ref output, f"static ly_unit ly_c{id}_destroy(ly_c{id} value, ly_site site) {{\n")
+        append_text(ref output, f"    if ({missing} || {slot}state != 1) {{\n")
+    }
+    append_text(ref output, "        ly_fail(\"LYR009\", site, \"invalid object destruction\");\n    }\n")
+    append_text(ref output, f"    {slot}state = 2;\n")
+    if owner.counted_class {
+        append_text(ref output, f"    (void)f{id}(value, site);\n}}\n")
+    } else {
+        append_text(ref output, f"    return f{id}(value, site);\n}}\n")
+    }
+    append_text(ref output, f"static void ly_c{id}_reclaim(ly_c{id} value, ly_site site) {{\n")
+    append_text(ref output, f"    if ({missing} || {slot}state != 2")
+    if owner.counted_class {
+        append_text(ref output, f" || {slot}refs != 1")
+    }
+    append_text(ref output, ") {\n        ly_fail(\"LYR009\", site, \"invalid object reclamation\");\n    }\n")
+    if owner.counted_class {
+        append_text(ref output, f"    {slot}refs = 0;\n")
+    }
+    append_text(ref output, f"    {slot}state = 0;\n    {slot}next = ly_c{id}_free;\n    ly_c{id}_free = value;\n}}\n")
+}
+
+// A field Place has no C temporary. Only its receiver was evaluated earlier.
+func emission_place(source: SourceFile, node: IrNode) -> [u8] {
+    let id = node.output_id
+    if node.kind is SelectField {
+        let receiver = node.operands.get_first()!.definition.get_parent()!.output_id
+        let field = node.symbol.get_parent()!.output_id
+        if source.sources.get_parent()!.class_layout is Aos {
+            return f"t{receiver}->f{field}"
+        }
+        let c_type = emission_storage_type(node.semantic_type.get_parent()!)
+        return f"(({c_type} *)ly_f{field}.data)[t{receiver}]"
+    }
+    if emission_pointer(node) {
+        return f"(*t{id})"
+    }
+    return f"t{id}"
+}
+
+func emission_object(output: ref [u8], source: SourceFile, node: IrNode) -> Result<unit> {
+    let kind = node.kind
+    let id = node.output_id
+    if kind is ReclaimObject {
+        let owner = node.symbol.get_parent()!.output_id
+        let slot = node.operands.get_first()!.definition.get_parent()!.output_id
+        append_text(ref output, f"ly_c{owner}_reclaim(t{slot}, site);\n")
+        return Result<unit>.Ok(())
+    }
+    if node.origin == null {
+        return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing object operation site"))
+    }
+    if kind is NewObject {
+        let owner = node.symbol.get_parent()!.output_id
+        append_text(ref output, f"t{id} = ly_c{owner}_new(")
+    } else {
+        let input: IrNode = node.operands.get_first()!.definition.get_parent()!
+        let nominal = input.semantic_type.get_parent()!
+        let owner = nominal.class_symbol.get_child()!.output_id
+        let place = emission_place(source, input)
+        if kind is DestroyObject {
+            append_text(ref output, f"t{id} = ly_c{owner}_destroy({place}, ")
+        } else if kind is Ref {
+            append_text(ref output, f"t{id} = ly_c{owner}_retain({place}, ")
+        } else {
+            append_text(ref output, f"ly_c{owner}_release(&{place}, ")
+        }
+    }
+    emission_site(ref output, source, node.origin!)
+    append_text(ref output, ");\n")
+    return Result<unit>.Ok(())
+}

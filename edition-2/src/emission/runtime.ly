@@ -116,6 +116,18 @@ static inline void ly_array_reserve(ly_array *array, uint64_t required,
     array->capacity = capacity;
 }
 
+// Class columns and chunk directories grow only when full. All strides
+// here are sizeof a complete type. Never clamp away an impossible request.
+static inline void ly_class_reserve(ly_array *buffer, uint64_t required,
+    size_t stride, ly_site site) {
+    if (required <= buffer->capacity) {
+        return;
+    }
+    uint64_t limit = SIZE_MAX / stride;
+    uint64_t preferred = buffer->capacity > limit / 2 ? limit : buffer->capacity * 2;
+    ly_array_reserve(buffer, preferred > required ? preferred : required, stride, site);
+}
+
 static inline void ly_array_drop(ly_array *array, unsigned depth) {
     if (depth > 1) {
         ly_array *children = array->data;

@@ -80,7 +80,20 @@ func ir_labels(program: IrProgram, clear: bool) {
     var current = program.functions.get_first()
     while current != null {
         let function: IrFunction = current!
-        ir_label(function.declaration.get_parent()!, ref last, clear)
+        let owner = function.declaration.get_parent()!
+        ir_label(owner, ref last, clear)
+        // Layout includes unused fields too. Give each its own spelling.
+        if owner.kind is Class {
+            let declaration: SyntaxNode = owner.declaration.get_child()!
+            var member = declaration.children.get_first()
+            while member != null {
+                let child: SyntaxNode = member!
+                member = child.parent.get_next()
+                if child.kind is Field {
+                    ir_label(child.declared_symbol.get_parent()!, ref last, clear)
+                }
+            }
+        }
         var number = 0u64
         var item = function.nodes.get_first()
         while item != null {
