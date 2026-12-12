@@ -76,3 +76,18 @@ child, but the parser already recorded its span. `semantic_position` now copies
 that start when no textual anchor exists. `anchor02` repeated both suites and
 verified the early return at byte 66 against the keyword in the input. These
 are development builds, not the fully checked bootstrap campaign.
+
+## Construction pairs
+
+The object and call checks in `compiler/IR/Validation.cs` at `1aa497c`
+prompted a separate question about freshness. Matching the receiver type and
+checking definition order are not enough. `ir_finish_operation` already emits
+adjacent allocation and constructor siblings. `9b4848e` checks both directions
+in constant additional work per pair using existing links. It also limits a
+hook call to its class's generated body, whose sequence is checked separately.
+
+`pair01` (development O2) passed 21 scalar, 154 class checking and 35 class
+ownership IR cases. In `pair02` a private O0 driver redirected the second
+constructor's receiver to the first allocation of the same class. Validation
+refused the edit at operation checking and accepted the repair. This did not
+independently inject a misplaced final hook or exercise native execution.

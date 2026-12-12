@@ -156,6 +156,17 @@ An array field owns its stored payload, but an ordinary read borrows that storag
 
 Evaluate a method receiver once before its arguments. For construction, evaluate explicit arguments first, then `NewObject`, then call the actual unit constructor with the allocated handle as borrowed self. Publish the handle, not the unit. Allocation can invalidate an earlier argument before the body uses it. Give allocation, method selection and field selection actual semantic identities, not class-name strings.
 
+Validate construction in both directions. In this IR the next execution sibling
+of `NewObject` must call that class's constructor. At a constructor call,
+operand zero must be the preceding `NewObject` itself. Consider two successive
+constructions of `C`. Redirect the second call's `self` to the first allocation:
+the type still matches and the definition is available, but the second object
+never gets initialized. Worse, a write to an old object can now look like a
+write to fresh storage in the constructor's lifetime summary. Check the two
+existing sibling links and the operand; no new identity or lookup table is
+needed. Likewise, accept a call to a final hook only in the destruction body
+owned by its class. Check that body's exact sequence separately.
+
 ## Destruction and final hooks
 
 Ordinary `object.destroy()` takes no arguments. Record the resolved operation in its semantic fact; do not infer destruction from source spelling in the backend. Explicit destruction of a counted object is rejected: a live counted holder must not be invalidated by force-destroying its target.
