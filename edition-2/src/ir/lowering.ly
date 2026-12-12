@@ -352,7 +352,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                             schedule(ref work, LowerStep.Expression, region, initializer!)
                         } else {
                             schedule(ref work, LowerStep.FinishBinding, region, node)
-                            let step = if symbol.acquisition is Value { LowerStep.Expression } else { LowerStep.Address }
+                            let step = if ir_borrowed_storage(symbol) { LowerStep.Address } else { LowerStep.Expression }
                             schedule(ref work, step, region, initializer!)
                         }
                     }
