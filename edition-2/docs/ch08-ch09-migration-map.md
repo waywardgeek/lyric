@@ -1,6 +1,6 @@
 # Chapter 8/9 migration map
 
-Status: Python grader split verified; chapter rewrite and compiler migration pending.
+Status: Python grader split verified; teaching, diagrams and index migrated. Compiler migration and chapter acceptance pending.
 Recovery commits: `c13dd4260371891f615b424c8f73eb6ab69958ab` preserves the tested
 pre-IR compiler; `6a9aa696f0945799bb906fe61b17cab2b4bbec2a` preserves the approved
 IR-first plan and core operand/deletion contract. No automatic rollback/reset.

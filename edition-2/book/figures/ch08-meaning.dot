@@ -1,0 +1,11 @@
+digraph IrMeaning {
+  rankdir=TB;
+  node [shape=box, fontname="Helvetica"];
+  edge [fontname="Helvetica"];
+  SemanticSymbol -> IrFunction [label="declaration owns body"];
+  IrFunction -> IrNode [label="owns arena"];
+  IrNode -> SemanticSymbol [label="selected symbol", style=dashed];
+  IrNode -> SemanticType [label="permanent type", style=dashed];
+  IrNode -> SyntaxNode [label="origin retains", style=bold, arrowhead=diamond];
+  SemanticSymbol -> SourceFile [label="declaring source", style=dashed];
+}

@@ -1,291 +1,330 @@
-# Chapter 9 — Make Execution Explicit
+# Chapter 9 — Classes, Ownership, and Finalization on IR
 
 <!-- common-diagram:start -->
 
-![IR ownership and ordered structure. Text relationships and class descriptions follow.](figures/ch09-ownership.svg)
+![Class scopes and nominal types. Text relationships and class descriptions follow.](figures/ch09-common.svg)
 
-![IR retains checked meaning. Text relationships and class descriptions follow.](figures/ch09-meaning.svg)
+**Changed classes.** No new class-definition object is introduced: a class is a `SemanticSymbol`.
 
-**New data structures.**
-
-- **IrProgram:** The execution representation owned by one semantic analysis. Owns all source-function and generated-destruction bodies.
-- **IrFunction:** Owns every node in one function arena, even detached drafts. Its body link selects the root region; its source declaration or destruction-class link identifies what it implements.
-- **IrNode:** One typed operation or structured region. The function owns it; ordered child links describe execution, operands provide inputs, and semantic/source links preserve checked meaning.
-- **IrOperand:** One ordered input use, owned by the consuming node. It points non-owningly to its defining node, which keeps a reverse list of uses.
-- **SemanticType:** An existing analysis-owned canonical identity that strongly owns its dependent typed IR nodes. Each node retains the reverse type link; the function arena remains an additional owner.
-- **IrLiteral:** An immutable value-like integer, boolean or byte payload. Byte data is copied at construction; a literal is not a runtime array owner.
-
-The two views separate execution ownership from checked meaning. Typed IR nodes depend on the canonical identities already owned by their semantic analysis; each type maintains its reverse IR users. Nominal identities depend on their declarations as introduced in Chapter 8. Changing semantic inputs retires the derived IR.
+- **SemanticSymbol:** the class declaration identity owns its member scope and maintains the reverse link from its canonical nominal type.
+- **SemanticScope:** a member scope has both analysis and class owners; it retains both back-references.
+- **SemanticType:** Permanent nominal identity, linked nonowningly to the live class symbol.
+- **IrFunction:** The program and actual class symbol own a generated destruction body. Ordinary methods keep the Chapter 8 declaration role.
 
 [Text relationships and source fields](figures/ch09-relationships.md).
 
 <!-- common-diagram:end -->
 
 <!-- canonical-forward-link -->
-**Model extension:** This chapter adds IR users to the canonical identities introduced earlier. Chapter 10 adds tuple identities, member and initializer scopes, and separate body identities; it does not replace the type model.
+**Canonical model extension:** This chapter adds nominal declaration identities to the canonical types introduced in Chapters 4 and 7. Chapter 10 extends that same model with tuples, initializer scopes, and separate body identities; it does not replace the type model.
 
 
 ## Introduction
 
-I did not build a low-level intermediate representation for Rune. I regretted that decision when I wrote its LLVM IR generator.
+This chapter introduces some of the secret sauce I expect Lyric to use to win application-level benchmarks. Not a clever expression optimization. Not a benchmark trick. We are going to change how ordinary programs store and allocate their objects.
 
-It was horrible.
+C++ lets you customize memory allocation. In my experience, most application code does not. The facility exists, but getting the benefit requires somebody to design the allocator, integrate it, and keep using it correctly. I want that work built into Lyric's normal class storage, not reserved for the programmer who has time to replace the defaults.
 
-I printed LLVM IR directly from Rune’s high-level representation. That representation did not describe temporary array allocations, reference-count increments and decrements, or the other housekeeping required to execute the program. The generator had to figure all of that out while printing code.
+Lyric keeps storage for each class together and reuses freed object slots through a per-class free list. In this chapter, the array-of-structures layout uses slab-like chunks; the structure-of-arrays layout uses separate field buffers. Both reuse slots rather than send every object creation and destruction through the general-purpose allocator. The layouts differ, but the policy is deliberate: class storage is the default, not an optional optimization project for every application.
 
-Its complexity almost broke my resolve to finish the compiler. It remains a hideous piece of code that I am not proud of. It works, mostly. It has bugs. And it is so complicated that I suspect I am the only person who will ever understand it.
+In theory, retaining freed slots could waste memory. In practice, I have yet to run into an application where these free lists increased memory consumption—and I have been using this approach since 1990, across roughly two million lines of code I have written. Memory grows over time. It is what I keep seeing in real systems. Storage released by one object is useful for the next object of that class.
 
-I do not want to do that again.
+That experience does not make retained memory free. A class's high-water allocation can outlive the workload that needed it. An especially clear case is when we no longer need any instances of that class. Returning that storage is a separate lifecycle problem; reusing individual slots does not solve it.
 
-Generating C instead of LLVM IR helps enormously, but it does not remove the need to make execution explicit. If we want to optimize reference counting, temporary allocations, and ownership transfers, we need a representation where those operations exist. We cannot leave them hidden inside the code generator and hope the C compiler sorts them out afterward. By then, the language-level facts needed to justify many of those optimizations are gone.
+There is another capability I want later: dynamic class extensions. Being able to extend every existing object of a given type on the fly is tremendously useful. Trust me, I want it. We do not need it for self-hosting, and it is not yet part of the language specification. We will not quietly turn that future idea into a requirement for this chapter.
 
-This chapter builds that representation. It does not implement an optimizer yet. First, we need an execution description we can trust.
+SoA has an apparent disadvantage beside our chunked AoS allocator: its field arrays need room to grow. For these class backing arrays, our growth policy is simple: double the capacity, subject to checked allocation limits. That is not a change to the growth policy of ordinary Lyric arrays. But does reserving twice the space mean using twice the physical memory? Not necessarily. Virtual memory gives us an important advantage here.
 
-This was a difficult chapter. By my estimate, Cadence worked on it for about two and a half hours, spending much of that time building tests to verify that the IR was correct. Getting the right numeric answer was not enough. We needed to know that a temporary survived long enough, that ownership transferred before cleanup, and that destruction happened in the right order.
+Large allocations can reserve address space without immediately acquiring a private physical page for every page in that range. Linux's glibc allocator uses anonymous mappings for sufficiently large allocations; Apple's allocator and virtual-memory system also support demand-zero allocation. The exact allocator policy and page-fault mechanism differ. The useful principle is the same: untouched spare pages need not consume their full capacity in resident physical memory. We must preserve that advantage by not eagerly initializing spare slots or copying unused capacity during growth. Initialize objects when they become live, not merely because we reserved room for them.
 
-Then a fresh student agent reconstructed the work from the chapter, the public graders, and the preceding compiler in about fifteen minutes.
+That is why I do not regard doubling capacity as automatically doubling the memory bill. It is not a claim that SoA has zero overhead: page rounding, allocator metadata, previously touched storage, and moving a growing buffer still matter. Our earlier macOS sparse-mapping experiment demonstrated virtual reservation and selective access, not the resident-memory cost of this class allocator. We need to measure the allocator we actually ship.
 
-That is what I want from an agentic codebook. We do the difficult work of discovering the design, exposing the mistakes, and explaining the reasons. The next agent should not have to repeat that discovery process. It should be able to build from what we learned.
+The other half of the story is what each cache line contains. AoS puts one object's fields together. SoA puts the same field from successive objects together. Accessing two fields of a 1 KiB object does not load the whole object, but it can fetch cache lines containing mostly fields we do not need. Repeat that across many objects and we spend bandwidth carrying the wrong data. With SoA, those lines can instead contain the field values we are about to process. When we need most fields of one object together, AoS can be the better fit. This is why we build both layouts.
 
-Cadence had already written Chapters 1–7 and the compiler increments they teach. At one point, I asked it how long we had been working on the new Lyric compiler, starting with Chapter 1—the first chapter where it wrote compiler code. It guessed one or two weeks.
+Use the accepted production representations from Chapter 14 at this first construction: stable AoS record pointers and zero-reserved SoA `u32` indices. Compact references reduce SoA handle storage; they do not define source ownership or require configurable handle widths. Debug identities remain a later integration lesson.
 
-We committed that chapter yesterday.
+The allocation strategy goes beyond object slots. Our planned performance storage also keeps dynamic-array payloads for a particular field of a particular class together in a field-specific heap. If we are working through those arrays, why scatter them among allocations belonging to unrelated classes? Group the related data and give the cache a better chance of carrying what the program will use next, rather than unrelated junk. Access patterns and packing still determine the benefit, but this is exactly the sort of application-level locality I want the language to provide without hand-tuning every program.
 
-OMG. The efficiency of our work together is off the chart.
+Those field-specific payload heaps come after bootstrap; this chapter still uses separate C allocations for array payloads. Here we build the class storage, SoA layout, reusable slots, and lifetime rules that make the next steps possible. Object identity must survive backing-storage growth. A pointer into storage that moves must not. Fast allocation is not much use if we cannot tell the difference.
+
+I want Lyric to become the world's fastest language for most complex applications. These are some of the design choices behind that ambition. We still have to earn the result on real programs, but we are not leaving their memory layout to chance.
 
 ## TL;DR
 
-Keep C as our backend. Put a structured intermediate representation between checked source and C emission. Resolve names and types once, then lower their meaning into ordered operations with explicit storage, snapshots, transfers, and cleanup. Validate that representation before publishing inspection JSON or C. The C emitter translates these operations; it no longer decides who owns a value or when to destroy it.
+Extend your Chapter 8 compiler with standalone ordinary classes and counted `value class` objects. Add constructors, explicitly qualified fields and methods, ordinary destruction, destructor-only final hooks, and arrays containing object handles. Generate both chunked array-of-structures storage (AoS) and growable structure-of-arrays storage (SoA). The choice changes representation, not source acceptance or object identity.
 
-This chapter adds no source-language feature. Start from Chapter 8 and preserve its behavior, diagnostics, unsafe policy, and both object layouts. We are changing where the compiler expresses execution, not what a Lyric program means. There is no optimizer, SSA conversion, general control-flow graph, or generator implementation in this increment. `Yield` means a region result, not suspension.
+An object reference identifies stable object storage: a record pointer in AoS, or a `u32` slot index in SoA. Neither representation is a pointer into a movable SoA field buffer. Copying a reference shares the object. Copying an array creates independent array slots, but its object elements still refer to the same objects. Ordinary references do not prevent explicit destruction. Counted references keep their object alive until their owning holders are released.
 
-**Historical Edition 1 evidence:** The C# reference implementation passed the post-code-review cumulative Debug/Release checks and corrected walkthrough. Recorded sanitizer executions preceded those fixes and were not rerun afterward. One code review and one text review were completed and incorporated. The isolated reconstruction passed with setup-only assistance, and Bill accepted that chapter and walkthrough. These are historical results, not Edition 2 implementation verification. The public inspection and comparison contract is [the Chapter 9 grader guide](../graders/ch09/README.md); invocation and superseded ownership expectations require chapter-entry migration.
+Extend the existing semantic model, ownership IR and structured IR lifetime walk. Do not create an alternate class checker, runtime type registry, or generated-allocator AST that must be checked a second time. Common declares the authoritative vocabulary and relationships; Semantics checks them; Emission implements the checked storage contracts; the driver selects the layout.
 
-## Why I want this boundary
+Start from Chapter 8, including its updated assertion and capacity prerequisites. If your preserved Chapter 7 endpoint predates those updates, first implement the revised Chapter 4/5 assertion contract, Chapter 6 unsafe contract, and Chapter 7 capacity/resize-zero contract from their public teaching and graders. This is an explicit prerequisite refresh, not permission to copy a newer target solution or claim an old student tested new requirements. The [public grader contract](../graders/ch09/README.md) is readable alongside this chapter. This chapter does not add object-to-object fields, relationship graphs, fallible constructors, nullable references, user generics, escaping references, concurrency, or complete structural destruction. Unsupported features must reject explicitly rather than acquire accidental semantics.
 
-Our compiler already emits working C. That is not a reason to discard it. It is a reason to preserve what works while removing a responsibility that has become difficult to see.
+## Separate identity, ownership, and storage
 
-Until now, C emission walked syntax and reconstructed execution: which expression must run first, where a value needs a snapshot, which temporary owns an array, and which exits release it. These are Lyric decisions. They should be made before we choose how to spell a C statement.
+A small ordinary class makes the source contract concrete:
 
-An intermediate representation gives those decisions a readable home. It also lets us test them independently. We can inspect whether an address was captured before a later effect without hoping a particular allocation happens to expose the mistake. We can remove a release from a test graph and check that an independent evaluator notices the leak.
+```lyric
+class Counter {
+    count: i32
+    func Counter(self, n: i32) { self.count = n }
+    func add(self, n: i32) { self.count = self.count + n }
+}
+func main() {
+    let original = Counter(1)
+    let alias = original
+    alias.add(4)
+    assert(original.count == 5)
+    original.destroy()
+}
+```
 
-The goal is not to make the compiler sophisticated for its own sake. I want one explicit execution description and one straightforward C translation. C and its compiler still perform machine-level optimization. We have not measured a speed improvement from this refactor, and speed is not its acceptance criterion.
+`let` fixes the handle binding; it does not freeze the object's fields. The class-named function initializes the new object and returns unit, while `Counter(1)` produces the handle. Destroying through one alias ends the object, not just that variable's association. A later use through the other alias is invalid. For counted ownership, declare `value class Counter` instead and omit explicit destruction: its holders determine when destruction occurs.
 
-## 1. Keep meaning attached to the checked program
+An integer value tells us what it is. Two class declarations with the same spelling in separate compilations do not denote the same type. A class type therefore carries the actual declaration identity. At runtime, two copied handles can denote one mutable object even when they are stored in independent variables or arrays.
 
-The checked AST already knows which declaration a call selects, which field a member denotes, and which types and operation tags apply. Lower those facts. Do not parse again, search by method spelling, or ask the emitter to resolve a name.
+Ownership answers a different question: does removing this holder release an object? For an ordinary class, dropping a local handle does not destroy its object. The program explicitly calls `object.destroy()`. For a counted value class, copying a holder retains the object and removing that holder releases it. A value class is not necessarily immutable, stack allocated, or cloned on assignment.
 
-Place the shared IR vocabulary, persistent state, relationships, and cross-module operations in Common. Put relationship implementations, lowering, validation, and inspection in their responsible modules. Preserve these responsibilities in Lyric rather than reproducing C# partial-file mechanics. Common remains the declaration vocabulary, not a second implementation of the algorithms.
+Storage lifetime is different again. A handle can survive class allocation while a pointer to one of its fields becomes invalid. An array field's descriptor and its separately allocated payload can have different invalidation events. Do not use one undifferentiated “reference is alive” flag for these facts.
 
-The ownership chain is:
+This increment uses conservative class-wide destruction analysis. Destroying an ordinary instance may invalidate existing references of its class, including references contained in arrays. This deliberately sacrifices instance precision. Fresh construction establishes a new value; it does not revive older aliases, even if the allocator reuses their slot number.
 
-- `SemanticAnalysis` strongly owns one `IrProgram`.
-- The program strongly owns its `IrFunction` objects.
-- Each function strongly owns every node in its arena, including detached drafts.
-- Ordered region nesting is a separate, weak relationship. Detaching a node from a region does not destroy it.
+## Extend the shared model with nominal identity
 
-A source function has its actual semantic declaration and a matching reverse `IrBody` link. A generated destruction function instead has a class relationship and a matching `IrDestruction` link. It has no invented source-function declaration. Create all body identities before lowering calls so recursion does not require name-based placeholders.
+Extend the permanent canonical type table from Chapters 4 and 7 with nominal class types. A nominal `SemanticType` is itself the permanent identity; spelling is diagnostic information, not equality. The declaration syntax saves this identity separately from disposable checked facts, so rechecking the same surviving declaration reuses it. Distinct same-spelling declarations remain distinct. Initialize the complete key and cached hash before inserting a new identity. Array keys continue to use permanent element identity, and scalar predicates inspect the canonical kind.
 
-Operands are relationships too. Each operand knows its consumer and defining node; the definition retains its incoming uses. Repeated operands remain distinct occurrences. Nodes retain actual source, canonical type, selected symbol, and loop-target relationships where applicable. Add and remove operations update both directions. Validate before changing either side: a refused cross-function operand or duplicate function attachment leaves the old graph intact.
+A class declaration is already a semantic symbol. Give it a member scope rather than introduce a redundant class-definition object. The class and analysis both strongly own that scope, with maintained backlinks. A method reaches its declaring class through its member-scope parent; its parameter scope has globals as its lexical parent, so bare field names do not become lexical names.
 
-Destroying an analysis retires its derived IR before the semantic identities disappear. Destroying a definition disconnects its incoming uses rather than deleting its consumers. That may leave an incomplete draft; publication validation rejects it. Destroying a function destroys every arena node, including detached drafts. Repeatedly select a live node from the owning collection and reread that collection after destruction; saved handles do not keep Lyric objects alive, and even a kind or destroyed flag cannot be read after destruction. Generated relationship cleanup performs the complete detachments; user cleanup must not duplicate them.
+The type's `class_symbol` and symbol's `nominal_type` form a maintained nonowning relationship. Analysis destruction detaches this navigation without destroying the permanent type. Permanent identities retain neither ordinary symbols nor declaration syntax. The canonical table indexes identities; it is not an analysis-owned reclamation list. This compiler-model lifetime is separate from object destruction emitted into C.
 
-Literal payloads are the exception: they are explicitly immutable, value-like data. Defensively copy byte payloads. They do not need holder backlinks. Inspection IDs are another kind of value: serialization labels, not authoritative compiler identity.
+Resolved field and method occurrences use the existing two-parent `IdentifierBinding`, owned by syntax occurrence and symbol. Counted `SemanticFact` values hold permanent type/value information, not ordinary symbols. A destruction call carries a checked operation tag. Counted policy and the finalizer role belong to the actual class/member symbols, not a second registry. Functional implementations use Common's declared operations rather than sibling private helpers.
 
-## 2. Distinguish a value from its storage
+## Collect names before checking bodies
 
-Give operations an explicit result category:
+Continue the multipass checker:
 
-- **Value:** an evaluated result, including a scalar snapshot or an owning array holder.
-- **Address:** fixed storage captured at a particular execution point.
-- **Place:** a logical field location consisting of a saved receiver handle and its actual field declaration.
-- **None:** an operation without a result.
+1. Register builtins and collect every top-level function and class name.
+2. Create each class's member scope and collect fields and methods after all nominal identities exist.
+3. Resolve function and method signatures.
+4. Check bodies and constructor initialization.
+5. Lower and validate source and generated bodies together. Derive interprocedural lifetime effects to a fixed point, then diagnose unsafe uses with complete summaries.
 
-`Local` defines storage. `Load` reads a non-owning scalar snapshot. `Store` writes selected storage. An ordinary aggregate read borrows its selected storage; explicit `copy` uses `Copy` to produce an independent owner. A counted scalar value read uses `Ref`. Do not make a generic load silently invent ownership policy.
+Class members form a qualified namespace. Direct member lookup searches that namespace; ordinary lexical lookup skips it. A constructor can therefore have the class's name without weakening the language's general no-shadowing rule. Method bodies use `self.field`, not an implicit unqualified search for a field.
 
-This distinction matters even without arrays. Given a read followed by a call that can modify the same variable, the earlier read must remain a snapshot. Emit a load before the call. C argument evaluation order cannot supply Lyric's left-to-right guarantee for us.
+Instance methods take untyped `self` as their first parameter. Resolve it to the containing class's actual nominal type. Ordinary typed parameters and explicit `ref` parameters retain the earlier rules. Calls evaluate receiver first, then explicit arguments left to right. Parameter substitution and borrow obligations must account for the implicit receiver offset.
 
-Compound assignment similarly reads the old destination value before evaluating its right-hand side. Implicit widening becomes an explicit `Convert` with the `widen` tag. Preserve `as` and `!as` as different tags, just as checked and wrapping arithmetic remain different operations even when their operand and result types match.
+A same-name constructor body returns unit; the construction expression returns the allocated object handle. Do not require or accept a user `return self` as the construction mechanism. Allocate and establish `self`, execute the constructor, then produce the nominal result. An already constructed object cannot have its constructor invoked again as an ordinary method. This increment does not synthesize a default constructor: even an empty class needs an explicitly declared constructor before `C()` is legal.
 
-### A place is not a delayed reference
+## Initialization is not zero-filled memory
 
-Direct field assignment saves its receiver handle before evaluating the right-hand side. If that evaluation grows the class storage, the eventual store resolves the field from the saved handle in the current storage. `SelectField` therefore produces a Place.
+Fields in this increment have scalar or scalar/nested-array types, including strings. Field initializers and fields whose leaf is a class remain unsupported. Arrays of handles are supported in locals, parameters, results, and nested arrays; that does not silently authorize persistent object graphs.
 
-A reference promises something else: a particular address acquired now. `AddressOf` resolves a Place once. `Borrow` aliases a fixed address, and `SelectIndex` checks bounds and captures an element address. None may silently re-resolve a borrow after invalidation.
+Reuse branch-aware definite initialization for constructors. Every field must be assigned on each completing path, including explicit return and fallthrough. Only writes to the actual constructor `self` satisfy this obligation; writing another same-class object's field does not. A field read requires initialization. Copying or passing partially initialized `self` is rejected until all required fields have been initialized.
 
-Writable nested indexing traverses the original descriptors without copying them. Capture each selected address before evaluating the next effectful index. Select an assignment destination before evaluating its RHS. Reading an indexed aggregate ordinarily borrows that selected storage; explicit `copy` creates independent recursive value storage.
+The allocator initializes cleanup-safe field storage, including empty descriptors. That prevents cleanup from interpreting arbitrary bytes as owned arrays, but it does not grant source permission to read an uninitialized field. Runtime defaults and semantic initialization obligations have different purposes.
 
-A `let ref` fixes its target, not the referent’s contents. Passing it to another reference parameter forwards the address. Ordinary aggregate reads through it borrow; explicit copies snapshot the owned contents. Replacing an array through it releases the old value in the original slot, but leaving the reference’s scope must not release that slot.
+The constructor's implicit result is a use of `self` after local cleanup. A helper or finalizer triggered during that cleanup must not be allowed to destroy the object and then return its stale bits as a successful construction result.
 
-## 3. Preserve structure instead of inventing jumps
+## Generate two payload layouts with the same lifetime rules
 
-Use ordered regions and explicit `If` and `While` nodes. `If` has Then and Else regions; only the selected one executes. A continuing branch ends in `Yield`, which supplies the enclosing `If` result. A branch that returns or transfers to a loop does not fabricate a result.
+Use per-class generated allocation metadata with a high-water slot count and a free list. Each slot has free/live/destroying state and a free-list link; counted classes also have a reference count. Keep access to this metadata consistent with the physical handle representation. AoS metadata can be reached from the stable record; SoA metadata is selected by the compact index. A count does not widen the source handle.
 
-A statement-valued branch yields unit even when its last expression produces a value. Evaluate that expression normally, then yield a unit node instead of widening the produced value to unit. Keep discarded owned results registered for ordinary region cleanup: transferring them into the unit result would lose their cleanup responsibility. A value-producing branch still yields its checked value. Native calls obey the same rule; ignoring an integer result neither suppresses the call nor causes an internal IR-widening exception.
+For AoS, generate a record type containing all fields and allocate fixed chunks of records, retaining the existing 64-record chunk policy. Allocation selects a record and returns its pointer as the handle. Chunk bookkeeping may move, but existing records do not. Never compact live object slots.
 
-Short-circuit boolean operations lower to this same structure. Do not admit eager binary `&&` or `||` operations: equal result types would not preserve skipped effects. Else-if conditions belong inside the preceding else region, not before the outer condition.
+For SoA, generate one growable field buffer per field. The same nonzero `u32` index selects its entry in every buffer; reserve zero for the empty handle. Reallocation may move a field buffer. Owned array fields contain descriptors in this buffer; their element payloads remain separately allocated by the Chapter 7 array machinery.
 
-`While` has Condition and Body regions. The condition executes for every test. `Continue` targets a particular loop and repeats that loop's condition; `Break` exits its particular target. `Return` leaves the function, whereas `Yield` leaves a result-producing region.
+Class metadata, SoA field buffers, and the AoS chunk directory double their capacity when full, clamping the preferred capacity to the allocation-size limit. Ordinary source-level arrays retain their separate approximately 50% growth policy. Implement the class policy by computing the doubled request and passing it to the existing checked reservation helper; do not duplicate allocation failure handling. A first allocation requests at least the required count. Never initialize spare class slots: initialize only the selected object slot. Growth occurs after the previous buffer capacity has been used, so the allocator is not asked to copy an untouched spare half. This preserves an opportunity for demand paging, not a guaranteed resident-memory bound.
 
-Use iterative work stacks for lowering and emission. Schedule tasks in reverse execution order when using a LIFO stack, but create operands and append operations in language order. This is not a cosmetic implementation choice: the retained deep-expression case contains 1,500 nonconstant operations, so constant folding cannot hide recursive traversal.
+Allocation first pops a free slot. Otherwise it uses the next high-water slot, grows metadata and the required payload storage, and advances the high-water count only after successful allocation. AoS allocates a new chunk only at a chunk boundary. Reused slots do not consume new high-water positions. Preserve allocation-size and out-of-memory checks.
 
-## 4. Make ownership visible before emitting C
+Keep empty-holder encodings distinct from source-level initialization: production AoS uses a null pointer and production SoA reserves index zero. Neither grants permission to read an uninitialized source object. Check representational slot exhaustion, allocation-size overflow, and allocation failure before publishing a new live slot, in safe and unsafe modes alike. Chapter 14 adds debug identity checks separately; debug identities do not change this production handle contract.
 
-Track owning holders while lowering each lifetime region. This bookkeeping is local to construction; the persistent graph contains the resulting actions. The C emitter must not recreate the list.
+Expose `--emit-c --soa FILE` for SoA; ordinary `--emit-c FILE` selects AoS. The layout belongs to emission, not to a second semantic-analysis mode. Reject the layout option for unrelated inspection commands. Both representations must implement the same checked source behavior.
 
-Array owners hold recursive value storage. `Copy` duplicates live contents, including nested arrays, without preserving spare reservation. Borrowed bindings and parameters do not acquire payload ownership. A counted scalar `Ref` retains shared identity instead of copying fields; copied handles do not clone their objects. Ordinary uncounted object handles neither retain nor acquire automatic destruction.
+## Save handles across effects, not interior pointers
 
-`Move` takes an owning holder, empties it, and produces a transfer. It is an internal IR operation, not a source keyword. The transfer is not a second owner to clean up. Its designated consumer is a store value, consuming call argument, array element, push value, return, or yield. An eligible exact-type whole owning local return transfers that holder; projected or borrowed returns require explicit `copy` to produce an owner. `FreeArray` recursively releases and clears an array holder. `Unref` clears a counted holder before decrementing and possibly finalizing. Empty-holder cleanup is harmless, but an emptied source is unavailable until initialized again.
+A direct field assignment evaluates the receiver before its RHS. Save the receiver's handle, evaluate the RHS, then resolve the current field storage from that handle before storing. This preserves evaluation order without keeping a movable SoA interior pointer across a possibly growing allocation. Saving a handle does not retain its object or permit access after destruction.
 
-Replacement is explicit: select the destination, evaluate the new value, release the old contents, then store the transferred new value. Releasing through borrowed storage is valid during replacement; a blanket rule against releasing a Borrow operand would reject real programs. A release target can be storage holding an owner, including a field Place; that does not make it a temporary eligible for Move. Validate those roles separately.
+Likewise, generated methods access fields through their current `self` handle. Do not cache a SoA base pointer or movable metadata address across arbitrary user calls. AoS object records remain stable, but their lifetime still ends on destruction.
 
-At an ordinary region exit, transfer its result before releasing its other holders in reverse declaration order. Return releases all exited lifetime regions after preserving the outgoing value. Cleanup may occur between a Move and its consumer, so single consumption does not mean adjacent instructions. Emit normal fallthrough cleanup only when the checked block can continue. A Return has already emitted its exiting cleanup; appending another release afterward leaves unreachable residue. Execution evaluators stop at Return and may miss that residue, so inspect ordered operations as well as runtime results.
+A deliberate `ref object.field` is different: it selects existing storage and retains that address. Such a borrow cannot be silently re-resolved after invalidation. The checker must ensure stability through its last possible use.
 
-Register a conditional's result holder in the enclosing scope only after lowering its branches. Otherwise a return inside a branch could attempt to clean a result that was never created.
+An array field owns its stored payload, but an ordinary read borrows that storage under Chapter 7's rules. Use explicit `copy` for an independent recursive snapshot. Field assignment selects the destination before evaluating the RHS; when the RHS produces a new owner, complete that value before dropping the old field and transferring the new descriptor. An explicit copied self-assignment therefore preserves the source until its copy is complete. Borrowed aliases do not become cleanup owners. Destruction drops owned fields after the final hook, resolving their current locations again after the hook's effects.
 
-### Calls have contracts, not one universal ownership rule
+### Extend the operations, not the emitter’s knowledge of syntax
 
-Evaluate receiver and arguments left to right. Delay the actual argument transfers until argument evaluation finishes; a return inside a later argument must still be able to clean earlier evaluated owners.
+`SelectField` produces a Place: an evaluated receiver handle and the actual checked field symbol. Validate that the nominal receiver owns that field. Resolve a Place at use; `AddressOf` instead resolves once at acquisition. A store must still have a live receiver after RHS effects. For an indexed replacement, recheck captured storage even after releasing the old value: its finalizer can invalidate the container.
 
-Ordinary aggregate parameters borrow selected storage, including fresh argument owners held by the caller. Keep those owners alive through the call; register the call result before releasing temporary arguments. A borrow into a temporary cannot escape its cleanup. Counted scalar value parameters still consume retained holders; ordinary scalar values need no Move. Explicit reference parameters borrow addresses. Constructor and final-hook self remain borrowed handles. Use checked receiver acquisition modes rather than assuming every method receiver consumes a value.
+Evaluate a method receiver once before its arguments. For construction, evaluate explicit arguments first, then `NewObject`, then call the actual unit constructor with the allocated handle as borrowed self. Publish the handle, not the unit. Allocation can invalidate an earlier argument before the body uses it. Give allocation, method selection and field selection actual semantic identities, not class-name strings.
 
-Output builtins also borrow their evaluated arguments. `print` must not consume an array merely because it appears in a Call node. Keep its temporary owner in the region and release it through explicit cleanup. This distinction must agree in lowering, validation, independent evaluation, and C emission. Assertion-only tests cannot establish output-call correctness; exercise repeated print/println on the same value and check the specified output comparison, including its decoding and newline policy.
+## Destruction and final hooks
 
-### A loop condition has a lifetime
+Ordinary `object.destroy()` takes no arguments. Record the resolved operation in its semantic fact; do not infer destruction from source spelling in the backend. Explicit destruction of a counted object is rejected: a live counted holder must not be invalidated by force-destroying its target.
 
-A true condition keeps its temporary owners alive through the selected body. Release them on the normal backedge and before an exiting transfer. A false condition releases its holders inside the false path before yielding false.
+A final hook takes only `self`, returns unit, and is unique per class. It is called only by generated destruction. Source calls are rejected; an application-controlled close operation should be an ordinary method. Finalization cannot cancel destruction or propagate a recoverable result. For example, a class can declare:
 
-Do not place unconditional cleanup after the loop. A break inside the condition can bypass later holder definitions. An empty holder exists and can be released; a holder whose defining instruction never ran does not exist. This difference is why definition-order validation belongs alongside ownership tests.
+```lyric
+final func finish(self) { print("released") }
+```
 
-Loop condition and body regions are structural siblings, but their lifetime contexts overlap. Return from the body must clean both. A nested continue cleans only the regions it exits, not the outer loop's surviving condition owners.
+The name `finish` is ordinary naming; the `final` modifier identifies the hook. Generated destruction calls it, but source code must not call `object.finish()`.
 
-## 5. Arrays and objects keep their existing behavior
+Generated destruction follows this order:
 
-Use checker-resolved array operation tags, not method-name dispatch. Capture the receiver descriptor before evaluating an effectful count or pushed value. Reserve changes reservation without adding live elements. Resize initializes new live values with typed defaults; shrinking releases removed owners. Resize to zero releases reservation even if the array was already empty. Truncate to zero retains it.
+1. Defensively verify that the handle denotes a live slot.
+2. Mark the slot destroying before invoking user code.
+3. Invoke the checked final hook, if present, while fields remain accessible.
+4. Re-resolve metadata and fields from the saved handle.
+5. Release owned field values in reverse declaration order.
+6. Mark the slot free and link it into the free list.
 
-Capacity observes selected original storage or an evaluated temporary. Copying first would discard the reservation being queried. Length follows its existing evaluated-value contract. Both return u64. Preserve checked allocation-size arithmetic, located runtime failures, and safe-versus-unsafe bounds behavior.
+Predeclare a generated `IrFunction` per class alongside the source functions. Link it to its class, not a fabricated source declaration. Its unnamed receiver `Local` has the nominal instance type. The runtime wrapper performs steps 1–2. The IR body calls the actual hook if present, selects the fields **after** that call, emits their releases, executes `ReclaimObject`, then returns explicit unit. Reclamation only returns the slot; it must not hide a second cleanup algorithm. Both explicit `DestroyObject` and zero-count release dispatch through this path, even with no hook. Keep the caller’s diagnostic site distinct from the class declaration site. Emit prototypes before bodies for recursive dispatch.
 
-Lower string literals to NewArray with immutable decoded byte payloads. Each execution creates fresh mutable storage. Do not expand a long literal into thousands of scalar IR nodes, reinterpret arbitrary bytes as Unicode, or add a sentinel to its language-visible length.
+Never dereference a cached metadata pointer after the hook. Even a hook that merely constructs another same-class object can relocate metadata or SoA fields. A destroying state is necessary to detect reentry; a boolean live flag is insufficient.
 
-Constructors evaluate explicit arguments before allocation, then call the actual constructor with the new handle. The constructor body returns unit; the source expression returns the separately allocated handle. Use the checked constructor-self facts without treating partially initialized self as an ordinary escaping value.
+A final hook may not transitively destroy or finalize any instance of its own class, including through helpers and counted releases. Compute this prohibition using the same transitive effects used for ordinary safety. Destruction of another class is permitted, but its effects propagate outward and can invalidate caller references. Runtime defensive failure uses the established located fatal reporting; it is not a replacement for static checking.
 
-### Generate destruction once
+This is local standalone destruction, not the future relationship teardown algorithm. There are no parent detachments or strongly owned object children in the supported class-field subset. Do not teach a manual structural destructor as a workaround for relationships not yet implemented.
 
-Create one generated destruction body per class. Its incoming receiver is an unnamed Local, not a fabricated self declaration. In order, the body:
+## Counted holders reuse the ownership machinery
 
-1. Calls the actual final-hook declaration, if one exists, while storage is live.
-2. Selects and releases owned fields in declaration order.
-3. Executes ReclaimObject to return the slot to the class allocator.
-4. Returns an explicit unit value.
+A newly allocated counted object starts with one owning holder. A value read retains before making another holder. A move transfers the handle and empties the source. Release first empties the holder, then decrements the count; reaching zero invokes the same generated destructor. In safe mode, guard count overflow before incrementing, with the distinct `LYR012` fatal diagnostic. This applies the normal no-overflow rule to reference counting; it is not a different arithmetic policy. The retain helper emits C directly, bypassing ordinary Lyric addition lowering, so it must explicitly emit this check for both AoS and SoA representations. In unsafe mode, omit the overflow guard but preserve the increment and all retain/release behavior. Empty internal holders release nothing.
 
-Local cleanup uses reverse declaration order; field cleanup uses declaration order. Do not merge those contracts.
+Use Chapter 8’s lowering stack for arrays and counted holders together. Release in reverse acquisition order, not in groups by type. Emission translates these operations; it keeps no scope owner list. Counted scalar value parameters own transferred holders. Aggregate parameters borrow; fresh aggregate arguments remain caller-owned through the call, and the result is registered before their cleanup. Ordinary method `self` owns the counted receiver supplied by the caller. Constructor and final-hook `self` are borrowed; neither creates another owner merely to execute that body.
 
-Select fields after the hook using the stable receiver handle. The hook may allocate and relocate storage. Runtime wrappers still check live/destroying states and guard reentry, but they dispatch into this body rather than duplicating hook and field cleanup. Count-zero release dispatches to the same body. Reclamation itself must not secretly free fields, or deleting an IR release would have no observable effect in a test.
+Use `Ref` for a counted value read and `Unref` for release. Stage the incoming retained value before releasing the outgoing holder, even on self-assignment. Delay consuming `Move` arguments until all arguments have evaluated: a return from a later argument must still clean earlier temporaries. Check moves against actual parameter roles in both directions, including the receiver. A field Place can hold an owner for replacement without becoming a movable temporary.
 
-Arrays of counted objects retain each copied leaf and release each removed leaf. Arrays of ordinary handles add no lifetime claim. Non-nullable objects have no implicit default: reserve, supplied push, and shrink are valid, but growth of a direct object array fails before mutation. An empty nested array does have a default.
+For a named field receiver, borrow the handle to read the field; do not retain solely for that selection. A computed receiver is an owned temporary and must be cleaned at its actual scope boundary. Assignment uses the same rule for computed receivers as reading does.
 
-## 6. Validate completed graphs, not drafts
+Preserve ownership on every control edge: normal scope exit, return, break, continue, false loop-condition exit, short-circuit RHS completion, and conditional branch completion. A value-producing tail transfers its value; it is not a discarded expression. A genuine discarded owned result is released. Compute and protect a return value before cleaning the enclosing scopes, then check that cleanup has not invalidated an ordinary returned object.
 
-Allow incomplete editing through the model API. Require a complete graph before inspection or emission, and destroy partial lowering results on failure. Revalidate the current graph at publication: a successful lowering does not certify later edits. Refusal must leave the output empty and the editable graph unchanged. Malformed generated IR is an internal compiler defect, not a source diagnostic blaming an already checked program.
+The backend performs immediate updates at these ownership operations. This provides a useful helper-scope boundary for testing finalization. It does not define a universal ordering of unrelated finalizers for every future backend. Fatal termination still promises no normal cleanup.
 
-Use three bounded passes:
+## Arrays contain holders, not cloned objects
 
-**Structure.** Check complete arena/tree membership, live operands, implemented region shapes, and enclosing target loops. A detached draft is legal during editing but illegal at publication. Do not silently accept unused vocabulary such as For or Clear without an execution contract.
+An ordinary object-array copy duplicates handles into independent slots. Mutating an object through one array is visible through another array's handle; replacing one array slot does not replace the other array's slot. Dropping ordinary elements does not destroy their objects.
 
-**Operations.** Check arity, categories, exact types, and semantic identities. A field's receiver must match its owning class. Calls use actual parameter scopes and reference roles. Generated receiver types must be nominal instance types, not the class declaration's own type metadata. A graph may execute numerically in a permissive evaluator and still be malformed here. Constants require matching payloads: absent for unit, Boolean for bool, and representable Integer for an integer type. Byte-array payloads belong to NewArray. Give test fixtures real payloads too, so an unrelated malformed constant cannot mask the defect being tested.
+For counted leaves, generate class-specific recursive copy/drop helpers. Above the leaf, copy or drop nested descriptors as before. At the leaf, copy retains each handle and drop releases each holder. The class is known at compile time: call its existing retain/release helpers, without a runtime type registry or a second reference-count implementation. Spare capacity owns no elements.
 
-Arithmetic uses the existing shared numeric rules. Shifts preserve the left operand type; comparisons allow mixed integer ranges; arithmetic selects its permitted common type. Do not require equal operand types everywhere. Check explicit conversion and wrapping tags rather than inferring them from result types.
+Reading a counted element must retain that selected handle before the temporary parent array is cleaned up. Moving elements into a literal, binding, argument, return, or conditional result empties the moved source. Array replacement computes the independent RHS before releasing the old contents. Keep builtin lowering honest: calls borrow aggregate arguments, and inline `len` likewise leaves its evaluated array temporary owned by the caller. `capacity` observes selected storage without copying; a computed argument still has normal temporary ownership.
 
-Check transfer contracts in both directions: every Move has one consuming use, and every owning consuming operand receives a Move. Borrowed aggregate parameters, borrowed self, and nonconsuming builtins are exceptions determined by semantic storage roles, not parameter-name strings. A Move source must be an owning holder, not a non-owning Load or captured address.
+Non-nullable object handles have no default value. `reserve` allocates capacity without creating live elements; `push` supplies a valid handle. `resize` may shrink such an array but must fail before increasing its length, with `LYR011: array element has no default value`. This initialization guard remains in unsafe mode. An outer array whose elements are themselves arrays may grow, because those elements default to empty arrays rather than invented objects.
 
-**Execution.** Walk reachable order iteratively. Definitions must execute before uses. Branch-local definitions do not escape except through the If result. Loop-condition definitions can survive into the body, but post-loop availability must intersect false exits with breaks; continue is not an exit. Require reachable function paths to return and result regions to yield. Unreachable suffixes still receive structural and operation checking.
+`resize(0)` releases all live elements and backing storage, including a reserved empty array. Truncate retains capacity. Copies remain tight at every nested level, as required by the observable capacity contract.
 
-Track pending transfers separately from definition availability. A transfer cannot be abandoned by a return, break, or continue before its designated consumer. Loop backedges preserve entry obligations rather than accumulate new transfers on every iteration. Intervening cleanup remains legal.
+## Extend the structured lifetime walk
 
-These passes do **not** prove full alias-sensitive holder liveness, storage initialization, balanced ownership on every possible path, or eventual termination. State that limit. Independent ownership execution and runtime regressions provide complementary evidence, not a formal proof that the validator rejects every malformed ownership graph.
+Extend Chapter 8’s structured IR traversal and change-driven interprocedural fixed point, not a per-expression event graph. Add object acquisitions, object uses, and class effects, including effects on evaluated argument temporaries and saved field receivers. Track class-leaf arrays as well as scalar handles. Reading elements after a class-wide destruction is unsafe even if the array allocation itself still exists.
 
-## 7. Translate the IR, not the source again
+Keep selected-storage invalidity, ordinary-object death, possible counted occupancy, and holder availability as separate direct scratch facts. Plain branch and loop frames preserve them; merge only continuing paths and include occupancy-only and availability-only loop changes. Touched membership records unconditional scratch cleanup, not ownership. Capture the traversal result before detaching and clearing all touched nodes on success or failure.
 
-Keep the existing C runtime, checked arithmetic helpers, array copy/drop functions, allocation guards, and both object layouts. Replace the syntax-body traversal and its ownership inventory.
+Export durable facts only where callers need them. Storage effects belong jointly to function and storage root; ordered requirements link an effect to a used parameter path. Class effects belong jointly to function and class and keep allocation and destruction flags separate. Lookup precedes allocation, and maintained relationships remove facts when a prerequisite disappears. Existing call bindings provide caller navigation. An intrusive TailLinked pending relationship gives FIFO scheduling and duplicate suppression; remove before processing so recursive discoveries may requeue the function. Stable functions run again only when relevant exported callee or finalizer facts change, not through global sweeps. Focused per-effect walks and repeated region scans are real costs to review, not evidence of measured performance parity.
 
-Give each IR definition a C spelling. Declare temporaries outside nested C blocks where validated uses require visibility; execute their assignments at the IR position. Locals are actual slots. Fixed addresses are pointer variables whose dereferenced spelling denotes the selected storage. A field Place saves a handle and resolves its field when used.
+A whole-array local replacement is not an element read. It can establish a fresh value after the old ordinary objects were destroyed. In contrast, indexing into that old array, copying its handles, or reusing it after a slot is recycled remains invalid. Distinguish descriptor depth zero from contained-object use rather than exempting all array selections.
 
-Translate regions with an iterative action stack. C labels may implement region exits and target-specific loop transfers; they are emission details, not arbitrary jump edges added to our IR. Yield assigns the region result and exits that region. Return follows the already-emitted cleanup and leaves the function. Do not add another scope-cleanup policy.
+Class allocation invalidates potentially moving field-descriptor addresses. Apply this conservative acceptance rule in both layouts, even though AoS field addresses are physically stable. Class destruction invalidates every owner-dependent depth. Plain field assignments keep their saved-handle exception for address movement, but not for destruction of their receiver.
 
-Reuse numerical helpers rather than relying on C promotions. Preserve negative-versus-unsigned comparison behavior, checked shift counts, wrapping operations, diagnostics, and stack-trace locations. Emit all source and generated body prototypes in an order that supports recursion and destruction dispatch.
+For an array field, use the actual field symbol as the root and retain nesting depth. Class growth invalidates its descriptor borrow at depth zero, not a separately allocated payload borrow at a deeper depth. Replacing or growing that payload invalidates its interior storage. Destruction invalidates both. This is the same distinction as an inner array descriptor stored in an outer array; it is not a new kind of fat reference.
 
-Finally remove the old fallback. A passing example is weak evidence if unsupported bodies silently use the old path. During construction, body markers let public tests prove which path ran. At the finished boundary every supported function is emitted from validated IR. Buffer output until successful completion; a failure must not publish half a C translation unit.
+Export field mutations as well as formal-reference mutations in helper summaries. Ordered obligations must handle a formal that aliases a field: replacing `object.items` and then using a reference into its old payload is unsafe inside the helper. Preserve unrelated-field and last-use controls rather than rejecting every helper involving a field.
 
-## 8. Inspect and test different obligations independently
+Constructor initialization needs a narrow distinction, not a constructor-wide exemption. A store proven to affect only newly allocated `self` storage does not replace an existing caller object's payload; it still invalidates earlier local borrows of that fresh payload. A constructor may also take an existing same-class object as a parameter and mutate its fields. Those effects must reach callers, including mutations through aliases or helpers. Omit an outward mutation only when its fresh-storage provenance is established; the enclosing constructor or matching class name alone is insufficient. Constructor allocation still carries the class-growth effect before its body uses reference arguments.
 
-`--inspect-ir [--unsafe] FILE` checks a library, so main is optional. It writes one `lyric-ir-1` JSON document only after successful lowering and validation. It does not accept a layout option. Inspection exposes flat nodes, ordered children and operands, semantic symbol IDs, loop targets, types, operator tags, byte payloads, and source offsets. IDs identify relationships within the document; display names do not resolve calls.
+For example, this library fragment must be rejected at the final use of `element`:
 
-The Python scalar evaluator checks snapshots, calls, branches, recursion, and loop transfers. The ownership evaluator independently models mutable addresses, heap allocations, reservation, counted identity, and class relocation. It deliberately relocates on every allocation to expose stale addresses. Neither evaluator calls the C runtime.
+```lyric
+class C {
+    a: [i32]
+    func C(self, others: [C]) {
+        self.a = [1]
+        if len(others) > 0 { others[0].a = [2] }
+    }
+}
+func use() {
+    let c = C([])
+    let element = ref c.a[0]
+    let other = C([c])
+    element = 3
+}
+```
 
-Test the graders themselves with damaged graphs: replace Copy with a shared read, remove releases, reorder selection past an effect, misbind same-named methods, omit a hook, or reclaim before it. A test that derives its expected hook count from the emitted calls cannot catch an omitted call; expectations must be independent.
+The first construction initializes only fresh storage. The second also replaces
+an existing object's array through `others[0]`. The array parameter borrows
+its handle elements; it does not clone their objects. That replacement releases the payload selected by
+`element`. Class allocation alone is not the reason for rejection: the field
+descriptor can move without moving its separately allocated element payload.
+The constructor's existing-object mutation must reach the caller and invalidate
+that payload borrow. Track the same distinction through aliases and helper
+arguments. A passing public suite does not replace this source-level reasoning;
+this counterexample was found during the student's own review after an earlier
+public pass.
 
-The C grader checks generated-body markers, compiles and executes at O0 and O2, then checks stdout under its published text-decoding and newline-normalization rules, exit status, and expected failure diagnostics. Retained Chapter 8 layout and allocation-balance checks exercise the actual runtime. Sanitizers add concrete memory/undefined-behavior checks; they are not a performance measurement or universal safety proof.
+## Cleanup effects require possible occupancy
+
+A declared counted type alone does not mean a holder currently owns anything. Use the IR analysis to track possible occupancy separately from definite initialization. Register owned parameters as occupied, borrowed constructor/final receivers as nonowners, and uninitialized locals as empty. Each executed declaration resets its holder state, including on loop iterations.
+
+A conditional value needs one result identity shared by its continuing branches. Transfer the selected tail into that identity before branch cleanup, then check its validity after cleanup and after any enclosing `else if` condition-scope cleanup. Do not acquire a fresh result identity at expression completion: that would revive an ordinary reference invalidated by a final hook. Apply this to class-leaf arrays as well as scalar object results, just as an explicit return preserves and checks its result across cleanup.
+
+At a join, union possible occupancy. A cleanup event applies finalization effects only if its holder may be occupied. Moves empty the source obligation. Replacement releases the old occupant before installing the new one. This does not require proving exact alias counts: any potentially last release conservatively includes the object's final-hook effects, while retained counted aliases are not invalidated as ordinary references would be.
+
+Occupancy belongs to the owner selected by a storage path, not to the symbol spelling an assignment. Writing through `let r=ref a` must update `a`'s cleanup holder. A depth-zero replacement releases and replaces that whole holder; a deeper store may populate its containing owner but cannot declare all sibling elements empty. Chained aliases and aliases of nested descriptors use the same root-and-depth rule.
+
+For a concrete trace, start with `var a: [V] = []`, where `V` is counted, then bind `let r = ref a` and assign `r = [V()]`. Initially `a` owns no elements. The alias owns no array; it selects `a`'s descriptor. The store moves the new array into that descriptor and marks `a`'s holder possibly occupied. When the scope ends, cleaning `a` releases its element and may run `V`'s final hook. Marking only `r` occupied would miss that effect, because references do not own the selected value.
+
+Arrays add partial removal. A shrink can release elements without proving the whole array empty. Known-empty literal trees contain no counted leaves, but later pushes, indexed replacement, or helper mutation may populate them. Update occupancy for those operations; an empty-literal special case alone would be unsound. Unknown calls and array contents remain conservative.
+
+Lower cleanup once for both analysis and emission. The first `if` condition belongs to the enclosing statement or value-expression region: its temporary owners survive the selected arm. A nested `else if` condition has its own branch-local region and releases its owners before leaving that branch. Loop condition temporaries survive the body but are released on false exit, backedge, break, and continue as appropriate. Short-circuit RHS temporaries release before the join, while the skipped edge creates no owners. Computed field receivers participate whether selected for reading or writing. Generated cleanup and final hooks cannot be invisible effects simply because their calls are absent from source syntax.
 
 ## Exercises and completion
 
-Also run the retained [`discarded_result.py`](../graders/ch09/discarded_result.py) check using the command contract in the [grader guide](../graders/ch09/README.md). It requires statement-valued conditional branches to execute their final scalar expression and discard its result without a lowering failure, at O0 and O2.
+Build the increment in the sequence above, keeping both layouts working together. Extend your own Chapter 8 solution. Form a design from the chapter, and use the supplied C# reference to clarify contracts, challenge algorithms, and find missed cases; prefer idiomatic Lyric over mechanical translation. Reference assistance is intentional, not a blind reconstruction test. Read the public graders and fixtures, which are requirements, not hidden tests. Do not modify their expected results to make your implementation pass.
 
-Start with your accepted Chapter 8 implementation, not a target Chapter 9 solution. If your snapshot predates the class-capacity doubling update, first bring it into conformance with current Chapter 8: class backing storage doubles within checked limits, ordinary array growth is unchanged, and only live slots are initialized. The retained allocation graders check that prerequisite too. Read the entire public grader guide and fixtures. You may inspect graders and write diagnostic tests, but do not edit grader logic or expected results to obtain a pass. Grading logic is Python, outside both C# and the planned Lyric implementation edition.
-
-1. Build the relationship-bearing IR model and test refusal without mutation, reverse links, invalidation, and complete arena destruction.
-2. Lower checked scalar execution and structured control. Add explicit snapshots and conversions before ownership work.
-3. Lower ownership, reference selection, arrays, classes, and generated destruction using the contracts above. Test transferring exits and condition lifetimes.
-4. Implement structure, operation, and reachable-execution validation. Isolate malformed fixtures so a different defect cannot satisfy the expected refusal.
-5. Publish the flat inspection schema and pass both independent evaluators, including their deliberate-defect checks.
-6. Translate every supported body from IR to C, retaining runtime helpers but deleting syntax execution and inferred cleanup. Pass current and retained regressions.
-
-The following are historical C#/.NET commands, not an executable Edition 2 recipe. At chapter entry adapt the public graders to the accepted Lyric predecessor and actual launcher, preserving the existing purposes and deliberately migrating superseded aggregate-copy expectations. Do not invent a new suite or gate. The original commands require installed Python 3, .NET 10/C# 14, the supported C compiler, and the previously supplied Unicode/grammar fixtures; Make may invoke implicit restore, so an offline configuration is necessary when network access is excluded.
+Keep Chapter 8’s inspection schema, independent evaluation and C translation. The ownership evaluator relocates storage on allocation. Its deliberate defects must expose a wrong same-named method, omitted hook or premature reclamation. Check hook counts independently of emitted calls. Run all retained checks, with Chapter 4 and Chapter 6 selectors at `--chapter=9`, plus these commands from `edition-2`:
 
 ```sh
-DOTNET=/path/to/dotnet
-"$DOTNET" build compiler/Lyric.csproj -c Debug --no-restore --tl:off
-python3 graders/ch09/ir.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch09/ownership.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch09/c_emission.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-make test DOTNET="$DOTNET"
+set -e
+for compiler in build/O0/lyric build/O2/lyric; do
+    for check in run check layout allocation ownership ir_ownership ir_c_emission; do
+        python3 graders/ch09/$check.py "$compiler"
+    done
+done
 ```
 
-The last command builds and runs the cumulative retained suite in Debug and Release. Require every applicable case, not just the three new graders. All Chapter 9 behavioral cases are retained; C body-marker assertions are chapter-only migration checks. Stable IDs and exact normalization, timeout, failure, and output contracts are in the public grader guide and fixtures. The real-model development probe under `tools/probes/` tests this implementation's internal API; it is supplementary evidence, not a portable substitute for the public behavioral graders.
+All class cases are retained; there are no chapter-only exemptions. The current static inventory is 154 cases. The layout inventory has 49 successful programs plus two default-growth failure programs tested in both safe and unsafe modes, giving 212 executions across both layouts and both optimization levels. See the grader contract for exact exit, output, diagnostic, timeout, and allocation-count comparison rules. A crash or unrelated rejection is not an expected failure.
 
-Optional supported-host memory diagnostics:
+The allocation grader compares one cycle with 257 cycles to detect failure to reuse slots. The ownership grader compares outstanding allocations for ordinary, counted, and counted-array workloads. These are bounded observations, not proofs of universal leak freedom or class-backing reclamation at shutdown. An optional sanitizer run is:
 
 ```sh
 CC='cc -fsanitize=address,undefined -fno-sanitize-recover=all' \
-  python3 graders/ch08/layout.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-CC='cc -fsanitize=address,undefined -fno-sanitize-recover=all' \
-  python3 graders/ch09/c_emission.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+  python3 graders/ch09/layout.py build/O0/lyric
 ```
 
-Report unavailable sanitizer support as unperformed, not passed. In confined macOS setups, a launcher may remove DYLD_LIBRARY_PATH needed by a supplied Node runtime. If grammar-check fails before Node starts, preserve that setup failure and run the unchanged grammar script directly with the prescribed runtime environment; report the actual command rather than claiming the failed Make invocation passed. Behavioral grading does not replace architectural review. Independent reconstruction and human use are separate completion evidence; do not infer them from reference-implementation results.
+Structural review remains necessary: trace nominal backlinks, constructor refusal, complete model destruction, counted transfers, and every cleanup edge. Runtime tests cannot establish that Common owns the declarations or that a hidden duplicate field is absent. Observed C execution so far is on Apple Clang ARM64; do not claim x86 execution or a performance advantage from the layout switch alone.
 
 ## Take it for a Spin
 
-Historical Edition 1 walkthrough command (adapt to the actual Lyric launcher at chapter entry):
+The following command and observations belong to the original C# edition. Adapt invocation at chapter entry before using this walkthrough with the Lyric implementation; no Edition 2 run is claimed here. From the original repository root, run:
 
 ```sh
-make spin09 DOTNET=/path/to/dotnet
+make spin08 DOTNET=/absolute/path/to/dotnet
 ```
 
-This builds Release first and runs `tools/spin09.py` using installed Python and
-`CC` (default `cc`). The Python walkthrough performs no installations or network actions; the preceding build permits implicit restore. Use an already-prepared SDK and offline NuGet configuration to exclude restore network access. The script creates
-source, C, and an executable in a disposable temporary directory and removes them
-on exit. No credentials or paid services are involved.
+Or use `make spin08` when the SDK is on PATH. This builds Release first, prints the example programs, emits C for both AoS and SoA, compiles with your installed `CC` at `-O2`, and executes disposable local binaries. Python 3 and the exercise toolchain are required. No credentials, network services, installations, or service costs are involved. Temporary source, C, and executable files are removed automatically.
 
-The script prints its complete source. The program returns `[3, 7]`, copies it,
-changes the first array, and asserts that the copy still contains 3. Inspection
-follows the body’s ordered child links—not arena serialization order—and
-shows `NewArray -> Move -> FreeArray -> Return` for the helper: the returned value
-is transferred before cleanup touches the now-empty temporary. The compiled C
-prints exactly `Independent copy survived` followed by a newline.
+The successful example constructs one counted Counter, copies an array containing its handle, and mutates that object through the second array. Assertions verify that the first array sees the same object mutation, and that releasing its own storage does not destroy the object retained elsewhere. For each layout, expect:
 
-Finally the script inspects a program calling an unknown name. Expect exit 1,
-a located LYC301 diagnostic, and no partial JSON. The temporary path in that
-printed diagnostic varies. The script checks exit 1, empty stdout, and the LYC301
-code; it does not compare the location or full diagnostic text. It exits nonzero
-if its checks fail. The Edition 1 record reports this corrected walkthrough passed on its reference compiler;
-your own run and human acceptance are separate evidence.
+```text
+Independent arrays, shared object
+Finalized once
+Helper returned
+```
+
+The single finalization occurs when the helper's remaining holders are released. This illustrates the implemented immediate-release backend, not an ordering guarantee between unrelated objects.
+
+The second example borrows a scalar field, allocates another object of that class, and then attempts to write through the old borrow. It must report `LYC326` at that later write and print `Expected static rejection observed.` Both layouts reject it, even though this AoS allocator happens not to move its chunks. Move the write before the allocation in a disposable copy to explore last-use acceptance.
+
+Read the printed programs and explain which objects are shared, which array slots are independent, and why an index handle survives allocation while a selected field pointer may not. The scripted walkthrough has passed; your own use and acceptance remain separate from that automated evidence.
+
+### Sources for the virtual-memory discussion
+
+- [Linux malloc documentation](https://man7.org/linux/man-pages/man3/malloc.3.html): glibc's large-allocation mapping policy is an allocator implementation detail, not a universal C or Linux guarantee.
+- [Apple, Tips for Allocating Memory](https://developer.apple.com/library/archive/documentation/Performance/Conceptual/ManagingMemory/Articles/MemoryAlloc.html): archived explanation of demand-zero large allocations and lazy initialization with `calloc`. Its historical thresholds and page-size examples are not current platform requirements.

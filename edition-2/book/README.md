@@ -12,13 +12,13 @@ Authoring collaboration follows the [recorded agreements](https://github.com/way
 
 ## Current Edition 2 execution order
 
-The active restart has completed Chapters 1–7. Bill approved using the structured
-IR foundation from Chapter 9 next, including lifetime analysis on IR, then
-re-executing the class/finalizer extension from Chapter 8 on that foundation.
-The approved rewrite makes Chapter 8 the IR foundation and Chapter 9 classes
-on IR. Files, grader IDs and links have not yet been migrated; retain historical
-receipt labels and document the mapping when that coordinated migration occurs.
-The tested pre-IR class implementation is preserved, not declared complete.
+Chapters 1–7 are complete. [Chapter 8 — Make Execution Explicit](chapter-08.md)
+now teaches structured IR, lifetime analysis and C emission for that language.
+[Chapter 9 — Classes, Ownership, and Finalization on IR](chapter-09.md)
+then extends that model. The [migration map](../docs/ch08-ch09-migration-map.md)
+tracks the grader split. These are construction targets. The tested pre-IR class
+implementation is preserved, not declared complete. The Edition 1 record below
+keeps its original chapter numbers and results.
 See [the approved sequence and core IR model](../docs/ch09-ir-foundation-plan.md)
 and [the order investigation](../docs/ch08-ch09-order-investigation.md).
 
@@ -152,7 +152,7 @@ patterns, `if let`, and `let-else` are deferred. See the
 
 See [the next-increment roadmap](roadmap.md) for the approved Chapter 8 scope and the interfaces → multi-class interfaces → relationships dependency spine. It supersedes the broad sketch below where more specific.
 
-- [Chapter 8 — Classes, Lifetimes, and Two Storage Layouts](chapter-08.md): reference implementation and teaching complete through the single code and text reviews and fresh independent reconstruction. Both configurations pass all retained checks, including 154 static class cases and 212 layout executions, plus allocation/ownership checks, PEG143, and the scripted walkthrough. The student received a grader correction and constructor-scope clarification, but no implementation assistance; see the [reconstruction report](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch08-student-report.md). Bill has read and accepted Chapter 8 and reports running `make spin08`.
+- **Edition 1 Chapter 8 — Classes, Lifetimes, and Two Storage Layouts**: reference implementation and teaching complete through the single code and text reviews and fresh independent reconstruction. Both configurations pass all retained checks, including 154 static class cases and 212 layout executions, plus allocation/ownership checks, PEG143, and the scripted walkthrough. The student received a grader correction and constructor-scope clarification, but no implementation assistance; see the [reconstruction report](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch08-student-report.md). Bill has read and accepted Chapter 8 and reports running `make spin08`.
 
 Chapter 9 completes **explicit execution and ownership IR**. Chapter 10 adds
 **composite types and canonical type identity**. Chapter 11 builds generic
@@ -160,7 +160,7 @@ specialization and compile-time type selection on that accepted foundation;
 Chapter 12 adds multi-class interfaces. Chapter 5
 stays where it is to provide early executable behavior. See the [design
 record](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ir-interface-design.md) for the semantic-resolution/IR/C-emission
-boundary. [Chapter 9 — Make Execution Explicit](chapter-09.md) now has a full
+boundary. **Edition 1 Chapter 9 — Make Execution Explicit** now has a full
 teaching chapter and an IR-only reference backend. Post-review cumulative
 Debug/Release checks and corrected `make spin09` pass; sanitizer evidence predates
 the review fixes. One code review, one text review, and fresh isolated reconstruction

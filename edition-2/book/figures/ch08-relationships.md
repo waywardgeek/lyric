@@ -1,22 +1,27 @@
-# Chapter 8 relationships
+# Chapter 8 - Execution, meaning and ownership
 
-CanonicalTypes and SemanticType are create-only process identities. The canonical
-HashIndex indexes types; it is not an analysis-owned reclamation list. Class
-syntax preserves its nominal identity across reanalysis. A nonowning two-ended
-class-symbol relationship detaches when an analysis is destroyed; permanent types
-retain neither symbols nor syntax.
+The drawings show roles, not physical layout. Solid arrows own, dashed arrows
+navigate without owning. The bold diamond arrow is a counted field.
 
-The ordinary class symbol owns its member scope, which owns fields and methods.
-Resolved member occurrences use IdentifierBinding, owned by occurrence and symbol.
-Counted SemanticFact values hold permanent type/value information, not symbols.
-The finalizer is a role on an existing scope-owned method, not a new lifetime owner.
+## Execution
 
-Storage and class effects are durable facts owned by their function and affected
-root/class. Ordered requirements are owned by effect and used parameter. Existing
-call bindings navigate to callers; an intrusive TailLinked pending relationship
-schedules changed dependents. Direct syntax scratch and plain branch/loop frames
-replace the reference's per-expression lifetime graph. Touched membership records
-cleanup responsibility, not storage ownership or counted occupancy.
+- SemanticAnalysis owns IrProgram. The program and the actual declaration symbol
+  own each IrFunction. Predeclare these bodies before resolving recursive calls.
+- IrFunction owns its IrNode arena, including detached drafts. Body selects the
+  root; ordered children navigate to their parent. Break and Continue target a
+  loop; the loop can enumerate its transfers. These links do not own nodes.
+- A consumer owns its ordered IrOperand occurrences. Each occurrence has one
+  consumer backlink and at most one definition. The producer enumerates uses.
+  Removing a producer clears definitions, not positions. A missing required
+  definition prevents publication. Removing a consumer removes its uses from
+  producers. Never infer execution order from the arena.
 
-The diagram shows the nominal/member relationships; the lifetime declarations in
-Common separately document effect ownership and unconditional scratch teardown.
+## Meaning
+
+- IrNode reaches its selected SemanticSymbol and permanent SemanticType by
+  maintained navigation. Neither relationship owns the instruction. Retire
+  derived execution before changing its semantic prerequisites.
+- The optional origin field retains a counted SyntaxNode. Find the SourceFile
+  through the enclosing function declaration, not the symbol selected by a call.
+  Keep accepted syntax stable while analysis lives. Immutable literal payloads
+  and serialization labels are values, not independently owned compiler objects.

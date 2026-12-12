@@ -1,0 +1,36 @@
+digraph Ch09Common {
+  rankdir=TB;
+  edge [fontsize=12];
+  node [shape=box];
+  table [label="CanonicalTypes
+create-only table"];
+  type [label="SemanticType
+permanent nominal identity"];
+  syntax [label="Class declaration syntax
+retained identity association"];
+  symbol [label="SemanticSymbol
+ordinary class"];
+  scope [label="SemanticScope
+class members"];
+  member [label="SemanticSymbol
+field or method"];
+  binding [label="IdentifierBinding
+resolved member occurrence"];
+  fact [label="SemanticFact
+counted value"];
+  table -> type [style=dashed, label="entries / table"];
+  syntax -> type [style=dashed, label="nominal_type"];
+  type -> symbol [dir=both, style=dashed, label="class_symbol / nominal_type"];
+  analysis [label="SemanticAnalysis"];
+  analysis -> scope [label="owns"];
+  program [label="IrProgram"];
+  body [label="IrFunction: generated destruction"];
+  symbol -> body [label="owns destruction body"];
+  program -> body [label="owns function"];
+  symbol -> scope [label="member_scope / class_owner: owns"];
+  scope -> member [label="symbols / scope"];
+  member -> binding [label="uses / symbol: owns"];
+  occurrence [label="Member occurrence syntax"];
+  occurrence -> binding [label="owns binding"];
+  fact -> type [style=dashed, label="permanent type handle"];
+}

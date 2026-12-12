@@ -13,6 +13,6 @@ edge [fontname="Helvetica", fontsize=13, arrowsize=1.05];
 "IrFunction" -> "IrNode" [id="body", color="#a74b00", penwidth=1.2, style=dashed, arrowhead=onormal, label="body", tooltip="IrFunction.Body -> IrNode; reverse IrNode.BodyOwner", tailport=e, headport=e];
 "IrNode" -> "IrNode" [id="ir-tree", color="#a74b00", penwidth=1.2, style=dashed, arrowhead=normal, label="children", tooltip="IrNode.Children -> IrNode; reverse IrNode.Parent", tailport=nw, headport=sw];
 "IrNode" -> "IrNode" [id="loop-target", color="#a74b00", penwidth=1.2, style=dashed, arrowhead=onormal, label="target loop", tooltip="IrNode.Target -> IrNode; reverse IrNode.Transfers", tailport=ne, headport=se];
-"IrNode" -> "IrOperand" [id="operands", color="#164f86", penwidth=2, style=solid, arrowhead=normal, label="operands", tooltip="IrNode.Operands -> IrOperand; reverse IrOperand.Consumer", tailport=w, headport=w];
-"IrNode" -> "IrOperand" [id="uses", color="#a74b00", penwidth=1.2, style=dashed, arrowhead=normal, label="definition uses", tooltip="IrNode.Uses -> IrOperand; reverse IrOperand.Definition", tailport=e, headport=e];
+"IrNode" -> "IrOperand" [id="operands", color="#164f86", penwidth=2, style=solid, arrowhead=normal, label="operands / consumer", tooltip="IrNode.Operands -> IrOperand; reverse IrOperand.Consumer", tailport=w, headport=w];
+"IrNode" -> "IrOperand" [id="uses", color="#a74b00", penwidth=1.2, style=dashed, arrowhead=normal, label="uses / definition", tooltip="IrNode.Uses -> IrOperand; reverse IrOperand.Definition", tailport=e, headport=e];
 }
