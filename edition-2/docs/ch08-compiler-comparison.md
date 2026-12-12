@@ -1,0 +1,90 @@
+# Chapter 8: checking and emitting the same programs
+
+Edition 2 469c0a7, OPT=2 (development bootstrap with --fast, **not**
+used on benchmark inputs), against original 91de0ec Release on .NET 10.
+Only the original skips lifetime analysis on the measured sources. Neither
+uses unsafe. Commands from `build/ch08-ir/perf01`, for each N and mode:
+
+```sh
+./lyric --MODE series/N.ly
+dotnet ../fast01/bin/Lyric.dll --MODE --fast series/N.ly
+```
+
+Fresh processes on one host, elapsed milliseconds around subprocess.call,
+stdout and stderr to separate new regular files opened before timing.
+One excluded pair per cell, then five pairs alternating first compiler
+(C# first in measured pair one). No compiler build, native compilation or
+execution in timings. Each excluded emission compiled with cc -x c -O0
+and -lm, ran the assertions and printed exactly `ok` plus newline. All 84
+stages exited zero with empty stderr. Checks produced no stdout. Exact
+commands, outputs and statuses retained locally under series (raw.jsonl).
+
+## Reproduce the input
+
+Use this LF template. Split immediately after the opening brace of main.
+Repeat the functions before main N times, then one main with the two
+assertion lines repeated N times in the same order. Append decimal i to
+scalar, append and arrays in definitions and calls (i = 0 through N-1).
+Each assertion pair starts and ends with LF; add LF before the single
+indented println even at N=0. The helper uses the selected slot before
+invalidating it. The copy must be independent; all groups execute.
+
+```lyric
+func scalar(n: i32) -> i32 {
+    var x = 0
+    var i = 0
+    while i < n {
+        if i < 3 { x += i } else { x -= 1 }
+        i += 1
+    }
+    return x
+}
+func append(a: ref [i32], first: ref i32) {
+    first += 1
+    a.push(7)
+}
+func arrays(n: i32) -> i32 {
+    var a = [n, 1]
+    append(ref a, ref a[0])
+    var b = copy a
+    b.push(a[1])
+    return b[0] + b[3]
+}
+func main() {
+    assert(scalar(4) == 2)
+    assert(arrays(4) == 6)
+    println("ok")
+}
+```
+
+## Samples (ms, run order; spread shown by the full samples)
+
+```
+mode N bytes   compiler   samples                                     median
+check    0     34 ly     2.792     2.121     2.824     2.171     2.577     2.577
+check    0     34 cs   432.651   427.655   432.429   428.975   431.723   431.723
+C# / Lyric 167.50x
+check  256 112014 ly    21.178    20.131    21.871    21.231    20.781    21.178
+check  256 112014 cs   668.723   674.846   684.875   671.365   676.296   674.846
+C# / Lyric 31.87x
+check  512 224654 ly    40.753    40.817    40.871    41.075    41.787    40.871
+check  512 224654 cs  1171.284  1157.442  1184.994  1164.759  1162.356  1164.759
+C# / Lyric 28.50x
+emit-c   0     34 ly     3.205     2.247     2.776     2.402     2.661     2.661
+emit-c   0     34 cs   566.526   556.601   554.435   552.593   552.651   554.435
+C# / Lyric 208.38x
+emit-c 256 112014 ly    34.257    35.735    34.459    35.615    35.410    35.410
+emit-c 256 112014 cs  1257.151  1241.911  1334.655  1240.051  1263.233  1257.151
+C# / Lyric 35.50x
+emit-c 512 224654 ly    67.866    72.382    68.638    69.892    68.188    68.638
+emit-c 512 224654 cs  2616.776  2979.901  2971.578  2973.411  3071.497  2973.411
+C# / Lyric 43.32x
+```
+
+Don't extrapolate the tiny program: startup, JIT and automatic library
+work differ. Even at 512 groups the first C outputs were 5,771,806 bytes
+(original) and 2,592,713 (Edition 2). Adding the second 256 groups cost
+about 490 vs 20 ms checking and 1,716 vs 33 ms emitting by differences
+of medians. This is a substantial advantage beyond fixed overhead on
+this mix, not a general language ratio or an isolated phase profile.
+No peak memory, checked-bootstrap build or chapter acceptance claim here.
