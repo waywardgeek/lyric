@@ -95,6 +95,10 @@ rejection boundary. No O2 compiler run or new IR implementation is implied.
 - Temporary-array backing-store cache is queued for later benchmark work, not part
   of this refactoring or a reason to change the bootstrap/runtime allocator now.
 
+### Class declaration recovery
+
+See `53d330d:edition-2/src/semantics/declarations.ly` for the draft member, receiver and finalizer checks. Chapter 8 rejects classes during name collection, so its signature pass needs no member traversal. For Chapter 9, establish all nominal identities first, then install members in their class scopes before checking signatures. Review the draft field restrictions against Chapter 9 rather than restoring them unchanged. The draft alone does not enable classes.
+
 ### Class C helper recovery
 
 Chapter 8 has no class operations to emit. The uncalled layout, field, destruction and class-array helper drafts are recoverable at `238dfca` in `edition-2/src/emission/classes.ly`, with the leaf selector in `src/emission/arrays.ly` and declarations in `src/common/emission.ly`. For Chapter 9, review them against the IR contracts before adapting them. In particular, verify zero-count guards before decrement, reacquisition after hooks and explicit cleanup ordering. Their presence in that tree is not evidence of integrated class support.

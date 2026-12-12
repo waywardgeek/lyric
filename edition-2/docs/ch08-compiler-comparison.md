@@ -210,3 +210,33 @@ A separate cost remains: C# builds a dictionary of actual paths at a call.
 start for each substitution. No allocation, but mapping every parameter once
 this way costs quadratic time in arity, before any repeated requirements.
 The many-small-functions benchmark does not measure wide calls.
+
+### From structured IR to C
+
+Compare `compiler/Emission/Compilation.cs` at `1aa497c`, especially lines
+390–458 and 510–588, with `emission/program.ly` and `emission/arrays.ly`.
+Both declare storage before executing assignments. C# records label and value
+spellings in two dictionaries, scans the parameter list for each Local or
+Borrow, and records parameter nodes in a set. Lyric uses the validated symbol
+kind to skip parameter declarations and follows each formal’s unique storage
+link for the signature. The definition supplies the label; the operation tells
+us whether the C name denotes the slot or a pointer. Keep the pointee qualifier
+on read-only scalar aliases as well as parameters.
+
+C# schedules actions in reverse order and gives each region an end label.
+Lyric uses first child, next sibling and parent for the return path. Both
+skip an unreachable suffix after Yield. Instead of assigning a loop test
+variable and jumping to the condition’s end, Lyric branches directly to body
+or exit. Both use the transfer’s actual target for break and continue.
+
+C# emits a store and length increment per literal byte. Lyric pools exact
+byte spellings and emits a copy into fresh storage, publishing length after
+the copy. The C terminator is excluded. Repeated literals share immutable
+input, never the descriptor or mutable contents. Pooling still costs a lookup
+and spelling extraction for declarations; quoting and formatting are not free.
+
+Once ownership and control flow belonged to IR, the last field of EmissionState
+was just the output buffer. At `53d330d` the driver owns one document and lends
+it directly to the selected writer. `document01` exercised both paths with the
+optimized development compiler, including native C execution and discarded
+results. This simplifies the interface; it is not a measured speedup.
