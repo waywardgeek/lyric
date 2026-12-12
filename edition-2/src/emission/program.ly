@@ -62,8 +62,7 @@ func emission_translation_unit(compilation: Compilation, state: ref EmissionStat
                 if parameter != function.parameters.get_first() {
                     append_text(ref state.output, ", ")
                 }
-                if ((symbol.acquisition is Acquisition.ConstRef)
-                    && !(symbol.semantic_type!.kind is ScalarKind.Array)) {
+                if emission_const_scalar(symbol) {
                     append_text(ref state.output, "const ")
                 }
                 append_text(ref state.output, parameter_type)
@@ -99,6 +98,12 @@ func emission_translation_unit(compilation: Compilation, state: ref EmissionStat
     return Result<unit>.Ok(())
 }
 
+// Preserve the pointee qualifier through local aliases as well as formals.
+// C const on an array descriptor would not protect the elements it points to.
+func emission_const_scalar(symbol: SemanticSymbol) -> bool {
+    return (symbol.acquisition is Acquisition.ConstRef) && !(symbol.semantic_type!.kind is ScalarKind.Array)
+}
+
 // The arena determines declaration scope only. Order is the structured tree;
 // parent and next-sibling navigation supply the return path without a work list.
 func emission_body(state: ref EmissionState, source: SourceFile, function: IrFunction) -> Result<unit> {
@@ -113,6 +118,9 @@ func emission_body(state: ref EmissionState, source: SourceFile, function: IrFun
         let symbol = node.symbol.get_parent()
         if symbol != null && symbol!.kind is Parameter {
             continue
+        }
+        if node.kind is IrKind.Borrow && symbol != null && emission_const_scalar(symbol!) {
+            append_text(ref state.output, "const ")
         }
         let c_type = emission_storage_type(node.semantic_type.get_parent()!)
         let pointer = if emission_pointer(node) { "*" } else { "" }
