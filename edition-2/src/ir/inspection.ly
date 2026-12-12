@@ -47,7 +47,7 @@ func ir_write_checked(program: IrProgram, output: ref [u8]) {
         var item = function.nodes.get_first()
         while item != null {
             let node: IrNode = item!
-            ir_write_node(ref output, source, node)
+            ir_write_node(ref output, program, source, node)
             item = node.function.get_next()
             if item != null {
                 output.push(44u8)
@@ -59,8 +59,76 @@ func ir_write_checked(program: IrProgram, output: ref [u8]) {
             output.push(44u8)
         }
     }
+    append_text(ref output, "],\"types\":[")
+    // Writing a record can append previously unseen components.
+    var index = 0u64
+    while index < program.inspection_types.get_length() {
+        if index != 0u64 {
+            output.push(44u8)
+        }
+        let item = program.inspection_types.get_at(index)
+        ir_write_type(ref output, program, item)
+        index += 1u64
+    }
     append_text(ref output, "]}\n")
+    while index != 0u64 {
+        index -= 1u64
+        let item = program.inspection_types.get_at(index)
+        program.inspection_types.remove(item)
+    }
     ir_labels(program, true)
+}
+
+func ir_write_type_id(output: ref [u8], program: IrProgram, item: SemanticType?) {
+    if item == null {
+        append_text(ref output, "null")
+        return
+    }
+    let identity: SemanticType = item!
+    if identity.inspection.get_parent() == null {
+        program.inspection_types.append(identity)
+    }
+    append_number(ref output, identity.inspection.get_index())
+}
+
+func ir_write_type(output: ref [u8], program: IrProgram, item: SemanticType) {
+    append_text(ref output, "{\"id\":")
+    append_number(ref output, item.inspection.get_index())
+    append_text(ref output, ",\"name\":")
+    append_json(ref output, semantic_type_name(item))
+    append_text(ref output, ",\"kind\":")
+    if item.kind is Array {
+        append_text(ref output, "\"Array\",\"scalar\":null")
+    } else if item.kind is Class {
+        append_text(ref output, "\"Nominal\",\"scalar\":null")
+    } else {
+        append_text(ref output, "\"Scalar\",\"scalar\":")
+        ir_write_scalar(ref output, item.kind)
+    }
+    append_text(ref output, ",\"elementTypeId\":")
+    ir_write_type_id(ref output, program, item.element.get_parent())
+    append_text(ref output, ",\"classId\":")
+    ir_write_class(ref output, item.class_symbol.get_child())
+    append_text(ref output, ",\"componentTypeIds\":[]}")
+}
+
+func ir_write_scalar(output: ref [u8], kind: ScalarKind) {
+    match kind {
+        ScalarKind.Unit => { append_text(ref output, "\"Unit\"") }
+        ScalarKind.Bool => { append_text(ref output, "\"Bool\"") }
+        ScalarKind.I8 => { append_text(ref output, "\"I8\"") }
+        ScalarKind.I16 => { append_text(ref output, "\"I16\"") }
+        ScalarKind.I32 => { append_text(ref output, "\"I32\"") }
+        ScalarKind.I64 => { append_text(ref output, "\"I64\"") }
+        ScalarKind.U8 => { append_text(ref output, "\"U8\"") }
+        ScalarKind.U16 => { append_text(ref output, "\"U16\"") }
+        ScalarKind.U32 => { append_text(ref output, "\"U32\"") }
+        ScalarKind.U64 => { append_text(ref output, "\"U64\"") }
+        ScalarKind.F32 => { append_text(ref output, "\"F32\"") }
+        ScalarKind.F64 => { append_text(ref output, "\"F64\"") }
+        ScalarKind.Array => { assert(false) }
+        ScalarKind.Class => { assert(false) }
+    }
 }
 
 // Arena order gives deterministic labels, not execution order. A Call may
@@ -119,7 +187,7 @@ func ir_write_class(output: ref [u8], owner: SemanticSymbol?) {
     }
 }
 
-func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
+func ir_write_node(output: ref [u8], program: IrProgram, source: SourceFile, node: IrNode) {
     append_text(ref output, "{\"id\":")
     append_number(ref output, node.output_id)
     append_text(ref output, ",\"kind\":")
@@ -201,8 +269,10 @@ func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
         Greater => { append_text(ref output, "\">\"") }
         GreaterEqual => { append_text(ref output, "\">=\"") }
     }
-    append_text(ref output, ",\"type\":")
     let selected_type = node.semantic_type.get_parent()
+    append_text(ref output, ",\"typeId\":")
+    ir_write_type_id(ref output, program, selected_type)
+    append_text(ref output, ",\"type\":")
     if selected_type == null {
         append_text(ref output, "null")
     } else {

@@ -88,6 +88,9 @@ class IrOperand {
 // Either owner can retire a body. A detached draft stays in the function arena.
 relation relations.OneToOne<SemanticAnalysis:ir, IrProgram:analysis> owns
 relation relations.DoublyLinkedList<IrProgram:functions, IrFunction:program> owns
+// Temporary inspection worklist. Append only until every record is written:
+// membership indices are document labels, never permanent type identities.
+relation relations.ArrayList<IrProgram:inspection_types, SemanticType:inspection> refs
 relation relations.OneToOne<SemanticSymbol:ir_body, IrFunction:declaration> owns
 relation relations.DoublyLinkedList<IrFunction:nodes, IrNode:function> owns
 relation relations.OneToOne<IrFunction:body, IrNode:body_owner> refs
