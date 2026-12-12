@@ -1,0 +1,63 @@
+package compiler
+alias std.relations as relations
+
+// Structured execution through Chapter 7. Yield completes a region, not a function.
+enum IrKind {
+    Region, If, While, Break, Continue, Return, Yield,
+    Constant, Local, Borrow, AddressOf, SelectIndex, Load, Store, Call,
+    Unary, Binary, Convert, Copy, Move, NewArray, FreeArray,
+    ArrayLength, ArrayCapacity, ArrayReserve, ArrayResize, ArrayTruncate, ArrayPush
+}
+enum IrRole { None, Body, Condition, Then, Else }
+enum IrResult { None, Value, Address }
+
+// Constructors require preflighted endpoints. Use the checked operations below
+// for edits. Generated teardown removes every membership at both ends.
+class IrProgram {
+    func IrProgram(self, analysis: SemanticAnalysis)
+}
+class IrFunction {
+    func IrFunction(self, program: IrProgram, declaration: SemanticSymbol)
+}
+class IrNode {
+    kind: IrKind
+    role: IrRole
+    result: IrResult
+    // Retain the actual syntax, not a cached location. The enclosing declaration
+    // supplies its source. Keep accepted syntax stable for the analysis lifetime.
+    origin: SyntaxNode?
+    func IrNode(self, function: IrFunction, kind: IrKind, role: IrRole,
+        result: IrResult, semantic_type: SemanticType?, origin: SyntaxNode?)
+}
+class IrOperand {
+    func IrOperand(self, consumer: IrNode, definition: IrNode)
+}
+
+// Either owner can retire a body. A detached draft stays in the function arena.
+relation relations.OneToOne<SemanticAnalysis:ir, IrProgram:analysis> owns
+relation relations.DoublyLinkedList<IrProgram:functions, IrFunction:program> owns
+relation relations.OneToOne<SemanticSymbol:ir_body, IrFunction:declaration> owns
+relation relations.DoublyLinkedList<IrFunction:nodes, IrNode:function> owns
+relation relations.OneToOne<IrFunction:body, IrNode:body_owner> refs
+relation relations.DoublyLinkedList<IrNode:children, IrNode:parent> refs
+relation relations.DoublyLinkedList<IrNode:transfers, IrNode:target> refs
+relation relations.DoublyLinkedList<SemanticType:ir_nodes, IrNode:semantic_type> refs
+relation relations.DoublyLinkedList<SemanticSymbol:ir_users, IrNode:symbol> refs
+
+// Destroying a consumer removes its inputs. Destroying a producer leaves each
+// ordered slot unresolved, never silently changing the consumer's arity.
+relation relations.DoublyLinkedList<IrNode:operands, IrOperand:consumer> owns
+relation relations.DoublyLinkedList<IrNode:uses, IrOperand:definition> refs
+
+// On success read the new program, last function or last operand from its owner.
+// Refusal changes neither endpoint. Tree removal via children.remove or
+// body.remove only detaches. Destroy an operand to remove its position.
+func ir_program(analysis: SemanticAnalysis) -> Result<unit>
+func ir_function(program: IrProgram, declaration: SemanticSymbol) -> Result<unit>
+func ir_body(function: IrFunction, root: IrNode) -> Result<unit>
+func ir_append(parent: IrNode, child: IrNode) -> Result<unit>
+func ir_select(node: IrNode, symbol: SemanticSymbol) -> Result<unit>
+func ir_target(transfer: IrNode, loop: IrNode) -> Result<unit>
+func ir_operand(consumer: IrNode, definition: IrNode) -> Result<unit>
+// Redirect in place, including repair of an unresolved input.
+func ir_redirect(operand: IrOperand, definition: IrNode) -> Result<unit>

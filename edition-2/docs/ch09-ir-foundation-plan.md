@@ -119,9 +119,27 @@ leaves the old IR usable, while a successful replacement retires it first.
 Bill approved the diagram and the deletion invariant after discussing both
 endpoints: IrNode.uses enumerates operand occurrences; IrOperand.definition
 links back to their defining node. Two uses of one definition are two occurrences,
-not two copies of the defining node. No IR code has been implemented yet. Exact
-source-origin lifetime and later operation details still need normal design review;
-the core-model approval is no longer a blocker.
+not two copies of the defining node.
+
+### First model checkpoint (not a lowering or publication result)
+
+`src/common/ir.ly` declares these four classes and their maintained relationships.
+`src/ir/model.ly` checks edits before mutation. A newly attached leaf needs no
+ancestor walk after rejecting self-attachment. Subtrees still require a cycle check.
+Checked factories return `Result<unit>`; follow the owner link after success. The
+initial handle-bearing Result draft failed bootstrap LYC306 VariantField; no
+bootstrap change. This does not establish a general restriction on all Results.
+
+Local `build/ch08-ir/model02` O0 build and `graders/ch04/check.py --chapter=9`
+passed (82 cases; still the class-capable frontend). In `probe01` the first copied
+driver failed LYC306 Member on a chained getter. Binding the reacquired node to a
+typed local worked. Its `build02` and `--check-library input.ly` passed with the
+production model and two real functions. The probe checked duplicate and foreign
+attachments, cycle refusal, repeated operands, deletion and redirect, loop and
+parent detachment, surviving syntax and removal of type and symbol links including
+detached drafts on program teardown. Not evidence of source replacement, leak
+freedom, validation, lowering or IR execution. C# model reference: `1aa497c`,
+`compiler/Common/IR.cs` and `compiler/IR/Model.cs` in this repository.
 
 ## Cleanup registration belongs to ownership creation
 

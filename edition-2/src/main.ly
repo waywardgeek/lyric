@@ -7,6 +7,7 @@ import "lexer"
 import "syntax"
 import "parser"
 import "semantics"
+import "ir"
 import "emission"
 
 // Fixed diagnostic fragments are immutable borrowed storage.
