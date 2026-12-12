@@ -424,3 +424,26 @@ seven string cases; scalar stage skipped. Corrected bytes02 O0 build and
 unchanged graders/ch08/{ownership,ir}.py passed 57/57 and 21/21 plus index,
 copy, replacement and snapshot mutation checks; all three statuses zero and
 stderr empty. No O2, pending-transfer validation, IR lifetime or IR C proof.
+
+### Pending transfers in execution
+
+Operation validation guarantees each Move exactly one consuming occurrence.
+Count outstanding moves per open region and in total. Log only decrements of
+outer counts, by depth on the control stack. Restore for the sibling. When
+both arms yield, neither can have consumed the same inherited move as the
+other, so their union contains every inherited move. A single yielding arm
+keeps only its changes. A yield must leave no region-local transfer; a return
+must leave none anywhere. Loop edges require no outstanding transfers from
+inside that loop AND the original total. Without the first test a newly
+created move could mask consumption of a different inherited one. Compare
+1aa497c ExecutionValidation.cs. Not an alias or holder-liveness proof.
+
+build/ch08-ir/pending01 failed LYC306 Assignment on a compound field update.
+Ordinary field assignments in pending02 passed O0 build, 57 ownership and
+21 scalar cases with empty stderr. In probe01 the first return mutation
+reached repair but insert_before arguments were reversed (LYR010). Detached
+child first, attached neighbor second. Copied build02 and return02, break02,
+continue02 passed, empty stderr: moving Store past the exit preserved structure
+and operation validity but failed execution. Repair restored whole validation
+and inspection with Store before both releases and the exit. These probes do
+not exercise every cross-region undo path. No O2 or IR-backed C claim.
