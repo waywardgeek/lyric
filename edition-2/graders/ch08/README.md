@@ -152,7 +152,13 @@ address, which it aliases. It does not own, move, or release the referent.
 Scalar reads use Load; arrays borrow unless explicitly copied. Assignment through
 it releases an old array value before installing the replacement, without
 changing which storage the reference denotes. Reference arguments forward
-addresses, unlike owning value arguments. The checked parameter symbol is the
+addresses, unlike owning value arguments. An ordinary array parameter receives
+an Address too. Forward existing descriptor addresses directly. For an owning
+array Value (NewArray, Copy, Call or If), AddressOf takes that one operand and
+returns the exact-type Address of its descriptor. Neither a transfer (Move) nor
+a scalar qualifies. Reads and writes access the original holder. Its caller
+still cleans it up. Chapter 9 also permits AddressOf on a field Place, capturing
+its current generation. The checked parameter symbol is the
 authority for this distinction. Ref/Unref remain counted-object operations.
 
 The evaluator passes mutable addresses between independent call frames. The

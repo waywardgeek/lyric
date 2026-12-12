@@ -201,6 +201,10 @@ def execute(document, expected_objects=None, expected_hooks=None):
         parameters = iter(actuals)
         parameter_ids = set(nodes[function['body']]['children'][:len(actuals)])
 
+        def field_address(node):
+            return (node['kind'] == 'SelectField' or
+                    (node['kind'] == 'AddressOf' and nodes[node['operands'][0]]['result'] == 'Place'))
+
         def field_cell(ident):
             # A Place resolves against the current class storage; AddressOf freezes
             # its generation. Growth invalidates fixed addresses, never handles.
@@ -214,7 +218,7 @@ def execute(document, expected_objects=None, expected_hooks=None):
 
         def get(ident):
             node = nodes[ident]
-            if node['kind'] in ('SelectField', 'AddressOf'):
+            if field_address(node):
                 fields, field = field_cell(ident)
                 # Allocation supplies empty array descriptors before constructor
                 # stores. Scalar initialization remains mandatory and observable.
@@ -224,7 +228,7 @@ def execute(document, expected_objects=None, expected_hooks=None):
                 return fields[field]
             if node['result'] != 'Address':
                 return values[ident]
-            if node['kind'] == 'Borrow':
+            if node['kind'] in ('Borrow', 'AddressOf'):
                 return addresses[ident][0]()
             if node['kind'] == 'Local':
                 return locals_[ident]
@@ -233,12 +237,12 @@ def execute(document, expected_objects=None, expected_hooks=None):
             return heap[handle][0][index]
 
         def put(ident, value):
-            if nodes[ident]['kind'] in ('SelectField', 'AddressOf'):
+            if field_address(nodes[ident]):
                 fields, field = field_cell(ident)
                 fields[field] = value
             elif nodes[ident]['result'] != 'Address':
                 values[ident] = value
-            elif nodes[ident]['kind'] == 'Borrow':
+            elif nodes[ident]['kind'] in ('Borrow', 'AddressOf'):
                 addresses[ident][1](value)
             elif nodes[ident]['kind'] == 'Local':
                 locals_[ident] = value
@@ -300,11 +304,20 @@ def execute(document, expected_objects=None, expected_hooks=None):
                 assert n['result'] == 'Place', 'field selection captured address too early'
                 addresses[ident] = (handle, n['symbolId'])
             elif kind == 'AddressOf':
+                assert len(operands) == 1 and n['result'] == 'Address'
                 source = operands[0]
-                assert nodes[source]['result'] == 'Place', 'test expects a field place'
-                handle, field = addresses[source]
-                nominal = objects[handle][0]
-                addresses[ident] = (handle, field, generations[nominal])
+                holder = nodes[source]
+                assert holder['type'] == n['type'] and holder['classId'] == n['classId']
+                if field_address(n):
+                    handle, field = addresses[source]
+                    nominal = objects[handle][0]
+                    addresses[ident] = (handle, field, generations[nominal])
+                else:
+                    # Capture the descriptor cell, not its current heap handle.
+                    assert holder['result'] == 'Value' and '[' in holder['type']
+                    assert holder['kind'] in ('NewArray', 'Copy', 'Call', 'If')
+                    assert source in values, 'address before holder execution'
+                    addresses[ident] = (lambda: get(source), lambda value: put(source, value))
             elif kind == 'Constant':
                 literal = n['literal']
                 values[ident] = None if literal is None else (literal == 'true' if literal in ('true', 'false') else int(literal))
@@ -496,7 +509,11 @@ def main(cases):
                                 if current['kind'] == 'Store':
                                     initialized.add(current['operands'][0])
                                 elif current['kind'] == 'Call':
-                                    completed_arguments.update(current['operands'])
+                                    for argument in current['operands']:
+                                        actual = nodes[argument]
+                                        if actual['kind'] == 'AddressOf' and nodes[actual['operands'][0]]['result'] == 'Value':
+                                            argument = actual['operands'][0]
+                                        completed_arguments.add(argument)
                                 elif current['kind'] == 'FreeArray':
                                     holder = current['operands'][0]
                                     if holder in own and holder in initialized:

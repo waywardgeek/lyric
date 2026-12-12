@@ -246,6 +246,25 @@ a later argument writes 9, passing `ref n` to a value formal returned 2;
 return also passed. The public ref-return fixture uses arrays, not covered here.
 No IR lifetime, C emission or optimized compiler claim.
 
+### Temporary array addresses in inspection
+
+Bill approved extending AddressOf and the independent evaluator to borrow an
+owning array Value's descriptor, not manufacture another Local and Move. The
+callee receives an address, not a heap handle. Caller cleanup uses the original
+holder. A field Place still requires generation capture. No fixture or expected
+answer changed. The condition check follows AddressOf back to its actual owner.
+
+`build/ch08-ir/address01` returned 7 without a simulated copy for first([7]),
+but two successive calls kept both arrays until return. Balanced cleanup did
+not establish timing. In address02 the first release precedes the second literal.
+O0 build, both examples, scalar 21/21 and snapshot self-check, reference subset
+2/2, and evaluator mutations all exited zero with empty stderr. Clearing the
+parameter through the callee also cleared the caller holder; taking a scalar
+address as an array holder failed the evaluator predicate. These last two tests
+mutated a dump, not source or the compiler validator. This increment handles
+scalar-element literals in the root body and scalar indexed reads. Nested owner
+regions, local array ownership, moves, IR lifetimes and C emission remain open.
+
 ## Cleanup registration belongs to ownership creation
 
 When lowering establishes an owning IR holder, that operation must also push

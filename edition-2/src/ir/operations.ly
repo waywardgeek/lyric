@@ -1,6 +1,12 @@
 package compiler
 import "common"
 
+func ir_array_temporary(node: IrNode) -> bool {
+    let kind = node.kind
+    return (node.result is Value && node.semantic_type.get_parent()!.kind is Array &&
+        (kind is NewArray || kind is Copy || kind is Call || kind is If))
+}
+
 // Check all definitions before consulting their types through operands. A
 // consumer can precede its inputs in arena order, even in a valid function.
 func ir_validate_operations(function: IrFunction) -> Result<unit> {
@@ -28,7 +34,7 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected IR result type"))
             }
         } else if (selected == null || selected!.table.get_parent() != table ||
-            !(selected!.kind is Bool || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
+            !(selected!.kind is Array || selected!.kind is Bool || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid scalar IR result type"))
         }
         cursor = node.function.get_next()
@@ -46,9 +52,13 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
 
 func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     let kind = node.kind
+    let selected = node.semantic_type.get_parent()
+    if (selected != null && selected!.kind is Array &&
+        !(kind is NewArray || kind is Borrow || kind is AddressOf)) {
+        return false
+    }
     let symbol = node.symbol.get_parent()
     let count = node.operands.get_count()
-    let selected = node.semantic_type.get_parent()
     if !(kind is Constant) && !(node.literal is None) {
         return false
     }
@@ -73,14 +83,42 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     if kind is Constant {
         return count == 0u64 && node.result is Value && ir_valid_constant(node.literal, selected!.kind)
     }
-    let pair = kind is Store || kind is Binary
+    if kind is NewArray {
+        if !(node.result is Value && selected!.kind is Array) {
+            return false
+        }
+        let element = selected!.element.get_parent()!
+        if element.kind is Array {
+            return false
+        }
+        var cursor = node.operands.get_first()
+        while cursor != null {
+            let slot: IrOperand = cursor!
+            let item: IrNode = slot.definition.get_parent()!
+            if !(item.result is Value) || item.semantic_type.get_parent() != element {
+                return false
+            }
+            cursor = slot.consumer.get_next()
+        }
+        return true
+    }
+    let pair = kind is Store || kind is Binary || kind is SelectIndex
     if count != (if pair { 2u64 } else { 1u64 }) {
         return false
     }
     let first: IrOperand = node.operands.get_first()!
     let input: IrNode = first.definition.get_parent()!
     let source = input.semantic_type.get_parent()!
+    if kind is AddressOf {
+        return node.result is Address && selected == source && ir_array_temporary(input)
+    }
+    if kind is FreeArray {
+        return node.result is None && ir_array_temporary(input)
+    }
     if kind is Load {
+        if source.kind is Array {
+            return false
+        }
         return input.result is Address && node.result is Value && selected == source
     }
     if pair {
@@ -90,8 +128,13 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return false
         }
         let other = right.semantic_type.get_parent()!
+        if kind is SelectIndex {
+            return (node.result is Address && source.kind is Array &&
+                (input.result is Address || ir_array_temporary(input)) &&
+                selected == source.element.get_parent() && semantic_integer_width(other.kind) != 0u64)
+        }
         if kind is Store {
-            return node.result is None && input.result is Address && source == other
+            return node.result is None && input.result is Address && !(source.kind is Array) && source == other
         }
         return (node.result is Value && input.result is Value &&
             ir_valid_binary(node.operation, source, other, selected!))
@@ -100,7 +143,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         return false
     }
     if kind is Return {
-        return node.result is None && source == declaration.semantic_type
+        return node.result is None && !(source.kind is Array) && source == declaration.semantic_type
     }
     if kind is Yield {
         let region: IrNode = node.parent.get_parent()!
@@ -140,7 +183,7 @@ func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: Semanti
     if symbol.ir_users.get_first() != node || symbol.ir_users.get_last() != node {
         return false
     }
-    let borrowed = !(symbol.acquisition is Value)
+    let borrowed = !(symbol.acquisition is Value) || symbol.semantic_type!.kind is Array
     if borrowed != (node.kind is Borrow) {
         return false
     }
@@ -180,7 +223,7 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
         let argument: IrNode = slot.definition.get_parent()!
         let formal: SemanticSymbol = parameter!
         if (argument.semantic_type.get_parent() != formal.semantic_type ||
-            (argument.result is Value) != (formal.acquisition is Value)) {
+            (argument.result is Value) != (formal.acquisition is Value && !(formal.semantic_type!.kind is Array))) {
             return false
         }
         input = slot.consumer.get_next()

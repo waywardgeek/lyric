@@ -160,6 +160,15 @@ Evaluate arguments left to right. A return inside a later argument must still cl
 
 Ordinary aggregate parameters borrow selected storage, including fresh argument owners held by the caller. Keep those owners alive through the call; register the call result before releasing temporary arguments. A borrow into a temporary cannot escape its cleanup. Scalar values need no Move. Explicit reference parameters borrow addresses. Use an address-bearing Borrow parameter for an ordinary array too: resizing it must change the caller’s descriptor.
 
+For `first([7])` with `first(a: [i32])`, the literal is an owning `NewArray`
+Value. Emit `AddressOf` on that holder before evaluating the next argument.
+It produces an Address of the same array type, not a copy of the descriptor or
+a pointer to element zero. Even an empty array has a descriptor. If the callee
+resizes it, the caller must clean up the resulting contents. No anonymous Local,
+Move or second cleanup is needed. The same rule applies to a `Copy`, array-valued
+`Call` or `If`. A named slot, alias or indexed descriptor already has an address;
+forward it directly. A pending `Move` is not a holder.
+
 Output builtins also borrow their evaluated arguments. `print` must not consume an array merely because it appears in a Call node. Keep its temporary owner in the region and release it through explicit cleanup. This distinction must agree in lowering, validation, independent evaluation, and C emission. Assertion-only tests cannot establish output-call correctness; exercise repeated print/println on the same value and check the specified output comparison, including its decoding and newline policy.
 
 ### A loop condition has a lifetime
