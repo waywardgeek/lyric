@@ -27,16 +27,93 @@ func ir_validate(program: IrProgram) -> Result<unit> {
     while current != null {
         let function: IrFunction = current!
         let declaration = function.declaration.get_parent()
-        if (declaration == null || !(declaration!.kind is Function) || !ir_same_analysis(program, declaration!) ||
-            declaration!.declaring_source.get_parent() == null || declaration!.function_scope.get_child() == null) {
+        if (declaration == null || !ir_same_analysis(program, declaration!) ||
+            declaration!.declaring_source.get_parent() == null) {
+            return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR body owner"))
+        }
+        let owner = declaration!
+        if owner.kind is Class {
+            if (owner.member_scope.get_child() == null || owner.semantic_type == null ||
+                owner.nominal_type.get_parent() != owner.semantic_type) {
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid destruction owner"))
+            }
+        } else if !(owner.kind is Function) || owner.function_scope.get_child() == null {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR function declaration"))
         }
         ir_validate_structure(function)?
         ir_validate_operations(function)?
+        if owner.kind is Class && !ir_valid_destruction(function, owner) {
+            return Result<unit>.Err(Status.error(StatusCode.Internal, "Incomplete destruction body"))
+        }
         ir_validate_execution(function)?
         current = function.program.get_next()
     }
     return Result<unit>.Ok(())
+}
+
+// Operation checks establish arity and types, but a missing release has no
+// operation to check. Match this straight-line body against the declaration.
+func ir_valid_destruction(function: IrFunction, owner: SemanticSymbol) -> bool {
+    let first = function.body.get_child()!.children.get_first()
+    if first == null || !(first!.kind is Local) || first!.symbol.get_parent() != null {
+        return false
+    }
+    let slot: IrNode = first!
+    let load = slot.parent.get_next()
+    if load == null || !(load!.kind is Load) || load!.operands.get_first()!.definition.get_parent() != slot {
+        return false
+    }
+    let receiver: IrNode = load!
+    var next = receiver.parent.get_next()
+    let hook = owner.finalizer.get_child()
+    if hook != null {
+        if (next == null || !(next!.kind is Call) || next!.symbol.get_parent() != hook ||
+            next!.operands.get_count() != 1u64 || next!.operands.get_first()!.definition.get_parent() != receiver) {
+            return false
+        }
+        let call: IrNode = next!
+        next = call.parent.get_next()
+    }
+    var member: SyntaxNode? = owner.declaration.get_child()!.children.get_last()
+    while member != null {
+        let node: SyntaxNode = member!
+        member = node.parent.get_previous()
+        if !(node.kind is SyntaxKind.Field) {
+            continue
+        }
+        let field = node.declared_symbol.get_parent()!
+        if !(field.semantic_type!.kind is Array) {
+            continue
+        }
+        if (next == null || !(next!.kind is SelectField) || next!.symbol.get_parent() != field ||
+            next!.operands.get_first()!.definition.get_parent() != receiver) {
+            return false
+        }
+        let place: IrNode = next!
+        next = place.parent.get_next()
+        if (next == null || !(next!.kind is FreeArray) ||
+            next!.operands.get_first()!.definition.get_parent() != place) {
+            return false
+        }
+        let release: IrNode = next!
+        next = release.parent.get_next()
+    }
+    // ReclaimObject already checks the owner and slot. No suffix can follow return.
+    if next == null || !(next!.kind is ReclaimObject) {
+        return false
+    }
+    let reclaim: IrNode = next!
+    next = reclaim.parent.get_next()
+    if next == null || !(next!.kind is Constant) {
+        return false
+    }
+    let empty: IrNode = next!
+    next = empty.parent.get_next()
+    if next == null || !(next!.kind is Return) {
+        return false
+    }
+    let end: IrNode = next!
+    return end.parent.get_next() == null && end.operands.get_first()!.definition.get_parent() == empty
 }
 
 func ir_validate_structure(function: IrFunction) -> Result<unit> {

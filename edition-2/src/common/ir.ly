@@ -1,15 +1,15 @@
 package compiler
 alias std.relations as relations
 
-// Structured execution through Chapter 7. Yield completes a region, not a function.
+// Structured execution. A field Place resolves its storage at use, unlike an Address. Yield completes a region, not a function.
 enum IrKind {
     Region, If, While, Break, Continue, Return, Yield,
-    Constant, Local, Borrow, AddressOf, SelectIndex, Load, Store, Call,
+    Constant, Local, Borrow, AddressOf, SelectIndex, SelectField, Load, Store, Call, ReclaimObject,
     Unary, Binary, Convert, Copy, Move, NewArray, FreeArray,
     ArrayLength, ArrayCapacity, ArrayReserve, ArrayResize, ArrayTruncate, ArrayPush
 }
 enum IrRole { None, Body, Condition, Then, Else }
-enum IrResult { None, Value, Address }
+enum IrResult { None, Value, Address, Place }
 
 // Immutable value payloads, not syntax spellings or additional IR identities.
 enum IrLiteral { None; Boolean(value: bool); Integer(negative: bool, magnitude: u64); Bytes(spelling: Sym); }
@@ -24,6 +24,8 @@ enum IrOperator {
 class IrProgram {
     func IrProgram(self, analysis: SemanticAnalysis)
 }
+// The declaration owner is a function for a source body and a class for its
+// generated destruction body. The latter has a borrowed receiver and returns unit.
 class IrFunction {
     func IrFunction(self, program: IrProgram, declaration: SemanticSymbol)
 }

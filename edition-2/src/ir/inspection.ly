@@ -119,6 +119,8 @@ func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
         ArrayResize => { append_text(ref output, "\"ArrayResize\"") }
         ArrayTruncate => { append_text(ref output, "\"ArrayTruncate\"") }
         ArrayPush => { append_text(ref output, "\"ArrayPush\"") }
+        SelectField => { append_text(ref output, "\"SelectField\"") }
+        ReclaimObject => { append_text(ref output, "\"ReclaimObject\"") }
     }
     append_text(ref output, ",\"role\":")
     match node.role {
@@ -133,6 +135,7 @@ func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
         None => { append_text(ref output, "\"None\"") }
         Value => { append_text(ref output, "\"Value\"") }
         Address => { append_text(ref output, "\"Address\"") }
+        Place => { append_text(ref output, "\"Place\"") }
     }
     append_text(ref output, ",\"operator\":")
     match node.operation {

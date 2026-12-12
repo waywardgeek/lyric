@@ -18,8 +18,16 @@ func ir_define_storage(region: IrNode, symbol: SemanticSymbol, owners: ref [IrNo
     return ir_complete(region, storage, ref owners)
 }
 
-// Establish every callee before lowering any expression. Source order comes
-// from syntax, not the reverse order of the source's function membership.
+func ir_declare_body(program: IrProgram, node: SyntaxNode) -> Result<unit> {
+    let symbol = node.declared_symbol.get_parent()!
+    ir_function(program, symbol)?
+    let function: IrFunction = symbol.ir_body.get_child()!
+    let body = IrNode(function, IrKind.Region, IrRole.Body, IrResult.None, null, node)
+    return ir_body(function, body)
+}
+
+// Establish every body before lowering any expression. Source order comes
+// from syntax, not the reverse order of the source's body owners.
 func ir_declare_bodies(program: IrProgram) -> Result<unit> {
     let compilation = program.analysis.get_parent()!.compilation.get_parent()!
     var current: SourceFile? = compilation.source_files.get_first()
@@ -29,17 +37,19 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
         while declaration != null {
             let node: SyntaxNode = declaration!
             declaration = node.parent.get_next()
-            if node.kind is SyntaxKind.Class {
-                return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Classes require Chapter 9 IR"))
+            if node.kind is SyntaxKind.Function {
+                ir_declare_body(program, node)?
+            } else if node.kind is SyntaxKind.Class {
+                ir_declare_body(program, node)?
+                var member: SyntaxNode? = node.children.get_first()
+                while member != null {
+                    let part: SyntaxNode = member!
+                    if part.kind is SyntaxKind.Function {
+                        ir_declare_body(program, part)?
+                    }
+                    member = part.parent.get_next()
+                }
             }
-            if !(node.kind is SyntaxKind.Function) {
-                continue
-            }
-            let symbol = node.declared_symbol.get_parent()!
-            ir_function(program, symbol)?
-            let function: IrFunction = symbol.ir_body.get_child()!
-            let body = IrNode(function, IrKind.Region, IrRole.Body, IrResult.None, null, node)
-            ir_body(function, body)?
         }
         current = source.sources.get_next()
     }
@@ -153,6 +163,49 @@ func ir_destination(region: IrNode, consumer: IrNode, address: IrNode, site: Syn
     return Result<unit>.Ok(())
 }
 
+// The wrapper marks the slot destroying. Only the handle survives a hook:
+// the hook can relocate every field buffer, even for its own class.
+func ir_destruction(body: IrNode, owner: SemanticSymbol, unit_type: SemanticType) -> Result<unit> {
+    let function = body.function.get_parent()!
+    let origin = owner.declaration.get_child()!
+    let slot = IrNode(function, IrKind.Local, IrRole.None, IrResult.Address, owner.semantic_type, origin)
+    ir_append(body, slot)?
+    let receiver = IrNode(function, IrKind.Load, IrRole.None, IrResult.Value, owner.semantic_type, origin)
+    ir_operand(receiver, slot)?
+    ir_append(body, receiver)?
+    let hook = owner.finalizer.get_child()
+    if hook != null {
+        let call = IrNode(function, IrKind.Call, IrRole.None, IrResult.Value, unit_type, origin)
+        ir_select(call, hook!)?
+        ir_operand(call, receiver)?
+        ir_append(body, call)?
+    }
+    var member: SyntaxNode? = origin.children.get_last()
+    while member != null {
+        let node: SyntaxNode = member!
+        member = node.parent.get_previous()
+        if !(node.kind is SyntaxKind.Field) {
+            continue
+        }
+        let field = node.declared_symbol.get_parent()!
+        if field.semantic_type!.kind is Array {
+            let place = IrNode(function, IrKind.SelectField, IrRole.None, IrResult.Place,
+                field.semantic_type, node)
+            ir_select(place, field)?
+            ir_operand(place, receiver)?
+            ir_append(body, place)?
+            let release = IrNode(function, IrKind.FreeArray, IrRole.None, IrResult.None, null, node)
+            ir_operand(release, place)?
+            ir_append(body, release)?
+        }
+    }
+    let reclaim = IrNode(function, IrKind.ReclaimObject, IrRole.None, IrResult.None, null, origin)
+    ir_select(reclaim, owner)?
+    ir_operand(reclaim, slot)?
+    ir_append(body, reclaim)?
+    return ir_end(body, origin, IrKind.Return, null, unit_type)
+}
+
 func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<unit> {
     let declaration = function.declaration.get_parent()!
     let source = declaration.declaring_source.get_parent()!
@@ -160,6 +213,9 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
     let unit_type = canonical_type(table, ScalarKind.Unit)
     let boolean = canonical_type(table, ScalarKind.Bool)
     let body: IrNode = function.body.get_child()!
+    if declaration.kind is Class {
+        return ir_destruction(body, declaration, unit_type)
+    }
     var entry_parameter: SemanticSymbol? = declaration.parameters.get_first()
     while entry_parameter != null {
         let formal = entry_parameter!

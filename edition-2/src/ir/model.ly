@@ -21,7 +21,8 @@ func ir_same_analysis(program: IrProgram, symbol: SemanticSymbol) -> bool {
 }
 
 func ir_function(program: IrProgram, declaration: SemanticSymbol) -> Result<unit> {
-    if !(declaration.kind is Function) || declaration.ir_body.get_child() != null || !ir_same_analysis(program, declaration) {
+    if (!(declaration.kind is Function || declaration.kind is Class) ||
+        declaration.ir_body.get_child() != null || !ir_same_analysis(program, declaration)) {
         return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "Invalid IR declaration"))
     }
     IrFunction(program, declaration)
