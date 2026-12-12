@@ -61,7 +61,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
     Block, Statement, Expression, Address, Input, Choice, ResultValue, FinishBinding,
-    BeginStore, Receiver, SelectField, FieldAddress, LoadSelection, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
+    BeginStore, Receiver, FieldReceiver, SelectField, FieldAddress, LoadSelection, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
 struct LowerTask {
     step: LowerStep,
@@ -92,7 +92,9 @@ func schedule_input(work: ref [LowerTask], region: IrNode, argument: SyntaxNode,
 // the RHS; a borrow resolves it immediately, before later effects can move it.
 func schedule_field(work: ref [LowerTask], region: IrNode, member: SyntaxNode) {
     schedule(ref work, LowerStep.SelectField, region, member)
-    schedule(ref work, LowerStep.Expression, region, member.children.get_first()!)
+    let receiver = semantic_unwrap(member.children.get_first()!)
+    let step = if receiver.kind is SyntaxKind.Name { LowerStep.FieldReceiver } else { LowerStep.Expression }
+    schedule(ref work, step, region, receiver)
 }
 
 func schedule_exit(work: ref [LowerTask], step: LowerStep, region: IrNode, syntax: SyntaxNode, depth: u64) {
@@ -118,7 +120,7 @@ func ir_lower(program: IrProgram) -> Result<unit> {
 // awaiting inputs has not executed and must not be cleaned on an earlier exit.
 func ir_complete(region: IrNode, node: IrNode, owners: ref [IrNode]) -> Result<unit> {
     ir_append(region, node)?
-    if ir_array_owner(node) {
+    if ir_owner(node) {
         owners.push(node)
     }
     return Result<unit>.Ok(())
@@ -131,6 +133,17 @@ func ir_stage_array(region: IrNode, input: IrNode, origin: SyntaxNode, owners: r
         IrResult.Value, input.semantic_type.get_parent(), origin)
     ir_operand(snapshot, input)?
     return ir_complete(region, snapshot, ref owners)
+}
+
+// Retain a counted element before its temporary container can be cleaned.
+func ir_read(region: IrNode, origin: SyntaxNode, address: IrNode, owners: ref [IrNode]) -> Result<unit> {
+    let selected = address.semantic_type.get_parent()!
+    if !ir_counted(selected) {
+        return ir_load(region, origin, address)
+    }
+    let retained = IrNode(region.function.get_parent()!, IrKind.Ref, IrRole.None, IrResult.Value, selected, origin)
+    ir_operand(retained, address)?
+    return ir_complete(region, retained, ref owners)
 }
 
 // A transfer, unlike its source, never has its own cleanup obligation.
@@ -146,7 +159,8 @@ func ir_cleanup(region: IrNode, owners: const ref [IrNode], depth: u64) -> Resul
     while cursor > depth {
         cursor = cursor - 1u64
         let holder: IrNode = owners[cursor]
-        let release = IrNode(region.function.get_parent()!, IrKind.FreeArray, IrRole.None,
+        let kind = if holder.semantic_type.get_parent()!.kind is Array { IrKind.FreeArray } else { IrKind.Unref }
+        let release = IrNode(region.function.get_parent()!, kind, IrRole.None,
             IrResult.None, null, holder.origin)
         ir_operand(release, holder)?
         ir_append(region, release)?
@@ -295,7 +309,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 // after creating it, before evaluating any initializer temporary.
                 if node.kind is SyntaxKind.Binding {
                     let local = node.declared_symbol.get_parent()!
-                    if local.owns_array {
+                    if ir_owning_binding(local) {
                         ir_define_storage(region, local, ref owners)?
                     }
                 }
@@ -326,10 +340,10 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                         }
                         let symbol = node.declared_symbol.get_parent()!
                         if initializer == null {
-                            if !symbol.owns_array {
+                            if !ir_owning_binding(symbol) {
                                 ir_define_storage(region, symbol, ref owners)?
                             }
-                        } else if symbol.owns_array {
+                        } else if ir_owning_binding(symbol) {
                             let store = IrNode(function, IrKind.Store, IrRole.None, IrResult.None, null, node)
                             ir_operand(store, symbol.ir_users.get_first()!)?
                             work.push(LowerTask { step: LowerStep.FinishStore, region: region,
@@ -407,7 +421,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 let store: IrNode = task.consumer!
                 let address: IrNode = store.operands.get_first()!.definition.get_parent()!
                 let expected = address.semantic_type.get_parent()!
-                if expected.kind is Array {
+                if ir_transferred(expected) {
                     // Even self-assignment needs the incoming contents before release.
                     var incoming: IrNode = value!
                     if incoming.result is Address {
@@ -417,7 +431,8 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     ir_move(region, incoming, node)?
                     ir_operand(store, region.children.get_last()!)?
                     if node.kind is SyntaxKind.Assignment {
-                        let release = IrNode(function, IrKind.FreeArray, IrRole.None, IrResult.None, null, node)
+                        let kind = if expected.kind is Array { IrKind.FreeArray } else { IrKind.Unref }
+                        let release = IrNode(function, kind, IrRole.None, IrResult.None, null, node)
                         ir_operand(release, address)?
                         let released: IrOperand = release.operands.get_first()!
                         released.origin = store.operands.get_first()!.origin
@@ -434,7 +449,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 schedule_exit(ref work, step, region, node, task.depth)
             }
             ReturnValue => {
-                if declaration.semantic_type!.kind is Array {
+                if ir_transferred(declaration.semantic_type!) {
                     ir_move(region, value!, node)?
                     value = region.children.get_last()!
                 }
@@ -469,7 +484,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
             YieldValue => {
                 let parent: IrNode = region.parent.get_parent()!
                 let expected = parent.semantic_type.get_parent()!
-                if expected.kind is Array {
+                if ir_transferred(expected) {
                     if value!.result is Address {
                         ir_stage_array(region, value!, node, ref owners)?
                         value = region.children.get_last()!
@@ -484,7 +499,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
             ResultValue => {
                 // An exit inside an arm must not clean a not-yet-produced result.
                 value = task.consumer!
-                if ir_array_owner(value!) {
+                if ir_owner(value!) {
                     owners.push(value!)
                 }
             }
@@ -525,6 +540,12 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     }
                     schedule(ref work, LowerStep.Block, yes, second)
                 }
+            }
+            FieldReceiver => {
+                // Field access borrows the handle, even inside its final hook.
+                let symbol = node.binding.get_child()!.symbol.get_parent()!
+                ir_load(region, node, symbol.ir_users.get_first()!)?
+                value = region.children.get_last()!
             }
             SelectField => {
                 let field = node.binding.get_child()!.symbol.get_parent()!
@@ -573,7 +594,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 schedule_input(ref work, region, node.children.get_last()!, method, null)
             }
             LoadSelection => {
-                ir_load(region, node, value!)?
+                ir_read(region, node, value!, ref owners)?
                 value = region.children.get_last()!
             }
             Expression => {
@@ -646,7 +667,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 }
                 if expression.kind is SyntaxKind.Name {
                     let symbol = expression.binding.get_child()!.symbol.get_parent()!
-                    ir_load(region, expression, symbol.ir_users.get_first()!)?
+                    ir_read(region, expression, symbol.ir_users.get_first()!, ref owners)?
                     value = region.children.get_last()!
                     continue
                 }
@@ -758,7 +779,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                         ir_stage_array(region, value!, node, ref owners)?
                         value = region.children.get_last()!
                     }
-                    if consumer.kind is ArrayPush && element.kind is Array {
+                    if consumer.kind is ArrayPush && ir_transferred(element) {
                         // Copy a selected child before growing its containing array.
                         ir_move(region, value!, node)?
                         value = region.children.get_last()!
@@ -772,21 +793,41 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 if next != null && !(consumer.kind is IrKind.Convert) {
                     schedule_input(ref work, region, next!, consumer, formal)
                 } else {
-                    // Only transfer once no later element can bypass construction.
-                    if consumer.kind is NewArray && consumer.semantic_type.get_parent()!.element.get_parent()!.kind is Array {
-                        var cursor = consumer.operands.get_first()
-                        while cursor != null {
-                            let slot: IrOperand = cursor!
-                            let holder: IrNode = slot.definition.get_parent()!
-                            ir_move(region, holder, holder.origin!)?
-                            ir_redirect(slot, region.children.get_last()!)?
-                            cursor = slot.consumer.get_next()
-                        }
+                    // Until the last input completes, an early exit must still
+                    // clean every evaluated holder in the caller.
+                    if (consumer.kind is Call || (consumer.kind is NewArray &&
+                        ir_transferred(consumer.semantic_type.get_parent()!.element.get_parent()!))) {
+                        ir_transfer_inputs(region, consumer)?
                     }
                     ir_finish_operation(region, consumer, ref owners, ref value)?
                 }
             }
         }
+    }
+    return Result<unit>.Ok(())
+}
+
+// Array literals take every holder. Calls take only owning formals;
+// in particular, the constructor's detached allocation is borrowed self.
+func ir_transfer_inputs(region: IrNode, consumer: IrNode) -> Result<unit> {
+    var formal: SemanticSymbol? = null
+    if consumer.kind is Call {
+        formal = consumer.symbol.get_parent()!.parameters.get_first()
+    }
+    var cursor = consumer.operands.get_first()
+    while cursor != null {
+        let slot: IrOperand = cursor!
+        cursor = slot.consumer.get_next()
+        if formal != null {
+            let parameter: SemanticSymbol = formal!
+            formal = parameter.parameter_function.get_next()
+            if !ir_owning_binding(parameter) {
+                continue
+            }
+        }
+        let holder: IrNode = slot.definition.get_parent()!
+        ir_move(region, holder, holder.origin!)?
+        ir_redirect(slot, region.children.get_last()!)?
     }
     return Result<unit>.Ok(())
 }

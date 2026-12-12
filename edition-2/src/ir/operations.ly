@@ -5,8 +5,41 @@ func ir_borrowed_storage(symbol: SemanticSymbol) -> bool {
     return !(symbol.acquisition is Value) || (symbol.semantic_type!.kind is Array && !symbol.owns_array)
 }
 
-func ir_array_owner(node: IrNode) -> bool {
-    return ir_array_temporary(node) || (node.kind is Local && node.semantic_type.get_parent()!.kind is Array)
+func ir_counted(t: SemanticType) -> bool {
+    return t.kind is Class && t.class_symbol.get_child()!.counted_class
+}
+
+func ir_transferred(t: SemanticType) -> bool {
+    return t.kind is Array || ir_counted(t)
+}
+
+func ir_owning_binding(symbol: SemanticSymbol) -> bool {
+    if !ir_counted(symbol.semantic_type!) {
+        return symbol.owns_array
+    }
+    if !(symbol.acquisition is Value) {
+        return false
+    }
+    let function = symbol.parameter_function.get_parent()
+    if function == null || function!.parameters.get_first() != symbol {
+        return true
+    }
+    // Only constructor and final-hook self borrow a counted value parameter.
+    return semantic_constructor(function!) == null && function!.finalizer_owner.get_parent() == null
+}
+
+func ir_owner(node: IrNode) -> bool {
+    if node.kind is Local {
+        let symbol = node.symbol.get_parent()
+        return symbol != null && symbol!.semantic_type != null && ir_owning_binding(symbol!)
+    }
+    if !(node.result is Value) {
+        return false
+    }
+    if ir_counted(node.semantic_type.get_parent()!) {
+        return node.kind is Ref || node.kind is NewObject || node.kind is Call || node.kind is If
+    }
+    return ir_array_temporary(node)
 }
 
 func ir_array_temporary(node: IrNode) -> bool {
@@ -42,6 +75,7 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected IR result type"))
             }
         } else if (selected == null || selected!.table.get_parent() != table ||
+            (selected!.kind is Class && selected!.class_symbol.get_child() == null) ||
             !(selected!.kind is Array || selected!.kind is Class || selected!.kind is Bool || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid scalar IR result type"))
         }
@@ -142,7 +176,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             let slot: IrOperand = cursor!
             let item: IrNode = slot.definition.get_parent()!
             if (!(item.result is Value) || item.semantic_type.get_parent() != element ||
-                (element.kind is Array && !(item.kind is Move))) {
+                (ir_transferred(element) && !(item.kind is Move))) {
                 return false
             }
             cursor = slot.consumer.get_next()
@@ -160,14 +194,23 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     if kind is AddressOf {
         return node.result is Address && selected == source && (input.result is Place || ir_array_temporary(input))
     }
+    if kind is Ref {
+        return (ir_counted(source) && input.result is Address &&
+            node.result is Value && selected == source)
+    }
+    if kind is Unref {
+        // Release an owner or replace a writable slot, never borrowed self.
+        return (ir_counted(source) && node.result is None &&
+            (ir_owner(input) || (!(input.kind is Local) && input.result is Address && ir_writable(input))))
+    }
     if kind is Move {
-        if (!(node.result is Value) || source != selected || !ir_array_owner(input) ||
+        if (!(node.result is Value) || source != selected || !ir_owner(input) ||
             node.uses.get_count() != 1u64) {
             return false
         }
         let use: IrOperand = node.uses.get_first()!
         let sink: IrNode = use.consumer.get_parent()!
-        return sink.kind is NewArray || sink.kind is Return || sink.kind is Yield || ((sink.kind is Store || sink.kind is ArrayPush) && sink.operands.get_last() == use)
+        return sink.kind is Call || sink.kind is NewArray || sink.kind is Return || sink.kind is Yield || ((sink.kind is Store || sink.kind is ArrayPush) && sink.operands.get_last() == use)
     }
     if kind is FreeArray || kind is Copy || kind is ArrayLength || kind is ArrayCapacity {
         if !(source.kind is Array) || !(input.result is Address || input.result is Place || ir_array_temporary(input)) {
@@ -200,7 +243,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
                 return false
             }
             if kind is ArrayPush {
-                return other == source.element.get_parent() && (!(other.kind is Array) || right.kind is Move)
+                return other == source.element.get_parent() && (!ir_transferred(other) || right.kind is Move)
             }
             return semantic_integer_width(other.kind) != 0u64
         }
@@ -212,7 +255,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         if kind is Store {
             return (node.result is None && (input.result is Address || input.result is Place) && source == other &&
                 (input.kind is Local || ir_writable(input)) &&
-                (!(source.kind is Array) || right.kind is Move))
+                (!ir_transferred(source) || right.kind is Move))
         }
         return (node.result is Value && input.result is Value &&
             ir_valid_binary(node.operation, source, other, selected!))
@@ -225,7 +268,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return node.result is None && source.kind is Unit
         }
         return (node.result is None && source == declaration.semantic_type &&
-            (!(source.kind is Array) || input.kind is Move))
+            (!ir_transferred(source) || input.kind is Move))
     }
     if kind is Yield {
         let region: IrNode = node.parent.get_parent()!
@@ -236,7 +279,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return source.kind is Bool
         }
         let choice: IrNode = region.parent.get_parent()!
-        return source == choice.semantic_type.get_parent() && (!(source.kind is Array) || input.kind is Move)
+        return source == choice.semantic_type.get_parent() && (!ir_transferred(source) || input.kind is Move)
     }
     if !(node.result is Value) {
         return false
@@ -330,6 +373,10 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
         let argument: IrNode = slot.definition.get_parent()!
         let formal: SemanticSymbol = parameter!
         if argument.semantic_type.get_parent() != formal.semantic_type {
+            return false
+        }
+        // Counted value parameters consume a transfer, except borrowed self.
+        if (argument.kind is Move) != ir_owning_binding(formal) {
             return false
         }
         // A Place resolves at use. A borrowed argument must already be fixed.

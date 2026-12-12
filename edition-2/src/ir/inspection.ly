@@ -132,6 +132,8 @@ func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
         Convert => { append_text(ref output, "\"Convert\"") }
         Copy => { append_text(ref output, "\"Copy\"") }
         Move => { append_text(ref output, "\"Move\"") }
+        Ref => { append_text(ref output, "\"Ref\"") }
+        Unref => { append_text(ref output, "\"Unref\"") }
         NewArray => { append_text(ref output, "\"NewArray\"") }
         FreeArray => { append_text(ref output, "\"FreeArray\"") }
         ArrayLength => { append_text(ref output, "\"ArrayLength\"") }
