@@ -79,6 +79,10 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             selected == declaration.semantic_type &&
             node == node.function.get_parent()!.body.get_child()!.children.get_first())
     }
+    if kind is NewObject {
+        return (count == 0u64 && node.result is Value && symbol != null &&
+            symbol!.kind is Class && symbol!.nominal_type.get_parent() == selected)
+    }
     if kind is ReclaimObject {
         return (declaration.kind is Class && symbol == declaration && node.result is None &&
             count == 1u64 && node.operands.get_first()!.definition.get_parent() ==

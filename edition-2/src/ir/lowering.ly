@@ -627,7 +627,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     value = literal
                     continue
                 }
-                if ((selected.kind is Class && !(expression.kind is SyntaxKind.Name)) ||
+                if ((selected.kind is Class && !(expression.kind is SyntaxKind.Name || expression.kind is SyntaxKind.Call)) ||
                     (selected.kind is Array && !(expression.kind is SyntaxKind.Array ||
                     expression.kind is SyntaxKind.Call || expression.kind is SyntaxKind.Unary))) {
                     return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar expression"))
@@ -677,9 +677,20 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 } else if !(expression.kind is SyntaxKind.Binary) {
                     return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar operation"))
                 }
-                let operation = IrNode(function, kind, IrRole.None, IrResult.Value, selected, expression)
+                let result_type = if target != null { target!.semantic_type! } else { selected }
+                let operation = IrNode(function, kind, IrRole.None, IrResult.Value, result_type, expression)
                 if target != null {
                     ir_select(operation, target!)?
+                    let owner = semantic_constructor(target!)
+                    if owner != null {
+                        // Reserve operand zero now, but do not execute allocation yet.
+                        let allocation = IrNode(function, IrKind.NewObject, IrRole.None,
+                            IrResult.Value, selected, expression)
+                        ir_select(allocation, owner!)?
+                        ir_operand(operation, allocation)?
+                        let receiver: SemanticSymbol = formal!
+                        formal = receiver.parameter_function.get_next()
+                    }
                 } else if kind is Unary || kind is Binary || kind is Convert {
                     operation.operation = ir_operator(source, expression)
                     if operation.operation is IrOperator.None {
@@ -687,8 +698,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     }
                 }
                 if argument == null {
-                    ir_complete(region, operation, ref owners)?
-                    value = operation
+                    ir_finish_operation(region, operation, ref owners, ref value)?
                 } else {
                     schedule_input(ref work, region, argument!, operation, formal)
                 }
@@ -755,12 +765,29 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                             cursor = slot.consumer.get_next()
                         }
                     }
-                    ir_complete(region, consumer, ref owners)?
-                    value = consumer
+                    ir_finish_operation(region, consumer, ref owners, ref value)?
                 }
             }
         }
     }
+    return Result<unit>.Ok(())
+}
+
+// Both empty and nonempty argument lists finish here. Only a
+// constructor receives a still-detached allocation as its first operand.
+func ir_finish_operation(region: IrNode, operation: IrNode, owners: ref [IrNode],
+    value: ref IrNode?) -> Result<unit> {
+    if operation.kind is Call && operation.operands.get_first() != null {
+        let first: IrNode = operation.operands.get_first()!.definition.get_parent()!
+        if first.kind is NewObject && first.parent.get_parent() == null {
+            ir_complete(region, first, ref owners)?
+            ir_append(region, operation)?
+            value = first
+            return Result<unit>.Ok(())
+        }
+    }
+    ir_complete(region, operation, ref owners)?
+    value = operation
     return Result<unit>.Ok(())
 }
 

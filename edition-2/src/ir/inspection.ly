@@ -120,6 +120,7 @@ func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
         ArrayTruncate => { append_text(ref output, "\"ArrayTruncate\"") }
         ArrayPush => { append_text(ref output, "\"ArrayPush\"") }
         SelectField => { append_text(ref output, "\"SelectField\"") }
+        NewObject => { append_text(ref output, "\"NewObject\"") }
         ReclaimObject => { append_text(ref output, "\"ReclaimObject\"") }
     }
     append_text(ref output, ",\"role\":")
