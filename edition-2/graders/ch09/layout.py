@@ -137,7 +137,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='lyric-layout-') as temporary:
         root = Path(temporary)
         cases = [(name, text, False, False) for name, text in CASES]
-        # Chapter 8 requires the no-default-value check in both policies.
+        # Chapter 9 requires the no-default-value check in both policies.
         # A later chapter's unsafe precondition policy must not weaken this gate.
         cases += [(name + ("-unsafe" if unsafe else "-safe"), text, True, unsafe)
                   for name, text in FAILURES for unsafe in (False, True)]

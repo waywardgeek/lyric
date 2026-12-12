@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Chapter 9 migration checks: compiler command follows this script.
+"""Structured IR migration checks: compiler command follows this script.
 
 Run from the repository root. Requires Python 3 and the supported C compiler
 (`CC`, default clang). Temporary source/C/binaries are removed after the run.
@@ -61,7 +61,7 @@ def run(command):
     return subprocess.run(command, capture_output=True, text=True, timeout=30)
 
 
-def main():
+def main(cases):
     command = sys.argv[1:]
     if not command:
         raise SystemExit('usage: c_emission.py COMPILER [ARG ...]')
@@ -78,7 +78,7 @@ def main():
         functions = json.loads(inspected.stdout)['functions']
         assert sum(function['name'] == 'main' for function in functions) == 1
         library_bodies = len(functions) - 1
-        for name, source, bodies, negative in CASES:
+        for name, source, bodies, negative in cases:
             try:
                 lyric = root / (name + '.ly')
                 lyric.write_text(source, encoding='utf-8')
@@ -108,9 +108,5 @@ def main():
                 passed += 1
             except (AssertionError, subprocess.TimeoutExpired) as error:
                 print('FAIL', name, str(error))
-    print(f'{passed}/{len(CASES)} IR C-emission cases passed')
-    return 0 if passed == len(CASES) else 1
-
-
-if __name__ == '__main__':
-    sys.exit(main())
+    print(f'{passed}/{len(cases)} IR C-emission cases passed')
+    return 0 if passed == len(cases) else 1

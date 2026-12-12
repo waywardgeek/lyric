@@ -1,4 +1,4 @@
-"""Retained unsafe-mode checks. Usage: python3 unsafe.py --chapter=6|7|8 DOTNET ASSEMBLY.
+"""Retained unsafe-mode checks. Usage: python3 unsafe.py --chapter=6|7|8|9 DOTNET ASSEMBLY.
 
 Valid programs must emit C and run with exit 0, stdout b'ok', empty stderr at
 -O0/-O2. Unsafe exceptional inputs are emission-only: no runtime result is
@@ -15,10 +15,10 @@ arguments = sys.argv[1:]
 chapter = 6
 if arguments and arguments[0].startswith('--chapter='):
     chapter = int(arguments.pop(0).split('=', 1)[1])
-if chapter not in (6, 7, 8) or not arguments:
-    raise SystemExit('Usage: unsafe.py --chapter=6|7|8 COMPILER [ARG ...]')
+if chapter not in (6, 7, 8, 9) or not arguments:
+    raise SystemExit('Usage: unsafe.py --chapter=6|7|8|9 COMPILER [ARG ...]')
 compiler = arguments
-layouts = ([], ['--soa']) if chapter >= 8 else ([],)
+layouts = ([], ['--soa']) if chapter >= 9 else ([],)
 cc = shlex.split(os.environ.get('CC', 'cc'))
 valid = [
     ('arithmetic', 'func calc(a:i32,b:i32)->i32 { var n=a+b; n*=b; n-=a; n/=b; return -n }; func main() { if calc(6,3)==-7 { print("ok") } }'),

@@ -100,13 +100,13 @@ def main():
     chapter = 4
     if command and command[0].startswith("--chapter="):
         option = command.pop(0)
-        if option not in {"--chapter=4", "--chapter=5", "--chapter=6", "--chapter=7", "--chapter=8"}:
-            raise SystemExit("Supported chapter selections: 4, 5, 6, 7, 8")
+        if option not in {"--chapter=4", "--chapter=5", "--chapter=6", "--chapter=7", "--chapter=8", "--chapter=9"}:
+            raise SystemExit("Supported chapter selections: 4, 5, 6, 7, 8, 9")
         chapter = int(option.split("=", 1)[1])
     if not command:
-        raise SystemExit("Usage: check.py [--chapter=4|5|6|7|8] COMPILER [ARG ...]")
+        raise SystemExit("Usage: check.py [--chapter=4|5|6|7|8|9] COMPILER [ARG ...]")
     cases = list(CASES)
-    if chapter >= 8:
+    if chapter >= 9:
         # Empty class declarations are now checked. This does not assert that
         # construction, lifetime checking or either C storage layout works.
         cases = [("class-declaration-supported", source, None)

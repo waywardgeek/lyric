@@ -1,4 +1,4 @@
-"""Visible Chapter 8 checking cases. Supply the compiler command as trailing args.
+"""Visible Chapter 9 checking cases. Supply the compiler command as trailing args.
 
 Success requires exit 0 and empty stdout/stderr. Rejection requires exit 1,
 empty stdout, and the specified diagnostic code AND message in stderr.
@@ -303,8 +303,8 @@ CASES += [('object-array-whole-replacement',
 
 def main():
     if len(sys.argv) < 2:
-        raise SystemExit("usage: python3 graders/ch08/check.py COMPILER [ARGS...]")
-    with tempfile.TemporaryDirectory(prefix="lyric-ch08-check-") as directory:
+        raise SystemExit("usage: python3 graders/ch09/check.py COMPILER [ARGS...]")
+    with tempfile.TemporaryDirectory(prefix="lyric-ch09-check-") as directory:
         path = pathlib.Path(directory) / "case.ly"
         failures = 0
         for name, source, expected in CASES:
@@ -319,7 +319,7 @@ def main():
             if not passed:
                 failures += 1
                 print(repr((result.returncode, result.stdout, result.stderr)))
-        print(f"{len(CASES)-failures}/{len(CASES)} Chapter 8 checking cases passed")
+        print(f"{len(CASES)-failures}/{len(CASES)} Chapter 9 checking cases passed")
         return bool(failures)
 
 if __name__ == "__main__":

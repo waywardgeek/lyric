@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Public retained Chapter 8 class cases; trailing args select the compiler.
+"""Public retained Chapter 9 class cases; trailing args select the compiler.
 
 The existing independent execution harness checks exact outputs at O0 and O2.
 These first cases are positive construction/lifetime baselines, not full safety
