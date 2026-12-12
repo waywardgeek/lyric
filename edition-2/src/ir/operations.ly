@@ -142,7 +142,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return false
         }
         if kind is FreeArray {
-            return node.result is None
+            return node.result is None && ir_writable(input)
         }
         if kind is Copy {
             return node.result is Value && selected == source
@@ -163,7 +163,8 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
         let other = right.semantic_type.get_parent()!
         if mutation {
-            if !(node.result is Value && selected!.kind is Unit && input.result is Address && source.kind is Array) {
+            if !(node.result is Value && selected!.kind is Unit && input.result is Address && source.kind is Array &&
+                ir_writable(input)) {
                 return false
             }
             if kind is ArrayPush {
@@ -178,6 +179,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
         if kind is Store {
             return (node.result is None && input.result is Address && source == other &&
+                (input.kind is Local || ir_writable(input)) &&
                 (!(source.kind is Array) || right.kind is Move))
         }
         return (node.result is Value && input.result is Value &&
@@ -224,6 +226,30 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     return false
 }
 
+// Each named writable borrow proves its own input. Follow only anonymous
+// captures and projections here. Other operations may not yet have passed
+// arity checking; reject missing inputs and cycles without trusting execution.
+func ir_writable(address: IrNode) -> bool {
+    var current = address
+    var remaining = address.function.get_parent()!.nodes.get_count()
+    while remaining != 0u32 {
+        let symbol = current.symbol.get_parent()
+        if current.kind is Local || current.kind is Borrow && symbol != null {
+            return symbol != null && !symbol!.read_only_storage && !semantic_single_assignment(symbol!)
+        }
+        if !(current.kind is Borrow || current.kind is SelectIndex) {
+            return current.kind is AddressOf || ir_array_temporary(current)
+        }
+        let first = current.operands.get_first()
+        if first == null {
+            return false
+        }
+        current = first!.definition.get_parent()!
+        remaining -= 1u32
+    }
+    return false
+}
+
 func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: SemanticSymbol) -> bool {
     if symbol.ir_users.get_first() != node || symbol.ir_users.get_last() != node {
         return false
@@ -241,7 +267,8 @@ func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: Semanti
     }
     if borrowed {
         let address: IrNode = node.operands.get_first()!.definition.get_parent()!
-        if !(address.result is Address) || address.semantic_type.get_parent() != symbol.semantic_type {
+        if (!(address.result is Address) || address.semantic_type.get_parent() != symbol.semantic_type ||
+            (!symbol.read_only_storage && !ir_writable(address))) {
             return false
         }
     }
@@ -269,6 +296,10 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
         let formal: SemanticSymbol = parameter!
         if (argument.semantic_type.get_parent() != formal.semantic_type ||
             (argument.result is Value) != (formal.acquisition is Value && !(formal.semantic_type!.kind is Array))) {
+            return false
+        }
+        if (argument.result is Address && target.builtin is None &&
+            !(formal.acquisition is ConstRef) && !ir_writable(argument)) {
             return false
         }
         input = slot.consumer.get_next()

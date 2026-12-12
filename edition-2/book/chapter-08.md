@@ -223,6 +223,10 @@ Use three bounded passes:
 
 **Operations.** Check arity, categories, exact types, and semantic identities. Calls use actual parameter scopes and reference roles. A graph may execute numerically in a permissive evaluator and still be malformed here. Constants require matching payloads: absent for unit, Boolean for bool, and representable Integer for an integer type. Byte-array payloads belong to NewArray. Give test fixtures real payloads too, so an unrelated malformed constant cannot mask the defect being tested.
 
+An edit can preserve type and lifetime but lose permission. In `func forward(a: [i32], b: const ref [i32]) { change(a) }`, redirect the argument of `change` to `b`. Both addresses are available. Only `a` permits a mutable borrow. Refuse publication with empty output, leave the edit intact, then redirect back to `a` and publish again.
+
+Check each named writable borrow against its own input. That lets a consumer stop at the nearest named binding instead of retracing every alias. Follow anonymous captures and indexed selections through their first operand. Reject missing inputs and bound the walk by the function’s node count: even unreachable edits undergo operation checks and may contain cycles. Check writes, releases and mutable arguments, but allow a direct store to initialize a scalar local. Initialization does not grant permission to lend an immutable scalar for writing.
+
 Arithmetic uses the existing shared numeric rules. Shifts preserve the left operand type; comparisons allow mixed integer ranges; arithmetic selects its permitted common type. Do not require equal operand types everywhere. Check explicit conversion and wrapping tags rather than inferring them from result types.
 
 Check transfer contracts in both directions: every Move has one consuming use, and every owning consuming operand receives a Move. Borrowed aggregate parameters and nonconsuming builtins are exceptions determined by semantic storage roles, not parameter-name strings. A Move source must be an owning holder, not a non-owning Load or captured address.

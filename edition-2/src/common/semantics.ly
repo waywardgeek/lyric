@@ -87,6 +87,9 @@ value class SemanticFact {
         category: ValueCategory, integer: IntegerConstant)
 }
 
+// A fixed scalar binding cannot supply a writable alias.
+func semantic_single_assignment(symbol: SemanticSymbol) -> bool
+
 // Scalar queries derive from the canonical kind; no cached duplicate metadata.
 // Width returns zero for nonintegers. Range checks reject nonintegers.
 func semantic_integer_width(kind: ScalarKind) -> u64
