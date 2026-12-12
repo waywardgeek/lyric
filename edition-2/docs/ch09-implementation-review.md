@@ -190,3 +190,19 @@ neither recursive definition for scalar Ticket and exactly one copy and one
 resize definition for nested Ticket. Class IR-to-C, basic execution, 12 balance
 comparisons and 212 layout executions passed. No measured speed or resident
 memory claim follows from removing unused text.
+
+## Fully checked campaign
+
+`build/ch09-ir/final01/run.sh` tested `bd45a3ea4a8df2773a9502a82ba040d80550437d`
+with .NET 10.0.403, pinned Chapter 6 lifetime-order bootstrap SHA-256
+`c178224f572c9daf8023790762605c364d59bb149ecaf8782f8743014bc4ba61`
+(no fast wrapper), Apple Clang 21 ARM64. The local runner and command, stream,
+status and artifact receipts are build evidence, not tracked compiler inputs.
+Both O0 and O2 builds and all retained stages passed: 23 stages per compiler,
+plus comparison self-check and 165 PEG cases. All 48 statuses zero, stderr
+empty; both triples of compiler executable, generated C and header hashes
+verified. Chapter 9 selectors: 82 semantic and 100 unsafe checks per compiler.
+Each also passed 154 class checks, 35 ownership IR, 3 IR-to-C, 6 basic cases,
+212 layout executions, 4 reuse and 4 growth comparisons and 12 balance checks.
+Native optimizations within graders are distinct from compiler optimization.
+This is automated conformance through classes, not a self-hosting fixed point.
