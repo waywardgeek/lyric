@@ -235,6 +235,10 @@ Check transfer contracts in both directions: every Move has one consuming use, a
 
 Track pending transfers separately from definition availability. A transfer cannot be abandoned by a return, break, or continue before its designated consumer. Loop backedges preserve entry obligations rather than accumulate new transfers on every iteration. Intervening cleanup remains legal.
 
+Suppose two moves, A and B, are pending before an If. Then consumes A and yields; Else consumes B and yields. Both arms finish with one pending move, but **both** obligations survive the join: each was skipped on one path. Each Move has exactly one consuming occurrence, so two distinct arms cannot both discharge it. When both arms yield, restore the incoming obligations. When only one yields, keep its changes. When neither yields, there is no continuation. If you ever allow multiple consumers, revisit this proof.
+
+Save the incoming count for each open region. When a nested arm consumes an outer move, log which enclosing frame to credit on restoration. Restore the first arm’s decrements before walking its sibling; replay them if only the first arm yields. Require zero outstanding arm-local moves at Yield. At a loop jump, check both the total against loop entry and the outstanding moves born in the regions being left. Otherwise consuming A and creating a new move C could preserve the count while changing what the next iteration owes.
+
 These passes do **not** prove full alias-sensitive holder liveness, storage initialization, balanced ownership on every possible path, or eventual termination. State that limit. Independent ownership execution and runtime regressions provide complementary evidence, not a formal proof that the validator rejects every malformed ownership graph.
 
 ### A well-formed graph can still use dead storage

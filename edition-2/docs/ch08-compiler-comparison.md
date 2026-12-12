@@ -110,3 +110,48 @@ branches and captures grow. They don't measure the resident cost of links.
 Local receipts: `build/ch08-ir/branch01`. The first semantic harness invocation
 forwarded the chapter selector to the compiler; putting it first in the grader
 arguments corrected that run without rebuilding or changing public tests.
+
+## Handwritten model review
+
+At `fa18d8a`, `src/common/ir.ly` and `src/ir/model.ly` total 261 physical
+lines. At `1aa497c`, `compiler/Common/IR.cs` and `compiler/IR/Model.cs` total
+812. These counts include comments and declarations, not generated relationship
+implementations. They measure the source a student maintains, not runtime space.
+
+Both models preserve operand positions. In `add a, a` the consumer owns two
+occurrences. Removing the producer leaves two unresolved inputs; removing the
+consumer destroys both occurrences and unlinks both uses. The Lyric `owns` and
+`refs` declarations put these two policies side by side. Keep explicit preflight
+for edits: generated teardown cannot decide whether a proposed edge is legal.
+
+C# `RemoveUse` and `RemoveOperand` locate a known occurrence with `IndexOf`
+before `RemoveAt`. Even teardown from the last slot searches from the front:
+removing n uses that way can require n + (n−1) + … + 1 comparisons. The two
+Lyric doubly linked relationships unlink a known occurrence directly. Detaching
+n uses still takes n unlinks. The tradeoff is resident links per occurrence and
+no constant-time arbitrary indexing. Ordered passes should follow siblings,
+not repeatedly request the nth item. This is a source-level cost comparison,
+not a measured allocation saving or an attribution of the timing results above.
+
+## Lowering and execution review
+
+The same revisions give 695 lines in `src/ir/lowering.ly` versus 903 in
+`compiler/IR/Lowering.cs` (physical lines, not a complete accounting of shared
+helpers). Both defer work explicitly. Lyric uses a symbol’s unique storage
+user rather than a storage dictionary. Its owner stack records acquisition
+order across open regions. `ReturnValue` secures the result, then `ir_cleanup`
+reads the suffix backwards without popping it: a runtime exit is not the end
+of the compiler’s work on a sibling arm. `Restore` shortens the stack when the
+compiler leaves that scope. This replaces region-owner lookup, not the need to
+emit cleanup on each exit. A false test releases condition owners; the true
+edge keeps them through the body. A break before an allocation must not release it.
+
+`execution.ly` is longer than `ExecutionValidation.cs` (232 versus 175 lines).
+C# copies availability and pending sets and takes explicit unions of obligations.
+That states the rule more directly. Lyric instead restores an ordered prefix of
+definitions and logs cross-region consumption. Keep this design for the common
+case of many available definitions and few transfers: a branch need not copy
+all earlier definitions. The cost is subtler joins and a search up the open
+frames for a nonlocal consumer. Deep nesting with many such consumers is not
+constant work per consumer. Chapter 8 §6 gives the two-move proof and the
+separate loop check; the optimization depends on unique consuming uses.
