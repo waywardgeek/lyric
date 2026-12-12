@@ -222,6 +222,17 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
             Bytes(spelling) => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid constant")) }
         }
         append_text(ref output, ";\n")
+    } else if kind is NewTuple {
+        // All component expressions have already executed in source order.
+        var index = 0u64
+        var input = node.operands.get_first()
+        while input != null {
+            let slot: IrOperand = input!
+            let item: IrNode = slot.definition.get_parent()!
+            append_text(ref output, f"t{id}.f{index} = t{item.output_id};\n")
+            index += 1u64
+            input = slot.consumer.get_next()
+        }
     } else if kind is Call {
         let target = node.symbol.get_parent()!
         append_text(ref output, f"t{id} = ")

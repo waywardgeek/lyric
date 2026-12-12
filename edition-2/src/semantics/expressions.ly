@@ -412,6 +412,36 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
         }
     }
     let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+    if node.kind is SyntaxKind.Tuple {
+        var key = semantic_type_key(ScalarKind.Tuple)
+        var child = node.children.get_first()
+        while child != null {
+            let part: SyntaxNode = child!
+            var context: SemanticType? = null
+            if expected != null && expected!.kind is Tuple {
+                let tuple: SemanticType = expected!
+                let index = len(key.parts)
+                if index < tuple.components.get_length() {
+                    let position = tuple.components.get_at(index)
+                    context = position.target.get_parent()
+                }
+            }
+            let item = semantic_expression(analysis, source, scope, part, context)?
+            let actual = item.semantic_type
+            if actual.kind is Array || actual.kind is Class {
+                return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, part))
+            }
+            if context != null {
+                semantic_require_type(analysis, source, part, context!, actual)?
+                key.parts.push(context!)
+            } else {
+                key.parts.push(actual)
+            }
+            child = part.parent.get_next()
+        }
+        let result = canonical_tuple(table, key)!
+        return Result<SemanticFact>.Ok(SemanticFact(result, ValueCategory.Value, absent))
+    }
     if node.kind is SyntaxKind.Array {
         var element: SemanticType? = null
         if expected != null {

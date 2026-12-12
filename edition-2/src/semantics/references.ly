@@ -78,6 +78,7 @@ func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_fresh_aggregate(source: SourceFile, node: SyntaxNode) -> bool {
     let plain = semantic_unwrap(node)
     if (plain.kind is SyntaxKind.Array || plain.kind is SyntaxKind.String
+        || plain.kind is SyntaxKind.Tuple
         || plain.kind is SyntaxKind.Call || plain.kind is SyntaxKind.If) {
         return true
     }

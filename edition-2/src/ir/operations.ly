@@ -238,6 +238,28 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     if kind is Constant {
         return count == 0u64 && node.result is Value && ir_valid_constant(node.literal, selected!.kind)
     }
+    if kind is NewTuple {
+        if !(node.result is Value && selected!.kind is Tuple) {
+            return false
+        }
+        let tuple: SemanticType = selected!
+        if count != tuple.components.get_length() {
+            return false
+        }
+        var index = 0u64
+        var cursor = node.operands.get_first()
+        while cursor != null {
+            let slot: IrOperand = cursor!
+            let item: IrNode = slot.definition.get_parent()!
+            let position = tuple.components.get_at(index)
+            if !(item.result is Value) || item.semantic_type.get_parent() != position.target.get_parent() {
+                return false
+            }
+            index += 1u64
+            cursor = slot.consumer.get_next()
+        }
+        return true
+    }
     if kind is NewArray {
         if !(node.result is Value && selected!.kind is Array) {
             return false

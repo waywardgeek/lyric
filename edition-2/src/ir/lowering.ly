@@ -683,6 +683,8 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 var formal: SemanticSymbol? = null
                 if expression.kind is SyntaxKind.Array {
                     kind = IrKind.NewArray
+                } else if expression.kind is SyntaxKind.Tuple {
+                    kind = IrKind.NewTuple
                 } else if expression.kind is SyntaxKind.Call {
                     let callee: SyntaxNode = argument!
                     if callee.kind is SyntaxKind.Member {
@@ -774,6 +776,10 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     let input: IrOperand = consumer.operands.get_last()!
                     if input.definition.get_parent()!.result is Address { input.origin = node }
                     formal = parameter.parameter_function.get_next()
+                } else if consumer.kind is NewTuple {
+                    let tuple = consumer.semantic_type.get_parent()!
+                    let position = tuple.components.get_at(consumer.operands.get_count())
+                    ir_value_input(region, consumer, value!, position.target.get_parent()!)?
                 } else if consumer.kind is NewArray || consumer.kind is ArrayPush {
                     var array = consumer.semantic_type.get_parent()!
                     if consumer.kind is ArrayPush {
