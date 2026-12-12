@@ -25,11 +25,24 @@ func ir_write_checked(program: IrProgram, output: ref [u8]) {
         let declaration = function.declaration.get_parent()!
         let source = declaration.declaring_source.get_parent()!
         let root: IrNode = function.body.get_child()!
-        append_text(ref output, "{\"kind\":\"Source\",\"name\":")
+        var owner = declaration.scope.get_parent()!.class_owner.get_parent()
+        if declaration.kind is Class {
+            owner = declaration
+            append_text(ref output, "{\"kind\":\"Destruction\",\"name\":")
+        } else {
+            append_text(ref output, "{\"kind\":\"Source\",\"name\":")
+        }
         append_json(ref output, declaration.name.get_name())
         append_text(ref output, ",\"symbolId\":")
         append_number(ref output, declaration.output_id)
-        append_text(ref output, ",\"ownerClass\":null,\"borrowedReceiver\":false,\"body\":")
+        append_text(ref output, ",\"ownerClass\":")
+        ir_write_class(ref output, owner)
+        if (declaration.kind is Class || declaration.finalizer_owner.get_parent() != null ||
+            semantic_constructor(declaration) != null) {
+            append_text(ref output, ",\"borrowedReceiver\":true,\"body\":")
+        } else {
+            append_text(ref output, ",\"borrowedReceiver\":false,\"body\":")
+        }
         append_number(ref output, root.output_id)
         append_text(ref output, ",\"nodes\":[")
         var item = function.nodes.get_first()
@@ -83,6 +96,14 @@ func ir_labels(program: IrProgram, clear: bool) {
             item = node.function.get_next()
         }
         current = function.program.get_next()
+    }
+}
+
+func ir_write_class(output: ref [u8], owner: SemanticSymbol?) {
+    if owner == null {
+        append_text(ref output, "null")
+    } else {
+        append_number(ref output, owner!.output_id)
     }
 }
 
@@ -182,7 +203,28 @@ func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
         append_text(ref output, ",\"symbolId\":")
         append_number(ref output, selected.output_id)
     }
-    append_text(ref output, ",\"ownerClass\":null,\"classId\":null,\"counted\":false,\"offset\":")
+    // The selected member's owner and the result's leaf class are independent.
+    var owner: SemanticSymbol? = null
+    if symbol != null {
+        owner = symbol!.scope.get_parent()!.class_owner.get_parent()
+    }
+    append_text(ref output, ",\"ownerClass\":")
+    ir_write_class(ref output, owner)
+    var nominal: SemanticSymbol? = null
+    if selected_type != null {
+        var leaf: SemanticType = selected_type!
+        while leaf.element.get_parent() != null {
+            leaf = leaf.element.get_parent()!
+        }
+        nominal = leaf.class_symbol.get_child()
+    }
+    append_text(ref output, ",\"classId\":")
+    ir_write_class(ref output, nominal)
+    if nominal != null && nominal!.counted_class {
+        append_text(ref output, ",\"counted\":true,\"offset\":")
+    } else {
+        append_text(ref output, ",\"counted\":false,\"offset\":")
+    }
     if node.origin == null {
         append_text(ref output, "-1")
     } else {

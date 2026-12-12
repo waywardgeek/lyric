@@ -658,8 +658,19 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     kind = IrKind.NewArray
                 } else if expression.kind is SyntaxKind.Call {
                     let callee: SyntaxNode = argument!
-                    if !(callee.kind is SyntaxKind.Name) {
-                        return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar function"))
+                    if callee.kind is SyntaxKind.Member {
+                        if fact.object_operation is Destroy {
+                            return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected method call"))
+                        }
+                        let method = callee.binding.get_child()!.symbol.get_parent()!
+                        let call = IrNode(function, IrKind.Call, IrRole.None, IrResult.Value, selected, expression)
+                        ir_select(call, method)?
+                        // Evaluate the receiver child, but advance from the callee:
+                        // its next sibling is the first explicit argument.
+                        work.push(LowerTask { step: LowerStep.Input, region: region,
+                            syntax: callee, consumer: call, parameter: method.parameters.get_first(), depth: 0u64 })
+                        schedule(ref work, LowerStep.Expression, region, callee.children.get_first()!)
+                        continue
                     }
                     target = callee.binding.get_child()!.symbol.get_parent()!
                     argument = callee.parent.get_next()
