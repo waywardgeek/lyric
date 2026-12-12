@@ -4,49 +4,26 @@ import "common"
 func CanonicalTypes.CanonicalTypes(self) {}
 
 func semantic_type_key(kind: ScalarKind) -> TypeKey {
+    return TypeKey{tag: semantic_type_tag(kind), element: null, nominal: null, parts: []}
+}
+
+func semantic_type_tag(kind: ScalarKind) -> u64 {
     match kind {
-        ScalarKind.Unit => {
-            return TypeKey{tag: 0u64, element: null, nominal: null}
-        }
-        ScalarKind.Bool => {
-            return TypeKey{tag: 1u64, element: null, nominal: null}
-        }
-        ScalarKind.I8 => {
-            return TypeKey{tag: 2u64, element: null, nominal: null}
-        }
-        ScalarKind.I16 => {
-            return TypeKey{tag: 3u64, element: null, nominal: null}
-        }
-        ScalarKind.I32 => {
-            return TypeKey{tag: 4u64, element: null, nominal: null}
-        }
-        ScalarKind.I64 => {
-            return TypeKey{tag: 5u64, element: null, nominal: null}
-        }
-        ScalarKind.U8 => {
-            return TypeKey{tag: 6u64, element: null, nominal: null}
-        }
-        ScalarKind.U16 => {
-            return TypeKey{tag: 7u64, element: null, nominal: null}
-        }
-        ScalarKind.U32 => {
-            return TypeKey{tag: 8u64, element: null, nominal: null}
-        }
-        ScalarKind.U64 => {
-            return TypeKey{tag: 9u64, element: null, nominal: null}
-        }
-        ScalarKind.F32 => {
-            return TypeKey{tag: 10u64, element: null, nominal: null}
-        }
-        ScalarKind.F64 => {
-            return TypeKey{tag: 11u64, element: null, nominal: null}
-        }
-        ScalarKind.Array => {
-            return TypeKey{tag: 12u64, element: null, nominal: null}
-        }
-        ScalarKind.Class => {
-            return TypeKey{tag: 13u64, element: null, nominal: null}
-        }
+        ScalarKind.Unit => { return 0u64 }
+        ScalarKind.Bool => { return 1u64 }
+        ScalarKind.I8 => { return 2u64 }
+        ScalarKind.I16 => { return 3u64 }
+        ScalarKind.I32 => { return 4u64 }
+        ScalarKind.I64 => { return 5u64 }
+        ScalarKind.U8 => { return 6u64 }
+        ScalarKind.U16 => { return 7u64 }
+        ScalarKind.U32 => { return 8u64 }
+        ScalarKind.U64 => { return 9u64 }
+        ScalarKind.F32 => { return 10u64 }
+        ScalarKind.F64 => { return 11u64 }
+        ScalarKind.Array => { return 12u64 }
+        ScalarKind.Class => { return 13u64 }
+        ScalarKind.Tuple => { return 14u64 }
     }
 }
 
@@ -57,26 +34,38 @@ pub func TypeKey.get_hash(self) -> u64 {
     if self.element != null {
         return self.element!.get_hash() !* 31u64 !+ self.tag
     }
-    return self.tag
+    var hash = self.tag
+    for part in self.parts {
+        hash = hash !* 31u64 !+ part.get_hash()
+    }
+    return hash
 }
 pub func SemanticType.get_hash(self) -> u64 {
     return self.hash_value
 }
 pub func SemanticType.key_equals(self, key: TypeKey) -> bool {
-    let own_key = semantic_type_key(self.kind)
-    if self.kind is ScalarKind.Class {
-        return own_key.tag == key.tag && key.nominal == self && key.element == null
+    if (semantic_type_tag(self.kind) != key.tag || self.element.get_parent() != key.element ||
+        self.components.get_length() != len(key.parts)) {
+        return false
     }
-    return (own_key.tag == key.tag && self.element.get_parent() == key.element &&
-        key.nominal == null)
+    if self.kind is ScalarKind.Class {
+        return key.nominal == self
+    }
+    var index = 0u64
+    for part in key.parts {
+        let position = self.components.get_at(index)
+        if position.target.get_parent() != part {
+            return false
+        }
+        index += 1u64
+    }
+    return key.nominal == null
 }
 
 func SemanticType.SemanticType(self, table: CanonicalTypes, kind: ScalarKind,
-    element: SemanticType?, nominal_name: Sym?) {
+    key: TypeKey, nominal_name: Sym?) {
     self.kind = kind
     self.nominal_name = nominal_name
-    var key = semantic_type_key(kind)
-    key.element = element
     // Initialize every field before exposing self in the nominal lookup key.
     if kind is ScalarKind.Class {
         self.hash_value = nominal_name!.get_hash() !* 31u64 !+ key.tag
@@ -84,8 +73,12 @@ func SemanticType.SemanticType(self, table: CanonicalTypes, kind: ScalarKind,
     } else {
         self.hash_value = key.get_hash()
     }
+    let element = key.element
     if element != null {
         element!.arrays.prepend(self)
+    }
+    for part in key.parts {
+        SemanticTypeComponent(self, part)
     }
     // The factory has checked the complete key before allocating permanence.
     // Required mutation must remain outside assertions, including unsafe builds.
@@ -94,13 +87,13 @@ func SemanticType.SemanticType(self, table: CanonicalTypes, kind: ScalarKind,
 }
 
 func canonical_type(table: CanonicalTypes, kind: ScalarKind) -> SemanticType {
-    assert(!(kind is ScalarKind.Array) && !(kind is ScalarKind.Class))
+    assert(!(kind is ScalarKind.Array) && !(kind is ScalarKind.Class) && !(kind is ScalarKind.Tuple))
     let key = semantic_type_key(kind)
     let existing = table.entries.get(key)
     if existing != null {
         return existing!
     }
-    return SemanticType(table, kind, null, null)
+    return SemanticType(table, kind, key, null)
 }
 
 func canonical_array(element: SemanticType) -> SemanticType {
@@ -111,7 +104,30 @@ func canonical_array(element: SemanticType) -> SemanticType {
     if existing != null {
         return existing!
     }
-    return SemanticType(table, ScalarKind.Array, element, null)
+    return SemanticType(table, ScalarKind.Array, key, null)
+}
+
+func SemanticTypeComponent.SemanticTypeComponent(self, tuple_type: SemanticType,
+    target: SemanticType) {
+    tuple_type.components.append(self)
+    target.component_uses.prepend(self)
+}
+
+func canonical_tuple(table: CanonicalTypes, key: TypeKey) -> SemanticType? {
+    if (key.tag != semantic_type_tag(ScalarKind.Tuple) || key.element != null ||
+        key.nominal != null || len(key.parts) == 0u64) {
+        return null
+    }
+    for part in key.parts {
+        if part.table.get_parent() != table {
+            return null
+        }
+    }
+    let existing = table.entries.get(key)
+    if existing != null {
+        return existing
+    }
+    return SemanticType(table, ScalarKind.Tuple, key, null)
 }
 
 func canonical_nominal(table: CanonicalTypes, declaration: const ref SyntaxNode,
@@ -122,7 +138,8 @@ func canonical_nominal(table: CanonicalTypes, declaration: const ref SyntaxNode,
     }
     // A declaration is the uniqueness check: different declarations with the
     // same spelling deliberately allocate distinct permanent identities.
-    let created = SemanticType(table, ScalarKind.Class, null, name)
+    let key = semantic_type_key(ScalarKind.Class)
+    let created = SemanticType(table, ScalarKind.Class, key, name)
     declaration.nominal_type = created
     return created
 }
@@ -238,6 +255,7 @@ func semantic_scalar_name(kind: ScalarKind) -> [u8] {
         F64 => { "f64" }
         Array => { "array" }
         Class => { "class" }
+        Tuple => { "tuple" }
     }
 }
 

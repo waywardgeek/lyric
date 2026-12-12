@@ -16,9 +16,12 @@ func emission_c_type(kind: ScalarKind) -> [u8] {
         F32 => { "float" }
         F64 => { "double" }
         Array => { "ly_array" }
+        // These representations need a complete type, not just its kind.
+        Tuple => {
+            assert(false)
+            ""
+        }
         Class => {
-            // Nominal identity precedes class lowering. No checked class
-            // expression reaches emission until that integration is complete.
             assert(false)
             ""
         }

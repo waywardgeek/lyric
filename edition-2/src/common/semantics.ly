@@ -4,7 +4,7 @@ alias std.relations as relations
 // Type kinds, including canonical arrays and nominal identities. Element identity lives in the
 // maintained element relationship, not in a spelling or a numeric type ID.
 enum ScalarKind {
-    Unit; Bool; I8; I16; I32; I64; U8; U16; U32; U64; F32; F64; Array; Class
+    Unit; Bool; I8; I16; I32; I64; U8; U16; U32; U64; F32; F64; Array; Class; Tuple
 }
 
 // Value-only lookup key, computed before allocating a permanent type. The tag
@@ -15,6 +15,8 @@ struct TypeKey {
     tag: u64,
     element: SemanticType?,
     nominal: SemanticType?,
+    // Temporary ordered lookup input, never kept on a published type.
+    parts: [SemanticType],
     pub func get_hash(self) -> u64
 }
 
@@ -30,9 +32,9 @@ create_only class SemanticType {
     // Permanent diagnostic spelling; identity is this type, not its name.
     nominal_name: Sym?
     // Call the canonical factories, not this constructor: lookup precedes
-    // allocation. Construction establishes table and element memberships.
+    // allocation. Establish all component links before table insertion.
     func SemanticType(self, table: CanonicalTypes, kind: ScalarKind,
-        element: SemanticType?, nominal_name: Sym?)
+        key: TypeKey, nominal_name: Sym?)
     pub func get_hash(self) -> u64
     pub func key_equals(self, key: TypeKey) -> bool
 }
@@ -53,7 +55,16 @@ relation relations.OneToOne<SemanticType:class_symbol, SemanticSymbol:nominal_ty
 
 // Permanent element types provide direct reverse navigation to array types.
 relation relations.LinkedList<SemanticType:arrays, SemanticType:element> refs
+// Distinct positions can have the same target. Both relationships are permanent.
+create_only class SemanticTypeComponent {
+    func SemanticTypeComponent(self, tuple_type: SemanticType, target: SemanticType)
+}
+relation relations.ArrayList<SemanticType:components, SemanticTypeComponent:tuple_type> refs
+relation relations.LinkedList<SemanticType:component_uses, SemanticTypeComponent:target> refs
+func semantic_type_tag(kind: ScalarKind) -> u64
 func semantic_type_key(kind: ScalarKind) -> TypeKey
+// Null for a malformed key or foreign component. No permanent changes on refusal.
+func canonical_tuple(table: CanonicalTypes, key: TypeKey) -> SemanticType?
 
 // Value-like integer payload: absent or a sign and a full u64 magnitude. This
 // represents signed minima without overflowing an intermediate signed integer.

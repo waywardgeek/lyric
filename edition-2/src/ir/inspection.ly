@@ -128,6 +128,7 @@ func ir_write_scalar(output: ref [u8], kind: ScalarKind) {
         ScalarKind.F64 => { append_text(ref output, "\"F64\"") }
         ScalarKind.Array => { assert(false) }
         ScalarKind.Class => { assert(false) }
+        ScalarKind.Tuple => { assert(false) }
     }
 }
 
