@@ -75,9 +75,25 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected IR result type"))
             }
         } else if (selected == null || selected!.table.get_parent() != table ||
-            (selected!.kind is Class && selected!.class_symbol.get_child() == null) ||
             !(selected!.kind is Array || selected!.kind is Class || selected!.kind is Bool || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
-            return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid scalar IR result type"))
+            return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR result type"))
+        } else if selected!.kind is Array || selected!.kind is Class {
+            // Permanent types outlive their symbols. Even an empty array needs
+            // the current program's leaf policy before we can copy or drop it.
+            var leaf: SemanticType = selected!
+            while leaf.kind is Array {
+                leaf = leaf.element.get_parent()!
+            }
+            if leaf.kind is Class {
+                let owner = leaf.class_symbol.get_child()
+                if owner == null || owner!.ir_body.get_child() == null {
+                    return Result<unit>.Err(Status.error(StatusCode.Internal, "Detached IR class type"))
+                }
+                let body: IrFunction = owner!.ir_body.get_child()!
+                if body.program.get_parent() != node.function.get_parent()!.program.get_parent() {
+                    return Result<unit>.Err(Status.error(StatusCode.Internal, "Foreign IR class type"))
+                }
+            }
         }
         cursor = node.function.get_next()
     }

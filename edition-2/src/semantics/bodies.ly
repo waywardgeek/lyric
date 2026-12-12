@@ -521,7 +521,6 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
                 "main must have no parameters and return unit."))
         }
     }
-    var first_class: SyntaxNode? = null
     var current_source: SourceFile? = compilation.source_files.get_first()
     while current_source != null {
         let source = current_source!
@@ -533,9 +532,6 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
                 continue
             }
             if declaration.kind is SyntaxKind.Class {
-                if first_class == null {
-                    first_class = declaration
-                }
                 var next_member: SyntaxNode? = declaration.children.get_first()
                 while next_member != null {
                     let member: SyntaxNode = next_member!
@@ -550,13 +546,6 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
             current = declaration.parent.get_next()
         }
         current_source = source.sources.get_next()
-    }
-    // Do not publish partial graphs while class lowering is under construction.
-    if first_class != null {
-        let node = first_class!
-        let source = node.declared_symbol.get_parent()!.declaring_source.get_parent()!
-        return Result<unit>.Err(semantic_error(analysis, source,
-            semantic_position(source, node), 306u32, "Unsupported semantic construct: Class."))
     }
     ir_program(analysis)?
     let program = analysis.ir.get_child()!
