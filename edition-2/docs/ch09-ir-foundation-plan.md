@@ -290,6 +290,17 @@ mutable probe with `var b=a` returned 8 through a. Preserve the discrepancy with
 aggregate write-through semantics for resolution, not a changed expectation.
 No optimized compiler, C or chapter acceptance claim.
 
+### Fixed array binding correction
+
+Bill confirmed that the C# compiler returns 8 for the rejected alias example.
+The permission rule was already agreed: a fixed array binding is not a frozen
+descriptor. Apply single assignment to non-array value bindings before and
+after RHS evaluation, on loop writes and on writable reference acquisition.
+Read-only storage permission is independent. Under build/ch08-ir/let01, O0
+build, three independent IR evaluations returning 8 (alias, owner, owner via
+ref), five rejections (308 twice, 323 twice, stale element 326), and Chapter 7
+run.py 112/112 passed. The retained executions still use pre-IR C emission.
+
 ## Cleanup registration belongs to ownership creation
 
 When lowering establishes an owning IR holder, that operation must also push

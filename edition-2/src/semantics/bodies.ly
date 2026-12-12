@@ -146,14 +146,14 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     if !((symbol.kind is SymbolKind.Local) || (symbol.kind is SymbolKind.Parameter)) {
         return Result<unit>.Err(semantic_unsupported(analysis, source, target))
     }
-    if (symbol.acquisition is Acquisition.Value
-        && !symbol.mutable_binding && symbol.possibly_assigned) {
+    let single_assignment = semantic_single_assignment(symbol)
+    if single_assignment && symbol.possibly_assigned {
         let spelling = name.get_name()
         return Result<unit>.Err(semantic_error(analysis, source,
             semantic_position(source, target), 308u32,
             f"Cannot assign immutable binding '{spelling}' again."))
     }
-    if symbol.acquisition is Acquisition.ConstRef {
+    if symbol.acquisition is Acquisition.ConstRef || symbol.read_only_storage {
         return Result<unit>.Err(semantic_error(analysis, source,
             semantic_position(source, target), 323u32,
             "Cannot write through const ref binding."))
@@ -185,8 +185,7 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     // Resolution of a destination is not a read or a store. Publish assignment
     // only after checking RHS, so `x = x` cannot initialize an unreadable x.
     // The RHS may initialize this same immutable binding through a value-if.
-    if (symbol.acquisition is Acquisition.Value
-        && !symbol.mutable_binding && symbol.possibly_assigned) {
+    if single_assignment && symbol.possibly_assigned {
         let spelling = name.get_name()
         return Result<unit>.Err(semantic_error(analysis, source, semantic_position(source, target),
             308u32, f"Cannot assign immutable binding '{spelling}' again."))
@@ -194,7 +193,7 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     let binding = IdentifierBinding(const ref target, symbol)
     target.fact = SemanticFact(symbol.semantic_type!, ValueCategory.Place,
         IntegerConstant { present: false, negative: false, magnitude: 0u64 })
-    if symbol.acquisition is Acquisition.Value {
+    if single_assignment {
         loop_write(analysis, symbol, semantic_position(source, target))
     }
     symbol.definitely_assigned = true

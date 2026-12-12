@@ -123,6 +123,24 @@ Writable nested indexing traverses the original descriptors without copying them
 
 A `let ref` fixes its target, not the referent’s contents. Passing it to another reference parameter forwards the address. Ordinary aggregate reads through it borrow; explicit copies snapshot the owned contents. Replacing an array through it releases the old value in the original slot, but leaving the reference’s scope must not release that slot.
 
+An ordinary array alias also fixes the selected descriptor:
+
+```lyric
+func use() -> i32 {
+    var a = [4]
+    let b = a
+    b = [8]
+    return a[0]
+}
+```
+
+This returns 8. `b` still denotes the same slot. The assignment replaces the
+slot’s contents, not the alias. A reference to the old element cannot survive
+that replacement. The same write is legal for an owning `let` array, but not
+through a `const ref` or a view derived from one. Keep scalar single-assignment
+checks separate from storage permissions, including when checking loop writes
+and acquiring a writable reference.
+
 ## 3. Preserve structure instead of inventing jumps
 
 Use ordered regions and explicit `If` and `While` nodes. `If` has Then and Else regions; only the selected one executes. A continuing branch ends in `Yield`, which supplies the enclosing `If` result. A branch that returns or transfers to a loop does not fabricate a result.

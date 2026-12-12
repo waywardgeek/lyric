@@ -31,6 +31,13 @@ func semantic_acquired_node(source: SourceFile, node: SyntaxNode) -> SyntaxNode 
     return semantic_unwrap(plain)
 }
 
+// A fixed array binding selects a descriptor. Replacing its contents is a
+// storage write, not a change of binding. Check read-only permission separately.
+func semantic_single_assignment(symbol: SemanticSymbol) -> bool {
+    return (symbol.acquisition is Acquisition.Value && !symbol.mutable_binding &&
+        (symbol.semantic_type == null || !(symbol.semantic_type!.kind is ScalarKind.Array)))
+}
+
 // Check the existing place, never manufacture a temporary to satisfy ref.
 // The ordinary expression checker establishes initialization and use bindings.
 func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
@@ -50,20 +57,13 @@ func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
             semantic_position(source, plain), 323u32,
             "Cannot acquire writable ref from const ref storage."))
     }
-    var root: SyntaxNode = plain
-    while root.kind is SyntaxKind.Index {
-        root = semantic_unwrap(root.children.get_first()!)
-    }
-    if root.kind is SyntaxKind.Name {
-        let symbol = root.binding.get_child()!.symbol.get_parent()!
-        if mode is Acquisition.Ref {
-            if (plain.kind is SyntaxKind.Name && !symbol.mutable_binding
-                && symbol.acquisition is Acquisition.Value) {
-                let spelling = symbol.name.get_name()
-                return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                    semantic_position(source, plain), 308u32,
-                    f"Cannot modify immutable binding '{spelling}'."))
-            }
+    if mode is Acquisition.Ref && plain.kind is SyntaxKind.Name {
+        let symbol = plain.binding.get_child()!.symbol.get_parent()!
+        if semantic_single_assignment(symbol) {
+            let spelling = symbol.name.get_name()
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                semantic_position(source, plain), 308u32,
+                f"Cannot modify immutable binding '{spelling}'."))
         }
     }
     let integer = copy fact.integer
