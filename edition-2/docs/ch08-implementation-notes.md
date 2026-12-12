@@ -1,5 +1,24 @@
 # Chapter 8 implementation notes
 
+## Edition 2: structured IR
+
+At `19f4aa2`, inspection and C emission consume the same validated graph.
+The driver can use the checked writers immediately after semantic checking;
+editing clients must recheck before publication. See the [implementation
+review](ch08-implementation-review.md) for retained results and the
+[compiler comparison](ch08-compiler-comparison.md) for the separate timing
+experiment and design review.
+
+The walkthrough illustrates the distinction between order and identity.
+The two constants executed before the lower-numbered NewArray. Move and
+FreeArray selected the same holder, but Return selected the transfer.
+Following the operand links explains why the caller still owns live storage.
+
+## Historical class-first notes (now Chapter 9 work)
+
+The following notes predate the IR-first split. They are not evidence of
+class support in the Chapter 8 compiler.
+
 ## Permanent nominal identity foundation
 
 Bill approved reusing the permanent type identity on reanalysis of the same

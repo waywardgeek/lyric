@@ -16,6 +16,18 @@ navigate without owning. The bold diamond arrow is a counted field.
   definition prevents publication. Removing a consumer removes its uses from
   producers. Never infer execution order from the arena.
 
+## Temporary links during lifetime checking
+
+Neither list owns an instruction. The function arena remains the owner.
+
+- `IrFunction.captures` links candidate Borrow and SelectIndex nodes back
+  through `tracking_function`. Save and restore branch facts on this list.
+  Drain it from the front on every exit, so a singly linked list suffices.
+- `IrNode.selections` links valid interior addresses to `storage_root`.
+  Invalidation removes individual selections, so use doubly linked membership.
+  A stale address leaves this list but stays on the function’s list: a sibling
+  arm may need to restore its validity and reattach it to the root.
+
 ## Meaning
 
 - IrNode reaches its selected SemanticSymbol and permanent SemanticType by

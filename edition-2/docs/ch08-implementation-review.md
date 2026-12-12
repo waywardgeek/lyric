@@ -1,4 +1,39 @@
-# Chapter 8 implementation review — in progress
+# Chapter 8 implementation review — structured IR
+
+## Retained verification
+
+Tested `19f4aa2c8847d4ff837a773367cd5c8c2f576a10` with the checked Chapter 6
+lifetime-order bootstrap (SHA-256
+`c178224f572c9daf8023790762605c364d59bb149ecaf8782f8743014bc4ba61`),
+.NET 10.0.403, Apple Clang 21, Python 3.14.8 and Node 24.20.0. No fast
+wrapper. Local `build/ch08-ir/final01` holds commands, separate streams,
+statuses and hashes. All 34 stages exited zero with empty stderr. Both
+compiler binaries, generated C files and headers matched their saved hashes.
+
+For **each** `OPT=0` and `OPT=2` build, the retained results were:
+
+- Source 82, tokens 58, Unicode 99,826 NFC vectors, all 1,112,064 scalar
+  classifications and seven malformed requests.
+- Recognition 165, trees 74, boundaries 7, semantics 82, runtime 80,
+  control 250, unsafe 56 and arrays 112. Both selectors used `--chapter=8`.
+- Scalar IR 21, ownership IR 57, IR-to-C 30, plus discarded results at
+  native O0 and O2. Native optimization is separate from compiler optimization.
+
+The comparison self-check and separate PEG run (165 fixtures, O0 lexer)
+passed. The [C# comparison](ch08-compiler-comparison.md) distinguishes the
+benchmark at `469c0a7` from this verification. The published Chapter 7 and 8
+walkthrough blocks ran on an optimized development build (`walk01`), not as
+part of the checked campaign. The previous Chapter 7 example failed parsing
+at a statement-style assertion; using calls then exposed an invalid integer
+main. The corrected unit main also lets the bounds example reach LYR006.
+
+This is reference-assisted construction and automated verification, not
+human acceptance, sanitizer evidence, independent reconstruction or a proof
+of ownership balance. Classes still reject at this boundary.
+
+## Historical class-first review (superseded scope)
+
+The status below refers to the earlier class draft, **not** the IR run above.
 
 Chapter 8 is not yet complete or committed. Public class emission was enabled in source after copied-driver runtime verification. Production O0/O2 retained verification is running in `build/ch08/final01`; do not infer its result from this record.
 
