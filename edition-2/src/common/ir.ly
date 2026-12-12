@@ -76,6 +76,10 @@ relation relations.DoublyLinkedList<IrNode:transfers, IrNode:target> refs
 // Temporary local lifetime analysis: a storage root has its still-valid
 // interior selections. Both participants remain owned by the function.
 relation relations.DoublyLinkedList<IrNode:selections, IrNode:storage_root> refs
+
+// Temporary lifetime extension: pending frame updates and cleanup for one
+// tracking walk. Membership says nothing about execution or validity.
+relation relations.LinkedList<IrFunction:captures, IrNode:tracking_function> refs
 relation relations.DoublyLinkedList<SemanticType:ir_nodes, IrNode:semantic_type> refs
 relation relations.DoublyLinkedList<SemanticSymbol:ir_users, IrNode:symbol> refs
 

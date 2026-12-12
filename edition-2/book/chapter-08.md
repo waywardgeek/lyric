@@ -263,6 +263,16 @@ relation relations.DoublyLinkedList<IrNode:selections, IrNode:storage_root> refs
 
 In the local lifetime walk, attach a captured interior address to its root. A mutation of the root invalidates all its interior selections. For a nested mutation, check depths first. Detach invalidated selections so the next mutation need not visit them. Restoring validity for a sibling or loop path must restore membership too. Clear the temporary relationship on success and failure. The function still owns both nodes.
 
+Which addresses need a frame when we enter an If or While? Scanning the arena at each branch makes even a long sequence of scalar tests quadratic. Once per tracking walk, prepend each Borrow and SelectIndex to a second, nonowning list:
+
+```lyric
+relation relations.LinkedList<IrFunction:captures, IrNode:tracking_function> refs
+```
+
+A Local or an AddressOf temporary has independent storage. A Borrow may trace to a formal, and a SelectIndex can reach inside a descriptor. Decide membership by operation alone. Don't follow operands until execution reaches them. Include captures in the condition from the start: they need a loop frame even if their first execution comes later.
+
+Suppose the Then arm grows an array and returns. A stale selection leaves the root's valid list but stays on the function's list. Restore its incoming validity and root membership before checking Else. Save and join frames by walking the function's list, not the arena. On success or failure, drain that list from the front, detach remaining root memberships and clear the facts and frames. This costs structural links on each node and still visits every candidate per transition. It buys the most when captures are sparse.
+
 Start with a doubly linked list when you need to visit children and remove individual members. Once the system works, profile it. Revisit the cost in time **and** bytes per participant. Don't spend a week saving a pointer while another line copies a thousand objects per iteration.
 
 That happened to us. We profiled the compiler checking thousands of `a.push(a[0])` statements. The surprise was in lowering. Our bootstrap generated a copy of the entire pending task array for `copy work[top]`. Parentheses around `work[top]` didn't help. We wanted one independent task before changing the stack:

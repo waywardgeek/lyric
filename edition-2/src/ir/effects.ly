@@ -57,11 +57,10 @@ enum IrStorageStep { Enter, ElseArm, Join, Backedge, Repeat, Leave, Mutate, Clea
 // address was captured. Never chase operands of unexecuted definitions.
 func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> bool {
     var changed = false
-    var cursor = function.nodes.get_first()
+    var cursor = function.captures.get_first()
     while cursor != null {
         let node: IrNode = cursor!
-        cursor = node.function.get_next()
-        if !(node.result is Address) { continue }
+        cursor = node.tracking_function.get_next()
         match step {
             Enter => {
                 node.storage_frames.push(IrStorageFrame {
@@ -93,6 +92,8 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
             }
             Mutate => { node.storage_invalid = true }
             Clear => {
+                function.captures.remove(node)
+                cursor = function.captures.get_first()
                 node.storage_active = false
                 let root = node.storage_root.get_parent()
                 if root != null { root!.selections.remove(node) }
@@ -287,6 +288,20 @@ struct IrLifetimeFrame {
 // yielding condition can be false. No constant-condition reasoning here.
 func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) -> Result<unit> {
     let tracking = local || focus != null
+    if tracking {
+        // Locals and AddressOf temporaries have independent storage. Only
+        // borrows and indexed slots can trace to a foreign parameter or
+        // interior selection. Include even condition definitions up front:
+        // they may still be available on exit, and need the loop frame.
+        var candidate = function.nodes.get_first()
+        while candidate != null {
+            let address: IrNode = candidate!
+            if address.kind is Borrow || address.kind is SelectIndex {
+                function.captures.prepend(address)
+            }
+            candidate = address.function.get_next()
+        }
+    }
     var frames: [IrLifetimeFrame] = []
     var region = function.body.get_child()!
     var cursor = region.children.get_first()

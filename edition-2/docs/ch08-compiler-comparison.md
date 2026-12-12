@@ -88,3 +88,25 @@ about 490 vs 20 ms checking and 1,716 vs 33 ms emitting by differences
 of medians. This is a substantial advantage beyond fixed overhead on
 this mix, not a general language ratio or an isolated phase profile.
 No peak memory, checked-bootstrap build or chapter acceptance claim here.
+
+## Many branches in a single function
+
+Separate development probe, not another C# comparison. In `main`, initialize
+`var x = 0`, then repeat `if x == 1 { x += 1 }` on separate lines. In the
+second variant add `var a = [1]` and `let r = ref a[0]` before the sequence
+and `assert(r == 1)` after it. Three fresh `--check` processes per cell;
+median wall milliseconds, optimized Edition 2 development builds, lifetime
+checks on. Before: frozen compiler above. After: capture list change only.
+
+| Branches | Scalar before | Scalar after | Borrow before | Borrow after |
+| ---: | ---: | ---: | ---: | ---: |
+| 128 | 5.59 | 2.73 | 5.62 | 2.79 |
+| 256 | 15.04 | 3.60 | 14.99 | 3.84 |
+| 512 | 63.35 | 5.42 | 63.45 | 5.95 |
+
+The earlier workload scaled the number of functions, hiding repeated arena
+scans *within* each function. These timings don't bound the case where both
+branches and captures grow. They don't measure the resident cost of links.
+Local receipts: `build/ch08-ir/branch01`. The first semantic harness invocation
+forwarded the chapter selector to the compiler; putting it first in the grader
+arguments corrected that run without rebuilding or changing public tests.
