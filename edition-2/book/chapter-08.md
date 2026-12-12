@@ -178,6 +178,8 @@ Register a conditional's result holder in the enclosing scope only after lowerin
 
 ### Calls have contracts, not one universal ownership rule
 
+Do not infer permission from the absence of `ref`. In `func change(xs: [i32])`, `xs` is a mutable borrow. After `let b = const ref a`, reject `change(b)` at `b` even if the current body never writes. Check permission after matching types. `change(copy b)` instead lends a fresh owner for the call. Byte output is a read-only builtin, not an ordinary mutable parameter.
+
 Evaluate arguments left to right. A return inside a later argument must still clean earlier evaluated owners.
 
 Ordinary aggregate parameters borrow selected storage, including fresh argument owners held by the caller. Keep those owners alive through the call; register the call result before releasing temporary arguments. A borrow into a temporary cannot escape its cleanup. Scalar values need no Move. Explicit reference parameters borrow addresses. Use an address-bearing Borrow parameter for an ordinary array too: resizing it must change the caller’s descriptor.

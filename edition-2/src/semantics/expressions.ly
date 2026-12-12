@@ -612,6 +612,10 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         let fact = semantic_expression(analysis, source, scope, value, expected)?
         if required_mode is Acquisition.Value {
             semantic_require_type(analysis, source, value, expected, fact.semantic_type)?
+            // Ordinary array parameters borrow mutably, unlike byte output builtins.
+            if expected.kind is ScalarKind.Array && function!.builtin is BuiltinKind.None {
+                semantic_writable(analysis, source, value, fact)?
+            }
         } else if fact.semantic_type != expected {
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 semantic_position(source, value), 325u32,
