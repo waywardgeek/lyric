@@ -355,27 +355,65 @@ Report unavailable sanitizer support as unperformed, not passed. In confined mac
 
 ## Take it for a Spin
 
-Historical Edition 1 walkthrough command (adapt to the actual Lyric launcher at chapter entry):
+From `edition-2`, use the built compiler, Python 3 and a C compiler.
+Run this in a Bash subshell. It creates a disposable directory and removes
+it on exit. No installation, network access or credentials are needed.
 
 ```sh
-make spin09 DOTNET=/path/to/dotnet
+(
+set -euo pipefail
+compiler=build/O2/lyric
+work=$(mktemp -d)
+trap 'rm -r "$work"' EXIT
+cat > "$work/main.ly" <<'LY'
+func pair() -> [i32] {
+    return [3, 7];
+}
+func main() {
+    var original = pair();
+    var independent = copy original;
+    original[0] = 9;
+    assert(independent[0] == 3);
+    println("Independent copy survived");
+}
+LY
+"$compiler" --inspect-ir "$work/main.ly" > "$work/ir.json"
+python3 - "$work/ir.json" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1]) as stream:
+    program = json.load(stream)
+pair = next(f for f in program["functions"] if f["name"] == "pair")
+nodes = {node["id"]: node for node in pair["nodes"]}
+body = nodes[pair["body"]]
+steps = [nodes[key] for key in body["children"]]
+for step in steps:
+    print(step["id"], step["kind"], step["operands"])
+array, move, cleanup, result = steps[-4:]
+assert [step["kind"] for step in steps[-4:]] == ["NewArray", "Move", "FreeArray", "Return"]
+assert move["operands"] == cleanup["operands"] == [array["id"]]
+assert result["operands"] == [move["id"]]
+PY
+"$compiler" --emit-c "$work/main.ly" > "$work/main.c"
+cc -std=c11 -O0 "$work/main.c" -o "$work/demo"
+"$work/demo"
+printf 'func main() { missing() }\n' > "$work/bad.ly"
+status=0
+"$compiler" --inspect-ir "$work/bad.ly" > "$work/bad.json" 2> "$work/error" || status=$?
+cat "$work/error"
+test "$status" = 1
+test ! -s "$work/bad.json"
+grep -q 'error LYC301:' "$work/error"
+)
 ```
 
-This builds Release first and runs `tools/spin09.py` using installed Python and
-`CC` (default `cc`). The Python walkthrough performs no installations or network actions; the preceding build permits implicit restore. Use an already-prepared SDK and offline NuGet configuration to exclude restore network access. The script creates
-source, C, and an executable in a disposable temporary directory and removes them
-on exit. No credentials or paid services are involved.
+Read each line as a node ID, an operation and its inputs. Follow the body’s
+children, not the numerical order of IDs. The two constants run before
+`NewArray`, even if their IDs are larger. `Move` takes the payload and empties
+the holder. `FreeArray` cleans that same, now empty holder. `Return` uses the
+transfer, **not** the holder. That is why cleanup does not free the caller’s array.
 
-The script prints its complete source. The program returns `[3, 7]`, copies it,
-changes the first array, and asserts that the copy still contains 3. Inspection
-follows the body’s ordered child links—not arena serialization order—and
-shows `NewArray -> Move -> FreeArray -> Return` for the helper: the returned value
-is transferred before cleanup touches the now-empty temporary. The compiled C
-prints exactly `Independent copy survived` followed by a newline.
-
-Finally the script inspects a program calling an unknown name. Expect exit 1,
-a located LYC301 diagnostic, and no partial JSON. The temporary path in that
-printed diagnostic varies. The script checks exit 1, empty stdout, and the LYC301
-code; it does not compare the location or full diagnostic text. It exits nonzero
-if its checks fail. The Edition 1 record reports this corrected walkthrough passed on its reference compiler;
-your own run and human acceptance are separate evidence.
+The executable prints `Independent copy survived` and a newline. The caller
+changed the original, not the copy. Finally expect a located `LYC301` for
+`missing` and no partial JSON. The temporary path varies.

@@ -258,13 +258,13 @@ Completion requires the cumulative checks, separate PEG comparison, and structur
 
 ## Take it for a Spin
 
-Use a disposable directory and an already-built native candidate. This emits C and runs a local program; it uses no network or credentials and does not install the compiler.
+From `edition-2`, use a disposable directory and an already-built native candidate. This emits C and runs a local program; it uses no network or credentials and does not install the compiler.
 
 ```sh
-CANDIDATE=/absolute/path/to/candidate-executable
+CANDIDATE=build/O2/lyric
 work=$(mktemp -d) || exit 1
 cat > "$work/main.ly" <<'LY'
-func main() -> i32 {
+func main() {
     var numbers: [i32] = [3, 5];
     let original_length = len(numbers);
     numbers.push(8);
@@ -272,13 +272,12 @@ func main() -> i32 {
     independent.resize(5);
     independent[0] = 13;
     numbers.truncate(1);
-    assert original_length == 2u64;
-    assert len(numbers) == 1u64;
-    assert len(independent) == 5u64;
-    assert numbers[0] == 3;
-    assert independent[0] == 13;
-    assert independent[3] == 0;
-    return 0;
+    assert(original_length == 2u64);
+    assert(len(numbers) == 1u64);
+    assert(len(independent) == 5u64);
+    assert(numbers[0] == 3);
+    assert(independent[0] == 13);
+    assert(independent[3] == 0);
 }
 LY
 "$CANDIDATE" --emit-c "$work/main.ly" > "$work/main.c" || exit 1
@@ -289,9 +288,8 @@ rm -r "$work"
 
 Expected: no output and exit zero. The explicit copy owns independent backing;
 resizing and changing it do not change `numbers`. Default growth creates zero
-integer elements. For a bounds demonstration, replace the final return with
-`return numbers[2];`, repeat emission/compilation, and expect exit 1 with
-`LYR006: array index out of bounds` and a Lyric call trace. Do not run that negative
-case under `--unsafe`. Remove the disposable directory after inspecting failures.
-This migrated walkthrough has not yet been performed against the Chapter 7 candidate;
-human use and acceptance remain separate from automated graders.
+integer elements. For a bounds demonstration, insert `assert(numbers[2] == 0);`
+just before the closing brace and rerun the block. Expect exit 1 with
+`LYR006: array index out of bounds` and a Lyric call trace. The index fails
+before the assertion can test the value. Do not run that case under `--unsafe`.
+Remove the disposable directory after inspecting failures.
