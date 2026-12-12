@@ -7,6 +7,28 @@ all of them. This tour covers everything you need to start writing idiomatic
 Lyric. For exact rules and edge cases, there's a dry but complete
 [language specification](../lyric-language-spec.md).
 
+## Idiomatic Lyric is fast
+
+**You must optimize for speed and memory every time you write Lyric**, even
+when today's program is small and nobody has asked how fast it runs. Start
+with the data model. Ask these questions as you write the code:
+
+- **Per object:** How many will exist? An extra eight bytes on a million
+  objects costs eight megabytes. Can you follow a link you already have?
+- **Per iteration:** What do you visit, allocate, copy and release? If you
+  scan the whole input once per item, doubling the input quadruples the work.
+- **Per call:** Does the caller need an independent value? Borrow when you
+  can. `copy` on a nested array duplicates the inner arrays too.
+
+Measure elapsed time and peak memory on realistic inputs. Double the input
+and measure again. Keep safety checks on. If a check is expensive, improve
+how you perform it. Don't make the user turn it off.
+
+When we choose officially preferred libraries for lyriclang.org, **speed
+will weigh heavily**. If you write a library, show how it compares with
+alternatives on the same workloads, with the same safety guarantees. Report
+peak memory alongside speed.
+
 ---
 
 ## Compile and Run

@@ -165,11 +165,43 @@ then have your agent reconstruct it for a newer edition. Keeping up means
 carrying that understanding forward, adapting the specification where needed,
 and verifying the new implementation—not manually chasing every language change.
 
-## A systems language prepared for performance
+## Idiomatic Lyric is fast
 
-Lyric is designed to become the world's most efficient systems programming
-language. Its secret weapon is **Struct-of-Arrays (SoA) as the default memory
-layout** for class data.
+Our goal is to make Lyric the world's most efficient systems programming
+language.
+
+If programs written in Lyric are slow, Lyric dies. Nobody choosing a systems
+language should have to listen to us explain how fast their program *could*
+have been if only we'd taken more care writing the compiler or the library.
+
+**You must care about speed and memory use 100% of the time.** That goes for
+humans and AI agents alike. It starts when you decide what an object contains,
+who owns it and how to get to it. It applies even to code you expect to run
+only once. Once on how much data?
+
+Suppose you need to find every instruction that uses a particular result.
+You could search the entire function. Now do that once for every result.
+A thousand instructions and a thousand results give you a million instructions
+to examine. Instead, when you connect an operand to its definition, maintain
+the reverse link too. Now you can go straight to the uses. You pay for those
+links in memory, so count them. Measure both time and space on real programs.
+
+We owe our users fast builds **with memory safety**. If lifetime checking
+makes compilation painfully slow, we have a compiler problem. It's our job
+to fix it, not our users' job to turn lifetime checking off.
+
+When we choose officially preferred libraries for lyriclang.org, **we’ll give
+speed a lot of weight**. A library author makes a design decision once.
+Every program that uses that library pays for it.
+
+Compare competing implementations on the same jobs. If the caller needs an
+independent copy, time both libraries delivering that copy. If one returns a
+borrowed view, include the work the caller still has to do. Keep the safety
+guarantees the same and show how much memory each implementation uses.
+
+### Memory layout matters
+
+Lyric lets you compare two layouts for the same class data.
 
 Most languages lay out objects in memory the way you'd expect: each object's
 fields are stored together (Array-of-Structs). This is intuitive but
@@ -219,21 +251,17 @@ Lyric has three safety modes, selected at compile time:
 
 | Mode | Flag | Purpose |
 | --- | --- | --- |
-| **Safe** | *(default)* | Full runtime checks: arithmetic overflow, array bounds, assertions. This is the mode you develop in. |
-| **Debug** | `--debug` | Safe checks plus compiler-internal diagnostics like call-stack tracking. For debugging the compiler itself. |
-| **Unsafe** | `--unsafe` | Removes all runtime checks, including assertion evaluation and its side effects. For benchmarking code you've already verified in safe mode. |
+| **Safe** | *(default)* | Checks arithmetic, bounds and assertions. Design and measure for this mode. |
+| **Debug** | `--debug` | Safe checks plus compiler-internal diagnostics like call-stack tracking. |
+| **Unsafe** | `--unsafe` | Omits selected runtime checks. A false assertion does not report failure. |
 
-Safe mode is always the default. Unsafe mode is for two situations: benchmarking,
-and speed-critical production code where you assert that your program won't hit
-any runtime checks. If you're wrong, the program doesn't crash gracefully — it
-loses its memory safety property. The tradeoff is real performance for real
-responsibility.
+In Edition 2, both safe and unsafe programs evaluate each assertion condition
+once, including its side effects. The older bootstrap skips unsafe assertion
+arguments entirely. Keep required work outside assertions when using it.
 
-As AI becomes better at verifying code correctness, we expect programs to safely
-migrate from safe to unsafe mode — with AI providing the confidence that today
-requires extensive manual testing. This further accelerates the
-self-improvement cycle: faster code means faster compilation means faster
-evolution.
+Unsafe mode can help measure the cost of a check. It cannot tell you whether
+removing the check was correct. An out-of-bounds access that would have
+stopped a safe program can corrupt memory instead.
 
 ## Objects own each other
 
