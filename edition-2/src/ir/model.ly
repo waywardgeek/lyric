@@ -45,7 +45,7 @@ func IrNode.IrNode(self, function: IrFunction, kind: IrKind, role: IrRole,
     self.storage_seen = false
     self.storage_invalid = false
     self.storage_frames = []
-    self.inspection_id = 0u64
+    self.output_id = 0u64
     self.origin = origin
     function.nodes.append(self)
     if semantic_type != null {

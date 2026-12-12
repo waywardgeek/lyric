@@ -3,54 +3,29 @@ import "common"
 
 func emission_literal(source: SourceFile, node: SyntaxNode) -> EmissionConstant {
     let token = semantic_literal_token(source, node)
-    return emission_constant(source.sources.get_parent()!, token.value)
+    return source.sources.get_parent()!.constants.get(std.sym(token.value))!
 }
 
 func emission_prepare(compilation: Compilation) {
-    // Re-emission replaces the pool and symbol names; no stale ordinal is valid.
+    // Rebuild from the current graph, including literals introduced by edits.
     while compilation.constants.get_first() != null {
         compilation.constants.get_first()!.destroy()
     }
-    let analysis = compilation.analysis.get_child()!
-    var scope_cursor = analysis.scopes.get_first()
-    while scope_cursor != null {
-        let scope: SemanticScope = scope_cursor!
-        var symbol_cursor = scope.symbols.get_first()
-        while symbol_cursor != null {
-            let symbol: SemanticSymbol = symbol_cursor!
-            symbol.emission_ordinal = EMISSION_UNASSIGNED
-            symbol_cursor = symbol.scope.get_next()
+    let program = compilation.analysis.get_child()!.ir.get_child()!
+    var current = program.functions.get_first()
+    while current != null {
+        let function: IrFunction = current!
+        var item = function.nodes.get_first()
+        while item != null {
+            let node: IrNode = item!
+            match node.literal {
+                Bytes(spelling) => {
+                    let constant = emission_constant(compilation, spelling)
+                }
+                _ => {}
+            }
+            item = node.function.get_next()
         }
-        scope_cursor = scope.analysis.get_next()
-    }
-    var ordinal = 0u64
-    var source: SourceFile? = compilation.source_files.get_first()
-    while source != null {
-        let current: SourceFile = source!
-        let root: SyntaxNode = current.syntax_root!
-        var node: SyntaxNode = root
-        while true {
-            let symbol = node.declared_symbol.get_parent()
-            if symbol != null {
-                symbol!.emission_ordinal = ordinal
-                ordinal += 1u64
-            }
-            if node.kind is SyntaxKind.String {
-                let constant = emission_literal(current, node)
-            }
-            let child = node.children.get_first()
-            if child != null {
-                node = child!
-                continue
-            }
-            while node != root && node.parent.get_next() == null {
-                node = node.parent.get_parent()!
-            }
-            if node == root {
-                break
-            }
-            node = node.parent.get_next()!
-        }
-        source = current.sources.get_next()
+        current = function.program.get_next()
     }
 }

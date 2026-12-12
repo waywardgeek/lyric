@@ -77,7 +77,7 @@ func emission_owner_cleanup(state: ref EmissionState, owner: EmissionOwner) {
         let prefix = if owner.storage is EmissionStorage.Binding { "v" } else { "t" }
         let object_class = owner.semantic_type.class_symbol.get_child()!
         append_text(ref state.output,
-            f"ly_c{object_class.emission_ordinal}_release(&{prefix}{owner.temporary}, ly_owner_{prefix}{owner.temporary});\n")
+            f"ly_c{object_class.output_id}_release(&{prefix}{owner.temporary}, ly_owner_{prefix}{owner.temporary});\n")
     }
 }
 
@@ -133,7 +133,7 @@ func emission_array_value(state: ref EmissionState, source: SourceFile,
         append_text(ref state.output, f"{qualifier}ly_array *t{temporary} = p{temporary};\n")
     } else if node.kind is SyntaxKind.Name {
         let symbol = node.binding.get_child()!.symbol.get_parent()!
-        append_text(ref state.output, f"ly_array *t{temporary} = v{symbol.emission_ordinal};\n")
+        append_text(ref state.output, f"ly_array *t{temporary} = v{symbol.output_id};\n")
     } else if (node.kind is SyntaxKind.Group) || (node.kind is SyntaxKind.Expression) {
         let value = values[start]
         append_text(ref state.output, f"ly_array *t{temporary} = t{value};\n")
@@ -179,7 +179,7 @@ func emission_array_value(state: ref EmissionState, source: SourceFile,
                     if (element.kind is ScalarKind.Class
                         && element.class_symbol.get_child()!.counted_class) {
                         let object_class = element.class_symbol.get_child()!
-                        append_text(ref state.output, f"ly_c{object_class.emission_ordinal}_retain(t{value}, ")
+                        append_text(ref state.output, f"ly_c{object_class.output_id}_retain(t{value}, ")
                         emission_site(ref state.output, source, child!)
                         append_text(ref state.output, ")")
                     } else {
@@ -286,7 +286,7 @@ func emission_array_method(state: ref EmissionState, source: SourceFile,
             if (element.kind is ScalarKind.Class
                 && element.class_symbol.get_child()!.counted_class) {
                 let object_class = element.class_symbol.get_child()!
-                append_text(ref state.output, f"ly_c{object_class.emission_ordinal}_retain(t{argument}, ")
+                append_text(ref state.output, f"ly_c{object_class.output_id}_retain(t{argument}, ")
                 emission_site(ref state.output, source, callee)
                 append_text(ref state.output, ")")
             } else {
@@ -310,7 +310,7 @@ func emission_array_operation(semantic_type: SemanticType, operation: [u8]) -> [
     }
     if leaf.kind is ScalarKind.Class {
         let object_class = leaf.class_symbol.get_child()!
-        return f"ly_c{object_class.emission_ordinal}_array_{operation}"
+        return f"ly_c{object_class.output_id}_array_{operation}"
     }
     return f"ly_array_{operation}"
 }

@@ -40,9 +40,6 @@ func semantic_writable(analysis: SemanticAnalysis, source: SourceFile,
 // Installed identity, independent of user spelling or declaration storage.
 enum BuiltinKind { None; Print; Println; Assert; Length; Capacity; }
 
-// Emission-only symbol names are invalid outside the preparation/emission pass.
-const EMISSION_UNASSIGNED: u64 = 18446744073709551615u64
-
 // Value-only branch snapshot: no object handles or independent model lifetime.
 // Each active conditional frames all prepared locals in its enclosing scopes,
 // including future declarations. Those remain invisible to source lookup, and
@@ -107,11 +104,8 @@ class SemanticSymbol {
     assignment_frames: [AssignmentFrame]
     // Empty outside active loops; body-local symbols have no frame for that loop.
     loop_frames: [LoopFrame]
-    // Temporary emission extension: C declaration number, assigned by the
-    // preparation pass before any body is emitted. Never used for lookup.
-    emission_ordinal: u64
-    // Temporary inspection extension: document-wide label, zero outside a dump.
-    inspection_id: u64
+    // Temporary document-wide label for inspection or C. Zero between outputs.
+    output_id: u64
 
     // Registers with scope and, when present, retains the declaration through
     // its maintained relationship. The caller checks duplicate names first.

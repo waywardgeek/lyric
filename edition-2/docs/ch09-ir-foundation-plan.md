@@ -572,3 +572,17 @@ model implicit release dependencies too; explicit calls alone won't cover them.
 build/ch08-ir/retire01: fast bootstrap O0 build, semantics 82/82, arrays 112/112,
 scalar IR 21/21 and ownership IR 57/57, all statuses zero and stderr empty.
 No peak memory measurement, optimized candidate or IR-backed C evidence yet.
+
+### Output preparation (transitional)
+
+C and inspection can share one scratch output_id per node and symbol: label
+from arena and symbol relationships, not syntax order, and clear after each
+nonoverlapping output. The constant pool now uses exact IR byte Syms. The old
+body still consumes source tokens to look them up; don't expose editable C
+until all bodies consume the same graph. Clear provisional C on failure and
+reject internal errors even when there is no source diagnostic. Class-specific
+labels will need their own traversal when Chapter 9 admits classes again.
+
+build/ch08-ir/output01 fast O0 build and semantics 82, arrays 112, scalar 21,
+ownership 57 passed, five statuses zero and empty stderr. Removed one obsolete
+comment afterward. No edited graph, failure-path or IR C proof from these runs.

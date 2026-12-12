@@ -16,8 +16,7 @@ pub func EmissionConstant.key_equals(self, key: Sym) -> bool {
     return self.spelling == key
 }
 
-func emission_constant(compilation: Compilation, bytes: [u8]) -> EmissionConstant {
-    let spelling = std.sym(bytes)
+func emission_constant(compilation: Compilation, spelling: Sym) -> EmissionConstant {
     let existing = compilation.constants.get(spelling)
     if existing != null {
         return existing!

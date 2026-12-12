@@ -210,7 +210,15 @@ ffi func main() {
                 if emit_mode && parsed.code == 0u32 {
                     match emission_program(compilation, ref emission) {
                         Ok(ignored) => {}
-                        Err(status) => { parsed = copy analysis.diagnostic; }
+                        Err(error) => {
+                            parsed = copy analysis.diagnostic
+                            if parsed.code == 0u32 {
+                                let written = write_bytes(2u32, "error: C emission failed.\n")
+                                compilation.destroy()
+                                let status = host_status(1)
+                                return
+                            }
+                        }
                     }
                 }
             }

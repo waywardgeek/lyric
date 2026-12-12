@@ -16,7 +16,7 @@ func emission_named_address(output: ref [u8], source: SourceFile,
     if (symbol.acquisition is Acquisition.Value) && !(symbol.semantic_type!.kind is ScalarKind.Array) {
         append_text(ref output, "&")
     }
-    append_text(ref output, f"v{symbol.emission_ordinal}")
+    append_text(ref output, f"v{symbol.output_id}")
     return Result<unit>.Ok(())
 }
 

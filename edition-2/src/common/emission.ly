@@ -20,7 +20,7 @@ relation relations.HashIndex<Compilation:constants, EmissionConstant:compilation
 // Reuses an existing constant or constructs one after lookup. Decoded bytes may
 // include zero; no source spelling, escaping, or Unicode normalization is used.
 // The returned ordinary handle remains valid while its compilation owns it.
-func emission_constant(compilation: Compilation, bytes: [u8]) -> EmissionConstant
+func emission_constant(compilation: Compilation, spelling: Sym) -> EmissionConstant
 
 // Formatting operations append to the caller's owning output buffer. C strings
 // use fixed-width octal escapes for nonportable bytes, preserving UTF-8 and NUL.
@@ -35,8 +35,7 @@ func emission_integer(output: ref [u8], value: IntegerConstant, kind: ScalarKind
 // Allocation-integrity checks remain mandatory in unsafe output.
 func emission_runtime(output: ref [u8], unsafe_mode: bool)
 
-// Requires successfully checked, unchanged syntax and tokens. Assign all user
-// declaration names and collect decoded strings before writing C declarations.
+// Collect interned literal payloads from checked IR before writing declarations.
 func emission_prepare(compilation: Compilation)
 // Declare nominal handles before storage and signatures that reference classes.
 func emission_class_handle(output: ref [u8], object_class: SemanticSymbol,

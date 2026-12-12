@@ -51,8 +51,8 @@ class IrNode {
     storage_seen: bool
     storage_invalid: bool
     storage_frames: [IrStorageFrame]
-    // Temporary inspection extension: function-local label, zero outside a dump.
-    inspection_id: u64
+    // Temporary function-local label for inspection or C. Zero between outputs.
+    output_id: u64
     // Retain the actual syntax, not a cached location. The enclosing declaration
     // supplies its source. Keep accepted syntax stable for the analysis lifetime.
     origin: SyntaxNode?
@@ -108,6 +108,8 @@ func ir_lower(program: IrProgram) -> Result<unit>
 func ir_validate(program: IrProgram) -> Result<unit>
 // Check structure, operation contracts, execution and storage on the fixed graph.
 func ir_check(program: IrProgram) -> Result<unit>
+// Label a fixed program for one nonoverlapping output pass. Clear on every exit.
+func ir_labels(program: IrProgram, clear: bool)
 // Immediate serialization only: no edits between ir_check and this call.
 func ir_write_checked(program: IrProgram, output: ref [u8])
 // Revalidate before serialization. On refusal output is empty; the caller

@@ -28,9 +28,9 @@ func ir_write_checked(program: IrProgram, output: ref [u8]) {
         append_text(ref output, "{\"kind\":\"Source\",\"name\":")
         append_json(ref output, declaration.name.get_name())
         append_text(ref output, ",\"symbolId\":")
-        append_number(ref output, declaration.inspection_id)
+        append_number(ref output, declaration.output_id)
         append_text(ref output, ",\"ownerClass\":null,\"borrowedReceiver\":false,\"body\":")
-        append_number(ref output, root.inspection_id)
+        append_number(ref output, root.output_id)
         append_text(ref output, ",\"nodes\":[")
         var item = function.nodes.get_first()
         while item != null {
@@ -55,10 +55,10 @@ func ir_write_checked(program: IrProgram, output: ref [u8]) {
 // give a declaration its label before we reach that function's body.
 func ir_label(symbol: SemanticSymbol, last: ref u64, clear: bool) {
     if clear {
-        symbol.inspection_id = 0u64
-    } else if symbol.inspection_id == 0u64 {
+        symbol.output_id = 0u64
+    } else if symbol.output_id == 0u64 {
         last = last + 1u64
-        symbol.inspection_id = last
+        symbol.output_id = last
     }
 }
 
@@ -75,7 +75,7 @@ func ir_labels(program: IrProgram, clear: bool) {
             if !clear {
                 number = number + 1u64
             }
-            node.inspection_id = number
+            node.output_id = number
             let symbol = node.symbol.get_parent()
             if symbol != null {
                 ir_label(symbol!, ref last, clear)
@@ -88,7 +88,7 @@ func ir_labels(program: IrProgram, clear: bool) {
 
 func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
     append_text(ref output, "{\"id\":")
-    append_number(ref output, node.inspection_id)
+    append_number(ref output, node.output_id)
     append_text(ref output, ",\"kind\":")
     match node.kind {
         Region => { append_text(ref output, "\"Region\"") }
@@ -176,7 +176,7 @@ func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
         let selected: SemanticSymbol = symbol!
         append_json(ref output, selected.name.get_name())
         append_text(ref output, ",\"symbolId\":")
-        append_number(ref output, selected.inspection_id)
+        append_number(ref output, selected.output_id)
     }
     append_text(ref output, ",\"ownerClass\":null,\"classId\":null,\"counted\":false,\"offset\":")
     if node.origin == null {
@@ -190,7 +190,7 @@ func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
     if loop == null {
         append_text(ref output, "null")
     } else {
-        append_number(ref output, loop!.inspection_id)
+        append_number(ref output, loop!.output_id)
     }
     append_text(ref output, ",\"literal\":")
     var payload: [u8] = []
@@ -229,7 +229,7 @@ func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
     var child = node.children.get_first()
     while child != null {
         let nested: IrNode = child!
-        append_number(ref output, nested.inspection_id)
+        append_number(ref output, nested.output_id)
         child = nested.parent.get_next()
         if child != null {
             output.push(44u8)
@@ -239,7 +239,7 @@ func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
     var input = node.operands.get_first()
     while input != null {
         let operand: IrOperand = input!
-        append_number(ref output, operand.definition.get_parent()!.inspection_id)
+        append_number(ref output, operand.definition.get_parent()!.output_id)
         input = operand.consumer.get_next()
         if input != null {
             output.push(44u8)

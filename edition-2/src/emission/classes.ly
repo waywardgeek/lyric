@@ -6,7 +6,7 @@ import "common"
 // All allocation checks remain active in unsafe programs.
 func emission_class_handle(output: ref [u8], object_class: SemanticSymbol,
     layout: ClassLayout) {
-    let id = object_class.emission_ordinal
+    let id = object_class.output_id
     if layout is ClassLayout.Aos {
         append_text(ref output, f"typedef struct ly_c{id}_record *ly_c{id};\n")
     } else {
@@ -16,7 +16,7 @@ func emission_class_handle(output: ref [u8], object_class: SemanticSymbol,
 
 func emission_class_storage(output: ref [u8], object_class: SemanticSymbol,
     layout: ClassLayout) {
-    let id = object_class.emission_ordinal
+    let id = object_class.output_id
     let declaration: SyntaxNode = object_class.declaration.get_child()!
     if layout is ClassLayout.Aos {
         append_text(ref output, f"struct ly_c{id}_record {{\n    ly_c{id} next;\n    uint64_t refs;\n    unsigned char state;\n")
@@ -36,9 +36,9 @@ func emission_class_storage(output: ref [u8], object_class: SemanticSymbol,
             }
             append_text(ref output, emission_storage_type(field.semantic_type!))
             if layout is ClassLayout.Aos {
-                append_text(ref output, f" f{field.emission_ordinal};\n")
+                append_text(ref output, f" f{field.output_id};\n")
             } else {
-                append_text(ref output, f" *ly_f{field.emission_ordinal};\n")
+                append_text(ref output, f" *ly_f{field.output_id};\n")
             }
         }
         cursor = node.parent.get_next()
@@ -87,10 +87,10 @@ func emission_class_storage(output: ref [u8], object_class: SemanticSymbol,
                 let field = node.declared_symbol.get_parent()!
                 append_text(ref output, "            ")
                 append_text(ref output, emission_storage_type(field.semantic_type!))
-                append_text(ref output, f" *field{field.emission_ordinal} = ly_array_new(count, sizeof(*field{field.emission_ordinal}), site).data;\n")
-                append_text(ref output, f"            memset(field{field.emission_ordinal}, 0, (size_t)count * sizeof(*field{field.emission_ordinal}));\n")
-                append_text(ref output, f"            if (ly_c{id}_capacity) memcpy(field{field.emission_ordinal}, ly_f{field.emission_ordinal}, (size_t)ly_c{id}_capacity * sizeof(*field{field.emission_ordinal}));\n")
-                append_text(ref output, f"            free(ly_f{field.emission_ordinal});\n            ly_f{field.emission_ordinal} = field{field.emission_ordinal};\n")
+                append_text(ref output, f" *field{field.output_id} = ly_array_new(count, sizeof(*field{field.output_id}), site).data;\n")
+                append_text(ref output, f"            memset(field{field.output_id}, 0, (size_t)count * sizeof(*field{field.output_id}));\n")
+                append_text(ref output, f"            if (ly_c{id}_capacity) memcpy(field{field.output_id}, ly_f{field.output_id}, (size_t)ly_c{id}_capacity * sizeof(*field{field.output_id}));\n")
+                append_text(ref output, f"            free(ly_f{field.output_id});\n            ly_f{field.output_id} = field{field.output_id};\n")
             }
             cursor = node.parent.get_next()
         }
@@ -101,7 +101,7 @@ func emission_class_storage(output: ref [u8], object_class: SemanticSymbol,
             let node: SyntaxNode = cursor!
             if node.kind is SyntaxKind.Field {
                 let field = node.declared_symbol.get_parent()!
-                append_text(ref output, f"    memset(&ly_f{field.emission_ordinal}[result], 0, sizeof(ly_f{field.emission_ordinal}[result]));\n")
+                append_text(ref output, f"    memset(&ly_f{field.output_id}[result], 0, sizeof(ly_f{field.output_id}[result]));\n")
             }
             cursor = node.parent.get_next()
         }
@@ -113,7 +113,7 @@ func emission_class_storage(output: ref [u8], object_class: SemanticSymbol,
 // lookup or address reconstruction is needed beyond the selected layout.
 func emission_field_place(output: ref [u8], field: SemanticSymbol,
     receiver: u64, layout: ClassLayout) {
-    let id = field.emission_ordinal
+    let id = field.output_id
     if layout is ClassLayout.Aos {
         append_text(ref output, f"t{receiver}->f{id}")
     } else {
@@ -125,7 +125,7 @@ func emission_field_place(output: ref [u8], field: SemanticSymbol,
 // field address survives the hook: user code can grow this class's columns.
 func emission_class_destroy(output: ref [u8], object_class: SemanticSymbol,
     layout: ClassLayout) {
-    let id = object_class.emission_ordinal
+    let id = object_class.output_id
     append_text(ref output, f"static void ly_c{id}_destroy(ly_c{id} value, ly_site site) {{\n")
     if layout is ClassLayout.Aos {
         append_text(ref output, "    if (!value || value->state != 1) {\n")
@@ -140,7 +140,7 @@ func emission_class_destroy(output: ref [u8], object_class: SemanticSymbol,
     }
     let hook = object_class.finalizer.get_child()
     if hook != null {
-        append_text(ref output, f"    (void)f{hook!.emission_ordinal}(value);\n")
+        append_text(ref output, f"    (void)f{hook!.output_id}(value);\n")
     }
     var cursor: SyntaxNode? = object_class.declaration.get_child()!.children.get_last()
     while cursor != null {
@@ -150,7 +150,7 @@ func emission_class_destroy(output: ref [u8], object_class: SemanticSymbol,
             let field = node.declared_symbol.get_parent()!
             let semantic_type = field.semantic_type!
             if semantic_type.kind is ScalarKind.Array {
-                let ordinal = field.emission_ordinal
+                let ordinal = field.output_id
                 let depth = emission_array_depth(semantic_type)
                 if layout is ClassLayout.Aos {
                     append_text(ref output, f"    ly_array saved{ordinal} = value->f{ordinal};\n    value->f{ordinal} = (ly_array){{0}};\n")
@@ -202,7 +202,7 @@ func emission_class_destroy(output: ref [u8], object_class: SemanticSymbol,
 // one reference per initialized slot; ordinary handles remain nonowning.
 func emission_class_arrays(output: ref [u8], source: SourceFile,
     object_class: SemanticSymbol) {
-    let id = object_class.emission_ordinal
+    let id = object_class.output_id
     append_text(ref output, f"static const ly_site ly_c{id}_array_site = ")
     emission_site(ref output, source, object_class.declaration.get_child()!)
     append_text(ref output, ";\n")

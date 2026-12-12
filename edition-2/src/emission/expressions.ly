@@ -101,7 +101,7 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
                 if !(symbol.acquisition is Acquisition.Value) {
                     append_text(ref state.output, "*")
                 }
-                append_text(ref state.output, f"v{symbol.emission_ordinal}")
+                append_text(ref state.output, f"v{symbol.output_id}")
             } else if node.kind is SyntaxKind.Member {
                 let field = node.binding.get_child()!.symbol.get_parent()!
                 emission_field_place(ref state.output, field, values[start],
@@ -198,7 +198,7 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
                     let receiver = node.children.get_first()!.children.get_first()!
                     let object_class = receiver.fact!.semantic_type.class_symbol.get_child()!
                     append_text(ref state.output, "(ly_unit){0};\n")
-                    append_text(ref state.output, f"ly_c{object_class.emission_ordinal}_destroy(t{values[start]}, ")
+                    append_text(ref state.output, f"ly_c{object_class.output_id}_destroy(t{values[start]}, ")
                     emission_site(ref state.output, source, node)
                     append_text(ref state.output, ")")
                 } else {
@@ -220,7 +220,7 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
                     if node.kind is SyntaxKind.Index {
                         // Hold the evaluated value independently of the array slot
                         // and the container's enclosing cleanup region.
-                        append_text(ref state.output, f"t{temporary} = ly_c{object_class.emission_ordinal}_retain(t{temporary}, ")
+                        append_text(ref state.output, f"t{temporary} = ly_c{object_class.output_id}_retain(t{temporary}, ")
                         emission_site(ref state.output, source, node)
                         append_text(ref state.output, ");\n")
                     }
@@ -407,11 +407,11 @@ func emission_call(state: ref EmissionState, source: SourceFile,
         if constructor != null {
             // The result declaration receives a fresh handle after all arguments
             // have evaluated. Its constructor body itself returns only unit.
-            append_text(ref state.output, f"ly_c{constructor!.emission_ordinal}_new(")
+            append_text(ref state.output, f"ly_c{constructor!.output_id}_new(")
             emission_site(ref state.output, source, node)
             append_text(ref state.output, ");\n")
         }
-        append_text(ref state.output, f"f{function.emission_ordinal}(")
+        append_text(ref state.output, f"f{function.output_id}(")
         var index = start
         var parameter: SemanticSymbol? = function.parameters.get_first()
         if constructor != null {

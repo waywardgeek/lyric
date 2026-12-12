@@ -30,7 +30,7 @@ func emission_c_type(kind: ScalarKind) -> [u8] {
 func emission_storage_type(semantic_type: SemanticType) -> [u8] {
     if semantic_type.kind is ScalarKind.Class {
         let symbol = semantic_type.class_symbol.get_child()!
-        return f"ly_c{symbol.emission_ordinal}"
+        return f"ly_c{symbol.output_id}"
     }
     return emission_c_type(semantic_type.kind)
 }
