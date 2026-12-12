@@ -36,6 +36,8 @@ class IrNode {
     // Temporary execution-validation extension. True only while this
     // definition is available on the path under inspection, not a liveness fact.
     execution_available: bool
+    // Temporary inspection extension: function-local label, zero outside a dump.
+    inspection_id: u64
     // Retain the actual syntax, not a cached location. The enclosing declaration
     // supplies its source. Keep accepted syntax stable for the analysis lifetime.
     origin: SyntaxNode?
@@ -83,3 +85,6 @@ func ir_lower(program: IrProgram) -> Result<unit>
 // Validate the current fixed graph, not a cached lowering result. Does not
 // replace alias-sensitive lifetime analysis. Refusal preserves the candidate.
 func ir_validate(program: IrProgram) -> Result<unit>
+// Revalidate before serialization. On refusal output is empty; the caller
+// owns the buffer and decides whether to publish it.
+func ir_inspect(program: IrProgram, output: ref [u8]) -> Result<unit>

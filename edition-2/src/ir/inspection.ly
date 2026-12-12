@@ -1,0 +1,231 @@
+package compiler
+import "common"
+
+// Only validation is fallible. Keep every label within this non-destructive
+// pass, including the identities of builtins which have no source body.
+func ir_inspect(program: IrProgram, output: ref [u8]) -> Result<unit> {
+    output.truncate(0u64)
+    ir_validate(program)?
+    ir_labels(program, false)
+    append_text(ref output, "{\"format\":\"lyric-ir-1\",\"unsafe\":")
+    if program.analysis.get_parent()!.compilation.get_parent()!.unsafe_mode {
+        append_text(ref output, "true")
+    } else {
+        append_text(ref output, "false")
+    }
+    append_text(ref output, ",\"functions\":[")
+    var current = program.functions.get_first()
+    while current != null {
+        let function: IrFunction = current!
+        let declaration = function.declaration.get_parent()!
+        let source = declaration.declaring_source.get_parent()!
+        let root: IrNode = function.body.get_child()!
+        append_text(ref output, "{\"kind\":\"Source\",\"name\":")
+        append_json(ref output, declaration.name.get_name())
+        append_text(ref output, ",\"symbolId\":")
+        append_number(ref output, declaration.inspection_id)
+        append_text(ref output, ",\"ownerClass\":null,\"borrowedReceiver\":false,\"body\":")
+        append_number(ref output, root.inspection_id)
+        append_text(ref output, ",\"nodes\":[")
+        var item = function.nodes.get_first()
+        while item != null {
+            let node: IrNode = item!
+            ir_write_node(ref output, source, node)
+            item = node.function.get_next()
+            if item != null {
+                output.push(44u8)
+            }
+        }
+        append_text(ref output, "]}")
+        current = function.program.get_next()
+        if current != null {
+            output.push(44u8)
+        }
+    }
+    append_text(ref output, "]}\n")
+    ir_labels(program, true)
+    return Result<unit>.Ok(())
+}
+
+// Arena order gives deterministic labels, not execution order. A Call may
+// give a declaration its label before we reach that function's body.
+func ir_label(symbol: SemanticSymbol, last: ref u64, clear: bool) {
+    if clear {
+        symbol.inspection_id = 0u64
+    } else if symbol.inspection_id == 0u64 {
+        last = last + 1u64
+        symbol.inspection_id = last
+    }
+}
+
+func ir_labels(program: IrProgram, clear: bool) {
+    var last = 0u64
+    var current = program.functions.get_first()
+    while current != null {
+        let function: IrFunction = current!
+        ir_label(function.declaration.get_parent()!, ref last, clear)
+        var number = 0u64
+        var item = function.nodes.get_first()
+        while item != null {
+            let node: IrNode = item!
+            if !clear {
+                number = number + 1u64
+            }
+            node.inspection_id = number
+            let symbol = node.symbol.get_parent()
+            if symbol != null {
+                ir_label(symbol!, ref last, clear)
+            }
+            item = node.function.get_next()
+        }
+        current = function.program.get_next()
+    }
+}
+
+func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
+    append_text(ref output, "{\"id\":")
+    append_number(ref output, node.inspection_id)
+    append_text(ref output, ",\"kind\":")
+    match node.kind {
+        Region => { append_text(ref output, "\"Region\"") }
+        If => { append_text(ref output, "\"If\"") }
+        While => { append_text(ref output, "\"While\"") }
+        Break => { append_text(ref output, "\"Break\"") }
+        Continue => { append_text(ref output, "\"Continue\"") }
+        Return => { append_text(ref output, "\"Return\"") }
+        Yield => { append_text(ref output, "\"Yield\"") }
+        Constant => { append_text(ref output, "\"Constant\"") }
+        Local => { append_text(ref output, "\"Local\"") }
+        Borrow => { append_text(ref output, "\"Borrow\"") }
+        AddressOf => { append_text(ref output, "\"AddressOf\"") }
+        SelectIndex => { append_text(ref output, "\"SelectIndex\"") }
+        Load => { append_text(ref output, "\"Load\"") }
+        Store => { append_text(ref output, "\"Store\"") }
+        Call => { append_text(ref output, "\"Call\"") }
+        Unary => { append_text(ref output, "\"Unary\"") }
+        Binary => { append_text(ref output, "\"Binary\"") }
+        Convert => { append_text(ref output, "\"Convert\"") }
+        Copy => { append_text(ref output, "\"Copy\"") }
+        Move => { append_text(ref output, "\"Move\"") }
+        NewArray => { append_text(ref output, "\"NewArray\"") }
+        FreeArray => { append_text(ref output, "\"FreeArray\"") }
+        ArrayLength => { append_text(ref output, "\"ArrayLength\"") }
+        ArrayCapacity => { append_text(ref output, "\"ArrayCapacity\"") }
+        ArrayReserve => { append_text(ref output, "\"ArrayReserve\"") }
+        ArrayResize => { append_text(ref output, "\"ArrayResize\"") }
+        ArrayTruncate => { append_text(ref output, "\"ArrayTruncate\"") }
+        ArrayPush => { append_text(ref output, "\"ArrayPush\"") }
+    }
+    append_text(ref output, ",\"role\":")
+    match node.role {
+        None => { append_text(ref output, "\"None\"") }
+        Body => { append_text(ref output, "\"Body\"") }
+        Condition => { append_text(ref output, "\"Condition\"") }
+        Then => { append_text(ref output, "\"Then\"") }
+        Else => { append_text(ref output, "\"Else\"") }
+    }
+    append_text(ref output, ",\"result\":")
+    match node.result {
+        None => { append_text(ref output, "\"None\"") }
+        Value => { append_text(ref output, "\"Value\"") }
+        Address => { append_text(ref output, "\"Address\"") }
+    }
+    append_text(ref output, ",\"operator\":")
+    match node.operation {
+        None => { append_text(ref output, "null") }
+        Widen => { append_text(ref output, "\"widen\"") }
+        Cast => { append_text(ref output, "\"as\"") }
+        WrapCast => { append_text(ref output, "\"!as\"") }
+        Not => { append_text(ref output, "\"!\"") }
+        Add => { append_text(ref output, "\"+\"") }
+        Subtract => { append_text(ref output, "\"-\"") }
+        Multiply => { append_text(ref output, "\"*\"") }
+        Divide => { append_text(ref output, "\"/\"") }
+        Remainder => { append_text(ref output, "\"%\"") }
+        WrapAdd => { append_text(ref output, "\"!+\"") }
+        WrapSubtract => { append_text(ref output, "\"!-\"") }
+        WrapMultiply => { append_text(ref output, "\"!*\"") }
+        LeftShift => { append_text(ref output, "\"<<\"") }
+        RightShift => { append_text(ref output, "\">>\"") }
+        BitAnd => { append_text(ref output, "\"&\"") }
+        BitOr => { append_text(ref output, "\"|\"") }
+        BitXor => { append_text(ref output, "\"^\"") }
+        Equal => { append_text(ref output, "\"==\"") }
+        NotEqual => { append_text(ref output, "\"!=\"") }
+        Less => { append_text(ref output, "\"<\"") }
+        LessEqual => { append_text(ref output, "\"<=\"") }
+        Greater => { append_text(ref output, "\">\"") }
+        GreaterEqual => { append_text(ref output, "\">=\"") }
+    }
+    append_text(ref output, ",\"type\":")
+    let selected_type = node.semantic_type.get_parent()
+    if selected_type == null {
+        append_text(ref output, "null")
+    } else {
+        append_json(ref output, semantic_type_name(selected_type!))
+    }
+    append_text(ref output, ",\"symbol\":")
+    let symbol = node.symbol.get_parent()
+    if symbol == null {
+        append_text(ref output, "null,\"symbolId\":null")
+    } else {
+        let selected: SemanticSymbol = symbol!
+        append_json(ref output, selected.name.get_name())
+        append_text(ref output, ",\"symbolId\":")
+        append_number(ref output, selected.inspection_id)
+    }
+    append_text(ref output, ",\"ownerClass\":null,\"classId\":null,\"counted\":false,\"offset\":")
+    if node.origin == null {
+        append_text(ref output, "-1")
+    } else {
+        let position = semantic_position(source, node.origin!)
+        append_number(ref output, position.offset)
+    }
+    append_text(ref output, ",\"target\":")
+    let loop = node.target.get_parent()
+    if loop == null {
+        append_text(ref output, "null")
+    } else {
+        append_number(ref output, loop!.inspection_id)
+    }
+    append_text(ref output, ",\"literal\":")
+    match node.literal {
+        None => { append_text(ref output, "null") }
+        Boolean(value) => {
+            if value {
+                append_text(ref output, "\"true\"")
+            } else {
+                append_text(ref output, "\"false\"")
+            }
+        }
+        Integer(negative, magnitude) => {
+            output.push(34u8)
+            if negative {
+                output.push(45u8)
+            }
+            append_number(ref output, magnitude)
+            output.push(34u8)
+        }
+    }
+    append_text(ref output, ",\"bytes\":[],\"children\":[")
+    var child = node.children.get_first()
+    while child != null {
+        let nested: IrNode = child!
+        append_number(ref output, nested.inspection_id)
+        child = nested.parent.get_next()
+        if child != null {
+            output.push(44u8)
+        }
+    }
+    append_text(ref output, "],\"operands\":[")
+    var input = node.operands.get_first()
+    while input != null {
+        let operand: IrOperand = input!
+        append_number(ref output, operand.definition.get_parent()!.inspection_id)
+        input = operand.consumer.get_next()
+        if input != null {
+            output.push(44u8)
+        }
+    }
+    append_text(ref output, "]}")
+}

@@ -206,6 +206,29 @@ forward and branch-private uses, break vs continue before a condition result,
 repair and scratch clearing. Not the public grader, independent evaluation,
 all malformed graphs, O2, ownership, or IR lifetime analysis.
 
+### Scalar inspection checkpoint
+
+The driver treats `--inspect-ir` as a library check with the normal unsafe policy
+and no layout flag. Syntax lifetime checking still runs. Only inspection lowers
+at this milestone. `ir_inspect` empties its buffer and validates before assigning
+any labels. Traverse program functions and their node arenas, giving each node
+a function-local number and each declaration or selected symbol a document-wide
+number on first encounter. A forward call can label a function before its body.
+Write the flat graph through actual links, then clear labels by the same walk.
+No recoverable failure between label assignment and cleanup. Source offsets use
+the enclosing declaration's file. Reference: `1aa497c` Inspection.cs and driver.
+
+Under `build/ch08-ir/inspect01`, build failed LYC306 Byte on a comma character
+literal; explicit u8 punctuation worked. O0 build02 and unchanged `python3
+graders/ch08/ir.py build/O0/lyric` passed (21/21 and snapshot-order self-check,
+empty stderr). Separate process invocations produced byte-identical safe dumps
+for forward.ly; distinct same-spelling parameters and correct forward target.
+Unsafe erased assert, changing the later function label from 4 to 3 without
+changing selection. Layout option refused with exit 2 and empty stdout.
+This is not same-process reinspection evidence, O2, ownership, IR lifetime
+analysis or IR C emission. Audit fixed JSON fragment allocation and enum spelling
+costs with the whole chapter. No bootstrap changes.
+
 ## Cleanup registration belongs to ownership creation
 
 When lowering establishes an owning IR holder, that operation must also push

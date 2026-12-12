@@ -110,6 +110,8 @@ class SemanticSymbol {
     // Temporary emission extension: C declaration number, assigned by the
     // preparation pass before any body is emitted. Never used for lookup.
     emission_ordinal: u64
+    // Temporary inspection extension: document-wide label, zero outside a dump.
+    inspection_id: u64
 
     // Registers with scope and, when present, retains the declaration through
     // its maintained relationship. The caller checks duplicate names first.

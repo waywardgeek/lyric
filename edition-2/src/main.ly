@@ -61,7 +61,8 @@ ffi func main() {
     let inspect_expression = same_bytes(option, "--inspect-expression")
     let expression_mode = inspect_expression || same_bytes(option, "--parse-expression")
     let inspect_file = same_bytes(option, "--inspect-syntax")
-    let library_mode = same_bytes(option, "--check-library")
+    let ir_mode = same_bytes(option, "--inspect-ir")
+    let library_mode = ir_mode || same_bytes(option, "--check-library")
     let emit_mode = same_bytes(option, "--emit-c")
     let check_mode = emit_mode || library_mode || same_bytes(option, "--check")
     let parser_mode = expression_mode || inspect_file || same_bytes(option, "--parse") || check_mode
@@ -187,12 +188,24 @@ ffi func main() {
                 temporary_owners: [],
                 loops: []
             }
+            var inspection: [u8] = []
             var parsed = parse_syntax(source, expression_mode)
             if parsed.code == 0u32 && check_mode {
                 let analysis = SemanticAnalysis(compilation)
                 match semantic_check(analysis, !library_mode) {
                     Ok(value) => {}
                     Err(error) => { parsed = copy analysis.diagnostic; }
+                }
+                if ir_mode && parsed.code == 0u32 {
+                    match inspect_checked_ir(analysis, ref inspection) {
+                        Ok(ignored) => {}
+                        Err(error) => {
+                            let written = write_bytes(2u32, "error: IR construction or validation failed.\n")
+                            compilation.destroy()
+                            let status = host_status(1)
+                            return
+                        }
+                    }
                 }
                 if emit_mode && parsed.code == 0u32 {
                     match emission_program(compilation, ref emission) {
@@ -223,6 +236,8 @@ ffi func main() {
             var emitted = true
             if inspect_expression || inspect_file {
                 emitted = inspect_syntax(source, true)
+            } else if ir_mode {
+                emitted = write_bytes(1u32, inspection)
             } else if emit_mode {
                 emitted = write_bytes(1u32, emission.output)
             }
@@ -249,3 +264,12 @@ ffi func main() {
 
 const lexer_error_prefix: [u8] = ": error LYC"
 const lexer_error_separator: [u8] = ": "
+
+// Until the shared pipeline cutover, only inspection requests an IR candidate.
+// On failure the driver retires the compilation, including any partial graph.
+func inspect_checked_ir(analysis: SemanticAnalysis, output: ref [u8]) -> Result<unit> {
+    ir_program(analysis)?
+    let program = analysis.ir.get_child()!
+    ir_lower(program)?
+    return ir_inspect(program, ref output)
+}
