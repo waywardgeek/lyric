@@ -142,6 +142,7 @@ func ir_write_node(output: ref [u8], source: SourceFile, node: IrNode) {
         ArrayPush => { append_text(ref output, "\"ArrayPush\"") }
         SelectField => { append_text(ref output, "\"SelectField\"") }
         NewObject => { append_text(ref output, "\"NewObject\"") }
+        DestroyObject => { append_text(ref output, "\"DestroyObject\"") }
         ReclaimObject => { append_text(ref output, "\"ReclaimObject\"") }
     }
     append_text(ref output, ",\"role\":")

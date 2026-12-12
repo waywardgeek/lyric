@@ -660,7 +660,14 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     let callee: SyntaxNode = argument!
                     if callee.kind is SyntaxKind.Member {
                         if fact.object_operation is Destroy {
-                            return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected method call"))
+                            // Dispatch to the class body even when there is no final hook.
+                            let receiver: SyntaxNode = callee.children.get_first()!
+                            let owner = receiver.fact!.semantic_type.class_symbol.get_child()!
+                            let destroy = IrNode(function, IrKind.DestroyObject, IrRole.None,
+                                IrResult.Value, selected, expression)
+                            ir_select(destroy, owner)?
+                            schedule_input(ref work, region, receiver, destroy, null)
+                            continue
                         }
                         let method = callee.binding.get_child()!.symbol.get_parent()!
                         let call = IrNode(function, IrKind.Call, IrRole.None, IrResult.Value, selected, expression)

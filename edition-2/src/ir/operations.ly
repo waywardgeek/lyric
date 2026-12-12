@@ -83,6 +83,14 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         return (count == 0u64 && node.result is Value && symbol != null &&
             symbol!.kind is Class && symbol!.nominal_type.get_parent() == selected)
     }
+    if kind is DestroyObject {
+        if (symbol == null || !(symbol!.kind is Class) || symbol!.counted_class ||
+            count != 1u64 || !(node.result is Value && selected!.kind is Unit)) {
+            return false
+        }
+        let receiver: IrNode = node.operands.get_first()!.definition.get_parent()!
+        return receiver.result is Value && receiver.semantic_type.get_parent() == symbol!.nominal_type.get_parent()
+    }
     if kind is ReclaimObject {
         return (declaration.kind is Class && symbol == declaration && node.result is None &&
             count == 1u64 && node.operands.get_first()!.definition.get_parent() ==
