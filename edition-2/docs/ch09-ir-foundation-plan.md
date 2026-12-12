@@ -447,3 +447,23 @@ continue02 passed, empty stderr: moving Store past the exit preserved structure
 and operation validity but failed execution. Repair restored whole validation
 and inspection with Store before both releases and the exit. These probes do
 not exercise every cross-region undo path. No O2 or IR-backed C claim.
+
+### IR storage mutation discovery
+
+Follow SelectIndex through its descriptor operand, incrementing depth. Follow
+local Borrow and AddressOf without changing depth. Stop at a formal Borrow
+or independent holder. At calls substitute the actual storage for each exported
+formal and add the effect depth. FreeArray during replacement, not scalar Store,
+invalidates old contents. Queue callers through selected IR operations when a
+body exists. Only a new fact schedules work; remove before walking to allow
+recursion. The old pre-lowering path still uses syntax caller links.
+
+build/ch08-ir/storage01: production O0 build and probe01 copied build01 and
+check01 zero with empty stderr. 73 inputs matched before disabling syntax
+lifetime in the copy only. After validation, checked empty incoming summaries,
+mutual recursion through the second formal, forwarding an indexed actual at
+depth one, alias replacement, independent copy, exact single facts and queue
+drain. Marker and all five JSON function names verified. A premature receipt
+listing failed before check01 existed; the actual job ended successfully.
+Not yet ordered requirements, stale-use diagnostics, reanalysis after edits,
+IR cutover, C emission or optimized verification.

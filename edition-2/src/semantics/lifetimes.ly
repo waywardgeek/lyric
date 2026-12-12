@@ -110,6 +110,16 @@ func lifetime_call(binding: IdentifierBinding, scope: SemanticScope) {
 
 // Multiple calls from one caller coalesce through its pending membership.
 func lifetime_schedule_callers(function: SemanticSymbol) {
+    // Once lowered, the actual calls (including redirects) are authoritative.
+    if function.ir_body.get_child() != null {
+        var current = function.ir_users.get_first()
+        while current != null {
+            let call: IrNode = current!
+            lifetime_schedule(call.function.get_parent()!.declaration.get_parent()!)
+            current = call.symbol.get_next()
+        }
+        return
+    }
     var use = function.uses.get_first()
     while use != null {
         let binding = use!
