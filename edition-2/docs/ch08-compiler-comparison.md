@@ -155,3 +155,58 @@ all earlier definitions. The cost is subtler joins and a search up the open
 frames for a nonlocal consumer. Deep nesting with many such consumers is not
 constant work per consumer. Chapter 8 §6 gives the two-move proof and the
 separate loop check; the optimization depends on unique consuming uses.
+
+### Structure and inspection
+
+`Validation.cs` builds arena and visited sets and a pending stack. In
+`validation.ly` we already know each node’s function, and the execution
+relationship gives each child at most one parent. Starting at a parentless
+body, two paths cannot converge and a cycle cannot be entered. Follow first
+child, next sibling and parent; reject foreign nodes and compare the total
+with the arena count. That catches even a disconnected cycle. This proof
+would fail for a shared subtree. It does **not** apply to operands: check
+both directions of each occurrence, including both inputs of `add a,a`.
+Checking enclosing loop targets also costs the ancestor distance per transfer.
+
+`inspection.ly` is longer than `Inspection.cs` (249 versus 131 lines).
+C# uses `Utf8JsonWriter`, enum names and an operator string. Lyric writes
+JSON directly; lines 93–164 spell out kinds, roles, results and operators.
+Keep the explicit wire vocabulary rather than letting an internal rename
+change a document. C# is easier to read for punctuation and escaping; the
+Lyric writer relies on shared quoting for text and numeric arrays for raw
+bytes. It fills the caller’s buffer without the C# stream-to-array-to-string
+conversion. Both buffer the document.
+
+C# builds a symbol dictionary per document and a node dictionary per function.
+Lyric assigns one-based labels in first-mention and arena order respectively;
+zero means unassigned. Forward calls can label a later declaration. This
+trades temporary dictionaries for resident fields and two arena walks to
+assign and clear them. Inspection and C generation share the fields, so they
+must not overlap. Inspection checks before labeling; C generation saves its
+result, clears labels even on error and discards partial output. Neither
+writer uses a printed number to resolve an operand.
+
+### Storage effects
+
+Compare `compiler/Semantics/Check.cs` at `1aa497c` (especially the invalidation
+causes and call substitution) with `ir/effects.ly` and `semantics/lifetimes.ly`.
+C# keeps the cause because two different parameters may overlap at the caller.
+Lyric first discovers mutations, then walks the same ordered IR once per cause
+on each scheduled visit. One invalid bit per capture suffices **during that
+walk**. A later foreign use adds a directional requirement to that cause.
+After convergence, one local walk checks actual overlap before applying effects.
+This avoids another execution graph but revisits the body for distinct effects;
+branch transitions still visit all candidate captures, including stale ones.
+The historical checker also handles classes; this comparison covers arrays only.
+
+Use both owners of a mutation fact. `lifetime_effect` now searches only the
+known root’s list, comparing function and depth. Enumerate the function’s list
+when applying its effects. No new field, no change to insertion or scheduling.
+The optimized development build and semantic, array and two inspection suites
+passed (`root01`); this is a search-cost argument, not a new timing result.
+
+A separate cost remains: C# builds a dictionary of actual paths at a call.
+`ir_actual` walks validated formals and argument occurrences together from the
+start for each substitution. No allocation, but mapping every parameter once
+this way costs quadratic time in arity, before any repeated requirements.
+The many-small-functions benchmark does not measure wide calls.

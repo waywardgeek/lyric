@@ -265,6 +265,8 @@ Given `var a = [1]`, either call can pass `a, ref a[0]` to its parameters as far
 
 ### Choose the relationship first. Profile the representation later.
 
+Each mutation fact has two owners. To apply a callee’s summary, walk `function.storage_effects`. To ask whether we already recorded a mutation of a particular parameter, start at `storage_root.lifetime_effects` instead. Compare function and depth; membership already tells you the root. If a function grows each of ten different arrays once, searching its growing list would compare 45 unrelated facts. Each parameter’s own list is empty at first insertion. The same two relationships support both questions.
+
 The function owns every instruction, but a growing array does not endanger every instruction. Which object has the dependents? The storage root does. Put the parent first. The name after each colon tells you what that participant can reach:
 
 ```lyric
@@ -311,7 +313,7 @@ Follow a read-only scalar alias through both passes. In `func read(x: const ref 
 
 Reuse numerical helpers rather than relying on C promotions. Preserve negative-versus-unsigned comparison behavior, checked shift counts, wrapping operations, diagnostics, and stack-trace locations. Emit all source body prototypes before definitions to support recursion.
 
-Finally remove the old fallback. A passing example is weak evidence if unsupported bodies silently use the old path. During construction, body markers let public tests prove which path ran. At the finished boundary every supported function is emitted from validated IR. Buffer output until successful completion; a failure must not publish half a C translation unit.
+Finally remove the old fallback. A passing example is weak evidence if unsupported bodies silently use the old path. Body markers let public tests count the bodies that advertise the IR path. To check what actually drives emission, change a byte literal in a valid graph without changing the source. Revalidate, emit C and run it. The program must print the edited bytes. At the finished boundary every supported function is emitted from validated IR. Buffer output until successful completion; a failure must not publish half a C translation unit.
 
 ## 8. Inspect and test different obligations independently
 

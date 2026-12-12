@@ -33,16 +33,16 @@ func lifetime_schedule_callers(function: SemanticSymbol) {
     }
 }
 
-// Both prerequisites own this fact. A field can have different effects in each
-// function, while repeated observations of the same triple allocate nothing.
+// Start at the known root, not every parameter mutated by this function.
+// The root fixes one part of the triple; compare the other two before allocating.
 func lifetime_effect(function: SemanticSymbol, storage_root: SemanticSymbol, depth: u64) -> LifetimeEffect {
-    var current = function.storage_effects.get_first()
+    var current = storage_root.lifetime_effects.get_first()
     while current != null {
         let effect = current!
-        if effect.storage_root.get_parent() == storage_root && effect.depth == depth {
+        if effect.function.get_parent() == function && effect.depth == depth {
             return effect
         }
-        current = effect.function.get_next()
+        current = effect.storage_root.get_next()
     }
     let effect = LifetimeEffect(function, storage_root, depth)
     lifetime_schedule_callers(function)
