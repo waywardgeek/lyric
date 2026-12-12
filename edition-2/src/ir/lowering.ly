@@ -51,7 +51,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
     Block, Statement, Expression, Address, Input, Choice, ResultValue, FinishBinding,
-    BeginStore, Receiver, LoadIndex, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough
+    BeginStore, Receiver, LoadIndex, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
 struct LowerTask {
     step: LowerStep,
@@ -76,6 +76,11 @@ func schedule_input(work: ref [LowerTask], region: IrNode, argument: SyntaxNode,
     let address = formal != null && !(formal!.acquisition is Value)
     let step = if address { LowerStep.Address } else { LowerStep.Expression }
     schedule(ref work, step, region, argument)
+}
+
+func schedule_exit(work: ref [LowerTask], step: LowerStep, region: IrNode, syntax: SyntaxNode, depth: u64) {
+    work.push(LowerTask { step: step, region: region, syntax: syntax,
+        consumer: null, parameter: null, depth: depth })
 }
 
 func ir_lower(program: IrProgram) -> Result<unit> {
@@ -151,6 +156,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
     }
     var work: [LowerTask] = []
     schedule(ref work, LowerStep.Block, body, block!)
+    var loop_depth = 0u64
     var value: IrNode? = null
     while len(work) != 0u64 {
         let top = len(work) - 1u64
@@ -168,16 +174,30 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 if node.fact != null && last != null {
                     tail = last!.kind is SyntaxKind.ExpressionStatement || last!.kind is SyntaxKind.If
                 }
-                if node.semantic_continues && !tail && (region == body || !(region.role is Body)) {
-                    schedule(ref work, LowerStep.Fallthrough, region, node)
+                if region == body {
+                    if node.semantic_continues {
+                        schedule(ref work, LowerStep.Fallthrough, region, node)
+                    }
+                } else if !(region.role is Body) {
+                    var exit = LowerStep.Restore
+                    if node.semantic_continues {
+                        exit = if tail { LowerStep.YieldValue } else { LowerStep.Fallthrough }
+                    }
+                    schedule_exit(ref work, exit, region, node, len(owners))
                 }
                 var statement = last
                 while statement != null {
                     let item: SyntaxNode = statement!
                     if tail && item == last {
-                        schedule(ref work, LowerStep.YieldValue, region, item)
+                        // Capture before any cleanup, including the tail's own temporaries.
+                        var expression = item
+                        if item.kind is SyntaxKind.ExpressionStatement {
+                            expression = item.children.get_first()!
+                        }
+                        schedule(ref work, LowerStep.Expression, region, expression)
+                    } else {
+                        schedule(ref work, LowerStep.Statement, region, item)
                     }
-                    schedule(ref work, LowerStep.Statement, region, item)
                     statement = item.parent.get_previous()
                 }
             }
@@ -195,16 +215,10 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 if node.kind is SyntaxKind.Binding {
                     let local = node.declared_symbol.get_parent()!
                     if local.owns_array {
-                        if region != body {
-                            return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Nested array local"))
-                        }
                         ir_define_storage(region, local, ref owners)?
                     }
                 }
-                if region == body {
-                    work.push(LowerTask { step: LowerStep.FinishStatement, region: region,
-                        syntax: node, consumer: null, parameter: null, depth: len(owners) })
-                }
+                schedule_exit(ref work, LowerStep.FinishStatement, region, node, len(owners))
                 match node.kind {
                     DiscardResult => {}
                     ExpressionStatement => {
@@ -259,12 +273,20 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                         let iteration = IrNode(function, IrKind.Region, IrRole.Body, IrResult.None, null, contents)
                         ir_append(loop, condition)?
                         ir_append(loop, iteration)?
+                        schedule_exit(ref work, LowerStep.FinishLoop, iteration, contents, loop_depth)
+                        loop_depth = len(owners)
                         schedule(ref work, LowerStep.Block, iteration, contents)
-                        schedule(ref work, LowerStep.YieldValue, condition, test)
+                        schedule(ref work, LowerStep.Condition, condition, test)
                         schedule(ref work, LowerStep.Expression, condition, test)
                     }
-                    Break => { ir_loop_exit(region, node, IrKind.Break)? }
-                    Continue => { ir_loop_exit(region, node, IrKind.Continue)? }
+                    Break => {
+                        ir_cleanup(region, const ref owners, loop_depth)?
+                        ir_loop_exit(region, node, IrKind.Break)?
+                    }
+                    Continue => {
+                        ir_cleanup(region, const ref owners, loop_depth)?
+                        ir_loop_exit(region, node, IrKind.Continue)?
+                    }
                     default => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Unknown checked statement")) }
                 }
             }
@@ -305,9 +327,6 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 let address: IrNode = store.operands.get_first()!.definition.get_parent()!
                 let expected = address.semantic_type.get_parent()!
                 if expected.kind is Array {
-                    if region != body {
-                        return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Nested array replacement"))
-                    }
                     // Even self-assignment needs the incoming contents before release.
                     var incoming: IrNode = value!
                     if incoming.result is Address {
@@ -329,7 +348,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
             Fallthrough => {
                 value = null
                 let step = if region == body { LowerStep.ReturnValue } else { LowerStep.YieldValue }
-                schedule(ref work, step, region, node)
+                schedule_exit(ref work, step, region, node, task.depth)
             }
             ReturnValue => {
                 if declaration.semantic_type!.kind is Array {
@@ -339,12 +358,53 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 ir_cleanup(region, const ref owners, 0u64)?
                 ir_end(region, node, IrKind.Return, value, declaration.semantic_type!)?
             }
+            Restore => { owners.truncate(task.depth) }
+            Condition => {
+                // Keep condition holders through the body only on the true path.
+                if len(owners) > loop_depth {
+                    let guard = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, boolean, node)
+                    ir_operand(guard, value!)?
+                    ir_append(region, guard)?
+                    let yes = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, node)
+                    let no = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, node)
+                    ir_append(guard, yes)?
+                    ir_append(guard, no)?
+                    ir_end(yes, node, IrKind.Yield, value, boolean)?
+                    ir_cleanup(no, const ref owners, loop_depth)?
+                    ir_end(no, node, IrKind.Yield, value, boolean)?
+                    value = guard
+                }
+                ir_end(region, node, IrKind.Yield, value, boolean)?
+            }
+            FinishLoop => {
+                if node.semantic_continues {
+                    ir_cleanup(region, const ref owners, loop_depth)?
+                }
+                owners.truncate(loop_depth)
+                loop_depth = task.depth
+            }
             YieldValue => {
                 let parent: IrNode = region.parent.get_parent()!
-                let expected = if region.role is Condition { boolean } else { parent.semantic_type.get_parent()! }
+                let expected = parent.semantic_type.get_parent()!
+                if expected.kind is Array {
+                    if value!.result is Address {
+                        ir_stage_array(region, value!, node, ref owners)?
+                        value = region.children.get_last()!
+                    }
+                    ir_move(region, value!, node)?
+                    value = region.children.get_last()!
+                }
+                ir_cleanup(region, const ref owners, task.depth)?
+                owners.truncate(task.depth)
                 ir_end(region, node, IrKind.Yield, value, expected)?
             }
-            ResultValue => { value = task.consumer! }
+            ResultValue => {
+                // An exit inside an arm must not clean a not-yet-produced result.
+                value = task.consumer!
+                if ir_array_owner(value!) {
+                    owners.push(value!)
+                }
+            }
             Choice => {
                 let left: IrNode = value!
                 var result_type = unit_type
@@ -367,16 +427,15 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     let skipped = if conjunction { no } else { yes }
                     let evaluated = if conjunction { yes } else { no }
                     ir_end(skipped, node, IrKind.Yield, left, boolean)?
-                    schedule(ref work, LowerStep.YieldValue, evaluated, second)
+                    schedule_exit(ref work, LowerStep.YieldValue, evaluated, second, len(owners))
                     schedule(ref work, LowerStep.Expression, evaluated, second)
                 } else {
                     let alternative = second.parent.get_next()
                     if alternative == null {
                         ir_end(no, node, IrKind.Yield, null, unit_type)?
                     } else if alternative!.kind is SyntaxKind.If {
-                        if alternative!.semantic_continues {
-                            schedule(ref work, LowerStep.YieldValue, no, alternative!)
-                        }
+                        let exit = if alternative!.semantic_continues { LowerStep.YieldValue } else { LowerStep.Restore }
+                        schedule_exit(ref work, exit, no, alternative!, len(owners))
                         schedule(ref work, LowerStep.Expression, no, alternative!)
                     } else {
                         schedule(ref work, LowerStep.Block, no, alternative!)
@@ -445,12 +504,8 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     value = symbol.ir_users.get_first()!
                     continue
                 }
-                if selected.kind is Array && (expression.kind is SyntaxKind.Array ||
-                    expression.kind is SyntaxKind.Call || expression.kind is SyntaxKind.Unary) {
-                    if region != body {
-                        return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Nested array lifetime"))
-                    }
-                } else if selected.kind is Array || selected.kind is Class {
+                if (selected.kind is Class || (selected.kind is Array && !(expression.kind is SyntaxKind.Array ||
+                    expression.kind is SyntaxKind.Call || expression.kind is SyntaxKind.Unary))) {
                     return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar expression"))
                 }
                 if fact.integer.present || expression.kind is SyntaxKind.Literal || expression.kind is SyntaxKind.Unit {

@@ -395,3 +395,17 @@ Under build/ch08-ir, methods01 failed LYC201 on unbraced match arms; methods02
 used a statement match. O0 build and 15 ownership fixtures (capacity-, push,
 reserve, resize, shrink, truncate and mutate- prefixes) passed with empty stderr.
 Not yet structured-region cleanup, IR lifetime analysis or C emission.
+
+### Structured owner regions
+
+Lower the tail directly as an expression, not a separate statement whose
+cleanup might precede the outgoing capture. Copy a borrowed array result,
+move the resulting owner before cleanup, then yield. Restore depth even for
+an arm with no continuing path. Register the If result only at completion.
+FinishLoop remembers the enclosing loop depth. The false guard arm releases
+the condition suffix; normal backedges and transfers release the suffix from
+the current loop entry. Never clean condition holders unconditionally after
+a loop. Under build/ch08-ir/regions01 the O0 build, 50 non-string ownership
+cases (including copy, replacement and index mutations) and 21 scalar cases
+(including snapshot mutation) passed, zero statuses and empty stderr. Not a
+pending-transfer proof, IR lifetime analysis or C emission result.
