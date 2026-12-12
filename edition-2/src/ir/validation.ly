@@ -1,7 +1,22 @@
 package compiler
 import "common"
 
+func ir_clear_types(program: IrProgram) {
+    var index = program.output_types.get_length()
+    while index != 0u64 {
+        index -= 1u64
+        let item = program.output_types.get_at(index)
+        program.output_types.remove(item)
+    }
+}
+
 func ir_validate(program: IrProgram) -> Result<unit> {
+    let result = ir_validate_program(program)
+    ir_clear_types(program)
+    return result
+}
+
+func ir_validate_program(program: IrProgram) -> Result<unit> {
     let analysis = program.analysis.get_parent()
     if analysis == null || analysis!.compilation.get_parent() == null {
         return Result<unit>.Err(Status.error(StatusCode.Internal, "Detached IR program"))

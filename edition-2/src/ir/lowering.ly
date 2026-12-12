@@ -635,6 +635,12 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     schedule(ref work, LowerStep.Address, region, expression)
                     continue
                 }
+                // A value read already snapshots every inline scalar component.
+                if (selected.kind is Tuple && expression.kind is SyntaxKind.Unary &&
+                    semantic_text(source, expression, "copy")) {
+                    schedule(ref work, LowerStep.Expression, region, expression.children.get_first()!)
+                    continue
+                }
                 if selected.kind is Array && expression.kind is SyntaxKind.Name {
                     let symbol = expression.binding.get_child()!.symbol.get_parent()!
                     value = symbol.ir_users.get_first()!

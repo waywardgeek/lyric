@@ -62,20 +62,15 @@ func ir_write_checked(program: IrProgram, output: ref [u8]) {
     append_text(ref output, "],\"types\":[")
     // Writing a record can append previously unseen components.
     var index = 0u64
-    while index < program.inspection_types.get_length() {
+    while index < program.output_types.get_length() {
         if index != 0u64 {
             output.push(44u8)
         }
-        let item = program.inspection_types.get_at(index)
+        let item = program.output_types.get_at(index)
         ir_write_type(ref output, program, item)
         index += 1u64
     }
     append_text(ref output, "]}\n")
-    while index != 0u64 {
-        index -= 1u64
-        let item = program.inspection_types.get_at(index)
-        program.inspection_types.remove(item)
-    }
     ir_labels(program, true)
 }
 
@@ -85,15 +80,15 @@ func ir_write_type_id(output: ref [u8], program: IrProgram, item: SemanticType?)
         return
     }
     let identity: SemanticType = item!
-    if identity.inspection.get_parent() == null {
-        program.inspection_types.append(identity)
+    if identity.type_output.get_parent() == null {
+        program.output_types.append(identity)
     }
-    append_number(ref output, identity.inspection.get_index())
+    append_number(ref output, identity.type_output.get_index())
 }
 
 func ir_write_type(output: ref [u8], program: IrProgram, item: SemanticType) {
     append_text(ref output, "{\"id\":")
-    append_number(ref output, item.inspection.get_index())
+    append_number(ref output, item.type_output.get_index())
     append_text(ref output, ",\"name\":")
     append_json(ref output, semantic_type_name(item))
     append_text(ref output, ",\"kind\":")
@@ -156,6 +151,9 @@ func ir_label(symbol: SemanticSymbol, last: ref u64, clear: bool) {
 }
 
 func ir_labels(program: IrProgram, clear: bool) {
+    if clear {
+        ir_clear_types(program)
+    }
     var last = 0u64
     var current = program.functions.get_first()
     while current != null {

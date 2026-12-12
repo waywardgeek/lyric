@@ -46,6 +46,24 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
         if first.parent.get_next() == null && !node.has_text {
             return semantic_read_type(analysis, source, scope, first)
         }
+        var key = semantic_type_key(ScalarKind.Tuple)
+        var child = node.children.get_first()
+        while child != null {
+            let part: SyntaxNode = child!
+            let component = semantic_read_type(analysis, source, scope, part)?
+            // Only inline scalar leaves until recursive cleanup is available.
+            if component.kind is Array || component.kind is Class {
+                return Result<SemanticType>.Err(semantic_error(analysis, source,
+                    part.span.start, 306u32, "Unsupported tuple component."))
+            }
+            key.parts.push(component)
+            child = part.parent.get_next()
+        }
+        let initial: SemanticType = key.parts[0]
+        let tuple = canonical_tuple(initial.table.get_parent()!, key)
+        if tuple != null {
+            return Result<SemanticType>.Ok(tuple!)
+        }
     }
     if (node.kind is SyntaxKind.ArrayType) {
         let element = semantic_read_type(analysis, source, scope,

@@ -39,6 +39,7 @@ func emission_translation_unit(compilation: Compilation, output: ref [u8]) -> Re
     let analysis = compilation.analysis.get_child()!
     let entry = scope_lookup(analysis.global_scope.get_child()!, std.sym("main"))!
     let program = analysis.ir.get_child()!
+    emission_records(program, ref output)
     // Handle typedefs precede even a function declaring a later class.
     var body = program.functions.get_first()
     while body != null {

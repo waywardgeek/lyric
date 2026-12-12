@@ -22,7 +22,7 @@ func ir_borrowed_receiver(declaration: SemanticSymbol) -> bool {
 
 func ir_owning_binding(symbol: SemanticSymbol) -> bool {
     if !ir_counted(symbol.semantic_type!) {
-        return symbol.owns_aggregate
+        return symbol.owns_aggregate && symbol.semantic_type!.kind is Array
     }
     if !(symbol.acquisition is Value) {
         return false
@@ -82,14 +82,41 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected IR result type"))
             }
         } else if (selected == null || selected!.table.get_parent() != table ||
-            !(selected!.kind is Array || selected!.kind is Class || selected!.kind is Bool || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
+            !(semantic_aggregate(selected!.kind) || selected!.kind is Class || selected!.kind is Bool || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR result type"))
+        } else if selected!.kind is Tuple {
+            // Until managed tuple copies are available, a Load must suffice.
+            // Even edited graphs must satisfy the source admission boundary.
+            let program = function.program.get_parent()!
+            var next = program.output_types.get_length()
+            if selected!.type_output.get_parent() == null {
+                program.output_types.append(selected!)
+            }
+            while next < program.output_types.get_length() {
+                let record = program.output_types.get_at(next)
+                next += 1u64
+                var index = 0u64
+                while index < record.components.get_length() {
+                    let position = record.components.get_at(index)
+                    let part = position.target.get_parent()!
+                    if part.kind is Array || part.kind is Class {
+                        return Result<unit>.Err(Status.error(StatusCode.Internal, "Unsupported IR tuple component"))
+                    }
+                    if part.kind is Tuple && part.type_output.get_parent() == null {
+                        program.output_types.append(part)
+                    }
+                    index += 1u64
+                }
+            }
         } else if selected!.kind is Array || selected!.kind is Class {
             // Permanent types outlive their symbols. Even an empty array needs
             // the current program's leaf policy before we can copy or drop it.
             var leaf: SemanticType = selected!
             while leaf.kind is Array {
                 leaf = leaf.element.get_parent()!
+            }
+            if leaf.kind is Tuple {
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "Unsupported IR tuple array"))
             }
             if leaf.kind is Class {
                 let owner = leaf.class_symbol.get_child()
