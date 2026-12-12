@@ -40,6 +40,13 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
         return Result<SemanticType>.Err(semantic_error(analysis, source,
             node.span.start, 301u32, f"Unknown type '{spelling}'."))
     }
+    if node.kind is SyntaxKind.TypeGroup {
+        let first: SyntaxNode = node.children.get_first()!
+        // Only the singleton tuple carries a comma token on the group.
+        if first.parent.get_next() == null && !node.has_text {
+            return semantic_read_type(analysis, source, scope, first)
+        }
+    }
     if (node.kind is SyntaxKind.ArrayType) {
         let element = semantic_read_type(analysis, source, scope,
             node.children.get_first()!)?
