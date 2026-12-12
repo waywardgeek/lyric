@@ -27,6 +27,14 @@ class IrProgram {
 class IrFunction {
     func IrFunction(self, program: IrProgram, declaration: SemanticSymbol)
 }
+// Per-address temporary history for open If and While regions. Incoming
+// doubles as the growing loop header; joined collects arm or exit facts.
+struct IrStorageFrame {
+    incoming: bool,
+    joined: bool,
+    backedge: bool,
+}
+
 class IrNode {
     kind: IrKind
     role: IrRole
@@ -36,6 +44,10 @@ class IrNode {
     // Temporary execution-validation extension. True only while this
     // definition is available on the path under inspection, not a liveness fact.
     execution_available: bool
+    // Temporary storage walk extension. Reset on acquisition and after each
+    // walk. Independent of execution availability and holder ownership.
+    storage_invalid: bool
+    storage_frames: [IrStorageFrame]
     // Temporary inspection extension: function-local label, zero outside a dump.
     inspection_id: u64
     // Retain the actual syntax, not a cached location. The enclosing declaration

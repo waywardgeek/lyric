@@ -41,6 +41,8 @@ func IrNode.IrNode(self, function: IrFunction, kind: IrKind, role: IrRole,
     self.literal = IrLiteral.None
     self.operation = IrOperator.None
     self.execution_available = false
+    self.storage_invalid = false
+    self.storage_frames = []
     self.inspection_id = 0u64
     self.origin = origin
     function.nodes.append(self)

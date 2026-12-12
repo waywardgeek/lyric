@@ -467,3 +467,25 @@ drain. Marker and all five JSON function names verified. A premature receipt
 listing failed before check01 existed; the actual job ended successfully.
 Not yet ordered requirements, stale-use diagnostics, reanalysis after edits,
 IR cutover, C emission or optimized verification.
+
+### Ordered storage requirements (construction checkpoint)
+
+Walk once for each exported mutation, with an address flag meaning that
+this cause may have happened since capture. Validate inputs before starting
+an address's new history. Only actual uses need root resolution: walking
+unexecuted operand chains indiscriminately could encounter unreachable cycles.
+At a call, substitute the callee's ordered requirements through actuals as
+well as propagating the mutation. A changed requirement schedules callers.
+
+Save incoming flags per open region. Join only continuing alternatives.
+A returning arm contributes nothing after the choice; a continue contributes
+to the growing loop header, not to exits. Keep false and break exits separate
+from backedges. The baseline sweeps the arena per transition and retains
+frame capacity on address definitions; revisit cost during integration review.
+
+build/ch08-ir/ordered01: O0 production build, probe01/build01 and check01
+all zero with empty stderr. Verified 73 copied inputs before isolating IR
+from syntax lifetime. Exact effect and requirement checks on forward, before,
+after, stop, join and repeat; marker and six JSON names checked. Empty queue
+and cleared scratch verified. Not public diagnostics, local validity, IR C
+emission, optimized verification or chapter completion.
