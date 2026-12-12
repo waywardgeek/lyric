@@ -190,6 +190,15 @@ Generated destruction follows this order:
 
 Predeclare a generated `IrFunction` per class alongside the source functions. Link it to its class, not a fabricated source declaration. Its unnamed receiver `Local` has the nominal instance type. The runtime wrapper performs steps 1–2. The IR body calls the actual hook if present, selects the fields **after** that call, emits their releases, executes `ReclaimObject`, then returns explicit unit. Reclamation only returns the slot; it must not hide a second cleanup algorithm. Both explicit `DestroyObject` and zero-count release dispatch through this path, even with no hook. Keep the caller’s diagnostic site distinct from the class declaration site. Emit prototypes before bodies for recursive dispatch.
 
+Check the generated body against the declaration, not just one instruction at
+a time. Suppose `first` and `second` are both byte arrays. A body that selects
+`second` and then `first` but frees `second` twice can pass every individual
+type check. Walk the fields backward and the instructions forward. For each
+array field require a selection of that exact field on the loaded receiver,
+then a release of that exact selection. Require reclamation of the original
+slot, not of a newly loaded value, and the unit return with no trailing work.
+No list of previously released fields is needed.
+
 Never dereference a cached metadata pointer after the hook. Even a hook that merely constructs another same-class object can relocate metadata or SoA fields. A destroying state is necessary to detect reentry; a boolean live flag is insufficient.
 
 A final hook may not transitively destroy or finalize any instance of its own class, including through helpers and counted releases. Compute this prohibition using the same transitive effects used for ordinary safety. Destruction of another class is permitted, but its effects propagate outward and can invalidate caller references. Runtime defensive failure uses the established located fatal reporting; it is not a replacement for static checking.

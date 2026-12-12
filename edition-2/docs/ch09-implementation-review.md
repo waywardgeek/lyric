@@ -109,3 +109,28 @@ not 5. In `take`, Unref releases the incoming parameter. These labels describe
 one dump, not the interface. `spin01` ran the chapter shell block with the
 same O2 development binary and native `cc -O2`: each layout printed
 `drop;|call;drop;`. Output alone cannot identify the releasing instruction.
+
+### Destruction bodies and receiver roles
+
+At `1aa497c`, `compiler/IR/Lowering.cs` loads the incoming handle for the
+optional hook and separately for each array field, in forward declaration
+order. `ir_destruction` instead emits one load, even for a class with neither
+hook nor arrays. That costs one unused instruction and operand in the empty
+case but keeps one body shape. With a hook and two arrays it takes one load
+instead of three. This counts IR operations, not native loads or elapsed time.
+The surviving handle is safe to share; a resolved field address would not be.
+Edition 2 selects fields **after** the hook and in reverse declaration order.
+
+The class itself owns the generated body alongside the program. The receiver
+slot has no source symbol. `ir_valid_destruction` checks the ordered body
+against the actual declaration, including each selection-to-release edge.
+The earlier `destruction06` edit redirected the second release to the first
+selection of identical type: validation refused it and accepted the repair.
+That was an isolated validator probe, not an execution or leak test.
+
+`d65d3af` shares `ir_borrowed_receiver` between inspection and ownership.
+Destruction, construction and final hooks borrow the receiver. Only the first
+formal of a source method can take that exception; an explicit counted value
+argument to a constructor still transfers. `receiver01` used the development
+bootstrap and O2 candidate: scalar inspection 21/21, class checking 154/154,
+class ownership inspection 35/35. This is not the fully checked campaign.
