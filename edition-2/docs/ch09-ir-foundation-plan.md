@@ -15,7 +15,8 @@ adds classes and finalization on IR. Class-specific material in the old IR chapt
 moves with the class extension. First classify existing checks by responsibility,
 then migrate chapter files, grader directories, links and diagrams together, with
 an old-to-new mapping. Historical receipt paths keep their original labels.
-No renumbering has occurred at this checkpoint. Execution order is:
+The Python graders and their instructions have moved. The [migration map](ch08-ch09-migration-map.md)
+records the inventory and the limits of the routing checks. Execution order is:
 
 1. Completed language through Chapter 7.
 2. Structured execution/ownership IR foundation, using applicable Chapter 9
@@ -58,6 +59,44 @@ lookup by copied names or an independent resolver. Exact source-origin lifetime
 relationships must respect counted SyntaxNode semantics; do not label a counted
 child refs membership nonowning merely because the old diagram did so.
 
+### Preserve the syntax behind an IR operation
+
+Keep `SyntaxNode` counted. During speculative parsing, local holders keep drafts
+alive and abandoning a draft releases it without an arena rollback or an explicit
+class-wide destruction effect across recursive calls. The accepted source root
+and ordered child memberships keep the tree alive. Counting governs lifetime,
+not immutability or notification of changes. No memory saving is assumed here.
+
+**Phase rule:** while an analysis depends on a source, keep its bytes, accepted
+root, node contents describing syntax, and tree links stable. Do not detach,
+replace or discard syntax underneath IR. This does not freeze analysis facts or
+pass-local scratch. Transform execution by editing IR, not by rewriting its origin.
+Preflight a proposed source/tree replacement separately. Refusal preserves the
+old tree, analysis and IR. On success, retire the dependent analysis including
+its IR before replacing the accepted tree or bytes. Reanalyze before publication.
+
+**Recommended representation:** give `IrNode` a direct nullable counted `origin`
+field for the actual `SyntaxNode`, absent for unanchored structure. Several
+operations can share one origin. This is a retaining field, not a weak link and
+not a reason to add a list of IR users to every syntax node. Releasing an IR
+node drops its reference, not the tree's. The reference keeps the node alive,
+not its ancestors, source bytes, or the validity of facts derived from it.
+Do not copy a `Position` onto each operation to avoid following the origin.
+For a source body, follow the node's owning function to its actual declaration
+symbol, then `declaring_source.get_parent()` to the `SourceFile`. The declaration
+pass already attaches both top-level functions and methods. For a call in A to
+a function in B, use A's file with the call syntax, not B's file from the callee.
+Compute `semantic_position(source, origin)` when reporting a diagnostic or
+emitting a runtime site; `span.start` need not be the text anchor. Unanchored
+structure has no invented position. Generated destruction has no source function:
+when adding it in Chapter 9, distinguish a caller's site from a class declaration
+site. Origins explain where execution came from; they do not supply execution
+order, operand definitions or cleanup to the backend.
+
+Check both directions of independence: two operations can share one origin and
+retiring either or both leaves the accepted tree intact; a refused replacement
+leaves the old IR usable, while a successful replacement retires it first.
+
 ### Mutation and deletion invariants
 
 - Validate same-function endpoints and attachment preconditions before mutating.
@@ -86,11 +125,32 @@ the core-model approval is no longer a blocker.
 
 ## Cleanup registration belongs to ownership creation
 
-When lowering establishes an owning IR holder, that operation must also register
-its cleanup obligation in the correct execution extent before returning. A caller
-must not remember a second unrelated registration operation. Ordered cleanup
-membership refers to the holder IrNode itself, not a copied type/symbol or a
-CleanupEntry wrapper. Removal/destruction maintains both ends.
+When lowering establishes an owning IR holder, that operation must also push
+its node handle onto the lowering context's cleanup stack before returning. A
+caller must not remember a second unrelated registration operation. The stack is
+an array of IrNode handles, not cleanup wrapper objects or copied type/symbol
+records. Bill tested a simple ordinary-handle array example in his foo.ly: creating
+more objects of the same type did not invalidate those handles. That report is
+bounded evidence, not verification of the future compiler lowering implementation.
+
+The context may reuse the buffer's capacity between functions, resetting its
+logical length. No process-global stack. The function owns the referenced nodes;
+no IrNode is destroyed while the stack is in use, including through failure
+cleanup or parent retirement. Clear the stack before retiring the IR. Do not keep
+array-slot borrows across pushes that can relocate the stack buffer.
+
+Each cleanup region records a stack depth. At fallthrough, return, break, continue,
+or another applicable exit, emit actual cleanup IrNodes for the exited stack
+suffix in reverse order. Emitting one exit must NOT pop the compile-time stack:
+sibling paths still need the obligations. Truncate it when finishing lowering the
+region. Capture and transfer/retain the outgoing result before exit cleanup.
+
+Bill agreed to explicit per-exit cleanup for the first IR implementation, not a
+shared goto/return-variable epilogue with initialization flags. Registering holders
+is lowering bookkeeping; the inserted cleanup nodes are the authoritative
+execution seen by analysis and emission. Lifetime analysis traverses fixed IR and
+updates facts/scratch, without creating or destroying IR nodes. Summary facts may
+grow to convergence. Destroy the candidate outside the active traversal on failure.
 
 Registration is not runtime occupancy, definition availability, or pending-release
 state. A skipped definition must never be read by cleanup; transfer clears the old
@@ -105,7 +165,8 @@ stand in for these execution extents.
 
 Implement Common declarations and relationship operations within the agreed model,
 then scalar structured lowering, validation and deterministic inspection using
-existing Chapter 9 scalar cases (12). Predeclare function bodies for recursive
+the [Chapter 8 scalar runner](../graders/ch08/ir.py), including its diagnostic
+case and dynamically extended list. Predeclare function bodies for recursive
 calls; lower resolved names/types rather than re-resolve spelling. No source
 language expansion, CFG/SSA conversion, optimizer, or new framework is needed.
 Scalar inspection is an intermediate milestone, not completion of the approved
@@ -122,8 +183,9 @@ existing emitted runtime/allocator implementations where behavior already agrees
 - Replace obsolete type-owned/destructible canonical IR dependencies.
 - Preserve borrowed aggregate reads; fix stale grader-guide copy prose rather than
   restoring implicit copy behavior.
-- Resolve generated field cleanup order explicitly (Chapter 9 says declaration
-  order; current class implementation uses reverse order).
+- Field cleanup order is resolved with Bill: reverse declaration order, after
+  the user finalizer and before slot reuse. Correct the old IR chapter's contrary
+  wording; do not change the working runtime to forward cleanup.
 - Lifetime validation is not just structural graph validation. Run effect/lifetime
   analysis before --check success, inspection publication, or C publication.
 - Existing source and IR graders remain external checks; align contracts without

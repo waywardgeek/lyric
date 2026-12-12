@@ -380,11 +380,23 @@ compares `Sym` identities. No rehashing, no spelling-byte comparison on lookup.
 This is a natural relationship, not an auxiliary object imitating a dictionary.
 Avoiding local maps does **not** mean replacing indexes with linear scans.
 
+**Temporary handle stacks are different from persistent object links.** A bounded,
+non-destructive pass may use an array of ordinary object handles as algorithmic
+scratch when the objects' owner remains alive throughout the pass. Creating more
+objects of that type does not itself destroy existing handles. No operation in
+the call chain may destroy those objects, including implicit parent teardown or
+failure cleanup. Clear the stack before retiring its objects. Keep the buffer in
+the pass context rather than process-global state; reset its logical length between
+uses while reusing capacity where useful. Do not keep a borrow into an array slot
+across a push or resize that can relocate its storage. This exception is not a
+substitute for maintained persistent relationships or a translation of sets/maps.
+
 Rule of thumb — three cases: a fact about an object belongs on that object; a
 parent/child relationship needing keyed lookup uses `HashIndex`; a standalone
 hash table needs a demonstrated reason. Indexes must compare complete keys
 despite collisions. Byte buffers and value arrays are fine; unmanaged
-collections of object handles are not.
+collections of object handles are not suitable persistent relationships. The
+bounded temporary-stack case above has a different, explicitly limited lifetime.
 
 ### Algorithm State as Temporary Class Extensions
 
