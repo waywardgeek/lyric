@@ -547,7 +547,8 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
         }
         current_source = source.sources.get_next()
     }
-    lifetime_discover_effects(analysis)
-    lifetime_check_borrows(analysis)?
-    return Result<unit>.Ok(())
+    ir_program(analysis)?
+    let program = analysis.ir.get_child()!
+    ir_lower(program)?
+    return ir_check(program)
 }

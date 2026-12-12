@@ -69,7 +69,11 @@ Until now, C emission walked syntax and reconstructed execution: which expressio
 
 An intermediate representation gives those decisions a readable home. It also lets us test them independently. We can inspect whether an address was captured before a later effect without hoping a particular allocation happens to expose the mistake. We can remove a release from a test graph and check that an independent evaluator notices the leak.
 
-The goal is not to make the compiler sophisticated for its own sake. I want one explicit execution description and one straightforward C translation. C and its compiler still perform machine-level optimization. We have not measured a speed improvement from this refactor, and speed is not its acceptance criterion.
+I want one explicit execution description and one straightforward C translation. The C compiler can optimize the code we generate. It cannot fix the time we waste generating it.
+
+Our users shouldn’t have to choose between memory safety and fast builds. Suppose a function contains a thousand array mutations. If we search every instruction in the function for endangered references at each mutation, doubling the function can quadruple the work. Ask which selections can actually depend on the storage that changed. Make those easy to reach.
+
+Here’s the test for this chapter. Give the original Release C# compiler `--fast`, which skips lifetime analysis. Give the optimized Lyric compiler the same representative programs and leave all its checks on. We require a substantial, repeatable win, including on workloads large enough to see past startup and JIT costs. Measure the compilers doing the work, not the time it took to build them.
 
 ## 1. Keep meaning attached to the checked program
 

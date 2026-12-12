@@ -194,18 +194,18 @@ ffi func main() {
                 let analysis = SemanticAnalysis(compilation)
                 match semantic_check(analysis, !library_mode) {
                     Ok(value) => {}
-                    Err(error) => { parsed = copy analysis.diagnostic; }
-                }
-                if ir_mode && parsed.code == 0u32 {
-                    match inspect_checked_ir(analysis, ref inspection) {
-                        Ok(ignored) => {}
-                        Err(error) => {
+                    Err(error) => {
+                        parsed = copy analysis.diagnostic
+                        if parsed.code == 0u32 {
                             let written = write_bytes(2u32, "error: IR construction or validation failed.\n")
                             compilation.destroy()
                             let status = host_status(1)
                             return
                         }
                     }
+                }
+                if ir_mode && parsed.code == 0u32 {
+                    ir_write_checked(analysis.ir.get_child()!, ref inspection)
                 }
                 if emit_mode && parsed.code == 0u32 {
                     match emission_program(compilation, ref emission) {
@@ -264,12 +264,3 @@ ffi func main() {
 
 const lexer_error_prefix: [u8] = ": error LYC"
 const lexer_error_separator: [u8] = ": "
-
-// Until the shared pipeline cutover, only inspection requests an IR candidate.
-// On failure the driver retires the compilation, including any partial graph.
-func inspect_checked_ir(analysis: SemanticAnalysis, output: ref [u8]) -> Result<unit> {
-    ir_program(analysis)?
-    let program = analysis.ir.get_child()!
-    ir_lower(program)?
-    return ir_inspect(program, ref output)
-}

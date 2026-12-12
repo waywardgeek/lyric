@@ -359,6 +359,27 @@ func ir_discover_storage(program: IrProgram) -> Result<unit> {
     return Result<unit>.Ok(())
 }
 
+// Summaries belong to this check, not to a later edit of the program.
+// Destroying an effect removes its requirements and both symbol memberships.
+func ir_check(program: IrProgram) -> Result<unit> {
+    ir_validate(program)?
+    let result = ir_check_storage(program)
+    let analysis = program.analysis.get_parent()!
+    while analysis.lifetime_pending.get_first() != null {
+        analysis.lifetime_pending.remove(analysis.lifetime_pending.get_first()!)
+    }
+    var cursor = program.functions.get_first()
+    while cursor != null {
+        let function: IrFunction = cursor!
+        let declaration = function.declaration.get_parent()!
+        while declaration.storage_effects.get_first() != null {
+            declaration.storage_effects.get_first()!.destroy()
+        }
+        cursor = function.program.get_next()
+    }
+    return result
+}
+
 func ir_check_storage(program: IrProgram) -> Result<unit> {
     ir_discover_storage(program)?
     var cursor = program.functions.get_first()

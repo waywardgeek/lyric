@@ -517,3 +517,25 @@ Copied build and unchanged Chapter 7 runner 112/112 passed. All five final
 receipts zero, stderr empty. Verified generated call followed by both scratch
 assertions. Not production cutover, edited-graph reanalysis, unsafe policy audit,
 O2 compiler, IR-backed C or chapter completion.
+
+### Production IR checking (not IR emission)
+
+After frontend checks, build one program, lower, validate and solve storage
+before any successful check, inspection or C output. Reject classes at the
+Chapter 8 declaration boundary. A non-source error with no diagnostic is a
+failure too. Do not interpret a zero diagnostic code as permission to publish.
+The driver serializes immediately without an intervening edit. The editable
+inspection entry checks again. Clear the pending queue and retire summaries
+on return from storage analysis, including rejection, before a future edit.
+The driver destroys failed compilations. Old syntax lifetime functions are no
+longer the checking path; their removal and IR-based C bodies are still due.
+
+build/ch08-ir/cut01: private wrapper forwards --fast to C# Release for both
+C and header, O0 candidate. Incorrect trailing chapter selector gave usage
+errors (0/82); selector before executable fixed the harness. Production 82/82
+semantics, 112/112 arrays, 21/21 scalar IR and 57/57 ownership IR. Unsafe
+probe setup failed first under sh process substitution, then sourcing a pipe;
+direct subprocess run passed 56/56 unsafe checks. Dump confirmed condition,
+assert, print in order with the condition result feeding assert once. Seven
+successful receipts zero with empty stderr. Not a checked bootstrap build,
+edited-graph test, performance comparison, O2 candidate or chapter acceptance.

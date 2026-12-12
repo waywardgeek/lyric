@@ -5,7 +5,12 @@ import "common"
 // pass, including the identities of builtins which have no source body.
 func ir_inspect(program: IrProgram, output: ref [u8]) -> Result<unit> {
     output.truncate(0u64)
-    ir_validate(program)?
+    ir_check(program)?
+    ir_write_checked(program, ref output)
+    return Result<unit>.Ok(())
+}
+
+func ir_write_checked(program: IrProgram, output: ref [u8]) {
     ir_labels(program, false)
     append_text(ref output, "{\"format\":\"lyric-ir-1\",\"unsafe\":")
     if program.analysis.get_parent()!.compilation.get_parent()!.unsafe_mode {
@@ -44,7 +49,6 @@ func ir_inspect(program: IrProgram, output: ref [u8]) -> Result<unit> {
     }
     append_text(ref output, "]}\n")
     ir_labels(program, true)
-    return Result<unit>.Ok(())
 }
 
 // Arena order gives deterministic labels, not execution order. A Call may

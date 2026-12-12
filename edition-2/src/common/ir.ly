@@ -103,6 +103,10 @@ func ir_lower(program: IrProgram) -> Result<unit>
 // Validate the current fixed graph, not a cached lowering result. Does not
 // replace alias-sensitive lifetime analysis. Refusal preserves the candidate.
 func ir_validate(program: IrProgram) -> Result<unit>
+// Check structure, operation contracts, execution and storage on the fixed graph.
+func ir_check(program: IrProgram) -> Result<unit>
+// Immediate serialization only: no edits between ir_check and this call.
+func ir_write_checked(program: IrProgram, output: ref [u8])
 // Revalidate before serialization. On refusal output is empty; the caller
 // owns the buffer and decides whether to publish it.
 func ir_inspect(program: IrProgram, output: ref [u8]) -> Result<unit>

@@ -271,17 +271,8 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                 continue
             }
             if node.kind is SyntaxKind.Class {
-                let name = semantic_name(file, node)
-                semantic_unique(analysis, file, global, node, name)?
-                let nominal = canonical_nominal(table, const ref node, name)
-                let symbol = SemanticSymbol(global, node, name, SymbolKind.Class, nominal, false)
-                nominal.class_symbol.insert(symbol)
-                // The isolated qualified namespace is also owned by analysis;
-                // destruction of either prerequisite detaches the other owner.
-                let members = SemanticScope(analysis, null)
-                symbol.member_scope.insert(members)
-                declaration = node.parent.get_next()
-                continue
+                return Result<unit>.Err(semantic_error(analysis, file,
+                    semantic_position(file, node), 306u32, "Unsupported semantic construct: Class."))
             }
             if !(node.kind is SyntaxKind.Function) {
                 return Result<unit>.Err(semantic_error(analysis, file,
