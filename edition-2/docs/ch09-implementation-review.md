@@ -40,3 +40,39 @@ Local evidence: `build/ch09-ir/perf01/` contains `smoke.ly`, `bench.py`,
 compiler and source hashes in `bench.stdout`, and `series/raw.jsonl` with
 commands and samples. All 88 subprocess statuses were zero with empty stderr.
 The benchmark is separate from the fully checked bootstrap campaign.
+
+## Qualified members and constructor exits
+
+Compared `compiler/Semantics/ClassModel.cs` and the class and initialization
+paths of `Check.cs` at `a4118528` with Common scopes and the declaration,
+member, flow and body passes. The C# attachment checks make ownership explicit,
+but the member scope's parent and the place a method looks for globals are easy
+to confuse. In Lyric, construct a member scope with its analysis and class
+owners, without a lexical parent. Look up a member by its `Sym` in that scope.
+The method owns its parameter scope, whose lexical parent is global. There is
+no search of all classes or implicit lookup of an unqualified field.
+
+C# maintains reverse lists of typed symbols and facts, with `LastIndexOf` on
+removal. Lyric's permanent nominal identity avoids both lists and those removal
+searches. `canonical_nominal` reads the declaration's saved type directly;
+two distinct declarations do not become equal because their names hash alike.
+Only navigation to the live class needs detaching. This saves per-use membership
+work at the price of keeping the identity even after analysis teardown.
+
+Collect names before members, then signatures before bodies. The constructor's
+incoming `self` is assigned like every other parameter. Its fields are not.
+The distinction let us remove two pairs of signature writes and recognize the
+`final` modifier once (`84142af`). Reuse branch assignment state on the fields;
+check completeness at each exit and before allowing a method call on `self`.
+The check can visit all fields per such use. A cached count would need to agree
+with branch restoration and joins; we kept the direct check.
+
+Development O2 (`signature01`): 82 semantic and 154 class checks passed. The
+first private probes omitted main and only exercised entry rejection. With main,
+two completing paths initializing the field passed; incomplete fallthrough,
+early return, assignment to another instance and calling a method too early all
+reported LYC328. The return pointed at byte zero. A bare return has no text
+child, but the parser already recorded its span. `semantic_position` now copies
+that start when no textual anchor exists. `anchor02` repeated both suites and
+verified the early return at byte 66 against the keyword in the input. These
+are development builds, not the fully checked bootstrap campaign.
