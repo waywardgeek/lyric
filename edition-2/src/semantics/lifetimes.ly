@@ -329,7 +329,6 @@ func lifetime_function_effects(function: SemanticSymbol) {
     let root: SyntaxNode = function.declaration.get_child()!
     var node: SyntaxNode = root
     while true {
-        var erased = false
         if node.kind is SyntaxKind.Call && node.fact != null {
             let fact = node.fact!
             let callee: SyntaxNode = node.children.get_first()!
@@ -343,11 +342,7 @@ func lifetime_function_effects(function: SemanticSymbol) {
             } else {
                 let binding = callee.binding.get_child()
                 if binding != null {
-                    let called = binding!.symbol.get_parent()!
-                    erased = source.sources.get_parent()!.unsafe_mode && called.builtin is BuiltinKind.Assert
-                    if !erased {
-                        lifetime_call_effects(source, function, const ref node)
-                    }
+                    lifetime_call_effects(source, function, const ref node)
                 }
             }
         } else if node.kind is SyntaxKind.Assignment {
@@ -357,7 +352,7 @@ func lifetime_function_effects(function: SemanticSymbol) {
             }
         }
         let first: SyntaxNode? = node.children.get_first()
-        if !erased && first != null {
+        if first != null {
             node = first!
             continue
         }

@@ -684,23 +684,17 @@ func borrow_walk(analysis: SemanticAnalysis, source: SourceFile, function: Seman
                     descend = callee.children.get_first()
                     node.lifetime_phase = 3u8
                 } else {
-                    let symbol = callee.binding.get_child()!.symbol.get_parent()!
-                    if (source.sources.get_parent()!.unsafe_mode &&
-                        symbol.builtin is BuiltinKind.Assert) {
-                        complete = true
+                    if callee.kind is SyntaxKind.Member {
+                        descend = callee.children.get_first()
+                        node.lifetime_phase = 3u8
                     } else {
-                        if callee.kind is SyntaxKind.Member {
-                            descend = callee.children.get_first()
-                            node.lifetime_phase = 3u8
-                        } else {
-                            descend = callee.parent.get_next()
+                        descend = callee.parent.get_next()
+                    }
+                    if descend == null {
+                        if !discovery {
+                            borrow_call(analysis, source, const ref node, focus, class_focus, destruction_focus)?
                         }
-                        if descend == null {
-                            if !discovery {
-                                borrow_call(analysis, source, const ref node, focus, class_focus, destruction_focus)?
-                            }
-                            complete = true
-                        }
+                        complete = true
                     }
                 }
             } else if node.kind is SyntaxKind.DiscardResult {

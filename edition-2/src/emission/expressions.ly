@@ -27,15 +27,7 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
         let fact = node.fact!
         let array_method = !(fact.array_operation is ArrayOperation.None)
         let acquired = !(semantic_acquisition(source, node) is Acquisition.Value)
-        // Erasure precedes traversal: an assertion argument is checked, but none
-        // of its runtime effects or temporaries are emitted in unsafe mode.
-        var erased_assertion = false
-        if (node.kind is SyntaxKind.Call) && !array_method && (fact.object_operation is ObjectOperation.None) && source.sources.get_parent()!.unsafe_mode {
-            let callee = node.children.get_first()!
-            let symbol = callee.binding.get_child()!.symbol.get_parent()!
-            erased_assertion = symbol.builtin is BuiltinKind.Assert
-        }
-        if entering && !fact.integer.present && !erased_assertion && !acquired && !array_method && !(node.kind is SyntaxKind.If) {
+        if entering && !fact.integer.present && !acquired && !array_method && !(node.kind is SyntaxKind.If) {
             var first: SyntaxNode? = node.children.get_first()
             if node.kind is SyntaxKind.Call {
                 let callee: SyntaxNode = first!
@@ -51,7 +43,7 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
             }
         }
         var count = 0u64
-        if !fact.integer.present && !erased_assertion && !acquired && !array_method && !(node.kind is SyntaxKind.If) {
+        if !fact.integer.present && !acquired && !array_method && !(node.kind is SyntaxKind.If) {
             count = node.children.get_count()
             if node.kind is SyntaxKind.Cast {
                 count = 1u64
@@ -96,8 +88,6 @@ func emission_expression(state: ref EmissionState, source: SourceFile,
             append_text(ref state.output, f"    {c_type} t{temporary} = ")
             if acquired {
                 append_text(ref state.output, f"*p{temporary}")
-            } else if erased_assertion {
-                append_text(ref state.output, "(ly_unit){0}")
             } else if semantic_logical(source, node) {
                 let left = values[start]
                 append_text(ref state.output, f"t{left}")

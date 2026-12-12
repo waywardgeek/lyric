@@ -565,13 +565,6 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                         return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar function"))
                     }
                     target = callee.binding.get_child()!.symbol.get_parent()!
-                    if target!.builtin is BuiltinKind.Assert && source.sources.get_parent()!.unsafe_mode {
-                        // Erase before scheduling any argument effects.
-                        let erased = IrNode(function, IrKind.Constant, IrRole.None, IrResult.Value, unit_type, expression)
-                        ir_append(region, erased)?
-                        value = erased
-                        continue
-                    }
                     argument = callee.parent.get_next()
                     if target!.builtin is Length || target!.builtin is Capacity {
                         kind = if target!.builtin is Length { IrKind.ArrayLength } else { IrKind.ArrayCapacity }

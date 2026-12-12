@@ -220,9 +220,14 @@ static ly_unit ly_print(const ly_array *bytes, bool newline, ly_site site) {
 }
 
 static ly_unit ly_assert(bool condition, ly_site site) {
+#if LY_SAFE
     if (!condition) {
         ly_fail("LYR010", site, "assertion failed");
     }
+#else
+    (void)condition;
+    (void)site;
+#endif
     return (ly_unit){0};
 }
 
@@ -330,7 +335,7 @@ static inline uint64_t ly_urem(uint64_t a, uint64_t b, uint64_t maximum,
 
 func emission_runtime(output: ref [u8], unsafe_mode: bool) {
     if unsafe_mode {
-        append_text(ref output, "/* UNSAFE: numeric checks and assertion evaluation removed. */\n#define LY_SAFE 0\n")
+        append_text(ref output, "/* UNSAFE: numeric checks and assertion failure disabled. */\n#define LY_SAFE 0\n")
     } else {
         append_text(ref output, "#define LY_SAFE 1\n")
     }

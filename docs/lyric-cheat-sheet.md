@@ -779,10 +779,11 @@ variadics, callbacks, or `long double`.
 ## Safe Mode and What's Deliberately Missing
 
 Lyric defaults to safe mode with checked arithmetic, bounds checking, and
-assertion evaluation. `unsafe` removes those dynamic checks — including
-**assertion evaluation and its side effects**. It doesn't waive typing, static
-lifetime rules, or mandatory allocation-integrity checks. Don't put required
-work inside assertions.
+assertion failure reporting. Both modes evaluate assertion conditions once,
+including their side effects. `unsafe` suppresses failure on false, not typing,
+static lifetime rules or mandatory allocation-integrity checks. The older
+bootstrap still skips unsafe assertion arguments; keep required compiler work
+outside assertions when building with it.
 
 And here's what Lyric deliberately doesn't have:
 

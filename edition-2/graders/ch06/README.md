@@ -116,6 +116,6 @@ inputs exercised; exceptional unsafe cases remain emission-only.
 
 The unsafe grader checks assertions in both modes at O0/O2 with `-DNDEBUG`.
 Safe false assertions require exit 1, exact `LYR010` location/trace, and empty
-stdout. Unsafe assertions erase the entire condition, including its effects;
-their conditions are still type checked. C assertion-disabling flags do not
+stdout. Unsafe assertions still evaluate the condition once, but false does not
+trigger a failure. The condition must print `condition` before `ok` in both modes. C assertion-disabling flags do not
 disable safe-mode Lyric assertions.
