@@ -1,5 +1,14 @@
 # Lyric compiler — Chapter 7 reference increment
 
+For development builds, `lyric INPUT --fast -o OUTPUT` skips the interprocedural
+lifetime check. For direct compiler commands, place the option before the input,
+for example `--emit-c --fast INPUT` and `--emit-c-header --fast INPUT`.
+It does not imply `--unsafe`: type checking and the runtime check policy are
+unchanged. A fast build can accept stale references. Rebuild without `--fast`
+before relying on lifetime diagnostics or accepting a release. When bootstrapping,
+this switch affects checking of the compiler source, not checks performed by the
+resulting compiler on its own inputs.
+
 This increment reads UTF-8 source, applies the pinned Unicode source-character
 rules, normalizes/classifies identifiers using pinned Unicode data, and tokenizes
 source including literals and interpolation, and parses the syntax grammar into

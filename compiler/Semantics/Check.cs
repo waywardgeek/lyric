@@ -61,7 +61,7 @@ internal sealed partial class SourceFile
 
 internal sealed partial class Compilation
 {
-    internal partial Diagnostic? Check(bool executable, bool unsafeMode, string? entryPackageName)
+    internal partial Diagnostic? Check(bool executable, bool unsafeMode, string? entryPackageName, bool fast)
     {
         ClearAnalysis();
         SemanticAnalysis analysis = new(this, unsafeMode);
@@ -1983,7 +1983,12 @@ internal sealed partial class Compilation
                 ValidateParticipantBufferUses(body, null, null);
             }
 
-            CheckLifetimeEffects(analysis, bodies);
+            // Development builds may skip the whole interprocedural fixed point.
+            // This does not change runtime checks or the facts needed for lowering.
+            if (!fast)
+            {
+                CheckLifetimeEffects(analysis, bodies);
+            }
             return null;
         }
         catch (SemanticFailure failure)

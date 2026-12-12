@@ -54,7 +54,7 @@ internal static class Program
                         ? Path.GetFullPath(value)
                         : value);
                 }
-                else if (args[i] is "--soa" or "--unsafe" or "--debug"
+                else if (args[i] is "--soa" or "--fast" or "--unsafe" or "--debug"
                     or "-O0" or "-O1" or "-O2" or "-O3")
                 {
                     emissionArguments.Add(args[i]);
@@ -62,7 +62,7 @@ internal static class Program
                 else
                 {
                     Console.Error.WriteLine(
-                        "usage: lyric INPUT [-o OUTPUT] [--soa] [--unsafe] [--debug] [-O0|-O1|-O2|-O3] " +
+                        "usage: lyric INPUT [-o OUTPUT] [--soa] [--fast] [--unsafe] [--debug] [-O0|-O1|-O2|-O3] " +
                         "[--c-source FILE] [--c-library FILE] [-I DIR] [-L DIR] [-l NAME]");
                     return 2;
                 }
@@ -80,6 +80,7 @@ internal static class Program
         // Options precede the filename. Unsafe changes numeric checking as well
         // as emission; layout remains a representation-only backend choice.
         bool structureOfArrays = false;
+        bool fast = false;
         bool unsafeMode = false;
         int optimizationLevel = 0;
         bool optimizationSpecified = false;
@@ -88,7 +89,11 @@ internal static class Program
         {
             for (int i = 1; i < args.Length - 1; i += 1)
             {
-                if (args[i] == "--unsafe" && !unsafeMode)
+                if (args[i] == "--fast" && !fast)
+                {
+                    fast = true;
+                }
+                else if (args[i] == "--unsafe" && !unsafeMode)
                 {
                     unsafeMode = true;
                 }
@@ -186,7 +191,7 @@ internal static class Program
             {
                 diagnostic = compilation.Check(
                     emitC || args[0] == "--check", unsafeMode,
-                    entryPackageName: Directory.Exists(args[1]) ? "main" : null);
+                    entryPackageName: Directory.Exists(args[1]) ? "main" : null, fast);
             }
             if (diagnostic is null && inspectIr)
             {

@@ -355,7 +355,7 @@ internal sealed partial class Compilation
 {
     // Checks parsed sources; executable mode additionally requires main.
     // Failure retires incomplete analysis.
-    internal partial Diagnostic? Check(bool executable, bool unsafeMode = false, string? entryPackageName = null);
+    internal partial Diagnostic? Check(bool executable, bool unsafeMode = false, string? entryPackageName = null, bool fast = false);
 }
 
 internal sealed partial class SourceFile
