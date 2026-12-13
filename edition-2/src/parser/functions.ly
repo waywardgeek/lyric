@@ -3,6 +3,8 @@ import "common"
 
 const FUN_WORD: [u8] = "func"
 const FUN_SAFE: [u8] = "safe"
+const FUN_FFI: [u8] = "ffi"
+const FUN_EXTERN: [u8] = "extern"
 const FUN_FINAL: [u8] = "final"
 const FUN_SELF: [u8] = "self"
 
@@ -14,10 +16,25 @@ func parse_function(source: SourceFile, state: ref ParseState) -> Result<SyntaxN
     var modifier: SyntaxNode? = null
     let safe_function = parse_at(source, ref state, ref FUN_SAFE)
     if (parse_at(source, ref state, ref FUN_SAFE)
+        || parse_at(source, ref state, ref FUN_FFI)
+        || parse_at(source, ref state, ref FUN_EXTERN)
         || parse_at(source, ref state, ref FUN_FINAL)) {
+        let external = parse_at(source, ref state, ref FUN_EXTERN)
         let token = parse_current(source, ref state)
         modifier = parse_leaf(token, SyntaxKind.Modifier)
         state.index = state.index + 1u64
+        // Retain the ABI on its modifier; recognition does not authorize a native call.
+        if external {
+            let abi = parse_current(source, ref state)
+            match abi.kind {
+                TokenKind.String => { }
+                _ => {
+                    return Result<SyntaxNode>.Err(parse_failure(source, ref state))
+                }
+            }
+            modifier!.children.append(parse_leaf(abi, SyntaxKind.String))
+            state.index = state.index + 1u64
+        }
     }
     parse_expect(source, ref state, ref FUN_WORD)?
     let name = parse_qualified_name(source, ref state)?

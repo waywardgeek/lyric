@@ -44,6 +44,8 @@ func parse_declaration(source: SourceFile, state: ref ParseState) -> Result<Synt
     }
     if (parse_at(source, ref state, ref FUN_WORD)
         || parse_at(source, ref state, ref FUN_SAFE)
+        || parse_at(source, ref state, ref FUN_FFI)
+        || parse_at(source, ref state, ref FUN_EXTERN)
         || parse_at(source, ref state, ref FUN_FINAL)) {
         let function = parse_function(source, ref state)?
         if visibility != null {

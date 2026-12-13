@@ -284,6 +284,22 @@ Field defaults return values. Save the result before cleanup, then check it at t
 
 ## 8. Exercises and completion checks
 
+### Have the candidate read its own source
+
+From `edition-2`, use the binary you just built and a new receipt path:
+
+```sh
+python3 tools/self_source.py build/O2/lyric build/self-source.jsonl
+```
+
+The driver takes one input at a time. The runner discovers tracked `src/**/*.ly` files including the entry point, reads working bytes, and invokes `--parse` separately for each. Stage new compiler sources before running it. It then invokes `--check src/main.ly` even if a parse failed. It records each result, verifies the inputs stayed fixed, and returns nonzero if either stage fails. Inspect the individual results; never turn an arbitrary nonzero exit into a pass.
+
+Our first candidate parsed 61 of 68 files. Six used `ffi func` and one used `extern "C" func`. The bootstrap had already compiled those same files. Teach declaration dispatch to recognize the prefixes and let the function parser retain the ABI string under the `extern` modifier. Still require `func`. This records the contract without treating foreign code as an ordinary checked body.
+
+The revised development candidate parsed all 68 files. The entry check failed with `LYC306` at line 1, column 9, an unsupported top-level construct. That is a semantic limit, not another parser failure. Require complete parsing now, report the deeper result separately, and investigate regressions as the compiler grows. Neither this count nor this diagnostic is a permanent expectation. Parsing individual files is not loading a package or rebuilding the compiler.
+
+### Historical exercise commands
+
 The commands below are the historical Edition 1 recipe, not an Edition 2 execution claim. Align the Lyric launcher and fixtures superseded by the accepted borrowing, receiver, and exact-name contracts immediately before chapter entry. Preserve existing test purposes and the retained/chapter-only classification; this relocation introduces no new test gate.
 
 Start from your accepted Chapter 9 implementation in your assigned solution workspace. Extend that compiler; do not inspect or copy an existing Chapter 10 solution. You may read the public graders, fixtures, expected outputs, and comparison rules. Keep them outside your writable solution authority. Report a suspected grader error rather than changing an expectation to fit your output. The graders are Python, independent of both the C# implementation and the planned Lyric implementation.
