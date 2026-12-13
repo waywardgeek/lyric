@@ -35,7 +35,7 @@ The earlier declaration-syntax and IR-body relationships remain in use: field in
 
 <!-- common-revisions:end -->
 
-> **Historical Edition 1 evidence:** the original author and assisted student runs passed their cumulative Debug and Release checks, including the eighteen canonical corruption controls. The original code and text reviews and Bill’s `make spin09`/`make spin10` walkthrough acceptance were completed. These receipts do not verify or accept this Edition 2 adaptation; invocation and superseded fixtures remain to be aligned at chapter entry.
+> **Historical Edition 1 evidence:** the original author and assisted student runs passed their cumulative Debug and Release checks, including the eighteen canonical corruption controls. The original code and text reviews and Bill’s `make spin09`/`make spin10` walkthrough acceptance were completed. These receipts do not verify or accept this Edition 2 adaptation; use the native commands in Section 8.
 
 ## Introduction
 
@@ -306,11 +306,9 @@ Our first candidate parsed 61 of 68 files. Six used `ffi func` and one used `ext
 
 The revised development candidate parsed all 68 files. The entry check failed with `LYC306` at line 1, column 9, an unsupported top-level construct. That is a semantic limit, not another parser failure. Require complete parsing now, report the deeper result separately, and investigate regressions as the compiler grows. Neither this count nor this diagnostic is a permanent expectation. Parsing individual files is not loading a package or rebuilding the compiler.
 
-### Historical exercise commands
+### Build in stages
 
-The commands below are the historical Edition 1 recipe, not an Edition 2 execution claim. Align the Lyric launcher and fixtures superseded by the accepted borrowing, receiver, and exact-name contracts immediately before chapter entry. Preserve existing test purposes and the retained/chapter-only classification; this relocation introduces no new test gate.
-
-Start from your accepted Chapter 9 implementation in your assigned solution workspace. Extend that compiler; do not inspect or copy an existing Chapter 10 solution. You may read the public graders, fixtures, expected outputs, and comparison rules. Keep them outside your writable solution authority. Report a suspected grader error rather than changing an expectation to fit your output. The graders are Python, independent of both the C# implementation and the planned Lyric implementation.
+Extend the accepted Chapter 9 implementation. Preserve the independent graders and their comparison rules. Report a suspected grader error rather than changing expectations to match the candidate.
 
 Implement the increment in checked stages:
 
@@ -323,42 +321,41 @@ Implement the increment in checked stages:
 
 ### Run the public checks
 
-Work from the solution repository root. Prerequisites are the established .NET 10 SDK, Python 3, a C11 compiler (`CC`, default `clang`), Make, and the earlier chapters' already-provisioned build dependencies. Use the environment recipe supplied for your workspace; do not silently download missing dependencies. The following focused commands assume restored build assets already exist. Replace the SDK path with your authorized installation:
+Run from `edition-2` with Python 3.10+, a C11 compiler, and the already provisioned .NET 10 host and compatible Release bootstrap. Export `DOTNET` and `LYRIC_BOOTSTRAP` as absolute paths to the host and DLL. The DLL must understand `var` and `const`, keep counted arguments alive in the caller and support `--header-out`. Its standard library must be beside it. Do not restore or download dependencies.
 
 ```sh
-DOTNET=/absolute/path/to/dotnet
 (
     set -eu
-    "$DOTNET" build compiler/Lyric.csproj -c Debug --no-restore -tl:off
-    python3 graders/ch10/canonical.py --selfcheck
-    for grader in canonical tuples structs struct_values borrowed_structs; do
-        python3 "graders/ch10/$grader.py" "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+    for opt in 0 2; do
+        OPT=$opt bash build.sh
+        exe="build/O$opt/lyric"
+        for test in ch01/grade ch02/tokens ch02/unicode ch03/recognition ch03/trees ch03/boundaries; do
+            python3 "graders/$test.py" -- "$exe"
+        done
+        python3 graders/ch04/check.py --chapter=9 "$exe"
+        python3 graders/ch05/run.py "$exe"
+        python3 graders/ch06/run.py "$exe"
+        python3 graders/ch06/unsafe.py --chapter=9 "$exe"
+        python3 graders/ch07/run.py "$exe"
+        for test in ir ownership c_emission discarded_result; do
+            python3 "graders/ch08/$test.py" "$exe"
+        done
+        for test in run check layout allocation ownership ir_ownership ir_c_emission; do
+            python3 "graders/ch09/$test.py" "$exe"
+        done
+        for test in canonical tuples structs struct_values borrowed_structs; do
+            python3 "graders/ch10/$test.py" "$exe"
+        done
+        python3 graders/ch10/array_defaults.py --chapter-only "$exe"
     done
-    python3 graders/ch10/array_defaults.py --chapter-only "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+    python3 graders/ch01/check_comparisons.py
+    LYRIC_CANDIDATE_ROOT="$(cd .. && pwd)" LYRIC_LEXER_COMMAND="$(python3 -c 'import json, os; print(json.dumps([os.path.abspath("build/O0/lyric")]))')" \
+        NODE_PATH="$(cd .. && pwd)/tools/peg/node_modules" \
+        node tools/peg/test.mjs graders/ch03/cases.json
 )
 ```
 
-The array-default command includes four **chapter-only** struct-growth rejections.
-They describe this milestone, not a permanent ban: Chapter 18 introduces recursive
-inert struct defaults and replaces those checks with positive cases. The default
-array grader used by cumulative `make test` retains the other eight checks. See
-`graders/ch10/README.md` for the stable identifiers and comparison contract.
-
-Each grader accepts the compiler command and its arguments after the grader pathname. To grade an independently supplied compiler, substitute that command rather than modifying the grader. If the assigned read-only grader tree lives elsewhere, substitute its absolute path for `graders`. A stopped loop is not a passing suite: every command must finish successfully, with all its cases passing. Repeat the focused checks against Release when diagnosing configuration-specific behavior.
-
-For cumulative completion, run the actual repository target, not just the newest fixtures:
-
-```sh
-make test DOTNET="$DOTNET"
-```
-
-If the assigned graders are in an external read-only tree, pass that same tree to Make explicitly:
-
-```sh
-make test DOTNET="$DOTNET" GRADERS=/absolute/path/to/read-only/graders
-```
-
-This target builds Debug and Release and runs the retained checks through Chapter 10 in both configurations. Its normal build commands may restore; an offline workspace must use its supplied no-restore SDK wrapper or approved environment recipe. The standalone canonical corruption selfcheck above is useful for checking the grader without a compiler; normal canonical grader invocations, including those in this Make target, run the same selfcheck automatically. The reference cumulative run used an explicit temporary no-restore wrapper; that did not change the repository's normal build policy.
+Use the provisioned Node and Peggy installation for the last comparison. The two `--chapter=9` switches select the earlier retained cases, not the compiler version. The canonical grader includes its corruption selfcheck. `--chapter-only` includes eight retained cases **and** four temporary struct-growth refusals; Chapter 18 replaces those four with positive cases. Stop on a failed command; skipped checks are not passes. Run the separate self-source exercise above for each binary with distinct new receipt paths, so an unsupported entry check cannot hide a skipped grader.
 
 The four growth exceptions above are chapter-only; the old stored-alias inventory was retired in favor of declaration refusals. Their stable identifiers and full inputs live in the public Python files. `graders/ch10/README.md` gives the exact inspection schema and comparison contracts. Canonical inspection compares JSON structure and links, not record order or formatting. Struct declaration checks exercise `--check-library`. Runtime suites require successful C emission and C compilation, then the expected exit code, exact stdout bytes, and required stderr at both `-O0` and `-O2`. Intended compiler rejections require exit 1 and the specified located diagnostic, not merely any nonzero exit. Array-default runtime rejections require the exact `LYR011` diagnostic contract in the guide; they also run in unsafe mode. Crashes, timeouts, and unrelated errors fail.
 

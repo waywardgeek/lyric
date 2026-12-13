@@ -5,10 +5,10 @@ and the storage boundary while preserving earlier chapters. Chapter 10 teaching,
 independent review, reconstruction, and human acceptance remain unfinished; passing
 these graders alone does not complete the chapter.
 
-From the repository root, using Python 3 and an already built compiler:
+From `edition-2`, using Python 3 and an already built compiler:
 
 ```sh
-python3 graders/ch10/canonical.py /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch10/canonical.py build/O2/lyric
 python3 graders/ch10/canonical.py --selfcheck
 ```
 
@@ -84,7 +84,7 @@ provide additional evidence and are not retained reconstruction graders.
 ## Tuple execution slice
 
 ```sh
-python3 graders/ch10/tuples.py /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch10/tuples.py build/O2/lyric
 ```
 
 Requires Python 3 and a C11 compiler (`CC`, default `clang`). Each of the twenty-two
@@ -95,7 +95,7 @@ a 30-second timeout. Twenty-six retained negative fixtures require exit 1, empty
 and the fixture-specified located diagnostic (`LYC301`, `LYC302`, `LYC304`, `LYC308`, `LYC326`, `LYC330`, or `LYC334`) on stderr; a crash or unrelated rejection fails.
 The fixture identifiers and complete inputs are public in `tuples.py`.
 
-These checks run in both configurations as part of `make test`. The current
+These checks run in both native compiler builds (see [Section 8](../../book/chapter-10.md#8-exercises-and-completion-checks)). The current
 source slice supports scalars, nested tuples, owned array contents, ordinary and
 counted class handles, and writable component borrows. Checks cover independent
 array copies, counted finalization, saved object identities across later arguments
@@ -111,9 +111,8 @@ Cleanup-safe internal empty holders do not imply public defaults.
 
 ## Struct declarations and finite layout
 
-Run `python3 graders/ch10/structs.py COMPILER [ARG ...]` from the repository
-root (for example, supply `dotnet compiler/bin/Debug/net10.0/Lyric.dll`).
-All 20 named cases in that file are retained and included in `make test`.
+Run `python3 graders/ch10/structs.py COMPILER [ARG ...]` from `edition-2` (for example, supply `build/O2/lyric`).
+All 20 named cases in that file are retained and run with both native builds.
 They invoke `--check-library`: success requires exit 0 and empty stdout/stderr;
 failure requires exit 1, empty stdout, and one correctly located diagnostic
 with the expected code. `LYC341` rejects infinite inline struct layouts;
@@ -130,10 +129,10 @@ below exercises construction, defaults, and method execution.
 ## Struct values and explicit field defaults
 
 ```sh
-python3 graders/ch10/struct_values.py /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch10/struct_values.py build/O2/lyric
 ```
 
-All named cases in `struct_values.py` are retained and included in `make test`.
+All named cases in `struct_values.py` are retained and run with both native builds.
 The runner shares the tuple suite's process harness, not its fixtures. It requires
 Python 3 and a C11 compiler (`CC`, default `clang`). Positive cases require successful
 C emission with empty stderr, then successful C compilation and execution at both
@@ -171,15 +170,15 @@ suites below; the struct-value suite alone does not establish those behaviors.
 
 ## Aggregate array-growth defaults
 
-From repository root, after building the supplied implementation:
+From `edition-2`, after building the supplied implementation:
 
 ```sh
-python3 graders/ch10/array_defaults.py /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch10/array_defaults.py build/O2/lyric
 ```
 
 Requires Python 3 and a C11 compiler (`CC`, default `clang`); no downloads. The
 eight permanent fixture identifiers in `array_defaults.py` are **retained**;
-`make test` runs these for Debug and Release. The default command above runs
+run these for O0 and O2. The default command above runs
 only these retained cases: six successful executions and two runtime rejections.
 
 Four identifiers are **chapter-only**: `default-struct-forbidden`,
@@ -191,7 +190,7 @@ not run these four historical rejections against the later compiler. To complete
 Chapter 10, include both retained and chapter-only cases:
 
 ```sh
-python3 graders/ch10/array_defaults.py --chapter-only /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch10/array_defaults.py --chapter-only build/O2/lyric
 ```
 
 Each selected fixture is emitted in safe and unsafe mode, compiled at both `-O0`
@@ -229,10 +228,10 @@ Run `python3 graders/ch10/borrowed_structs.py COMPILER [ARG ...]` using the tupl
 explicit-copy independence, recursive array/counted payload cleanup, and preserved
 unmanaged-storage and definite-initialization refusals. It uses the tuple harness:
 exact stdout, empty stderr, exit zero at native `-O0` and `-O2`; refusals require
-the intended diagnostic and no emitted C. Run from the repository root:
+the intended diagnostic and no emitted C. Run from `edition-2`:
 
 ```sh
-python3 graders/ch10/class_struct_fields.py /path/to/dotnet /path/to/Lyric.dll
+python3 graders/ch10/class_struct_fields.py "$DOTNET" "$LYRIC_BOOTSTRAP"
 ```
 
 This is retained bootstrap repair coverage, not a new Chapter 2 student gate.
