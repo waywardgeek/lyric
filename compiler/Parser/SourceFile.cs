@@ -1165,10 +1165,16 @@ internal sealed partial class SourceFile
             {
                 do
                 {
+                    SyntaxKind kind = SyntaxKind.Parameter;
+                    if (At("var") || At("const"))
+                    {
+                        kind = At("var") ? SyntaxKind.VarParameter : SyntaxKind.ConstParameter;
+                        Take();
+                    }
                     SyntaxNode parameter;
                     if (At("self"))
                     {
-                        parameter = Node(SyntaxKind.Parameter, Take());
+                        parameter = Node(kind, Take());
                         // A receiver may explicitly request reference semantics.
                         // Signature checking determines which annotations are legal.
                         if (At(":"))
@@ -1179,7 +1185,7 @@ internal sealed partial class SourceFile
                     }
                     else
                     {
-                        parameter = Node(SyntaxKind.Parameter, Name());
+                        parameter = Node(kind, Name());
                         Expect(":");
                         parameter.AddChild(Type());
                     }

@@ -786,3 +786,29 @@ From Chapter 10 onward, run `edition-2/tools/self_source.py` as described in
 Use the current inventory, not a frozen list of 68 files. Preserve the
 successful stage and report the next failure separately. Reading individual
 files, resolving a package and rebuilding the compiler are different claims.
+
+### Carry the parameter contract across the bootstrap
+
+The Edition 2 compiler understood `var` and `const` parameters before the C#
+compiler building it did. Build a separate Release generation with the restored
+assets (`--no-restore`), separate intermediate and output directories and no
+replacement of the pinned binary. We used `-p:UseSharedCompilation=false` after
+cancelling a stalled shared build; the same patch built in 2.43 seconds. That
+isolates the build path, not the cause of the stall.
+
+In `Parser/SourceFile.cs` preserve the name token and type child; distinguish
+`VarParameter` and `ConstParameter` on the parameter itself. In `Semantics/Check.cs`
+compare those kinds across separate bodies. Reuse the existing reference and
+mutability flags for transport. At a `var` call, check the actual without a
+contextual conversion, require existing writable storage and compare exact types.
+Do not require a unary reference expression or invent one in the syntax tree.
+
+Our first build updated an indexed slot once and rejected subsequent argument
+growth with LYC326, but rejected `point.get()` with LYC325. Receiver checking
+mistook the type child of `const self: Point` for a request for explicit acquisition.
+Consult the receiver declaration too. In the corrected generation, both bare and
+typed `const self` and an explicitly acquired legacy `self: const ref Point` ran
+at native O0 and O2. Omitting the legacy acquisition still failed with LYC325.
+The same programs observed a scalar snapshot of 3 and an array element of 9
+across a later mutation. These are focused compatibility checks, not a compiler
+rebuild from migrated sources or a change to the foreign ABI.

@@ -76,6 +76,8 @@ internal enum SyntaxKind
     Name,
     OptionalType,
     Parameter,
+    VarParameter,
+    ConstParameter,
     Parameters,
     PatternArguments,
     PatternLiteral,

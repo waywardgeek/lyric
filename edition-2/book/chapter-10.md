@@ -166,7 +166,7 @@ Finally, keep three questions separate: was a named field omitted legally, can a
 
 A struct method is an ordinary callable associated with the struct's declaration. It does not allocate an object or turn every receiver into a shared handle. A first parameter named `self` has the enclosing struct's type and borrows mutable caller storage, just like an ordinary struct parameter. Keep that mode in the signature.
 
-Plain `point.translate(3, 4)` therefore changes `point`; there is no hidden receiver copy. Use `var working = copy point` before calling a method when independent storage is wanted. Explicit `self: ref Point` and `self: const ref Point` remain available and require `(ref point)` and `(const ref point)` at the call site respectively. A read-only view cannot provide the mutable borrow required by plain `self`.
+Plain `point.translate(3, 4)` therefore changes `point`; there is no hidden receiver copy. Use `var working = copy point` before calling a method when independent storage is wanted. Declare `func get(const self: Point) -> i32` to borrow read-only. Call `point.get()` without a prefix. Repeat `const` on a separate implementation. During migration, legacy `self: ref Point` and `self: const ref Point` still use `(ref point)` and `(const ref point)` respectively. A read-only view cannot provide the mutable borrow required by plain `self`.
 
 Select the receiver storage before evaluating later arguments. In-place updates by later arguments are visible when the method runs, but invalidating the selected address is rejected. Keep a fresh computed receiver alive through the call, then release its temporary ownership. Existing argument-lifetime rules apply; a borrow is neither ownership transfer nor lifetime extension.
 
@@ -241,6 +241,14 @@ func example() {
 ```
 
 The selection produces an address in IR. The call borrows the actual slot. The copy reads the slot into independent storage. If a later argument could resize `points`, the checker must protect the already selected address through its last use. Do not evaluate the index again to manufacture a replacement address. The compiler needs addresses; the record does not.
+
+### Let the formal choose the operation
+
+For `func increment(var n: i32)`, the call `increment(counts[index()])` must select one initialized writable slot of exactly that type. Check the place without widening it. Lower the address at this argument position, evaluating `index()` once. A literal has the right type but no caller slot. A later argument that grows `counts` can invalidate the selected address before entry.
+
+For `const n: i32`, save a value instead. For `const items: [i32]`, borrow the descriptor and reject writes and forwarding to a writable parameter. If a later argument changes the first element from 3 to 9, a previously evaluated scalar input `items[0]` still supplies 3; a read through the array parameter sees 9. Read-only access does not freeze the owner.
+
+Keep the call contract on the parameter declaration. In Edition 2 follow the formal's declaration to the modifier when choosing an address for `var`; preserve read-only access on the checked storage. Do not infer source syntax from an IR address. Plain aggregate inputs and `var` can both use an address, yet only the latter always requires an existing writable slot.
 
 ### Reject the type, not the first escape
 

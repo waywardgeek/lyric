@@ -183,6 +183,12 @@ internal sealed partial class Compilation
         (SemanticType Type, bool Reference, bool ReadOnly) ParameterType(
             SyntaxNode parameter, SemanticSymbol function, int position)
         {
+            bool slot = parameter.Kind == SyntaxKind.VarParameter;
+            bool constant = parameter.Kind == SyntaxKind.ConstParameter;
+            if ((slot || constant) && function.IsForeignFunction())
+            {
+                Unsupported(parameter);
+            }
             if (parameter.ChildCount() == 0 && Text(parameter) == "self"
                 && position == 0 && function.Scope!.MemberOwner is SemanticSymbol owner)
             {
@@ -192,7 +198,11 @@ internal sealed partial class Compilation
                     ? analysis.StructType(receiver) : analysis.ClassType(receiver);
                 // Plain struct self follows the ordinary aggregate borrowing default.
                 // Class self remains a handle, not a borrow of a handle slot.
-                return (type, receiver.Kind == SymbolKind.Struct, false);
+                if (slot)
+                {
+                    Unsupported(parameter);
+                }
+                return (type, receiver.Kind == SymbolKind.Struct, constant);
             }
             if (parameter.ChildCount() != 1)
             {
@@ -201,13 +211,17 @@ internal sealed partial class Compilation
             SyntaxNode syntax = parameter.ChildAt(0);
             bool reference = syntax.Kind == SyntaxKind.TypePrefix
                 && Text(syntax) is "ref" or "const";
-            bool readOnly = reference && Text(syntax) == "const";
+            if (reference && (slot || constant))
+            {
+                Unsupported(parameter);
+            }
+            bool readOnly = constant || (reference && Text(syntax) == "const");
             SemanticType resolved = ReadType(reference ? syntax.ChildAt(0) : syntax,
                 function.Specialization is null && function.MultiClass is null
                     && function.ExpansionOwner is null
                     ? function.Scope! : function.FunctionScope!, true);
             // Foreign signatures retain their explicit native ABI modes.
-            reference = reference || (!function.IsForeignFunction() && AggregateStorage(resolved));
+            reference = slot || reference || (!function.IsForeignFunction() && AggregateStorage(resolved));
             return (resolved, reference, readOnly);
         }
         // A lookup view is orthogonal to canonical compatibility. Explicit type
@@ -703,7 +717,8 @@ internal sealed partial class Compilation
                         if (implementationParameters is not null)
                         {
                             var supplied = ParameterType(parameter, function, j);
-                            if (signature.Type != supplied.Type
+                            if (contract.Kind != parameter.Kind
+                                || signature.Type != supplied.Type
                                 || signature.Reference != supplied.Reference
                                 || signature.ReadOnly != supplied.ReadOnly
                                 || (contractName == "self") != (name == "self")
@@ -6842,7 +6857,18 @@ internal sealed partial class Compilation
                     bool explicitReference = acquisition.Kind == SyntaxKind.Unary
                         && (Text(acquisition) == "ref" || Text(acquisition) == "const");
                     SemanticType referenced;
-                    if (!target.IsForeignFunction() && AggregateStorage(expected) && !explicitReference)
+                    if (parameter.Declaration?.Kind == SyntaxKind.VarParameter)
+                    {
+                        // Check the slot's own type, without a contextual conversion.
+                        referenced = checkedArguments is null
+                            ? CheckExpression(argument, scope) : checkedArguments[i];
+                        if (explicitReference || !ExistingStorage(argument))
+                        {
+                            Fail(argument, "LYC306", "A var parameter requires writable storage.");
+                        }
+                        WritableRoot(argument, scope, true);
+                    }
+                    else if (!target.IsForeignFunction() && AggregateStorage(expected) && !explicitReference)
                     {
                         referenced = checkedArguments is null
                             ? CheckExpression(argument, scope, expected) : checkedArguments[i];
@@ -7936,10 +7962,10 @@ internal sealed partial class Compilation
                                 Fail(callee, "LYC301", $"Unknown or inaccessible method: {Text(callee)}");
                             }
                             SemanticSymbol self = method!.FunctionScope!.ParameterAt(0);
-                            // Plain self follows default aggregate borrowing. Explicitly
-                            // annotated receivers retain their explicit acquisition syntax.
-                            bool implicitReceiver = method.Builtin != BuiltinKind.None ||
-                                ParametersOf(method.Declaration!).ChildAt(0).ChildCount() == 0;
+                            // A type annotation on const self does not request legacy ref syntax.
+                            bool implicitReceiver = method.Builtin != BuiltinKind.None
+                                || self.Declaration?.Kind == SyntaxKind.ConstParameter
+                                || ParametersOf(method.Declaration!).ChildAt(0).ChildCount() == 0;
                             if (!implicitReceiver && self.IsReference != referenceReceiver)
                             {
                                 Fail(receiverNode, "LYC325", "Receiver mode must match: use explicit ref only for a reference receiver.");
