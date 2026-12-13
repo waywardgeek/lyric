@@ -119,6 +119,12 @@ func semantic_binders(template: SemanticSymbol) -> SyntaxNode {
 // can be the requester; the global scope and ordinary declarations start at zero.
 func semantic_specialize(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
     callee: SyntaxNode, template: SemanticSymbol, key: TypeKey) -> Result<unit> {
+    // Only the checking phase may attach new call bindings. Published IR
+    // describes a frozen analysis, even if the requested key already exists.
+    if (!(template.kind is SymbolKind.Template) || analysis.ir.get_child() != null ||
+        scope.analysis.get_parent() != analysis || template.function_scope.get_child() == null) {
+        return Result<unit>.Err(semantic_unsupported(analysis, source, callee))
+    }
     if (template.scope.get_parent() != analysis.global_scope.get_child() ||
         len(key.parts) != semantic_binders(template).children.get_count()) {
         return Result<unit>.Err(semantic_error(analysis, source, callee.span.start,

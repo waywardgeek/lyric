@@ -15,6 +15,13 @@ class SemanticAnalysis {
     // Requires no attached analysis. Attaches this fresh run, then clears
     // accepted facts on surviving syntax; the caller destroys the old run first.
     func SemanticAnalysis(self, compilation: Compilation)
+
+    // IR spans all scopes. Retire it before generated teardown can dismantle any.
+    final func finish(self) {
+        if self.ir.get_child() != null {
+            self.ir.get_child()!.destroy()
+        }
+    }
 }
 
 // Analysis owns every scope; the lexical relation is navigation, not a second

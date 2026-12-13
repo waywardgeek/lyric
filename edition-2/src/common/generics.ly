@@ -13,6 +13,15 @@ class GenericSpecialization {
         key: TypeKey, depth: u64)
     pub func get_hash(self) -> u64
     pub func key_equals(self, key: TypeKey) -> bool
+
+    // Independent retirement (including via the template) invalidates the
+    // entire program, not just the concrete function about to disappear.
+    final func finish(self) {
+        let owner = self.discovery.get_parent()
+        if owner != null && owner!.ir.get_child() != null {
+            owner!.ir.get_child()!.destroy()
+        }
+    }
 }
 
 // Discovery order also serves as the growing body queue. Lookup stays on
