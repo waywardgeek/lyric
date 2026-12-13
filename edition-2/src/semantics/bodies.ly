@@ -385,6 +385,10 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
                 let return_type = function.semantic_type!
                 if value != null {
                     let fact = semantic_expression(analysis, source, scope, value!, return_type)?
+                    if semantic_borrows(fact.semantic_type) {
+                        return Result<bool>.Err(semantic_error(analysis, source,
+                            value!.span.start, 343u32, "Function results cannot contain references."))
+                    }
                     semantic_require_type(analysis, source, value!, return_type, fact.semantic_type)?
                     if semantic_aggregate(return_type.kind) {
                         let returned = semantic_unwrap(value!)
@@ -605,6 +609,28 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
             current = declaration.parent.get_next()
         }
         current_source = source.sources.get_next()
+    }
+    // Temporary admission boundary until contained lifetime checking is wired in.
+    current_source = compilation.source_files.get_first()
+    while current_source != null {
+        let source = current_source!
+        current_source = source.sources.get_next()
+        var current: SyntaxNode? = source.syntax_root!.children.get_first()
+        while current != null {
+            let node: SyntaxNode = current!
+            current = node.parent.get_next()
+            if node.kind is SyntaxKind.Struct {
+                let members = node.declared_symbol.get_parent()!.member_scope.get_child()!
+                var index = 0u64
+                while index < members.fields.get_length() {
+                    if !(members.fields.get_at(index).acquisition is Value) {
+                        return Result<unit>.Err(semantic_error(analysis, source,
+                            node.span.start, 306u32, "Contained reference lowering is not available."))
+                    }
+                    index += 1u64
+                }
+            }
+        }
     }
     ir_program(analysis)?
     let program = analysis.ir.get_child()!

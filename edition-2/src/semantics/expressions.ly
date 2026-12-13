@@ -521,6 +521,10 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_position(source, node), 320u32,
                 "An empty array literal requires an array context."))
         }
+        if semantic_borrows(element!) {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                node.span.start, 343u32, "Array elements cannot contain references."))
+        }
         return Result<SemanticFact>.Ok(SemanticFact(
             canonical_array(element!), ValueCategory.Value, absent))
     }

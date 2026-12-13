@@ -183,7 +183,15 @@ func semantic_has_default(t: SemanticType) -> bool {
     return true
 }
 
-enum ContentQuery { Owned; Ordinary; Counted; Releases }
+func semantic_reference_part(t: SemanticType, index: u64) -> bool {
+    if !(t.kind is Struct) {
+        return false
+    }
+    let members = t.class_symbol.get_child()!.member_scope.get_child()!
+    return !(members.fields.get_at(index).acquisition is Value)
+}
+
+enum ContentQuery { Owned; Ordinary; Counted; Releases; Borrows }
 
 // A descriptor answers ownership immediately. Other questions follow its
 // elements, so a recursive record can lead back to an earlier queue entry.
@@ -210,6 +218,9 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
             }
         } else if current.kind is Class {
             let owner: SemanticSymbol = current.class_symbol.get_child()!
+            if query is Borrows {
+                continue
+            }
             if query is Ordinary {
                 found = !owner.counted_class && (affected == null || affected == owner)
             } else if query is Releases {
@@ -222,6 +233,15 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
         } else {
             var index = 0u64
             while index < semantic_part_count(current) {
+                // A reference contributes the alias itself, never its target's resources.
+                if semantic_reference_part(current, index) {
+                    if query is Borrows {
+                        found = true
+                        break
+                    }
+                    index += 1u64
+                    continue
+                }
                 let part = semantic_part(current, index)
                 if part.query_table.get_parent() == null {
                     table.query_types.append(part)
@@ -235,6 +255,10 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
         table.query_types.remove(table.query_types.get_at(last))
     }
     return found
+}
+
+func semantic_borrows(t: SemanticType) -> bool {
+    return semantic_contents(t, ContentQuery.Borrows, null, [])
 }
 
 func semantic_ordinary_handle(t: SemanticType, affected: SemanticSymbol?) -> bool {
