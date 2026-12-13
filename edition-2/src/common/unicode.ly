@@ -7,4 +7,4 @@ func xid_continue(scalar: u32) -> bool
 
 // Clear and reuse both output buffers. Input must not alias either buffer.
 // Input scalars are already validated Unicode scalar values.
-func normalize_nfc(input: const ref [u32], decomposed: ref [u32], normalized: ref [u32])
+func normalize_nfc(const input: [u32], var decomposed: [u32], var normalized: [u32])

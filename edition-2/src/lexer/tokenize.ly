@@ -15,62 +15,62 @@ const UNESCAPED_BRACE: [u8] = "Invalid interpolated string text."
 const UNEXPECTED_CHARACTER: [u8] = "Unexpected source character U+"
 const PERIOD: [u8] = "."
 
-func lex_top(state: ref LexState) -> u8 {
+func lex_top(var state: LexState) -> u8 {
     if len(state.modes) == 0u64 {
         return 0u8
     }
     return state.modes[len(state.modes) - 1u64]
 }
 
-func lex_pop(state: ref LexState) {
+func lex_pop(var state: LexState) {
     state.modes.truncate(len(state.modes) - 1u64)
 }
 
-func lex_interpolated_text(source: SourceFile, state: ref LexState) {
-    let start = lex_position(ref state)
+func lex_interpolated_text(source: SourceFile, var state: LexState) {
+    let start = lex_position(state)
     state.value.truncate(0u64)
     while state.offset < len(source.bytes) {
-        let scalar = lex_scalar(source, ref state)
+        let scalar = lex_scalar(source, state)
         if ((scalar == 123u32 || scalar == 125u32) &&
             state.offset + 1u64 < len(source.bytes) && source.bytes[state.offset + 1u64] == scalar as u8) {
-            lex_advance(source, ref state)
-            lex_literal_scalar(source, ref state)
+            lex_advance(source, state)
+            lex_literal_scalar(source, state)
             continue
         }
-        if scalar == 34u32 || lex_at(source, ref state, ref INTERPOLATION_OPEN) {
+        if scalar == 34u32 || lex_at(source, state, INTERPOLATION_OPEN) {
             if state.offset != start.offset {
-                lex_publish(source, ref state, TokenKind.StringText, start, true, 0u64, 0u64)
+                lex_publish(source, state, TokenKind.StringText, start, true, 0u64, 0u64)
             }
-            let delimiter = lex_position(ref state)
+            let delimiter = lex_position(state)
             state.value.truncate(0u64)
-            lex_advance(source, ref state)
+            lex_advance(source, state)
             if scalar == 34u32 {
-                lex_pop(ref state)
-                lex_publish(source, ref state, TokenKind.StringEnd, delimiter, false, 0u64, 0u64)
+                lex_pop(state)
+                lex_publish(source, state, TokenKind.StringEnd, delimiter, false, 0u64, 0u64)
             } else {
                 state.modes.push(INTERPOLATION)
-                lex_publish(source, ref state, TokenKind.InterpStart, delimiter, false, 0u64, 0u64)
+                lex_publish(source, state, TokenKind.InterpStart, delimiter, false, 0u64, 0u64)
             }
             return
         }
         if scalar == 10u32 || scalar == 13u32 {
-            lex_fail(ref state, 104u32, lex_position(ref state), ref NEWLINE_IN_STRING)
+            lex_fail(state, 104u32, lex_position(state), NEWLINE_IN_STRING)
             return
         }
         if scalar == 125u32 {
-            lex_fail(ref state, 104u32, lex_position(ref state), ref UNESCAPED_BRACE)
+            lex_fail(state, 104u32, lex_position(state), UNESCAPED_BRACE)
             return
         }
         if scalar == 92u32 {
-            lex_escape(source, ref state, true)
+            lex_escape(source, state, true)
             if state.code != 0u32 {
                 return
             }
         } else {
-            lex_literal_scalar(source, ref state)
+            lex_literal_scalar(source, state)
         }
     }
-    lex_fail(ref state, 104u32, lex_position(ref state), ref UNTERMINATED_INTERPOLATION)
+    lex_fail(state, 104u32, lex_position(state), UNTERMINATED_INTERPOLATION)
 }
 
 // All cursor movement goes through lex_advance. Tokens never own a second copy
@@ -91,65 +91,65 @@ func tokenize(source: SourceFile) -> LexResult {
     var previous_dot = false
     while state.offset < len(source.bytes) && state.code == 0u32 {
         state.value.truncate(0u64)
-        if lex_top(ref state) == STRING_TEXT {
-            lex_interpolated_text(source, ref state)
+        if lex_top(state) == STRING_TEXT {
+            lex_interpolated_text(source, state)
             previous_dot = false
             continue
         }
-        let start = lex_position(ref state)
-        let scalar = lex_scalar(source, ref state)
+        let start = lex_position(state)
+        let scalar = lex_scalar(source, state)
         if scalar == 32u32 || scalar == 9u32 {
-            lex_advance(source, ref state)
+            lex_advance(source, state)
             continue
         }
         if scalar == 10u32 || scalar == 13u32 {
-            lex_advance(source, ref state)
-            let top = lex_top(ref state)
+            lex_advance(source, state)
+            let top = lex_top(state)
             if top != 40u8 && top != 91u8 && top != INTERPOLATION {
-                lex_publish(source, ref state, TokenKind.Newline, start, false, 0u64, 0u64)
+                lex_publish(source, state, TokenKind.Newline, start, false, 0u64, 0u64)
                 previous_dot = false
             }
             continue
         }
-        if lex_at(source, ref state, ref LINE_COMMENT) {
+        if lex_at(source, state, LINE_COMMENT) {
             while state.offset < len(source.bytes) {
-                let next = lex_scalar(source, ref state)
+                let next = lex_scalar(source, state)
                 if next == 10u32 || next == 13u32 {
                     break
                 }
-                lex_advance(source, ref state)
+                lex_advance(source, state)
             }
             continue
         }
-        if lex_at(source, ref state, ref TRIPLE_QUOTE) {
-            lex_raw(source, ref state)
-        } else if lex_at(source, ref state, ref STRING_OPEN) {
-            lex_advance(source, ref state)
-            if lex_at(source, ref state, ref TRIPLE_QUOTE) {
-                lex_fail(ref state, 104u32, start, ref TRIPLE_INTERPOLATION)
+        if lex_at(source, state, TRIPLE_QUOTE) {
+            lex_raw(source, state)
+        } else if lex_at(source, state, STRING_OPEN) {
+            lex_advance(source, state)
+            if lex_at(source, state, TRIPLE_QUOTE) {
+                lex_fail(state, 104u32, start, TRIPLE_INTERPOLATION)
                 continue
             }
-            lex_advance(source, ref state)
+            lex_advance(source, state)
             state.modes.push(STRING_TEXT)
-            lex_publish(source, ref state, TokenKind.StringStart, start, false, 0u64, 0u64)
+            lex_publish(source, state, TokenKind.StringStart, start, false, 0u64, 0u64)
         } else if scalar == 34u32 || scalar == 39u32 {
-            lex_literal(source, ref state)
+            lex_literal(source, state)
         } else if scalar == 96u32 {
-            lex_symbol(source, ref state)
+            lex_symbol(source, state)
         } else if lex_identifier_start(scalar) {
-            lex_word(source, ref state, ref scalars, ref decomposed, ref normalized)
+            lex_word(source, state, scalars, decomposed, normalized)
         } else if scalar >= 48u32 && scalar <= 57u32 {
             let tuple_index = previous_dot
-            lex_number(source, ref state, tuple_index)
-        } else if scalar == 125u32 && lex_top(ref state) == INTERPOLATION {
-            lex_advance(source, ref state)
-            lex_pop(ref state)
-            lex_publish(source, ref state, TokenKind.InterpEnd, start, false, 0u64, 0u64)
+            lex_number(source, state, tuple_index)
+        } else if scalar == 125u32 && lex_top(state) == INTERPOLATION {
+            lex_advance(source, state)
+            lex_pop(state)
+            lex_publish(source, state, TokenKind.InterpEnd, start, false, 0u64, 0u64)
         } else {
             var matched = false
             var index = 0u64
             while index < len(PUNCTUATION) {
-                if lex_at(source, ref state, ref PUNCTUATION[index]) {
+                if lex_at(source, state, PUNCTUATION[index]) {
                     let count = len(PUNCTUATION[index])
                     // !as must not consume the beginning of a longer identifier.
                     var boundary = true
@@ -160,16 +160,16 @@ func tokenize(source: SourceFile) -> LexResult {
                     if boundary {
                         var consumed = 0u64
                         while consumed < count {
-                            lex_advance(source, ref state)
+                            lex_advance(source, state)
                             consumed = consumed + 1u64
                         }
-                        lex_publish(source, ref state, TokenKind.Punctuation, start, false, 0u64, 0u64)
+                        lex_publish(source, state, TokenKind.Punctuation, start, false, 0u64, 0u64)
                         if scalar == 40u32 || scalar == 91u32 || scalar == 123u32 {
                             state.modes.push(scalar as u8)
-                        } else if ((scalar == 41u32 && lex_top(ref state) == 40u8) ||
-                            (scalar == 93u32 && lex_top(ref state) == 91u8) ||
-                            (scalar == 125u32 && lex_top(ref state) == 123u8)) {
-                            lex_pop(ref state)
+                        } else if ((scalar == 41u32 && lex_top(state) == 40u8) ||
+                            (scalar == 93u32 && lex_top(state) == 91u8) ||
+                            (scalar == 125u32 && lex_top(state) == 123u8)) {
+                            lex_pop(state)
                         }
                         previous_dot = scalar == 46u32 && count == 1u64
                                     matched = true
@@ -179,9 +179,9 @@ func tokenize(source: SourceFile) -> LexResult {
                 index = index + 1u64
             }
             if !matched {
-                lex_fail(ref state, 103u32, start, ref UNEXPECTED_CHARACTER)
-                append_scalar(ref state.message, scalar)
-                append_text(ref state.message, ref PERIOD)
+                lex_fail(state, 103u32, start, UNEXPECTED_CHARACTER)
+                append_scalar(state.message, scalar)
+                append_text(state.message, PERIOD)
             }
             continue
         }
@@ -192,18 +192,18 @@ func tokenize(source: SourceFile) -> LexResult {
         while index != 0u64 {
             index = index - 1u64
             if state.modes[index] == INTERPOLATION {
-                lex_fail(ref state, 104u32, lex_position(ref state), ref UNTERMINATED_EXPRESSION)
+                lex_fail(state, 104u32, lex_position(state), UNTERMINATED_EXPRESSION)
                 break
             }
             if state.modes[index] == STRING_TEXT {
-                lex_fail(ref state, 104u32, lex_position(ref state), ref UNTERMINATED_INTERPOLATION)
+                lex_fail(state, 104u32, lex_position(state), UNTERMINATED_INTERPOLATION)
                 break
             }
         }
     }
     if state.code == 0u32 {
         state.value.truncate(0u64)
-        lex_publish(source, ref state, TokenKind.End, lex_position(ref state), false, 0u64, 0u64)
+        lex_publish(source, state, TokenKind.End, lex_position(state), false, 0u64, 0u64)
     }
     return LexResult {
         code: state.code,

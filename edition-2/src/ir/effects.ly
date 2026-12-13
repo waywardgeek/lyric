@@ -3,7 +3,7 @@ import "common"
 
 // Follow storage, not snapshots. A parameter Borrow has no input. A local
 // Borrow aliases its only input; neither case creates independent backing.
-func ir_storage_root(address: IrNode, depth: ref u64) -> IrNode {
+func ir_storage_root(address: IrNode, var depth: u64) -> IrNode {
     var node = address
     while true {
         if node.kind is SelectIndex {
@@ -31,7 +31,7 @@ func ir_actual(call: IrNode, formal: SemanticSymbol) -> IrNode {
 // summary walks, invalid means a cause occurred, not that storage died.
 func ir_track_selection(node: IrNode) {
     var level = 0u64
-    let root = ir_storage_root(node, ref level)
+    let root = ir_storage_root(node, level)
     if level != 0u64 || root.kind is SelectField {
         root.selections.append(node)
         node.storage_seen = true
@@ -147,7 +147,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
 
 func ir_require_path(focus: LifetimeEffect, address: IrNode, offset: u64) {
     var depth = offset
-    let root = ir_storage_root(address, ref depth)
+    let root = ir_storage_root(address, depth)
     if root.kind is Borrow && root.symbol.get_parent() != focus.storage_root.get_parent() {
         lifetime_require(focus, root.symbol.get_parent()!, depth)
     }
@@ -156,7 +156,7 @@ func ir_require_path(focus: LifetimeEffect, address: IrNode, offset: u64) {
 func ir_mutation(function: IrFunction, address: IrNode, offset: u64,
     focus: LifetimeEffect?, call: IrNode?, imported: LifetimeEffect?) {
     var depth = offset
-    let root = ir_storage_root(address, ref depth)
+    let root = ir_storage_root(address, depth)
     if root.kind is SelectField {
         // Initialization of this constructor's own fresh slot cannot
         // replace a caller's payload. A different receiver still can.
@@ -207,14 +207,14 @@ func ir_call_overlaps(call: IrNode) -> bool {
         if changed.kind is Field {
             field = changed
         } else if !(changed.kind is Class) {
-            root = ir_storage_root(ir_actual(call, changed), ref depth)
+            root = ir_storage_root(ir_actual(call, changed), depth)
             if root!.kind is SelectField { field = root!.symbol.get_parent() }
         }
         while pending != null {
             let requirement: LifetimeRequirement = pending!
             let used = ir_actual(call, requirement.parameter.get_parent()!)
             var selected = requirement.depth
-            let origin = ir_storage_root(used, ref selected)
+            let origin = ir_storage_root(used, selected)
             if changed.kind is Class {
                 if origin.kind is SelectField && (selected == 0u64 || effect.cause is Destruction) {
                     let member = origin.symbol.get_parent()!
@@ -271,7 +271,7 @@ func ir_storage_error(function: IrFunction, node: IrNode, slot: IrOperand?, acti
 
 func ir_invalidate(address: IrNode, offset: u64) -> bool {
     var depth = offset
-    let root = ir_storage_root(address, ref depth)
+    let root = ir_storage_root(address, depth)
     if root.kind is SelectField {
         return ir_invalidate_field(root.function.get_parent()!, root.symbol.get_parent()!, depth)
     }
@@ -300,7 +300,7 @@ func ir_invalidate_children(root: IrNode, depth: u64) -> bool {
         cursor = selected.storage_root.get_next()
         if depth != 0u64 || root.kind is SelectField {
             var level = 0u64
-            ir_storage_root(selected, ref level)
+            ir_storage_root(selected, level)
             if level <= depth { continue }
         }
         if selected.storage_active { return false }
@@ -327,7 +327,7 @@ func ir_whole_slot(root: IrNode, slot: IrNode, depth: u64) -> bool {
 
 func ir_occupied(node: IrNode) -> bool {
     var depth = 0u64
-    return ir_storage_root(node, ref depth).occupied
+    return ir_storage_root(node, depth).occupied
 }
 
 // Only a whole-holder write can prove the last leaf is gone. A store
@@ -337,7 +337,7 @@ func ir_occupancy(node: IrNode) {
         let target = node.operands.get_first()!.definition.get_parent()!
         if !semantic_has_counted(target.semantic_type.get_parent()!) { return }
         var depth = 0u64
-        let root = ir_storage_root(target, ref depth)
+        let root = ir_storage_root(target, depth)
         let value = node.operands.get_last()!.definition.get_parent()!
         if node.kind is Store && ir_whole_slot(root, target, depth) {
             root.occupied = ir_occupied(value)
@@ -394,7 +394,7 @@ func ir_class_effect(function: IrFunction, affected: SemanticSymbol, cause: Life
                 let address: IrNode = selected!
                 selected = address.storage_root.get_next()
                 var depth = 0u64
-                ir_storage_root(address, ref depth)
+                ir_storage_root(address, depth)
                 if destroys || depth == 0u64 {
                     ir_restore_selection(address, true)
                 }
@@ -425,7 +425,7 @@ func ir_object_inputs(function: IrFunction, node: IrNode) -> Result<unit> {
         let kind = value.semantic_type.get_parent()!.kind
         if value.result is Value && !(kind is Class || semantic_aggregate(kind)) { continue }
         var depth = 0u64
-        let root = ir_storage_root(value, ref depth)
+        let root = ir_storage_root(value, depth)
         // Empty cleanup is harmless. Whole stores initialize even through
         // aliases. An indexed store still needs its containing array.
         if !(root.kind is SelectField) && ir_whole_slot(root, value, depth) {
@@ -500,7 +500,7 @@ func ir_import_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect
             let actual = ir_actual(node, changed)
             if semantic_has_counted(actual.semantic_type.get_parent()!) {
                 var depth = 0u64
-                let root = ir_storage_root(actual, ref depth)
+                let root = ir_storage_root(actual, depth)
                 root.occupied = true
             }
             if local {
@@ -575,7 +575,7 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
         node.kind is ArrayResize || node.kind is ArrayTruncate) {
         let holder = node.operands.get_first()!.definition.get_parent()!
         var depth = 0u64
-        let root = ir_storage_root(holder, ref depth)
+        let root = ir_storage_root(holder, depth)
         if root.occupied {
             if (ir_whole_slot(root, holder, depth) &&
                 (node.kind is DropRecord || node.kind is FreeArray || node.kind is Unref)) {

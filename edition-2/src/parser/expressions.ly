@@ -16,10 +16,10 @@ const PARSE_TRUE: [u8] = "true"
 const PARSE_FALSE: [u8] = "false"
 const PARSE_NULL: [u8] = "null"
 
-func parse_precedence(source: SourceFile, state: ref ParseState) -> u64 {
+func parse_precedence(source: SourceFile, var state: ParseState) -> u64 {
     var index = 0u64
     while index < len(PARSE_OPERATORS) {
-        if parse_at(source, ref state, ref PARSE_OPERATORS[index]) {
+        if parse_at(source, state, PARSE_OPERATORS[index]) {
             return PARSE_PRECEDENCES[index]
         }
         index = index + 1u64
@@ -34,31 +34,31 @@ func parse_leaf(token: Token, kind: SyntaxKind) -> SyntaxNode {
 
 // Primary alternatives build detached counted drafts. Rejected speculative
 // alternatives restore the cursor before the next grammar choice.
-func parse_primary(source: SourceFile, state: ref ParseState, header: bool) -> Result<SyntaxNode> {
-    if !header && parse_at(source, ref state, ref ST_OPEN) {
-        return parse_dictionary(source, ref state)
+func parse_primary(source: SourceFile, var state: ParseState, header: bool) -> Result<SyntaxNode> {
+    if !header && parse_at(source, state, ST_OPEN) {
+        return parse_dictionary(source, state)
     }
-    if parse_at(source, ref state, ref FUN_SELF) {
-        let self_token = parse_current(source, ref state)
+    if parse_at(source, state, FUN_SELF) {
+        let self_token = parse_current(source, state)
         state.index = state.index + 1u64
         return Result<SyntaxNode>.Ok(parse_leaf(self_token, SyntaxKind.Name))
     }
-    if parse_at(source, ref state, ref ST_IF) {
-        return parse_if(source, ref state)
+    if parse_at(source, state, ST_IF) {
+        return parse_if(source, state)
     }
-    if parse_at(source, ref state, ref MATCH_WORD) {
-        return parse_match(source, ref state)
+    if parse_at(source, state, MATCH_WORD) {
+        return parse_match(source, state)
     }
-    let token = parse_current(source, ref state)
+    let token = parse_current(source, state)
     match token.kind {
         TokenKind.StringStart => {
-            return parse_interpolated_string(source, ref state)
+            return parse_interpolated_string(source, state)
         }
         _ => {}
     }
-    if parse_at(source, ref state, ref PARSE_OPEN_PAREN) {
-        let checkpoint = parse_checkpoint(ref state)
-        match parse_closure(source, ref state) {
+    if parse_at(source, state, PARSE_OPEN_PAREN) {
+        let checkpoint = parse_checkpoint(state)
+        match parse_closure(source, state) {
             Ok(node) => {
                 return Result<SyntaxNode>.Ok(node)
             }
@@ -66,53 +66,53 @@ func parse_primary(source: SourceFile, state: ref ParseState, header: bool) -> R
                 if state.code == 203u32 {
                     return Result<SyntaxNode>.Err(status)
                 }
-                parse_restore(ref state, ref checkpoint)
+                parse_restore(state, checkpoint)
             }
         }
     }
-    if parse_take(source, ref state, ref PARSE_OPEN_PAREN) {
-        if parse_take(source, ref state, ref PARSE_CLOSE_PAREN) {
-            let unit_node = parse_wrapper(source, ref state, SyntaxKind.Unit)
-            parse_finish_span(source, ref state, unit_node, token.span.start)
+    if parse_take(source, state, PARSE_OPEN_PAREN) {
+        if parse_take(source, state, PARSE_CLOSE_PAREN) {
+            let unit_node = parse_wrapper(source, state, SyntaxKind.Unit)
+            parse_finish_span(source, state, unit_node, token.span.start)
             return Result<SyntaxNode>.Ok(unit_node)
         }
-        let inner = parse_expression(source, ref state, 1u64)?
-        if parse_take(source, ref state, ref PARSE_COMMA) {
-            let tuple = parse_wrapper(source, ref state, SyntaxKind.Tuple)
+        let inner = parse_expression(source, state, 1u64)?
+        if parse_take(source, state, PARSE_COMMA) {
+            let tuple = parse_wrapper(source, state, SyntaxKind.Tuple)
             tuple.children.append(inner)
-            while !parse_at(source, ref state, ref PARSE_CLOSE_PAREN) {
-                let element = parse_expression(source, ref state, 1u64)?
+            while !parse_at(source, state, PARSE_CLOSE_PAREN) {
+                let element = parse_expression(source, state, 1u64)?
                 tuple.children.append(element)
-                if !parse_take(source, ref state, ref PARSE_COMMA) {
+                if !parse_take(source, state, PARSE_COMMA) {
                     break
                 }
             }
-            parse_expect(source, ref state, ref PARSE_CLOSE_PAREN)?
-            parse_finish_span(source, ref state, tuple, token.span.start)
+            parse_expect(source, state, PARSE_CLOSE_PAREN)?
+            parse_finish_span(source, state, tuple, token.span.start)
             return Result<SyntaxNode>.Ok(tuple)
         }
-        parse_expect(source, ref state, ref PARSE_CLOSE_PAREN)?
-        let group = parse_wrapper(source, ref state, SyntaxKind.Group)
+        parse_expect(source, state, PARSE_CLOSE_PAREN)?
+        let group = parse_wrapper(source, state, SyntaxKind.Group)
         group.children.append(inner)
-        parse_finish_span(source, ref state, group, token.span.start)
+        parse_finish_span(source, state, group, token.span.start)
         return Result<SyntaxNode>.Ok(group)
     }
-    if parse_take(source, ref state, ref PARSE_OPEN_BRACKET) {
-        let array = parse_wrapper(source, ref state, SyntaxKind.Array)
-        while !parse_at(source, ref state, ref PARSE_CLOSE_BRACKET) {
-            let element = parse_expression(source, ref state, 1u64)?
+    if parse_take(source, state, PARSE_OPEN_BRACKET) {
+        let array = parse_wrapper(source, state, SyntaxKind.Array)
+        while !parse_at(source, state, PARSE_CLOSE_BRACKET) {
+            let element = parse_expression(source, state, 1u64)?
             array.children.append(element)
-            if !parse_take(source, ref state, ref PARSE_COMMA) {
+            if !parse_take(source, state, PARSE_COMMA) {
                 break
             }
         }
-        parse_expect(source, ref state, ref PARSE_CLOSE_BRACKET)?
-        parse_finish_span(source, ref state, array, token.span.start)
+        parse_expect(source, state, PARSE_CLOSE_BRACKET)?
+        parse_finish_span(source, state, array, token.span.start)
         return Result<SyntaxNode>.Ok(array)
     }
-    if !header && parse_identifier(source, ref state) {
-        let checkpoint = parse_checkpoint(ref state)
-        match parse_record(source, ref state) {
+    if !header && parse_identifier(source, state) {
+        let checkpoint = parse_checkpoint(state)
+        match parse_record(source, state) {
             Ok(node) => {
                 return Result<SyntaxNode>.Ok(node)
             }
@@ -120,7 +120,7 @@ func parse_primary(source: SourceFile, state: ref ParseState, header: bool) -> R
                 if state.code == 203u32 {
                     return Result<SyntaxNode>.Err(status)
                 }
-                parse_restore(ref state, ref checkpoint)
+                parse_restore(state, checkpoint)
             }
         }
     }
@@ -153,14 +153,14 @@ func parse_primary(source: SourceFile, state: ref ParseState, header: bool) -> R
         }
         _ => {}
     }
-    if (parse_at(source, ref state, ref PARSE_TRUE)
-        || parse_at(source, ref state, ref PARSE_FALSE)
-        || parse_at(source, ref state, ref PARSE_NULL)) {
+    if (parse_at(source, state, PARSE_TRUE)
+        || parse_at(source, state, PARSE_FALSE)
+        || parse_at(source, state, PARSE_NULL)) {
         accepted = true
     }
     if !accepted || state.half_close {
-        parse_fail_message(source, ref state, ref EXPECT_EXPRESSION)
-        return Result<SyntaxNode>.Err(parse_error(ref state))
+        parse_fail_message(source, state, EXPECT_EXPRESSION)
+        return Result<SyntaxNode>.Err(parse_error(state))
     }
     state.index = state.index + 1u64
     let node = parse_leaf(token, kind)
@@ -174,22 +174,22 @@ func parse_primary(source: SourceFile, state: ref ParseState, header: bool) -> R
     return Result<SyntaxNode>.Ok(node)
 }
 
-func parse_prefix(source: SourceFile, state: ref ParseState, header: bool) -> Result<SyntaxNode> {
+func parse_prefix(source: SourceFile, var state: ParseState, header: bool) -> Result<SyntaxNode> {
     var index = 0u64
     while index < len(PARSE_PREFIXES) {
-        if parse_at(source, ref state, ref PARSE_PREFIXES[index]) {
-            if !parse_enter(source, ref state) {
-                return Result<SyntaxNode>.Err(parse_error(ref state))
+        if parse_at(source, state, PARSE_PREFIXES[index]) {
+            if !parse_enter(source, state) {
+                return Result<SyntaxNode>.Err(parse_error(state))
             }
-            let readonly_prefix = parse_at(source, ref state, "const")
-            let operation = parse_current(source, ref state)
+            let readonly_prefix = parse_at(source, state, "const")
+            let operation = parse_current(source, state)
             state.index = state.index + 1u64
             // const is valid here only as the paired acquisition const ref.
-            if readonly_prefix && !parse_at(source, ref state, "ref") {
+            if readonly_prefix && !parse_at(source, state, "ref") {
                 state.depth = state.depth - 1u64
-                return Result<SyntaxNode>.Err(parse_failure(source, ref state))
+                return Result<SyntaxNode>.Err(parse_failure(source, state))
             }
-            let operand_result = parse_prefix(source, ref state, header)
+            let operand_result = parse_prefix(source, state, header)
             state.depth = state.depth - 1u64
             let operand = operand_result?
             let node = parse_leaf(operation, SyntaxKind.Unary)
@@ -200,40 +200,40 @@ func parse_prefix(source: SourceFile, state: ref ParseState, header: bool) -> Re
         }
         index = index + 1u64
     }
-    return parse_postfix(source, ref state, header)
+    return parse_postfix(source, state, header)
 }
 
 // Increasing the right threshold makes equal-precedence operators left
 // associative. Each successful iteration replaces a counted local holder;
 // the new node's membership already retains the previous left subtree.
-func parse_expression(source: SourceFile, state: ref ParseState,
+func parse_expression(source: SourceFile, var state: ParseState,
     minimum: u64) -> Result<SyntaxNode> {
-    return parse_expression_context(source, ref state, minimum, false)
+    return parse_expression_context(source, state, minimum, false)
 }
 
 // Header parsing leaves a following brace for the control-flow body.
 // The wrapper owns the depth balance. The fold may propagate with ? freely.
-func parse_expression_context(source: SourceFile, state: ref ParseState,
+func parse_expression_context(source: SourceFile, var state: ParseState,
     minimum: u64, header: bool) -> Result<SyntaxNode> {
-    if !parse_enter(source, ref state) {
-        return Result<SyntaxNode>.Err(parse_error(ref state))
+    if !parse_enter(source, state) {
+        return Result<SyntaxNode>.Err(parse_error(state))
     }
-    let result = parse_expression_body(source, ref state, minimum, header)
+    let result = parse_expression_body(source, state, minimum, header)
     state.depth = state.depth - 1u64
     return result
 }
 
-func parse_expression_body(source: SourceFile, state: ref ParseState,
+func parse_expression_body(source: SourceFile, var state: ParseState,
     minimum: u64, header: bool) -> Result<SyntaxNode> {
-    var left = parse_prefix(source, ref state, header)?
+    var left = parse_prefix(source, state, header)?
     while state.code == 0u32 {
-        let precedence = parse_precedence(source, ref state)
+        let precedence = parse_precedence(source, state)
         if precedence < minimum {
             break
         }
-        let operation = parse_current(source, ref state)
+        let operation = parse_current(source, state)
         state.index = state.index + 1u64
-        let right = parse_expression_context(source, ref state, precedence + 1u64, header)?
+        let right = parse_expression_context(source, state, precedence + 1u64, header)?
         let node = parse_leaf(operation, SyntaxKind.Binary)
         node.span.start = copy left.span.start
         node.span.byte_length = (right.span.start.offset

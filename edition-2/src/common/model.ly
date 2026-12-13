@@ -52,12 +52,12 @@ struct DecodedScalar {
 }
 func decode(bytes: [u8], offset: u64) -> DecodedScalar
 func forbidden(value: u32) -> bool
-func append_number(target: ref [u8], value: u64)
-func append_text(target: ref [u8], text: const ref [u8])
-func append_json(target: ref [u8], text: [u8])
-func append_position(target: ref [u8], offset: u64, line: u64, column: u64)
+func append_number(var target: [u8], value: u64)
+func append_text(var target: [u8], const text: [u8])
+func append_json(var target: [u8], text: [u8])
+func append_position(var target: [u8], offset: u64, line: u64, column: u64)
 func write_bytes(channel: u32, bytes: [u8]) -> bool
 
-func append_scalar(target: ref [u8], scalar: u32)
+func append_scalar(var target: [u8], scalar: u32)
 
-func append_json_span(target: ref [u8], text: [u8], start: u64, length: u64)
+func append_json_span(var target: [u8], text: [u8], start: u64, length: u64)

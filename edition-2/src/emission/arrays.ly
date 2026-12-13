@@ -7,7 +7,7 @@ func emission_pointer(node: IrNode) -> bool {
     return node.result is Address && !(node.kind is Local)
 }
 
-func emission_array(output: ref [u8], source: SourceFile, node: IrNode) -> Result<unit> {
+func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Result<unit> {
     let kind = node.kind
     let id = node.output_id
     if kind is NewArray {
@@ -16,33 +16,33 @@ func emission_array(output: ref [u8], source: SourceFile, node: IrNode) -> Resul
         }
         let element = node.semantic_type.get_parent()!.element.get_parent()!
         let c_type = emission_storage_type(element)
-        append_text(ref output, f"t{id} = ly_array_new(")
+        append_text(output, f"t{id} = ly_array_new(")
         match node.literal {
             Bytes(spelling) => {
                 // The C terminator isn't part of the mutable byte array.
                 let constant = source.sources.get_parent()!.constants.get(spelling)!
                 let label = constant.ordinal
-                append_text(ref output, f"sizeof(c{label}) - 1, 1, ")
-                emission_site(ref output, source, node.origin!)
-                append_text(ref output, f");\nif (t{id}.capacity) memcpy(t{id}.data, c{label}, sizeof(c{label}) - 1);\n")
-                append_text(ref output, f"t{id}.length = t{id}.capacity;\n")
+                append_text(output, f"sizeof(c{label}) - 1, 1, ")
+                emission_site(output, source, node.origin!)
+                append_text(output, f");\nif (t{id}.capacity) memcpy(t{id}.data, c{label}, sizeof(c{label}) - 1);\n")
+                append_text(output, f"t{id}.length = t{id}.capacity;\n")
             }
             _ => {
                 let count = node.operands.get_count()
-                append_text(ref output, f"{count}, sizeof({c_type}), ")
-                emission_site(ref output, source, node.origin!)
-                append_text(ref output, ");\n")
+                append_text(output, f"{count}, sizeof({c_type}), ")
+                emission_site(output, source, node.origin!)
+                append_text(output, ");\n")
                 var cursor = node.operands.get_first()
                 var index = 0u64
                 while cursor != null {
                     let slot: IrOperand = cursor!
                     let value = slot.definition.get_parent()!.output_id
-                    append_text(ref output, f"(({c_type} *)t{id}.data)[{index}] = t{value};\n")
+                    append_text(output, f"(({c_type} *)t{id}.data)[{index}] = t{value};\n")
                     index += 1u64
                     cursor = slot.consumer.get_next()
                 }
                 // No calls between installation of transferred elements and publication.
-                append_text(ref output, f"t{id}.length = {count};\n")
+                append_text(output, f"t{id}.length = {count};\n")
             }
         }
         return Result<unit>.Ok(())
@@ -53,15 +53,15 @@ func emission_array(output: ref [u8], source: SourceFile, node: IrNode) -> Resul
     if array.kind is Tuple || array.kind is Struct {
         let name = emission_storage_type(array)
         if kind is Move {
-            append_text(ref output, f"t{id} = {place};\n{place} = ({name}){{0}};\n")
+            append_text(output, f"t{id} = {place};\n{place} = ({name}){{0}};\n")
         } else if kind is DropRecord && node.origin != null {
-            append_text(ref output, f"{name}_drop(&{place}, ")
-            emission_site(ref output, source, node.origin!)
-            append_text(ref output, ");\n")
+            append_text(output, f"{name}_drop(&{place}, ")
+            emission_site(output, source, node.origin!)
+            append_text(output, ");\n")
         } else if kind is Copy && node.origin != null {
-            append_text(ref output, f"t{id} = {name}_copy({place}, ")
-            emission_site(ref output, source, node.origin!)
-            append_text(ref output, ");\n")
+            append_text(output, f"t{id} = {name}_copy({place}, ")
+            emission_site(output, source, node.origin!)
+            append_text(output, ");\n")
         } else {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid tuple operation or missing site"))
         }
@@ -69,10 +69,10 @@ func emission_array(output: ref [u8], source: SourceFile, node: IrNode) -> Resul
     }
     if kind is Move {
         let empty = if array.kind is Class { "0" } else { "(ly_array){0}" }
-        append_text(ref output, f"t{id} = {place};\n{place} = {empty};\n")
+        append_text(output, f"t{id} = {place};\n{place} = {empty};\n")
     } else if kind is ArrayLength || kind is ArrayCapacity {
         let field = if kind is ArrayLength { "length" } else { "capacity" }
-        append_text(ref output, f"t{id} = {place}.{field};\n")
+        append_text(output, f"t{id} = {place}.{field};\n")
     } else {
         if node.origin == null && !(kind is FreeArray) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing array operation site"))
@@ -82,27 +82,27 @@ func emission_array(output: ref [u8], source: SourceFile, node: IrNode) -> Resul
         let element = array.element.get_parent()!
         let c_type = emission_storage_type(element)
         if kind is SelectIndex {
-            append_text(ref output, f"t{id} = &(({c_type} *){place}.data)[ly_array_index({place}, (uint64_t)t{value}, ")
+            append_text(output, f"t{id} = &(({c_type} *){place}.data)[ly_array_index({place}, (uint64_t)t{value}, ")
             let signed = semantic_signed(last.semantic_type.get_parent()!.kind)
-            append_text(ref output, if signed { f"t{value} < 0" } else { "false" })
-            append_text(ref output, ", ")
-            emission_site(ref output, source, node.origin!)
-            append_text(ref output, ")];\n")
+            append_text(output, if signed { f"t{value} < 0" } else { "false" })
+            append_text(output, ", ")
+            emission_site(output, source, node.origin!)
+            append_text(output, ")];\n")
         } else if kind is ArrayPush || kind is ArrayReserve {
             // The second operand is already a value, even for a.push(a[0]).
             if kind is ArrayPush {
-                append_text(ref output, f"if ({place}.length == UINT64_MAX) ly_fail(\"LYR007\", ")
-                emission_site(ref output, source, node.origin!)
-                append_text(ref output, ", \"array size is not representable\");\n")
+                append_text(output, f"if ({place}.length == UINT64_MAX) ly_fail(\"LYR007\", ")
+                emission_site(output, source, node.origin!)
+                append_text(output, ", \"array size is not representable\");\n")
             }
             let required = if kind is ArrayPush { f"{place}.length + 1" } else { f"t{value}" }
-            append_text(ref output, f"ly_array_reserve(&{place}, {required}, sizeof({c_type}), ")
-            emission_site(ref output, source, node.origin!)
-            append_text(ref output, ");\n")
+            append_text(output, f"ly_array_reserve(&{place}, {required}, sizeof({c_type}), ")
+            emission_site(output, source, node.origin!)
+            append_text(output, ");\n")
             if kind is ArrayPush {
-                append_text(ref output, f"(({c_type} *){place}.data)[{place}.length] = t{value};\n{place}.length++;\n")
+                append_text(output, f"(({c_type} *){place}.data)[{place}.length] = t{value};\n{place}.length++;\n")
             }
-            append_text(ref output, f"t{id} = (ly_unit){{0}};\n")
+            append_text(output, f"t{id} = (ly_unit){{0}};\n")
         } else {
             var leaf = element
             var depth = 1u64
@@ -112,7 +112,7 @@ func emission_array(output: ref [u8], source: SourceFile, node: IrNode) -> Resul
             }
             let managed = semantic_owned_contents(leaf)
             if kind is FreeArray && !managed {
-                append_text(ref output, f"ly_array_drop(&{place}, {depth});\n")
+                append_text(output, f"ly_array_drop(&{place}, {depth});\n")
                 return Result<unit>.Ok(())
             }
             if node.origin == null {
@@ -122,24 +122,24 @@ func emission_array(output: ref [u8], source: SourceFile, node: IrNode) -> Resul
             let prefix = if managed { scalar } else { "ly" }
             let size = if managed { "" } else { f"sizeof({scalar}), " }
             if kind is Copy {
-                append_text(ref output, f"t{id} = {prefix}_array_copy({place}, {depth}, {size}")
+                append_text(output, f"t{id} = {prefix}_array_copy({place}, {depth}, {size}")
             } else if kind is ArrayResize || kind is ArrayTruncate || kind is FreeArray {
                 // Reject before mutation, even when spare capacity exists or checks are off.
                 if kind is ArrayResize && !semantic_has_default(element) {
-                    append_text(ref output, f"if (t{value} > {place}.length) ly_fail(\"LYR011\", ")
-                    emission_site(ref output, source, node.origin!)
-                    append_text(ref output, ", \"array element has no default value\");\n")
+                    append_text(output, f"if (t{value} > {place}.length) ly_fail(\"LYR011\", ")
+                    emission_site(output, source, node.origin!)
+                    append_text(output, ", \"array element has no default value\");\n")
                 }
                 let truncate = if kind is ArrayTruncate { "true" } else { "false" }
                 let length = if kind is FreeArray { "0" } else { f"t{value}" }
-                append_text(ref output, f"{prefix}_array_resize(&{place}, {length}, {depth}, {size}{truncate}, ")
+                append_text(output, f"{prefix}_array_resize(&{place}, {length}, {depth}, {size}{truncate}, ")
             } else {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Unknown IR array operation"))
             }
-            emission_site(ref output, source, node.origin!)
-            append_text(ref output, ");\n")
+            emission_site(output, source, node.origin!)
+            append_text(output, ");\n")
             if !(kind is Copy) && !(kind is FreeArray) {
-                append_text(ref output, f"t{id} = (ly_unit){{0}};\n")
+                append_text(output, f"t{id} = (ly_unit){{0}};\n")
             }
         }
     }

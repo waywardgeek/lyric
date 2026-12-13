@@ -156,17 +156,17 @@ func SourceFile.scan(self, emit: bool) -> Diagnostic {
         }
         if emit {
             output.truncate(0u64)
-            append_text(ref output, ref scalar_prefix)
-            append_position(ref output, offset, line, column)
-            append_text(ref output, ref length_key)
-            append_number(ref output, width)
-            append_text(ref output, ref scalar_key)
+            append_text(output, scalar_prefix)
+            append_position(output, offset, line, column)
+            append_text(output, length_key)
+            append_number(output, width)
+            append_text(output, scalar_key)
             if newline {
-                append_scalar(ref output, 10u32)
+                append_scalar(output, 10u32)
             } else {
-                append_scalar(ref output, scalar)
+                append_scalar(output, scalar)
             }
-            append_text(ref output, ref scalar_suffix)
+            append_text(output, scalar_suffix)
             if !write_bytes(1u32, output) {
                 return Diagnostic {
                     code: 4u32,
@@ -187,9 +187,9 @@ func SourceFile.scan(self, emit: bool) -> Diagnostic {
     }
     if emit {
         output.truncate(0u64)
-        append_text(ref output, ref end_prefix)
-        append_position(ref output, offset, line, column)
-        append_text(ref output, ref record_suffix)
+        append_text(output, end_prefix)
+        append_position(output, offset, line, column)
+        append_text(output, record_suffix)
         if !write_bytes(1u32, output) {
             return Diagnostic {
                 code: 4u32,

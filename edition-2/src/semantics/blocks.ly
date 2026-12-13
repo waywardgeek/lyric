@@ -27,7 +27,7 @@ func semantic_prepare_pattern(source: SourceFile, scope: SemanticScope,
 // immediate locals before branch frames can enumerate this scope, so frame
 // push/pop membership remains stable even for declarations later in the block.
 func semantic_prepare_block(analysis: SemanticAnalysis, source: SourceFile,
-    parent: SemanticScope, block: const ref SyntaxNode) -> SemanticScope {
+    parent: SemanticScope, block: SyntaxNode) -> SemanticScope {
     let existing = block.block_scope.get_parent()
     if existing != null {
         return existing!
@@ -58,7 +58,7 @@ func semantic_preview_branch(source: SourceFile, parent: SemanticScope,
         return semantic_preview_if(source, parent, table, branch)
     }
     let analysis = parent.analysis.get_parent()!
-    let scope = semantic_prepare_block(analysis, source, parent, const ref branch)
+    let scope = semantic_prepare_block(analysis, source, parent, branch)
     let unit_type = canonical_type(table, ScalarKind.Unit)
     var current: SyntaxNode? = branch.children.get_first()
     while current != null {

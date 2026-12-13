@@ -10,146 +10,146 @@ const FUN_SELF: [u8] = "self"
 
 // Signature children follow source grammar order. The function draft retains
 // its completed signature and body; only the file root publishes it afterward.
-func parse_function(source: SourceFile, state: ref ParseState) -> Result<SyntaxNode> {
-    let start = parse_position(source, ref state)
-    let function = parse_wrapper(source, ref state, SyntaxKind.Function)
+func parse_function(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+    let start = parse_position(source, state)
+    let function = parse_wrapper(source, state, SyntaxKind.Function)
     var modifier: SyntaxNode? = null
-    let safe_function = parse_at(source, ref state, ref FUN_SAFE)
-    if (parse_at(source, ref state, ref FUN_SAFE)
-        || parse_at(source, ref state, ref FUN_FFI)
-        || parse_at(source, ref state, ref FUN_EXTERN)
-        || parse_at(source, ref state, ref FUN_FINAL)) {
-        let external = parse_at(source, ref state, ref FUN_EXTERN)
-        let token = parse_current(source, ref state)
+    let safe_function = parse_at(source, state, FUN_SAFE)
+    if (parse_at(source, state, FUN_SAFE)
+        || parse_at(source, state, FUN_FFI)
+        || parse_at(source, state, FUN_EXTERN)
+        || parse_at(source, state, FUN_FINAL)) {
+        let external = parse_at(source, state, FUN_EXTERN)
+        let token = parse_current(source, state)
         modifier = parse_leaf(token, SyntaxKind.Modifier)
         state.index = state.index + 1u64
         // Retain the ABI on its modifier; recognition does not authorize a native call.
         if external {
-            let abi = parse_current(source, ref state)
+            let abi = parse_current(source, state)
             match abi.kind {
                 TokenKind.String => { }
                 _ => {
-                    return Result<SyntaxNode>.Err(parse_failure(source, ref state))
+                    return Result<SyntaxNode>.Err(parse_failure(source, state))
                 }
             }
             modifier!.children.append(parse_leaf(abi, SyntaxKind.String))
             state.index = state.index + 1u64
         }
     }
-    parse_expect(source, ref state, ref FUN_WORD)?
-    let name = parse_qualified_name(source, ref state)?
+    parse_expect(source, state, FUN_WORD)?
+    let name = parse_qualified_name(source, state)?
     function.children.append(name)
     if modifier != null {
         function.children.append(modifier!)
     }
-    if parse_at(source, ref state, ref PARSE_LESS) {
-        let generics = parse_type_parameters(source, ref state)?
+    if parse_at(source, state, PARSE_LESS) {
+        let generics = parse_type_parameters(source, state)?
         function.children.append(generics)
     }
-    let parameters_start = parse_position(source, ref state)
-    parse_expect(source, ref state, ref PARSE_OPEN_PAREN)?
-    let parameters = parse_wrapper(source, ref state, SyntaxKind.Parameters)
-    while !parse_at(source, ref state, ref PARSE_CLOSE_PAREN) {
-        let parameter_start = parse_position(source, ref state)
+    let parameters_start = parse_position(source, state)
+    parse_expect(source, state, PARSE_OPEN_PAREN)?
+    let parameters = parse_wrapper(source, state, SyntaxKind.Parameters)
+    while !parse_at(source, state, PARSE_CLOSE_PAREN) {
+        let parameter_start = parse_position(source, state)
         var access: SyntaxNode? = null
-        if (parse_at(source, ref state, ref ST_VAR) ||
-            parse_at(source, ref state, ref TYPE_CONST)) {
-            access = parse_leaf(parse_current(source, ref state), SyntaxKind.Modifier)
+        if (parse_at(source, state, ST_VAR) ||
+            parse_at(source, state, TYPE_CONST)) {
+            access = parse_leaf(parse_current(source, state), SyntaxKind.Modifier)
             state.index = state.index + 1u64
         }
-        let token = parse_current(source, ref state)
-        let self_parameter = parse_at(source, ref state, ref FUN_SELF)
-        if !self_parameter && !parse_identifier(source, ref state) {
-            return Result<SyntaxNode>.Err(parse_failure(source, ref state))
+        let token = parse_current(source, state)
+        let self_parameter = parse_at(source, state, FUN_SELF)
+        if !self_parameter && !parse_identifier(source, state) {
+            return Result<SyntaxNode>.Err(parse_failure(source, state))
         }
         state.index = state.index + 1u64
         let parameter = parse_leaf(token, SyntaxKind.Parameter)
-        if access != null || !self_parameter || parse_at(source, ref state, ref PARSE_COLON) {
-            parse_expect(source, ref state, ref PARSE_COLON)?
-            let annotation = parse_type(source, ref state, true)?
+        if access != null || !self_parameter || parse_at(source, state, PARSE_COLON) {
+            parse_expect(source, state, PARSE_COLON)?
+            let annotation = parse_type(source, state, true)?
             if access != null {
                 let parameter_access: SyntaxNode = access!
                 parameter_access.children.append(annotation)
-                parse_finish_span(source, ref state, parameter_access, parameter_start)
+                parse_finish_span(source, state, parameter_access, parameter_start)
                 parameter.children.append(parameter_access)
             } else {
                 parameter.children.append(annotation)
             }
         }
-        parse_finish_span(source, ref state, parameter, parameter_start)
+        parse_finish_span(source, state, parameter, parameter_start)
         parameters.children.append(parameter)
-        if !parse_take(source, ref state, ref PARSE_COMMA) {
+        if !parse_take(source, state, PARSE_COMMA) {
             break
         }
     }
-    parse_expect(source, ref state, ref PARSE_CLOSE_PAREN)?
-    parse_finish_span(source, ref state, parameters, parameters_start)
+    parse_expect(source, state, PARSE_CLOSE_PAREN)?
+    parse_finish_span(source, state, parameters, parameters_start)
     function.children.append(parameters)
-    if parse_take(source, ref state, ref TYPE_ARROW) {
-        if safe_function && parse_at(source, ref state, ref TYPE_GEN) {
-            return Result<SyntaxNode>.Err(parse_failure(source, ref state))
+    if parse_take(source, state, TYPE_ARROW) {
+        if safe_function && parse_at(source, state, TYPE_GEN) {
+            return Result<SyntaxNode>.Err(parse_failure(source, state))
         }
-        let annotation = parse_type(source, ref state, true)?
+        let annotation = parse_type(source, state, true)?
         let result = syntax_wrap_child(SyntaxKind.ResultType, annotation)
         function.children.append(result)
     }
-    if parse_at(source, ref state, ref DECL_WHERE) {
-        let requirements = parse_where(source, ref state)?
+    if parse_at(source, state, DECL_WHERE) {
+        let requirements = parse_where(source, state)?
         function.children.append(requirements)
     }
-    if parse_at(source, ref state, ref ST_OPEN) {
-        let body = parse_block(source, ref state)?
+    if parse_at(source, state, ST_OPEN) {
+        let body = parse_block(source, state)?
         function.children.append(body)
     }
-    parse_finish_span(source, ref state, function, start)
+    parse_finish_span(source, state, function, start)
     return Result<SyntaxNode>.Ok(function)
 }
 
 // A closure is an ordered-choice alternative before grouped expressions.
 // The caller restores cursor/diagnostics if this complete signature fails.
-func parse_closure(source: SourceFile, state: ref ParseState) -> Result<SyntaxNode> {
-    let start = parse_position(source, ref state)
-    let closure = parse_wrapper(source, ref state, SyntaxKind.Closure)
-    parse_expect(source, ref state, ref PARSE_OPEN_PAREN)?
-    let parameters = parse_wrapper(source, ref state, SyntaxKind.Parameters)
-    while !parse_at(source, ref state, ref PARSE_CLOSE_PAREN) {
-        let parameter_token = parse_current(source, ref state)
-        parse_require_identifier(source, ref state, ref PARSE_UNEXPECTED_MESSAGE)?
+func parse_closure(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+    let start = parse_position(source, state)
+    let closure = parse_wrapper(source, state, SyntaxKind.Closure)
+    parse_expect(source, state, PARSE_OPEN_PAREN)?
+    let parameters = parse_wrapper(source, state, SyntaxKind.Parameters)
+    while !parse_at(source, state, PARSE_CLOSE_PAREN) {
+        let parameter_token = parse_current(source, state)
+        parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
         let parameter = parse_leaf(parameter_token, SyntaxKind.Parameter)
-        parse_expect(source, ref state, ref PARSE_COLON)?
-        let parameter_type = parse_type(source, ref state, true)?
+        parse_expect(source, state, PARSE_COLON)?
+        let parameter_type = parse_type(source, state, true)?
         parameter.children.append(parameter_type)
-        parse_finish_span(source, ref state, parameter, parameter.span.start)
+        parse_finish_span(source, state, parameter, parameter.span.start)
         parameters.children.append(parameter)
-        if !parse_take(source, ref state, ref PARSE_COMMA) {
+        if !parse_take(source, state, PARSE_COMMA) {
             break
         }
     }
-    parse_expect(source, ref state, ref PARSE_CLOSE_PAREN)?
-    parse_finish_span(source, ref state, parameters, start)
-    parse_expect(source, ref state, ref TYPE_ARROW)?
-    let result_type = parse_type(source, ref state, true)?
+    parse_expect(source, state, PARSE_CLOSE_PAREN)?
+    parse_finish_span(source, state, parameters, start)
+    parse_expect(source, state, TYPE_ARROW)?
+    let result_type = parse_type(source, state, true)?
     let result = syntax_wrap_child(SyntaxKind.ResultType, result_type)
-    let body = parse_block(source, ref state)?
+    let body = parse_block(source, state)?
     closure.children.append(parameters)
     closure.children.append(result)
     closure.children.append(body)
-    parse_finish_span(source, ref state, closure, start)
+    parse_finish_span(source, state, closure, start)
     return Result<SyntaxNode>.Ok(closure)
 }
 
 // Contextual modifiers remain field names unless followed by the hard keyword.
-func parse_function_ahead(source: SourceFile, state: ref ParseState) -> bool {
-    if parse_at(source, ref state, ref FUN_WORD) {
+func parse_function_ahead(source: SourceFile, var state: ParseState) -> bool {
+    if parse_at(source, state, FUN_WORD) {
         return true
     }
-    if (!parse_at(source, ref state, ref FUN_SAFE)
-        && !parse_at(source, ref state, ref FUN_FINAL)) {
+    if (!parse_at(source, state, FUN_SAFE)
+        && !parse_at(source, state, FUN_FINAL)) {
         return false
     }
-    let saved = parse_checkpoint(ref state)
+    let saved = parse_checkpoint(state)
     state.index = state.index + 1u64
-    let found = parse_at(source, ref state, ref FUN_WORD)
-    parse_restore(ref state, ref saved)
+    let found = parse_at(source, state, FUN_WORD)
+    parse_restore(state, saved)
     return found
 }

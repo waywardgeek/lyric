@@ -133,7 +133,7 @@ func canonical_tuple(table: CanonicalTypes, key: TypeKey) -> SemanticType? {
     return SemanticType(table, ScalarKind.Tuple, key, null)
 }
 
-func canonical_nominal(table: CanonicalTypes, declaration: const ref SyntaxNode,
+func canonical_nominal(table: CanonicalTypes, declaration: SyntaxNode,
     name: Sym) -> SemanticType {
     let existing = declaration.nominal_type
     if existing != null {

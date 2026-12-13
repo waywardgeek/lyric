@@ -77,7 +77,7 @@ func SemanticSymbol.SemanticSymbol(self, scope: SemanticScope, declaration: Synt
     }
 }
 
-func IdentifierBinding.IdentifierBinding(self, identifier: const ref SyntaxNode, symbol: SemanticSymbol) {
+func IdentifierBinding.IdentifierBinding(self, identifier: SyntaxNode, symbol: SemanticSymbol) {
     // OneToOne.insert validates both empty endpoints before mutation. The new
     // binding has no symbol membership; prepend completes its second parent.
     identifier.binding.insert(self)

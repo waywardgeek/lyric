@@ -4,7 +4,7 @@ import "common"
 // Only the defining Local or Borrow selects a local/parameter symbol. Loads
 // and stores instead use that definition as an operand. Thus ir_users gives
 // lowering the address directly without a second symbol-to-storage index.
-func ir_define_storage(region: IrNode, symbol: SemanticSymbol, owners: ref [IrNode]) -> Result<unit> {
+func ir_define_storage(region: IrNode, symbol: SemanticSymbol, var owners: [IrNode]) -> Result<unit> {
     if symbol.ir_users.get_first() != null {
         return Result<unit>.Err(Status.error(StatusCode.Internal, "Duplicate IR storage definition"))
     }
@@ -15,7 +15,7 @@ func ir_define_storage(region: IrNode, symbol: SemanticSymbol, owners: ref [IrNo
     let storage = IrNode(region.function.get_parent()!, kind, IrRole.None,
         IrResult.Address, symbol.semantic_type, symbol.declaration.get_child())
     ir_select(storage, symbol)?
-    return ir_complete(region, storage, ref owners)
+    return ir_complete(region, storage, owners)
 }
 
 func ir_declare_body(program: IrProgram, node: SyntaxNode) -> Result<unit> {
@@ -75,42 +75,42 @@ struct LowerTask {
     depth: u64,
 }
 
-func schedule(work: ref [LowerTask], step: LowerStep, region: IrNode, syntax: SyntaxNode) {
+func schedule(var work: [LowerTask], step: LowerStep, region: IrNode, syntax: SyntaxNode) {
     work.push(LowerTask { step: step, region: region, syntax: syntax,
         consumer: null, parameter: null, depth: 0u64 })
 }
 
 // The consumer decides whether to snapshot or forward an address. Keep the
 // original argument for sibling navigation even when acquisition is grouped.
-func schedule_input(work: ref [LowerTask], region: IrNode, argument: SyntaxNode,
+func schedule_input(var work: [LowerTask], region: IrNode, argument: SyntaxNode,
     consumer: IrNode, formal: SemanticSymbol?) {
     work.push(LowerTask { step: LowerStep.Input, region: region,
         syntax: argument, consumer: consumer, parameter: formal, depth: 0u64 })
     if consumer.kind is NewStruct {
-        schedule(ref work, LowerStep.Expression, region, argument.children.get_first()!)
+        schedule(work, LowerStep.Expression, region, argument.children.get_first()!)
         return
     }
-    schedule_actual(ref work, region, argument, formal)
+    schedule_actual(work, region, argument, formal)
 }
 
-func schedule_actual(work: ref [LowerTask], region: IrNode, argument: SyntaxNode,
+func schedule_actual(var work: [LowerTask], region: IrNode, argument: SyntaxNode,
     formal: SemanticSymbol?) {
     let address = formal != null && (!(formal!.acquisition is Value) ||
         (formal!.semantic_type != null && (formal!.semantic_type!.kind is Tuple || formal!.semantic_type!.kind is Struct) && argument.fact!.category is Place))
     let step = if address { LowerStep.Address } else { LowerStep.Expression }
-    schedule(ref work, step, region, argument)
+    schedule(work, step, region, argument)
 }
 
 // Save the receiver once. Direct assignment keeps the logical Place across
 // the RHS; a borrow resolves it immediately, before later effects can move it.
-func schedule_field(work: ref [LowerTask], region: IrNode, member: SyntaxNode) {
-    schedule(ref work, LowerStep.SelectField, region, member)
+func schedule_field(var work: [LowerTask], region: IrNode, member: SyntaxNode) {
+    schedule(work, LowerStep.SelectField, region, member)
     let receiver = semantic_unwrap(member.children.get_first()!)
     let step = if receiver.kind is SyntaxKind.Name { LowerStep.FieldReceiver } else { LowerStep.Expression }
-    schedule(ref work, step, region, receiver)
+    schedule(work, step, region, receiver)
 }
 
-func schedule_exit(work: ref [LowerTask], step: LowerStep, region: IrNode, syntax: SyntaxNode, depth: u64) {
+func schedule_exit(var work: [LowerTask], step: LowerStep, region: IrNode, syntax: SyntaxNode, depth: u64) {
     work.push(LowerTask { step: step, region: region, syntax: syntax,
         consumer: null, parameter: null, depth: depth })
 }
@@ -121,7 +121,7 @@ func ir_lower(program: IrProgram) -> Result<unit> {
     var current = program.functions.get_first()
     while current != null {
         let function: IrFunction = current!
-        let lowered = ir_lower_function(function, ref owners)
+        let lowered = ir_lower_function(function, owners)
         owners.truncate(0u64)
         lowered?
         current = function.program.get_next()
@@ -131,7 +131,7 @@ func ir_lower(program: IrProgram) -> Result<unit> {
 
 // Publish a completed expression and register its cleanup together. A draft
 // awaiting inputs has not executed and must not be cleaned on an earlier exit.
-func ir_complete(region: IrNode, node: IrNode, owners: ref [IrNode]) -> Result<unit> {
+func ir_complete(region: IrNode, node: IrNode, var owners: [IrNode]) -> Result<unit> {
     ir_append(region, node)?
     if ir_owner(node) {
         owners.push(node)
@@ -141,22 +141,22 @@ func ir_complete(region: IrNode, node: IrNode, owners: ref [IrNode]) -> Result<u
 
 // Snapshot a borrowed descriptor at evaluation time. Fresh owners are already
 // independent. A later input can mutate the source or leave the region early.
-func ir_stage_copy(region: IrNode, input: IrNode, origin: SyntaxNode, owners: ref [IrNode]) -> Result<unit> {
+func ir_stage_copy(region: IrNode, input: IrNode, origin: SyntaxNode, var owners: [IrNode]) -> Result<unit> {
     let snapshot = IrNode(region.function.get_parent()!, IrKind.Copy, IrRole.None,
         IrResult.Value, input.semantic_type.get_parent(), origin)
     ir_operand(snapshot, input)?
-    return ir_complete(region, snapshot, ref owners)
+    return ir_complete(region, snapshot, owners)
 }
 
 // Retain a counted element before its temporary container can be cleaned.
-func ir_read(region: IrNode, origin: SyntaxNode, address: IrNode, owners: ref [IrNode]) -> Result<unit> {
+func ir_read(region: IrNode, origin: SyntaxNode, address: IrNode, var owners: [IrNode]) -> Result<unit> {
     let selected = address.semantic_type.get_parent()!
     if !ir_counted(selected) {
         return ir_load(region, origin, address)
     }
     let retained = IrNode(region.function.get_parent()!, IrKind.Ref, IrRole.None, IrResult.Value, selected, origin)
     ir_operand(retained, address)?
-    return ir_complete(region, retained, ref owners)
+    return ir_complete(region, retained, owners)
 }
 
 // Written selectors and pattern positions use the same logical ordinal.
@@ -173,14 +173,14 @@ func ir_select_tuple(region: IrNode, origin: SyntaxNode, receiver: IrNode, index
 
 // Named slots live in the enclosing block. Reserve them before recording
 // the temporary cleanup depth, even if evaluation can exit the block early.
-func ir_pattern_storage(region: IrNode, pattern: SyntaxNode, owners: ref [IrNode]) -> Result<unit> {
+func ir_pattern_storage(region: IrNode, pattern: SyntaxNode, var owners: [IrNode]) -> Result<unit> {
     var child = pattern.children.get_first()
     while child != null {
         let part: SyntaxNode = child!
         if part.kind is SyntaxKind.PatternTuple {
-            ir_pattern_storage(region, part, ref owners)?
+            ir_pattern_storage(region, part, owners)?
         } else if part.kind is SyntaxKind.PatternName {
-            ir_define_storage(region, part.declared_symbol.get_parent()!, ref owners)?
+            ir_define_storage(region, part.declared_symbol.get_parent()!, owners)?
         }
         child = part.parent.get_next()
     }
@@ -188,7 +188,7 @@ func ir_pattern_storage(region: IrNode, pattern: SyntaxNode, owners: ref [IrNode
 }
 
 // A wildcard skips its destination, never the evaluation of the snapshot.
-func ir_pattern(region: IrNode, pattern: SyntaxNode, snapshot: IrNode, owners: ref [IrNode]) -> Result<unit> {
+func ir_pattern(region: IrNode, pattern: SyntaxNode, snapshot: IrNode, var owners: [IrNode]) -> Result<unit> {
     let function = region.function.get_parent()!
     var child = pattern.children.get_first()
     var index = 0u64
@@ -198,14 +198,14 @@ func ir_pattern(region: IrNode, pattern: SyntaxNode, snapshot: IrNode, owners: r
             ir_select_tuple(region, part, snapshot, index)?
             let selection: IrNode = region.children.get_last()!
             if part.kind is SyntaxKind.PatternTuple {
-                ir_pattern(region, part, selection, ref owners)?
+                ir_pattern(region, part, selection, owners)?
             } else {
                 let symbol = part.declared_symbol.get_parent()!
                 let selected = symbol.semantic_type!
                 if semantic_aggregate(selected.kind) && semantic_owned_contents(selected) {
-                    ir_stage_copy(region, selection, part, ref owners)?
+                    ir_stage_copy(region, selection, part, owners)?
                 } else {
-                    ir_read(region, part, selection, ref owners)?
+                    ir_read(region, part, selection, owners)?
                 }
                 if semantic_owned_contents(selected) {
                     ir_move(region, region.children.get_last()!, part)?
@@ -235,7 +235,7 @@ func ir_release_kind(t: SemanticType) -> IrKind {
     return if t.kind is Array { IrKind.FreeArray } else { IrKind.Unref }
 }
 
-func ir_cleanup(region: IrNode, owners: const ref [IrNode], depth: u64) -> Result<unit> {
+func ir_cleanup(region: IrNode, const owners: [IrNode], depth: u64) -> Result<unit> {
     var cursor = len(owners)
     while cursor > depth {
         cursor = cursor - 1u64
@@ -309,7 +309,7 @@ func ir_destruction(body: IrNode, owner: SemanticSymbol, unit_type: SemanticType
     return ir_end(body, origin, IrKind.Return, null, unit_type)
 }
 
-func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<unit> {
+func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<unit> {
     let declaration = function.declaration.get_parent()!
     let source = declaration.declaring_source.get_parent()!
     let table = source.sources.get_parent()!.types.get_parent()!
@@ -322,16 +322,16 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
     var entry_parameter: SemanticSymbol? = declaration.parameters.get_first()
     while entry_parameter != null {
         let formal = entry_parameter!
-        ir_define_storage(body, formal, ref owners)?
+        ir_define_storage(body, formal, owners)?
         entry_parameter = formal.parameter_function.get_next()
     }
     let block = semantic_body(declaration)
     var work: [LowerTask] = []
     if declaration.kind is Field {
-        schedule(ref work, LowerStep.ReturnValue, body, block!)
-        schedule(ref work, LowerStep.Expression, body, block!)
+        schedule(work, LowerStep.ReturnValue, body, block!)
+        schedule(work, LowerStep.Expression, body, block!)
     } else {
-        schedule(ref work, LowerStep.Block, body, block!)
+        schedule(work, LowerStep.Block, body, block!)
     }
     var loop_depth = 0u64
     var value: IrNode? = null
@@ -355,14 +355,14 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 }
                 if region == body {
                     if node.semantic_continues {
-                        schedule(ref work, LowerStep.Fallthrough, region, node)
+                        schedule(work, LowerStep.Fallthrough, region, node)
                     }
                 } else if !(region.role is Body) {
                     var exit = LowerStep.Restore
                     if node.semantic_continues {
                         exit = if tail { LowerStep.YieldValue } else { LowerStep.Fallthrough }
                     }
-                    schedule_exit(ref work, exit, region, node, len(owners))
+                    schedule_exit(work, exit, region, node, len(owners))
                 }
                 var statement = last
                 while statement != null {
@@ -373,9 +373,9 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                         if item.kind is SyntaxKind.ExpressionStatement {
                             expression = item.children.get_first()!
                         }
-                        schedule(ref work, LowerStep.Expression, region, expression)
+                        schedule(work, LowerStep.Expression, region, expression)
                     } else {
-                        schedule(ref work, LowerStep.Statement, region, item)
+                        schedule(work, LowerStep.Statement, region, item)
                     }
                     statement = item.parent.get_previous()
                 }
@@ -384,7 +384,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 // A transfer emitted its own cleanup. Retire the construction
                 // suffix only after lowering every path through the statement.
                 if node.semantic_continues {
-                    ir_cleanup(region, const ref owners, task.depth)?
+                    ir_cleanup(region, owners, task.depth)?
                 }
                 owners.truncate(task.depth)
             }
@@ -394,26 +394,26 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 if node.kind is SyntaxKind.Binding {
                     let pattern: SyntaxNode = node.children.get_first()!
                     if pattern.kind is SyntaxKind.PatternTuple {
-                        ir_pattern_storage(region, pattern, ref owners)?
+                        ir_pattern_storage(region, pattern, owners)?
                     } else if node.declared_symbol.get_parent() != null {
                         let local = node.declared_symbol.get_parent()!
                         if ir_owning_binding(local) {
-                            ir_define_storage(region, local, ref owners)?
+                            ir_define_storage(region, local, owners)?
                         }
                     }
                 }
-                schedule_exit(ref work, LowerStep.FinishStatement, region, node, len(owners))
+                schedule_exit(work, LowerStep.FinishStatement, region, node, len(owners))
                 match node.kind {
                     DiscardResult => {}
                     ExpressionStatement => {
-                        schedule(ref work, LowerStep.Expression, region, semantic_unwrap(node.children.get_first()!))
+                        schedule(work, LowerStep.Expression, region, semantic_unwrap(node.children.get_first()!))
                     }
-                    If => { schedule(ref work, LowerStep.Expression, region, node) }
+                    If => { schedule(work, LowerStep.Expression, region, node) }
                     Return => {
                         let returned = node.children.get_first()
-                        schedule(ref work, LowerStep.ReturnValue, region, node)
+                        schedule(work, LowerStep.ReturnValue, region, node)
                         if returned != null {
-                            schedule(ref work, LowerStep.Expression, region, returned!)
+                            schedule(work, LowerStep.Expression, region, returned!)
                         } else {
                             value = null
                         }
@@ -428,30 +428,30 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                             }
                         }
                         if pattern.kind is SyntaxKind.PatternTuple {
-                            schedule(ref work, LowerStep.FinishBinding, region, node)
-                            schedule(ref work, LowerStep.Expression, region, initializer!)
+                            schedule(work, LowerStep.FinishBinding, region, node)
+                            schedule(work, LowerStep.Expression, region, initializer!)
                             continue
                         }
                         let symbol = node.declared_symbol.get_parent()!
                         if initializer == null {
                             if !ir_owning_binding(symbol) {
-                                ir_define_storage(region, symbol, ref owners)?
+                                ir_define_storage(region, symbol, owners)?
                             }
                         } else if ir_owning_binding(symbol) {
                             let store = IrNode(function, IrKind.Store, IrRole.None, IrResult.None, null, node)
                             ir_operand(store, symbol.ir_users.get_first()!)?
                             work.push(LowerTask { step: LowerStep.FinishStore, region: region,
                                 syntax: node, consumer: store, parameter: null, depth: 0u64 })
-                            schedule(ref work, LowerStep.Expression, region, initializer!)
+                            schedule(work, LowerStep.Expression, region, initializer!)
                         } else {
-                            schedule(ref work, LowerStep.FinishBinding, region, node)
+                            schedule(work, LowerStep.FinishBinding, region, node)
                             let step = if ir_borrowed_storage(symbol) { LowerStep.Address } else { LowerStep.Expression }
-                            schedule(ref work, step, region, initializer!)
+                            schedule(work, step, region, initializer!)
                         }
                     }
                     Assignment => {
-                        schedule(ref work, LowerStep.BeginStore, region, node)
-                        schedule(ref work, LowerStep.Address, region, node)
+                        schedule(work, LowerStep.BeginStore, region, node)
+                        schedule(work, LowerStep.Address, region, node)
                     }
                     While => {
                         let loop = IrNode(function, IrKind.While, IrRole.None, IrResult.None, null, node)
@@ -462,18 +462,18 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                         let iteration = IrNode(function, IrKind.Region, IrRole.Body, IrResult.None, null, contents)
                         ir_append(loop, condition)?
                         ir_append(loop, iteration)?
-                        schedule_exit(ref work, LowerStep.FinishLoop, iteration, contents, loop_depth)
+                        schedule_exit(work, LowerStep.FinishLoop, iteration, contents, loop_depth)
                         loop_depth = len(owners)
-                        schedule(ref work, LowerStep.Block, iteration, contents)
-                        schedule(ref work, LowerStep.Condition, condition, test)
-                        schedule(ref work, LowerStep.Expression, condition, test)
+                        schedule(work, LowerStep.Block, iteration, contents)
+                        schedule(work, LowerStep.Condition, condition, test)
+                        schedule(work, LowerStep.Expression, condition, test)
                     }
                     Break => {
-                        ir_cleanup(region, const ref owners, loop_depth)?
+                        ir_cleanup(region, owners, loop_depth)?
                         ir_loop_exit(region, node, IrKind.Break)?
                     }
                     Continue => {
-                        ir_cleanup(region, const ref owners, loop_depth)?
+                        ir_cleanup(region, owners, loop_depth)?
                         ir_loop_exit(region, node, IrKind.Continue)?
                     }
                     default => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Unknown checked statement")) }
@@ -482,11 +482,11 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
             FinishBinding => {
                 let pattern: SyntaxNode = node.children.get_first()!
                 if pattern.kind is SyntaxKind.PatternTuple {
-                    ir_pattern(region, pattern, value!, ref owners)?
+                    ir_pattern(region, pattern, value!, owners)?
                     continue
                 }
                 let symbol = node.declared_symbol.get_parent()!
-                ir_define_storage(region, symbol, ref owners)?
+                ir_define_storage(region, symbol, owners)?
                 if ir_borrowed_storage(symbol) {
                     ir_operand(symbol.ir_users.get_first()!, value!)?
                     continue
@@ -514,7 +514,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     work.push(LowerTask { step: LowerStep.Input, region: region,
                         syntax: rhs, consumer: combined, parameter: null, depth: 0u64 })
                 }
-                schedule(ref work, LowerStep.Expression, region, rhs)
+                schedule(work, LowerStep.Expression, region, rhs)
             }
             FinishStore => {
                 let store: IrNode = task.consumer!
@@ -524,7 +524,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     // Even self-assignment needs the incoming contents before release.
                     var incoming: IrNode = value!
                     if incoming.result is Address {
-                        ir_stage_copy(region, incoming, node, ref owners)?
+                        ir_stage_copy(region, incoming, node, owners)?
                         incoming = region.children.get_last()!
                     }
                     ir_move(region, incoming, node)?
@@ -545,18 +545,18 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
             Fallthrough => {
                 value = null
                 let step = if region == body { LowerStep.ReturnValue } else { LowerStep.YieldValue }
-                schedule_exit(ref work, step, region, node, task.depth)
+                schedule_exit(work, step, region, node, task.depth)
             }
             ReturnValue => {
                 if semantic_owned_contents(declaration.semantic_type!) {
                     if declaration.kind is Field && value!.result is Address {
-                        ir_stage_copy(region, value!, node, ref owners)?
+                        ir_stage_copy(region, value!, node, owners)?
                         value = region.children.get_last()!
                     }
                     ir_move(region, value!, node)?
                     value = region.children.get_last()!
                 }
-                ir_cleanup(region, const ref owners, 0u64)?
+                ir_cleanup(region, owners, 0u64)?
                 ir_end(region, node, IrKind.Return, value, declaration.semantic_type!)?
             }
             Restore => { owners.truncate(task.depth) }
@@ -571,7 +571,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     ir_append(guard, yes)?
                     ir_append(guard, no)?
                     ir_end(yes, node, IrKind.Yield, value, boolean)?
-                    ir_cleanup(no, const ref owners, loop_depth)?
+                    ir_cleanup(no, owners, loop_depth)?
                     ir_end(no, node, IrKind.Yield, value, boolean)?
                     value = guard
                 }
@@ -579,7 +579,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
             }
             FinishLoop => {
                 if node.semantic_continues {
-                    ir_cleanup(region, const ref owners, loop_depth)?
+                    ir_cleanup(region, owners, loop_depth)?
                 }
                 owners.truncate(loop_depth)
                 loop_depth = task.depth
@@ -589,13 +589,13 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 let expected = parent.semantic_type.get_parent()!
                 if semantic_owned_contents(expected) {
                     if value!.result is Address {
-                        ir_stage_copy(region, value!, node, ref owners)?
+                        ir_stage_copy(region, value!, node, owners)?
                         value = region.children.get_last()!
                     }
                     ir_move(region, value!, node)?
                     value = region.children.get_last()!
                 }
-                ir_cleanup(region, const ref owners, task.depth)?
+                ir_cleanup(region, owners, task.depth)?
                 owners.truncate(task.depth)
                 ir_end(region, node, IrKind.Yield, value, expected)?
             }
@@ -628,20 +628,20 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     let skipped = if conjunction { no } else { yes }
                     let evaluated = if conjunction { yes } else { no }
                     ir_end(skipped, node, IrKind.Yield, left, boolean)?
-                    schedule_exit(ref work, LowerStep.YieldValue, evaluated, second, len(owners))
-                    schedule(ref work, LowerStep.Expression, evaluated, second)
+                    schedule_exit(work, LowerStep.YieldValue, evaluated, second, len(owners))
+                    schedule(work, LowerStep.Expression, evaluated, second)
                 } else {
                     let alternative = second.parent.get_next()
                     if alternative == null {
                         ir_end(no, node, IrKind.Yield, null, unit_type)?
                     } else if alternative!.kind is SyntaxKind.If {
                         let exit = if alternative!.semantic_continues { LowerStep.YieldValue } else { LowerStep.Restore }
-                        schedule_exit(ref work, exit, no, alternative!, len(owners))
-                        schedule(ref work, LowerStep.Expression, no, alternative!)
+                        schedule_exit(work, exit, no, alternative!, len(owners))
+                        schedule(work, LowerStep.Expression, no, alternative!)
                     } else {
-                        schedule(ref work, LowerStep.Block, no, alternative!)
+                        schedule(work, LowerStep.Block, no, alternative!)
                     }
-                    schedule(ref work, LowerStep.Block, yes, second)
+                    schedule(work, LowerStep.Block, yes, second)
                 }
             }
             FieldReceiver => {
@@ -689,21 +689,21 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 if place.kind is SyntaxKind.Member {
                     let receiver: SyntaxNode = place.children.get_first()!
                     if receiver.fact!.semantic_type.kind is Tuple || receiver.fact!.semantic_type.kind is Struct {
-                        schedule(ref work, LowerStep.SelectInline, region, place)
+                        schedule(work, LowerStep.SelectInline, region, place)
                         let step = if receiver.fact!.category is Place { LowerStep.Address } else { LowerStep.Expression }
-                        schedule(ref work, step, region, receiver)
+                        schedule(work, step, region, receiver)
                         continue
                     }
                     if !assignment {
-                        schedule(ref work, LowerStep.FieldAddress, region, place)
+                        schedule(work, LowerStep.FieldAddress, region, place)
                     }
-                    schedule_field(ref work, region, place)
+                    schedule_field(work, region, place)
                     continue
                 }
                 if place.kind is SyntaxKind.Index {
                     let selection = IrNode(function, IrKind.SelectIndex, IrRole.None,
                         IrResult.Address, place.fact!.semantic_type, place)
-                    schedule_input(ref work, region, place.children.get_first()!, selection, null)
+                    schedule_input(work, region, place.children.get_first()!, selection, null)
                     continue
                 }
                 if !(place.kind is SyntaxKind.Name) {
@@ -717,17 +717,17 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 let method: IrNode = task.consumer!
                 let member: SyntaxNode = node.children.get_first()!
                 ir_destination(region, method, value!, member.children.get_first()!)?
-                schedule_input(ref work, region, node.children.get_last()!, method, null)
+                schedule_input(work, region, node.children.get_last()!, method, null)
             }
             LoadSelection => {
-                ir_read(region, node, value!, ref owners)?
+                ir_read(region, node, value!, owners)?
                 value = region.children.get_last()!
             }
             Expression => {
                 let expression = semantic_acquired_node(source, node)
                 if expression.kind is SyntaxKind.If || semantic_logical(source, expression) {
-                    schedule(ref work, LowerStep.Choice, region, expression)
-                    schedule(ref work, LowerStep.Expression, region, expression.children.get_first()!)
+                    schedule(work, LowerStep.Choice, region, expression)
+                    schedule(work, LowerStep.Expression, region, expression.children.get_first()!)
                     continue
                 }
                 let fact = expression.fact!
@@ -745,29 +745,29 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     work.push(LowerTask { step: LowerStep.Receiver, region: region,
                         syntax: expression, consumer: method, parameter: null, depth: 0u64 })
                     let member: SyntaxNode = expression.children.get_first()!
-                    schedule(ref work, LowerStep.Address, region, member.children.get_first()!)
+                    schedule(work, LowerStep.Address, region, member.children.get_first()!)
                     continue
                 }
                 if expression.kind is SyntaxKind.Member || expression.kind is SyntaxKind.Index {
                     let receiver: SyntaxNode = expression.children.get_first()!
                     if expression.kind is SyntaxKind.Member && receiver.fact!.semantic_type.kind is Class {
                         let step = if selected.kind is Array { LowerStep.FieldAddress } else { LowerStep.LoadSelection }
-                        schedule(ref work, step, region, expression)
-                        schedule_field(ref work, region, expression)
+                        schedule(work, step, region, expression)
+                        schedule_field(work, region, expression)
                         continue
                     }
                     // A managed aggregate selection stays borrowed until the consumer
                     // asks for an independent copy. A plain load would duplicate owners.
                     if !semantic_aggregate(selected.kind) || !semantic_owned_contents(selected) {
-                        schedule(ref work, LowerStep.LoadSelection, region, expression)
+                        schedule(work, LowerStep.LoadSelection, region, expression)
                     }
-                    schedule(ref work, LowerStep.Address, region, expression)
+                    schedule(work, LowerStep.Address, region, expression)
                     continue
                 }
                 // A value read already snapshots every inline scalar component.
                 if (semantic_aggregate(selected.kind) && !semantic_owned_contents(selected) && expression.kind is SyntaxKind.Unary &&
                     semantic_text(source, expression, "copy")) {
-                    schedule(ref work, LowerStep.Expression, region, expression.children.get_first()!)
+                    schedule(work, LowerStep.Expression, region, expression.children.get_first()!)
                     continue
                 }
                 if semantic_aggregate(selected.kind) && semantic_owned_contents(selected) && expression.kind is SyntaxKind.Name {
@@ -779,7 +779,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     let token = semantic_literal_token(source, expression)
                     let literal = IrNode(function, IrKind.NewArray, IrRole.None, IrResult.Value, selected, expression)
                     literal.literal = IrLiteral.Bytes(std.sym(token.value))
-                    ir_complete(region, literal, ref owners)?
+                    ir_complete(region, literal, owners)?
                     value = literal
                     continue
                 }
@@ -802,7 +802,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 }
                 if expression.kind is SyntaxKind.Name {
                     let symbol = expression.binding.get_child()!.symbol.get_parent()!
-                    ir_read(region, expression, symbol.ir_users.get_first()!, ref owners)?
+                    ir_read(region, expression, symbol.ir_users.get_first()!, owners)?
                     value = region.children.get_last()!
                     continue
                 }
@@ -828,7 +828,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                             let destroy = IrNode(function, IrKind.DestroyObject, IrRole.None,
                                 IrResult.Value, selected, expression)
                             ir_select(destroy, owner)?
-                            schedule_input(ref work, region, receiver, destroy, null)
+                            schedule_input(work, region, receiver, destroy, null)
                             continue
                         }
                         let method = callee.binding.get_child()!.symbol.get_parent()!
@@ -839,7 +839,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                             // its next sibling is the first explicit argument.
                             work.push(LowerTask { step: LowerStep.Input, region: region,
                                 syntax: callee, consumer: call, parameter: method.parameters.get_first(), depth: 0u64 })
-                            schedule_actual(ref work, region, callee.children.get_first()!, method.parameters.get_first())
+                            schedule_actual(work, region, callee.children.get_first()!, method.parameters.get_first())
                             continue
                         }
                     }
@@ -880,9 +880,9 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     }
                 }
                 if argument == null {
-                    ir_finish_operation(region, operation, ref owners, ref value)?
+                    ir_finish_operation(region, operation, owners, value)?
                 } else {
-                    schedule_input(ref work, region, argument!, operation, formal)
+                    schedule_input(work, region, argument!, operation, formal)
                 }
             }
             Input => {
@@ -920,7 +920,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     }
                     let component = semantic_part(record, index)
                     if value!.result is Address && semantic_owned_contents(component) {
-                        ir_stage_copy(region, value!, node, ref owners)?
+                        ir_stage_copy(region, value!, node, owners)?
                         value = region.children.get_last()!
                     }
                     ir_value_input(region, consumer, value!, component)?
@@ -932,7 +932,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     }
                     let element = array.element.get_parent()!
                     if value!.result is Address && semantic_owned_contents(element) {
-                        ir_stage_copy(region, value!, node, ref owners)?
+                        ir_stage_copy(region, value!, node, owners)?
                         value = region.children.get_last()!
                     }
                     if consumer.kind is ArrayPush && semantic_owned_contents(element) {
@@ -947,7 +947,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 // The second child of a cast is type syntax, not an operand.
                 let next = node.parent.get_next()
                 if next != null && !(consumer.kind is IrKind.Convert) {
-                    schedule_input(ref work, region, next!, consumer, formal)
+                    schedule_input(work, region, next!, consumer, formal)
                 } else {
                     // Until the last input completes, an early exit must still
                     // clean every evaluated holder in the caller.
@@ -955,7 +955,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                         semantic_owned_contents(consumer.semantic_type.get_parent()!.element.get_parent()!))) {
                         ir_transfer_inputs(region, consumer)?
                     }
-                    ir_finish_operation(region, consumer, ref owners, ref value)?
+                    ir_finish_operation(region, consumer, owners, value)?
                 }
             }
         }
@@ -965,7 +965,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
 
 // The evaluations and conversions already ran in written order. Only now
 // associate fields with saved definitions: nested constructions are finished.
-func ir_arrange_fields(region: IrNode, record: IrNode, owners: ref [IrNode]) -> Result<unit> {
+func ir_arrange_fields(region: IrNode, record: IrNode, var owners: [IrNode]) -> Result<unit> {
     let syntax: SyntaxNode = record.origin!
     let name: SyntaxNode = syntax.children.get_first()!
     var current = name.parent.get_next()
@@ -981,7 +981,7 @@ func ir_arrange_fields(region: IrNode, record: IrNode, owners: ref [IrNode]) -> 
     }
     let owner = record.semantic_type.get_parent()!.class_symbol.get_child()!
     let members = owner.member_scope.get_child()!
-    let result = ir_order_fields(region, record, members, ref owners)
+    let result = ir_order_fields(region, record, members, owners)
     var index = 0u64
     while index < members.fields.get_length() {
         let field = members.fields.get_at(index)
@@ -997,7 +997,7 @@ func ir_arrange_fields(region: IrNode, record: IrNode, owners: ref [IrNode]) -> 
 // Redirecting a slot can overwrite a later source. Read from the saved
 // definitions, never from an operand position that we already changed.
 func ir_order_fields(region: IrNode, record: IrNode, members: SemanticScope,
-    owners: ref [IrNode]) -> Result<unit> {
+    var owners: [IrNode]) -> Result<unit> {
     // All explicit inputs are saved. Fill the holes in declaration order
     // before redirecting any slots or moving any earlier owners.
     var index = 0u64
@@ -1007,7 +1007,7 @@ func ir_order_fields(region: IrNode, record: IrNode, members: SemanticScope,
             let call = IrNode(region.function.get_parent()!, IrKind.CallInitializer,
                 IrRole.None, IrResult.Value, field.semantic_type, record.origin)
             ir_select(call, field)?
-            ir_complete(region, call, ref owners)?
+            ir_complete(region, call, owners)?
             ir_operand(record, call)?
             call.supplied_fields.prepend(field)
         }
@@ -1055,22 +1055,22 @@ func ir_transfer_inputs(region: IrNode, consumer: IrNode) -> Result<unit> {
 
 // Both empty and nonempty argument lists finish here. Only a
 // constructor receives a still-detached allocation as its first operand.
-func ir_finish_operation(region: IrNode, operation: IrNode, owners: ref [IrNode],
-    value: ref IrNode?) -> Result<unit> {
+func ir_finish_operation(region: IrNode, operation: IrNode, var owners: [IrNode],
+    var value: IrNode?) -> Result<unit> {
     if operation.kind is NewStruct {
-        ir_arrange_fields(region, operation, ref owners)?
+        ir_arrange_fields(region, operation, owners)?
         ir_transfer_inputs(region, operation)?
     }
     if operation.kind is Call && operation.operands.get_first() != null {
         let first: IrNode = operation.operands.get_first()!.definition.get_parent()!
         if first.kind is NewObject && first.parent.get_parent() == null {
-            ir_complete(region, first, ref owners)?
+            ir_complete(region, first, owners)?
             ir_append(region, operation)?
             value = first
             return Result<unit>.Ok(())
         }
     }
-    ir_complete(region, operation, ref owners)?
+    ir_complete(region, operation, owners)?
     value = operation
     return Result<unit>.Ok(())
 }

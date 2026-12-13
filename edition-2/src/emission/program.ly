@@ -1,18 +1,18 @@
 package compiler
 import "common"
 
-func emission_program(compilation: Compilation, output: ref [u8]) -> Result<unit> {
+func emission_program(compilation: Compilation, var output: [u8]) -> Result<unit> {
     output.truncate(0u64)
     let program = compilation.analysis.get_child()!.ir.get_child()!
     ir_check(program)?
-    return emission_checked(compilation, ref output)
+    return emission_checked(compilation, output)
 }
 
-func emission_checked(compilation: Compilation, output: ref [u8]) -> Result<unit> {
+func emission_checked(compilation: Compilation, var output: [u8]) -> Result<unit> {
     output.truncate(0u64)
     let program = compilation.analysis.get_child()!.ir.get_child()!
     ir_labels(program, false)
-    let result = emission_translation_unit(compilation, ref output)
+    let result = emission_translation_unit(compilation, output)
     ir_labels(program, true)
     match result {
         Ok(value) => { return Result<unit>.Ok(()) }
@@ -23,16 +23,16 @@ func emission_checked(compilation: Compilation, output: ref [u8]) -> Result<unit
     }
 }
 
-func emission_translation_unit(compilation: Compilation, output: ref [u8]) -> Result<unit> {
+func emission_translation_unit(compilation: Compilation, var output: [u8]) -> Result<unit> {
     emission_prepare(compilation)
-    emission_runtime(ref output, compilation.unsafe_mode)
+    emission_runtime(output, compilation.unsafe_mode)
     var constant: EmissionConstant? = compilation.constants.get_first()
     while constant != null {
         let item = constant!
         let bytes = item.spelling.get_name()
-        append_text(ref output, f"static const unsigned char c{item.ordinal}[] = ")
-        emission_quote(ref output, bytes)
-        append_text(ref output, ";\n")
+        append_text(output, f"static const unsigned char c{item.ordinal}[] = ")
+        emission_quote(output, bytes)
+        append_text(output, ";\n")
         constant = item.compilation.get_next()
     }
     // Two passes: every signature precedes every body, including forward calls.
@@ -48,24 +48,24 @@ func emission_translation_unit(compilation: Compilation, output: ref [u8]) -> Re
         if owner.kind is Class {
             let id = owner.output_id
             if compilation.class_layout is ClassLayout.Aos {
-                append_text(ref output, f"typedef struct ly_c{id}_record *ly_c{id};\n")
+                append_text(output, f"typedef struct ly_c{id}_record *ly_c{id};\n")
             } else {
-                append_text(ref output, f"typedef uint32_t ly_c{id};\n")
+                append_text(output, f"typedef uint32_t ly_c{id};\n")
             }
         }
     }
-    emission_records(program, ref output)
+    emission_records(program, output)
     body = program.functions.get_first()
     while body != null {
         let item: IrFunction = body!
         body = item.program.get_next()
         let owner = item.declaration.get_parent()!
         if owner.kind is Class {
-            emission_class_storage(ref output, owner, compilation.class_layout)
-            emission_class_lifetime(ref output, owner, compilation.class_layout)
+            emission_class_storage(output, owner, compilation.class_layout)
+            emission_class_lifetime(output, owner, compilation.class_layout)
         }
     }
-    emission_record_helpers(program, ref output)
+    emission_record_helpers(program, output)
     var pass = 0u64
     while pass < 2u64 {
         var current = program.functions.get_first()
@@ -76,9 +76,9 @@ func emission_translation_unit(compilation: Compilation, output: ref [u8]) -> Re
             let source = function.declaring_source.get_parent()!
             let node = function.declaration.get_child()!
             if pass == 0u64 && function == entry {
-                append_text(ref output, "static const ly_site ly_entry_site = ")
-                emission_site(ref output, source, node)
-                append_text(ref output, ";\n")
+                append_text(output, "static const ly_site ly_entry_site = ")
+                emission_site(output, source, node)
+                append_text(output, ";\n")
             }
             if function.kind is Class {
                 // The lifetime helper already emitted the prototype. The first
@@ -89,51 +89,51 @@ func emission_translation_unit(compilation: Compilation, output: ref [u8]) -> Re
                 let root: IrNode = body_ir.body.get_child()!
                 let receiver = root.children.get_first()!.output_id
                 let id = function.output_id
-                append_text(ref output, f"static ly_unit f{id}(ly_c{id} t{receiver}, ly_site site")
+                append_text(output, f"static ly_unit f{id}(ly_c{id} t{receiver}, ly_site site")
             } else {
                 let c_type = emission_storage_type(function.semantic_type!)
-                append_text(ref output, f"static {c_type} f{function.output_id}(")
+                append_text(output, f"static {c_type} f{function.output_id}(")
                 var parameter: SemanticSymbol? = function.parameters.get_first()
                 while parameter != null {
                     let symbol = parameter!
                     let parameter_type = emission_storage_type(symbol.semantic_type!)
                     if parameter != function.parameters.get_first() {
-                        append_text(ref output, ", ")
+                        append_text(output, ", ")
                     }
                     if emission_const_scalar(symbol) {
-                        append_text(ref output, "const ")
+                        append_text(output, "const ")
                     }
-                    append_text(ref output, parameter_type)
+                    append_text(output, parameter_type)
                     // The validated storage definition selects the calling convention.
                     let storage: IrNode = symbol.ir_users.get_first()!
                     if storage.kind is IrKind.Borrow {
-                        append_text(ref output, " *")
+                        append_text(output, " *")
                     }
-                    append_text(ref output, f" t{storage.output_id}")
+                    append_text(output, f" t{storage.output_id}")
                     parameter = symbol.parameter_function.get_next()
                 }
                 if function.parameters.get_first() == null {
-                    append_text(ref output, "void")
+                    append_text(output, "void")
                 }
             }
             if pass == 0u64 {
-                append_text(ref output, ");\n")
+                append_text(output, ");\n")
             } else {
-                append_text(ref output, ") {\n    ly_frame frame = {")
+                append_text(output, ") {\n    ly_frame frame = {")
                 var quoted_name: [u8] = []
-                append_json(ref quoted_name, function.name.get_name())
-                emission_quote(ref output, quoted_name)
-                append_text(ref output, ", ly_active};\n    ly_active = &frame;\n")
-                emission_body(ref output, source, body_ir)?
-                append_text(ref output, "}\n")
+                append_json(quoted_name, function.name.get_name())
+                emission_quote(output, quoted_name)
+                append_text(output, ", ly_active};\n    ly_active = &frame;\n")
+                emission_body(output, source, body_ir)?
+                append_text(output, "}\n")
             }
         }
         pass += 1u64
     }
 
-    append_text(ref output, "int main(void) {\n    ly_init(ly_entry_site);\n")
-    append_text(ref output, f"    f{entry.output_id}(")
-    append_text(ref output, ");\n    return 0;\n}\n")
+    append_text(output, "int main(void) {\n    ly_init(ly_entry_site);\n")
+    append_text(output, f"    f{entry.output_id}(")
+    append_text(output, ");\n    return 0;\n}\n")
     return Result<unit>.Ok(())
 }
 
@@ -145,8 +145,8 @@ func emission_const_scalar(symbol: SemanticSymbol) -> bool {
 
 // The arena determines declaration scope only. Order is the structured tree;
 // parent and next-sibling navigation supply the return path without a work list.
-func emission_body(output: ref [u8], source: SourceFile, function: IrFunction) -> Result<unit> {
-    append_text(ref output, "/* Body emitted from validated structured IR. */\n")
+func emission_body(var output: [u8], source: SourceFile, function: IrFunction) -> Result<unit> {
+    append_text(output, "/* Body emitted from validated structured IR. */\n")
     var cursor = function.nodes.get_first()
     while cursor != null {
         let node: IrNode = cursor!
@@ -159,15 +159,15 @@ func emission_body(output: ref [u8], source: SourceFile, function: IrFunction) -
             continue
         }
         if node.kind is IrKind.Borrow && symbol != null && emission_const_scalar(symbol!) {
-            append_text(ref output, "const ")
+            append_text(output, "const ")
         }
         let c_type = emission_storage_type(node.semantic_type.get_parent()!)
         let pointer = if emission_pointer(node) { "*" } else { "" }
-        append_text(ref output, f"{c_type} {pointer}t{node.output_id};\n")
+        append_text(output, f"{c_type} {pointer}t{node.output_id};\n")
     }
     var current: IrNode = function.body.get_child()!
     while true {
-        emission_instruction(ref output, source, current)?
+        emission_instruction(output, source, current)?
         let child = current.children.get_first()
         if child != null {
             current = child!
@@ -175,9 +175,9 @@ func emission_body(output: ref [u8], source: SourceFile, function: IrFunction) -
         }
         while true {
             if current.kind is If {
-                append_text(ref output, f"}}\ndone{current.output_id}: ;\n")
+                append_text(output, f"}}\ndone{current.output_id}: ;\n")
             } else if current.kind is While {
-                append_text(ref output, f"goto test{current.output_id};\ndone{current.output_id}: ;\n")
+                append_text(output, f"goto test{current.output_id};\ndone{current.output_id}: ;\n")
             }
             let sibling = current.parent.get_next()
             if sibling != null {
@@ -194,68 +194,68 @@ func emission_body(output: ref [u8], source: SourceFile, function: IrFunction) -
     return Result<unit>.Err(Status.error(StatusCode.Internal, "Incomplete IR body traversal"))
 }
 
-func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) -> Result<unit> {
+func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) -> Result<unit> {
     let kind = node.kind
     let id = node.output_id
     if kind is Region {
         if node.role is Else {
-            append_text(ref output, "} else {\n")
+            append_text(output, "} else {\n")
         } else if node.role is Body && node.parent.get_parent() != null {
             let loop: IrNode = node.parent.get_parent()!
-            append_text(ref output, f"body{loop.output_id}: ;\n")
+            append_text(output, f"body{loop.output_id}: ;\n")
         }
     } else if kind is While {
-        append_text(ref output, f"test{id}: ;\n")
+        append_text(output, f"test{id}: ;\n")
     } else if kind is Break || kind is Continue {
         let target = node.target.get_parent()!.output_id
         let label = if kind is Break { "done" } else { "test" }
-        append_text(ref output, f"goto {label}{target};\n")
+        append_text(output, f"goto {label}{target};\n")
     } else if kind is Local {
         let symbol = node.symbol.get_parent()
         if symbol == null || symbol!.kind is Parameter {
             return Result<unit>.Ok(())
         }
         if node.semantic_type.get_parent()!.kind is Class {
-            append_text(ref output, f"t{id} = 0;\n")
+            append_text(output, f"t{id} = 0;\n")
         } else if semantic_owned_contents(node.semantic_type.get_parent()!) {
             let name = emission_storage_type(node.semantic_type.get_parent()!)
-            append_text(ref output, f"t{id} = ({name}){{0}};\n")
+            append_text(output, f"t{id} = ({name}){{0}};\n")
         }
     } else if kind is SelectField {
         // The receiver is already saved. Resolve the field at the use.
         return Result<unit>.Ok(())
     } else if kind is NewObject || kind is DestroyObject || kind is ReclaimObject || kind is Ref || kind is Unref {
-        return emission_object(ref output, source, node)
+        return emission_object(output, source, node)
     } else if kind is Constant {
-        append_text(ref output, f"t{id} = ")
+        append_text(output, f"t{id} = ")
         match node.literal {
-            None => { append_text(ref output, "(ly_unit){0}") }
-            Boolean(value) => { append_text(ref output, if value { "true" } else { "false" }) }
+            None => { append_text(output, "(ly_unit){0}") }
+            Boolean(value) => { append_text(output, if value { "true" } else { "false" }) }
             Integer(negative, magnitude) => {
                 let number = IntegerConstant { present: true, negative: negative, magnitude: magnitude }
-                emission_integer(ref output, number, node.semantic_type.get_parent()!.kind)
+                emission_integer(output, number, node.semantic_type.get_parent()!.kind)
             }
             Bytes(spelling) => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid constant")) }
         }
-        append_text(ref output, ";\n")
+        append_text(output, ";\n")
     } else if kind is SelectStruct {
         let receiver: IrNode = node.operands.get_first()!.definition.get_parent()!
         let place = emission_place(source, receiver)
         let field = node.symbol.get_parent()!
         let index = field.field_scope.get_index()
-        append_text(ref output, f"t{id} = &({place}).f{index};\n")
+        append_text(output, f"t{id} = &({place}).f{index};\n")
     } else if kind is SelectTuple {
         let receiver: IrNode = node.operands.get_first()!.definition.get_parent()!
         let place = emission_place(source, receiver)
         match node.literal {
             Integer(negative, index) => {
-                append_text(ref output, f"t{id} = &({place}).f{index};\n")
+                append_text(output, f"t{id} = &({place}).f{index};\n")
             }
             default => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing tuple position")) }
         }
     } else if kind is NewStruct || kind is NewTuple {
         if node.operands.get_first() == null {
-            append_text(ref output, f"t{id}.unused = 0;\n")
+            append_text(output, f"t{id}.unused = 0;\n")
         }
         // All component expressions have already executed in source order.
         var index = 0u64
@@ -263,26 +263,26 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
         while input != null {
             let slot: IrOperand = input!
             let item: IrNode = slot.definition.get_parent()!
-            append_text(ref output, f"t{id}.f{index} = t{item.output_id};\n")
+            append_text(output, f"t{id}.f{index} = t{item.output_id};\n")
             index += 1u64
             input = slot.consumer.get_next()
         }
     } else if kind is Call || kind is CallInitializer {
         let target = node.symbol.get_parent()!
-        append_text(ref output, f"t{id} = ")
+        append_text(output, f"t{id} = ")
         if target.builtin is None {
-            append_text(ref output, f"f{target.output_id}(")
+            append_text(output, f"f{target.output_id}(")
             var input = node.operands.get_first()
             while input != null {
                 let slot: IrOperand = input!
                 let argument: IrNode = slot.definition.get_parent()!
                 if slot != node.operands.get_first() {
-                    append_text(ref output, ", ")
+                    append_text(output, ", ")
                 }
                 if argument.kind is Local {
                     output.push(38u8)
                 }
-                append_text(ref output, f"t{argument.output_id}")
+                append_text(output, f"t{argument.output_id}")
                 input = slot.consumer.get_next()
             }
         } else {
@@ -291,19 +291,19 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
             }
             let argument: IrNode = node.operands.get_first()!.definition.get_parent()!
             if target.builtin is Assert {
-                append_text(ref output, f"ly_assert(t{argument.output_id}, ")
+                append_text(output, f"ly_assert(t{argument.output_id}, ")
             } else {
                 let address = if emission_pointer(argument) { "" } else { "&" }
                 let newline = if target.builtin is Println { "true" } else { "false" }
-                append_text(ref output, f"ly_print({address}t{argument.output_id}, {newline}, ")
+                append_text(output, f"ly_print({address}t{argument.output_id}, {newline}, ")
             }
-            emission_site(ref output, source, node.origin!)
+            emission_site(output, source, node.origin!)
         }
-        append_text(ref output, ");\n")
+        append_text(output, ");\n")
     } else if kind is Unary || kind is Binary || kind is Convert {
-        append_text(ref output, f"t{id} = ")
-        emission_numeric(ref output, source, node)?
-        append_text(ref output, ";\n")
+        append_text(output, f"t{id} = ")
+        emission_numeric(output, source, node)?
+        append_text(output, ";\n")
     } else if (kind is If || kind is Return || kind is Yield || kind is Store ||
         kind is Load || kind is AddressOf || kind is Borrow) {
         // A parameter Borrow already is the incoming pointer.
@@ -313,31 +313,31 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
         let input: IrNode = node.operands.get_first()!.definition.get_parent()!
         let value = input.output_id
         if kind is If {
-            append_text(ref output, f"if (t{value}) {{\n")
+            append_text(output, f"if (t{value}) {{\n")
         } else if kind is Return {
-            append_text(ref output, f"ly_active = frame.previous;\nreturn t{value};\n")
+            append_text(output, f"ly_active = frame.previous;\nreturn t{value};\n")
         } else if kind is Yield {
             let region: IrNode = node.parent.get_parent()!
             let owner = region.parent.get_parent()!.output_id
             if region.role is Condition {
-                append_text(ref output, f"if (t{value}) goto body{owner};\ngoto done{owner};\n")
+                append_text(output, f"if (t{value}) goto body{owner};\ngoto done{owner};\n")
             } else {
-                append_text(ref output, f"t{owner} = t{value};\ngoto done{owner};\n")
+                append_text(output, f"t{owner} = t{value};\ngoto done{owner};\n")
             }
         } else if kind is AddressOf || kind is Borrow {
             let selected = emission_place(source, input)
-            append_text(ref output, f"t{id} = &{selected};\n")
+            append_text(output, f"t{id} = &{selected};\n")
         } else {
             let selected = emission_place(source, input)
             if kind is Store {
                 let right = node.operands.get_last()!.definition.get_parent()!.output_id
-                append_text(ref output, f"{selected} = t{right};\n")
+                append_text(output, f"{selected} = t{right};\n")
             } else {
-                append_text(ref output, f"t{id} = {selected};\n")
+                append_text(output, f"t{id} = {selected};\n")
             }
         }
     } else {
-        return emission_array(ref output, source, node)
+        return emission_array(output, source, node)
     }
     return Result<unit>.Ok(())
 }

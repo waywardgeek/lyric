@@ -2,7 +2,7 @@ package compiler
 import "common"
 
 // Immutable range lookup. These arrays are borrowed, never copied per query.
-func xid_contains(ranges: const ref [XidRange], scalar: u32) -> bool {
+func xid_contains(const ranges: [XidRange], scalar: u32) -> bool {
     var first = 0u64
     var limit = len(ranges)
     while first < limit {
@@ -19,11 +19,11 @@ func xid_contains(ranges: const ref [XidRange], scalar: u32) -> bool {
 }
 
 func xid_start(scalar: u32) -> bool {
-    return xid_contains(ref xid_start_ranges, scalar)
+    return xid_contains(xid_start_ranges, scalar)
 }
 
 func xid_continue(scalar: u32) -> bool {
-    return xid_contains(ref xid_continue_ranges, scalar)
+    return xid_contains(xid_continue_ranges, scalar)
 }
 
 func combining_class(scalar: u32) -> u32 {
@@ -44,7 +44,7 @@ func combining_class(scalar: u32) -> u32 {
 }
 
 // Stable insertion retains equal-class order and cannot cross a starter.
-func append_ordered(output: ref [u32], scalar: u32) {
+func append_ordered(var output: [u32], scalar: u32) {
     output.push(scalar)
     let order = combining_class(scalar)
     if order == 0 {
@@ -63,14 +63,14 @@ func append_ordered(output: ref [u32], scalar: u32) {
 }
 
 // Recursively expand canonical mappings; Hangul uses Unicode arithmetic.
-func decompose_scalar(output: ref [u32], scalar: u32) {
+func decompose_scalar(var output: [u32], scalar: u32) {
     if scalar >= 44032u32 && scalar < 55204u32 {
         let syllable = scalar - 44032u32
-        append_ordered(ref output, 4352u32 + syllable / 588u32)
-        append_ordered(ref output, 4449u32 + (syllable % 588u32) / 28u32)
+        append_ordered(output, 4352u32 + syllable / 588u32)
+        append_ordered(output, 4449u32 + (syllable % 588u32) / 28u32)
         let trailing = syllable % 28u32
         if trailing != 0 {
-            append_ordered(ref output, 4519u32 + trailing)
+            append_ordered(output, 4519u32 + trailing)
         }
         return
     }
@@ -84,14 +84,14 @@ func decompose_scalar(output: ref [u32], scalar: u32) {
         } else if scalar > key {
             first = middle + 1
         } else {
-            decompose_scalar(ref output, decomposition_entries[middle].first)
+            decompose_scalar(output, decomposition_entries[middle].first)
             if decomposition_entries[middle].length == 2 {
-                decompose_scalar(ref output, decomposition_entries[middle].second)
+                decompose_scalar(output, decomposition_entries[middle].second)
             }
             return
         }
     }
-    append_ordered(ref output, scalar)
+    append_ordered(output, scalar)
 }
 
 // Zero means no composition (U+0000 is never a composition result).
@@ -121,12 +121,12 @@ func compose_pair(first: u32, second: u32) -> u32 {
     return 0
 }
 
-func normalize_nfc(input: const ref [u32], decomposed: ref [u32], normalized: ref [u32]) {
+func normalize_nfc(const input: [u32], var decomposed: [u32], var normalized: [u32]) {
     decomposed.truncate(0)
     normalized.truncate(0)
     var index = 0u64
     while index < len(input) {
-        decompose_scalar(ref decomposed, input[index])
+        decompose_scalar(decomposed, input[index])
         index += 1
     }
     if len(decomposed) == 0 {

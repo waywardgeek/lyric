@@ -16,7 +16,7 @@ struct ExecutionFrame {
     split: u64,
 }
 
-func ir_forget(definitions: ref [IrNode], depth: u64) {
+func ir_forget(var definitions: [IrNode], depth: u64) {
     while len(definitions) > depth {
         let last = len(definitions) - 1u64
         let node: IrNode = definitions[last]
@@ -29,7 +29,7 @@ func ir_forget(definitions: ref [IrNode], depth: u64) {
 // consume the same inherited Move. Restore the entry counts for their union;
 // if only one arm yields, keep only its decrements. Log just cross-region
 // decrements, never a snapshot of the pending transfers.
-func ir_restore_moves(frames: ref [ExecutionFrame], undo: [u64], start: u64) {
+func ir_restore_moves(var frames: [ExecutionFrame], undo: [u64], start: u64) {
     var i = start
     while i < len(undo) {
         frames[undo[i]].outer = frames[undo[i]].outer + 1u64
@@ -40,12 +40,12 @@ func ir_restore_moves(frames: ref [ExecutionFrame], undo: [u64], start: u64) {
 // Requires complete, locally valid IR. The function arena stays fixed.
 func ir_validate_execution(function: IrFunction) -> Result<unit> {
     var definitions: [IrNode] = []
-    let result = ir_walk_execution(function.body.get_child()!, ref definitions)
-    ir_forget(ref definitions, 0u64)
+    let result = ir_walk_execution(function.body.get_child()!, definitions)
+    ir_forget(definitions, 0u64)
     return result
 }
 
-func ir_walk_execution(root: IrNode, definitions: ref [IrNode]) -> Result<unit> {
+func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> {
     var frames: [ExecutionFrame] = []
     var undo: [u64] = []
     var pending = 0u64
@@ -77,9 +77,9 @@ func ir_walk_execution(root: IrNode, definitions: ref [IrNode]) -> Result<unit> 
             let frame = copy top_slot
             let control: IrNode = frame.control
             if control.kind is If {
-                ir_forget(ref definitions, frame.entry_depth)
+                ir_forget(definitions, frame.entry_depth)
                 if region.role is Then {
-                    ir_restore_moves(ref frames, undo, frame.undo)
+                    ir_restore_moves(frames, undo, frame.undo)
                     if !continuing {
                         undo.truncate(frame.undo)
                     }
@@ -93,7 +93,7 @@ func ir_walk_execution(root: IrNode, definitions: ref [IrNode]) -> Result<unit> 
                     continue
                 }
                 if frame.continues || !continuing {
-                    ir_restore_moves(ref frames, undo, frame.split)
+                    ir_restore_moves(frames, undo, frame.split)
                     pending = frame.inherited
                     if frame.continues && !continuing {
                         undo.truncate(frame.split)
@@ -124,10 +124,10 @@ func ir_walk_execution(root: IrNode, definitions: ref [IrNode]) -> Result<unit> 
                 finished = false
                 continue
             } else {
-                ir_restore_moves(ref frames, undo, frame.undo)
+                ir_restore_moves(frames, undo, frame.undo)
                 undo.truncate(frame.undo)
                 pending = frame.inherited
-                ir_forget(ref definitions, frame.exit_depth)
+                ir_forget(definitions, frame.exit_depth)
                 continuing = frame.continues
             }
             local = frames[top].outer

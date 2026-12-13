@@ -42,9 +42,9 @@ func semantic_complete_constructor(analysis: SemanticAnalysis, source: SourceFil
             if !field.definitely_assigned {
                 let spelling = field.name.get_name()
                 var message: [u8] = []
-                append_text(ref message, "Field '")
-                append_text(ref message, spelling)
-                append_text(ref message, "' is not definitely initialized.")
+                append_text(message, "Field '")
+                append_text(message, spelling)
+                append_text(message, "' is not definitely initialized.")
                 return Result<unit>.Err(semantic_error(analysis, source,
                     semantic_position(source, site), 328u32, message))
             }
@@ -155,7 +155,7 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
                 f"Field '{spelling}' is not definitely initialized."))
         }
     }
-    let binding = IdentifierBinding(const ref node, field!)
+    let binding = IdentifierBinding(node, field!)
     let fact = SemanticFact(field!.semantic_type!, ValueCategory.Place,
         IntegerConstant { present: false, negative: false, magnitude: 0u64 })
     fact.read_only_storage = receiver_fact.read_only_storage

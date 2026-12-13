@@ -22,7 +22,7 @@ const NFC_PREFIX: [u8] = "Identifier is not NFC; use "
 
 // Encode an already validated Unicode scalar. This is also used by escapes;
 // unlike append_scalar in output, it writes UTF-8 bytes, not U+XXXX notation.
-func lex_utf8(output: ref [u8], scalar: u32) {
+func lex_utf8(var output: [u8], scalar: u32) {
     if scalar < 128u32 {
         output.push(scalar as u8)
     } else if scalar < 2048u32 {
@@ -40,9 +40,9 @@ func lex_utf8(output: ref [u8], scalar: u32) {
     }
 }
 
-func lex_word(source: SourceFile, state: ref LexState,
-    scalars: ref [u32], decomposed: ref [u32], normalized: ref [u32]) {
-    let start = lex_position(ref state)
+func lex_word(source: SourceFile, var state: LexState,
+    var scalars: [u32], var decomposed: [u32], var normalized: [u32]) {
+    let start = lex_position(state)
     scalars.truncate(0u64)
     while state.offset < len(source.bytes) {
         let scalar = decode(source.bytes, state.offset)
@@ -50,9 +50,9 @@ func lex_word(source: SourceFile, state: ref LexState,
             break
         }
         scalars.push(scalar.value)
-        lex_advance(source, ref state)
+        lex_advance(source, state)
     }
-    normalize_nfc(ref scalars, ref decomposed, ref normalized)
+    normalize_nfc(scalars, decomposed, normalized)
     var same = len(scalars) == len(normalized)
     var index = 0u64
     while same && index < len(scalars) {
@@ -63,12 +63,12 @@ func lex_word(source: SourceFile, state: ref LexState,
         state.value.truncate(0u64)
         index = 0u64
         while index < len(normalized) {
-            lex_utf8(ref state.value, normalized[index])
+            lex_utf8(state.value, normalized[index])
             index = index + 1u64
         }
         state.message.truncate(0u64)
-        append_text(ref state.message, ref NFC_PREFIX)
-        append_json(ref state.message, state.value)
+        append_text(state.message, NFC_PREFIX)
+        append_json(state.message, state.value)
         state.message.push(46u8)
         state.code = 101u32
         state.error_position = start
@@ -80,24 +80,24 @@ func lex_word(source: SourceFile, state: ref LexState,
     }
     index = 0u64
     while index < len(KEYWORDS) {
-        if lex_spells(source, start.offset, state.offset - start.offset, ref KEYWORDS[index]) {
+        if lex_spells(source, start.offset, state.offset - start.offset, KEYWORDS[index]) {
             kind = TokenKind.Keyword
             break
         }
         index = index + 1u64
     }
     state.value.truncate(0u64)
-    lex_publish(source, ref state, kind, start, false, 0u64, 0u64)
+    lex_publish(source, state, kind, start, false, 0u64, 0u64)
 }
 
 // A run starts on a digit; underscores are admitted only between two digits.
-func lex_digits(source: SourceFile, state: ref LexState) -> bool {
+func lex_digits(source: SourceFile, var state: LexState) -> bool {
     var previous_digit = false
     while state.offset < len(source.bytes) {
         let byte = source.bytes[state.offset]
         if lex_digit(byte) {
             previous_digit = true
-            lex_advance(source, ref state)
+            lex_advance(source, state)
         } else if byte == 95u8 {
             if !previous_digit || state.offset + 1u64 == len(source.bytes) {
                 return false
@@ -106,7 +106,7 @@ func lex_digits(source: SourceFile, state: ref LexState) -> bool {
                 return false
             }
             previous_digit = false
-            lex_advance(source, ref state)
+            lex_advance(source, state)
         } else {
             break
         }
@@ -114,19 +114,19 @@ func lex_digits(source: SourceFile, state: ref LexState) -> bool {
     return previous_digit
 }
 
-func lex_number(source: SourceFile, state: ref LexState, tuple_index: bool) {
-    let start = lex_position(ref state)
-    if !lex_digits(source, ref state) {
-        lex_fail(ref state, 102u32, start, ref NUMBER_ERROR)
+func lex_number(source: SourceFile, var state: LexState, tuple_index: bool) {
+    let start = lex_position(state)
+    if !lex_digits(source, state) {
+        lex_fail(state, 102u32, start, NUMBER_ERROR)
         return
     }
     var fraction = false
     if !tuple_index && state.offset + 1u64 < len(source.bytes) {
         if source.bytes[state.offset] == 46u8 && lex_digit(source.bytes[state.offset + 1u64]) {
             fraction = true
-            lex_advance(source, ref state)
-            if !lex_digits(source, ref state) {
-                lex_fail(ref state, 102u32, start, ref NUMBER_ERROR)
+            lex_advance(source, state)
+            if !lex_digits(source, state) {
+                lex_fail(state, 102u32, start, NUMBER_ERROR)
                 return
             }
         }
@@ -135,7 +135,7 @@ func lex_number(source: SourceFile, state: ref LexState, tuple_index: bool) {
     var suffix_length = 0u64
     var index = 0u64
     while index < len(SUFFIXES) {
-        if lex_at(source, ref state, ref SUFFIXES[index]) {
+        if lex_at(source, state, SUFFIXES[index]) {
             let end = state.offset + len(SUFFIXES[index])
             var boundary = end == len(source.bytes)
             if !boundary {
@@ -143,12 +143,12 @@ func lex_number(source: SourceFile, state: ref LexState, tuple_index: bool) {
             }
             if boundary {
                 if fraction && SUFFIXES[index][0u64] != 102u8 {
-                    lex_fail(ref state, 102u32, start, ref FRACTION_SUFFIX_ERROR)
+                    lex_fail(state, 102u32, start, FRACTION_SUFFIX_ERROR)
                     return
                 }
                 suffix_length = len(SUFFIXES[index])
                 while state.offset < end {
-                    lex_advance(source, ref state)
+                    lex_advance(source, state)
                 }
                 break
             }
@@ -157,20 +157,20 @@ func lex_number(source: SourceFile, state: ref LexState, tuple_index: bool) {
     }
     if state.offset < len(source.bytes) {
         if lex_identifier_continue(decode(source.bytes, state.offset).value) {
-            lex_fail(ref state, 102u32, start, ref NUMBER_ERROR)
+            lex_fail(state, 102u32, start, NUMBER_ERROR)
             return
         }
     }
     state.value.truncate(0u64)
     if tuple_index {
         if suffix_length != 0u64 {
-            lex_fail(ref state, 102u32, start, ref NUMBER_ERROR)
+            lex_fail(state, 102u32, start, NUMBER_ERROR)
             return
         }
         var digit_offset = start.offset
         while digit_offset < state.offset {
             if source.bytes[digit_offset] == 95u8 {
-                lex_fail(ref state, 102u32, start, ref NUMBER_ERROR)
+                lex_fail(state, 102u32, start, NUMBER_ERROR)
                 return
             }
             digit_offset = digit_offset + 1u64
@@ -183,7 +183,7 @@ func lex_number(source: SourceFile, state: ref LexState, tuple_index: bool) {
     if tuple_index {
         kind = TokenKind.TupleIndex
     }
-    lex_publish(source, ref state, kind, start, false, suffix_start, suffix_length)
+    lex_publish(source, state, kind, start, false, suffix_start, suffix_length)
 }
 
 const FRACTION_SUFFIX_ERROR: [u8] = "Malformed numeric literal."

@@ -527,7 +527,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
             if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
                 let name = semantic_name(file, node)
                 semantic_unique(analysis, file, global, node, name)?
-                let nominal = canonical_nominal(table, const ref node, name)
+                let nominal = canonical_nominal(table, node, name)
                 let kind = if node.kind is SyntaxKind.Struct { SymbolKind.Struct } else { SymbolKind.Class }
                 let symbol = SemanticSymbol(global, node, name, kind, nominal, false)
                 // Earlier fields may need the ownership policy of this class.

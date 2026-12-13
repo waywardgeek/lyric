@@ -3,22 +3,22 @@ import "common"
 
 // Only the directory can move in AoS. In SoA keep the index, never a column
 // address, across calls. Neither allocator touches spare records to link them.
-func emission_class_storage(output: ref [u8], object_class: SemanticSymbol,
+func emission_class_storage(var output: [u8], object_class: SemanticSymbol,
     layout: ClassLayout) {
     let id = object_class.output_id
     let declaration: SyntaxNode = object_class.declaration.get_child()!
     let aos = layout is ClassLayout.Aos
     if aos {
-        append_text(ref output, f"struct ly_c{id}_record {{\n")
+        append_text(output, f"struct ly_c{id}_record {{\n")
     } else {
-        append_text(ref output, "typedef struct {\n")
+        append_text(output, "typedef struct {\n")
     }
     if object_class.counted_class {
-        append_text(ref output, "    uint64_t refs;\n")
+        append_text(output, "    uint64_t refs;\n")
     }
-    append_text(ref output, f"    ly_c{id} next;\n    unsigned char state;\n")
+    append_text(output, f"    ly_c{id} next;\n    unsigned char state;\n")
     if !aos {
-        append_text(ref output, f"}} ly_c{id}_meta;\nstatic ly_array ly_c{id}_slots;\n")
+        append_text(output, f"}} ly_c{id}_meta;\nstatic ly_array ly_c{id}_slots;\n")
     }
     var cursor = declaration.children.get_first()
     while cursor != null {
@@ -27,50 +27,50 @@ func emission_class_storage(output: ref [u8], object_class: SemanticSymbol,
         if member.kind is SyntaxKind.Field {
             let field = member.declared_symbol.get_parent()!
             if aos {
-                append_text(ref output, "    ")
-                append_text(ref output, emission_storage_type(field.semantic_type!))
-                append_text(ref output, f" f{field.output_id};\n")
+                append_text(output, "    ")
+                append_text(output, emission_storage_type(field.semantic_type!))
+                append_text(output, f" f{field.output_id};\n")
             } else {
-                append_text(ref output, f"static ly_array ly_f{field.output_id};\n")
+                append_text(output, f"static ly_array ly_f{field.output_id};\n")
             }
         }
     }
     if aos {
-        append_text(ref output, f"}};\nstatic ly_array ly_c{id}_chunks;\nstatic unsigned ly_c{id}_used = 64;\n")
+        append_text(output, f"}};\nstatic ly_array ly_c{id}_chunks;\nstatic unsigned ly_c{id}_used = 64;\n")
     } else {
-        append_text(ref output, f"static uint64_t ly_c{id}_used = 1;\n")
+        append_text(output, f"static uint64_t ly_c{id}_used = 1;\n")
     }
-    append_text(ref output, f"static ly_c{id} ly_c{id}_free;\n")
-    append_text(ref output, f"static ly_c{id} ly_c{id}_new(ly_site site) {{\n")
-    append_text(ref output, f"    ly_c{id} value = ly_c{id}_free;\n")
+    append_text(output, f"static ly_c{id} ly_c{id}_free;\n")
+    append_text(output, f"static ly_c{id} ly_c{id}_new(ly_site site) {{\n")
+    append_text(output, f"    ly_c{id} value = ly_c{id}_free;\n")
     if aos {
-        append_text(ref output, f"    if (value) {{\n        ly_c{id}_free = value->next;\n    }} else {{\n")
-        append_text(ref output, f"        ly_array *chunks = &ly_c{id}_chunks;\n")
-        append_text(ref output, f"        if (ly_c{id}_used == 64) {{\n")
-        append_text(ref output, f"            ly_class_reserve(chunks, chunks->length + 1, sizeof(ly_c{id}), site);\n")
-        append_text(ref output, f"            ly_c{id} chunk = ly_array_new(64, sizeof(*chunk), site).data;\n")
-        append_text(ref output, f"            ((ly_c{id} *)chunks->data)[chunks->length++] = chunk;\n")
-        append_text(ref output, f"            ly_c{id}_used = 0;\n        }}\n")
-        append_text(ref output, f"        value = ((ly_c{id} *)chunks->data)[chunks->length - 1] + ly_c{id}_used++;\n    }}\n")
-        append_text(ref output, f"    *value = (struct ly_c{id}_record){{.state = 1")
+        append_text(output, f"    if (value) {{\n        ly_c{id}_free = value->next;\n    }} else {{\n")
+        append_text(output, f"        ly_array *chunks = &ly_c{id}_chunks;\n")
+        append_text(output, f"        if (ly_c{id}_used == 64) {{\n")
+        append_text(output, f"            ly_class_reserve(chunks, chunks->length + 1, sizeof(ly_c{id}), site);\n")
+        append_text(output, f"            ly_c{id} chunk = ly_array_new(64, sizeof(*chunk), site).data;\n")
+        append_text(output, f"            ((ly_c{id} *)chunks->data)[chunks->length++] = chunk;\n")
+        append_text(output, f"            ly_c{id}_used = 0;\n        }}\n")
+        append_text(output, f"        value = ((ly_c{id} *)chunks->data)[chunks->length - 1] + ly_c{id}_used++;\n    }}\n")
+        append_text(output, f"    *value = (struct ly_c{id}_record){{.state = 1")
     } else {
-        append_text(ref output, f"    if (value) {{\n        ly_c{id}_free = ((ly_c{id}_meta *)ly_c{id}_slots.data)[value].next;\n    }} else {{\n")
-        append_text(ref output, f"        uint64_t index = ly_c{id}_used;\n")
-        append_text(ref output, "        if (index > UINT32_MAX) ly_fail(\"LYR007\", site, \"allocation too large\");\n")
-        append_text(ref output, f"        ly_class_reserve(&ly_c{id}_slots, index + 1, sizeof(ly_c{id}_meta), site);\n")
-        emission_columns(ref output, declaration, true)
-        append_text(ref output, f"        value = (uint32_t)index;\n        ++ly_c{id}_used;\n    }}\n")
-        emission_columns(ref output, declaration, false)
-        append_text(ref output, f"    ((ly_c{id}_meta *)ly_c{id}_slots.data)[value] = (ly_c{id}_meta){{.state = 1")
+        append_text(output, f"    if (value) {{\n        ly_c{id}_free = ((ly_c{id}_meta *)ly_c{id}_slots.data)[value].next;\n    }} else {{\n")
+        append_text(output, f"        uint64_t index = ly_c{id}_used;\n")
+        append_text(output, "        if (index > UINT32_MAX) ly_fail(\"LYR007\", site, \"allocation too large\");\n")
+        append_text(output, f"        ly_class_reserve(&ly_c{id}_slots, index + 1, sizeof(ly_c{id}_meta), site);\n")
+        emission_columns(output, declaration, true)
+        append_text(output, f"        value = (uint32_t)index;\n        ++ly_c{id}_used;\n    }}\n")
+        emission_columns(output, declaration, false)
+        append_text(output, f"    ((ly_c{id}_meta *)ly_c{id}_slots.data)[value] = (ly_c{id}_meta){{.state = 1")
     }
     if object_class.counted_class {
-        append_text(ref output, ", .refs = 1")
+        append_text(output, ", .refs = 1")
     }
-    append_text(ref output, "};\n    return value;\n}\n")
+    append_text(output, "};\n    return value;\n}\n")
 }
 
 // New indices need capacity; both new and recycled slots need clean storage.
-func emission_columns(output: ref [u8], declaration: SyntaxNode, reserve: bool) {
+func emission_columns(var output: [u8], declaration: SyntaxNode, reserve: bool) {
     var cursor = declaration.children.get_first()
     while cursor != null {
         let member: SyntaxNode = cursor!
@@ -80,9 +80,9 @@ func emission_columns(output: ref [u8], declaration: SyntaxNode, reserve: bool) 
             let name = emission_storage_type(field.semantic_type!)
             let id = field.output_id
             if reserve {
-                append_text(ref output, f"        ly_class_reserve(&ly_f{id}, index + 1, sizeof({name}), site);\n")
+                append_text(output, f"        ly_class_reserve(&ly_f{id}, index + 1, sizeof({name}), site);\n")
             } else {
-                append_text(ref output, f"    (({name} *)ly_f{id}.data)[value] = ({name}){{0}};\n")
+                append_text(output, f"    (({name} *)ly_f{id}.data)[value] = ({name}){{0}};\n")
             }
         }
     }
@@ -90,98 +90,98 @@ func emission_columns(output: ref [u8], declaration: SyntaxNode, reserve: bool) 
 
 // Only a saved handle crosses the call to the IR destruction body. Spell the
 // metadata selection again on reclamation: a hook can grow its own class.
-func emission_class_lifetime(output: ref [u8], owner: SemanticSymbol, layout: ClassLayout) {
+func emission_class_lifetime(var output: [u8], owner: SemanticSymbol, layout: ClassLayout) {
     let id = owner.output_id
     let slot = if layout is Aos { "value->" } else { f"((ly_c{id}_meta *)ly_c{id}_slots.data)[value]." }
     let missing = if layout is Aos { "!value" } else { f"!value || value >= ly_c{id}_used" }
-    append_text(ref output, f"static ly_unit f{id}(ly_c{id}, ly_site);\n")
+    append_text(output, f"static ly_unit f{id}(ly_c{id}, ly_site);\n")
     if owner.counted_class {
-        append_text(ref output, f"static ly_c{id} ly_c{id}_retain(ly_c{id} value, ly_site site) {{\n")
-        append_text(ref output, f"    if ({missing} || !{slot}refs) {{\n")
-        append_text(ref output, "        ly_fail(\"LYR009\", site, \"invalid object retain\");\n    }\n")
-        append_text(ref output, f"#if LY_SAFE\n    if ({slot}refs == UINT64_MAX) {{\n")
-        append_text(ref output, "        ly_fail(\"LYR012\", site, \"reference count overflow\");\n    }\n#endif\n")
-        append_text(ref output, f"    ++{slot}refs;\n    return value;\n}}\n")
-        append_text(ref output, f"static void ly_c{id}_release(ly_c{id} *holder, ly_site site) {{\n")
-        append_text(ref output, f"    ly_c{id} value = *holder;\n    *holder = 0;\n    if (!value) return;\n")
-        append_text(ref output, f"    if ({missing} || !{slot}refs) {{\n")
-        append_text(ref output, "        ly_fail(\"LYR009\", site, \"invalid object release\");\n    }\n")
-        append_text(ref output, f"    if (--{slot}refs) return;\n")
+        append_text(output, f"static ly_c{id} ly_c{id}_retain(ly_c{id} value, ly_site site) {{\n")
+        append_text(output, f"    if ({missing} || !{slot}refs) {{\n")
+        append_text(output, "        ly_fail(\"LYR009\", site, \"invalid object retain\");\n    }\n")
+        append_text(output, f"#if LY_SAFE\n    if ({slot}refs == UINT64_MAX) {{\n")
+        append_text(output, "        ly_fail(\"LYR012\", site, \"reference count overflow\");\n    }\n#endif\n")
+        append_text(output, f"    ++{slot}refs;\n    return value;\n}}\n")
+        append_text(output, f"static void ly_c{id}_release(ly_c{id} *holder, ly_site site) {{\n")
+        append_text(output, f"    ly_c{id} value = *holder;\n    *holder = 0;\n    if (!value) return;\n")
+        append_text(output, f"    if ({missing} || !{slot}refs) {{\n")
+        append_text(output, "        ly_fail(\"LYR009\", site, \"invalid object release\");\n    }\n")
+        append_text(output, f"    if (--{slot}refs) return;\n")
         // A temporary retain during teardown balances against the hold, not zero.
-        append_text(ref output, f"    {slot}refs = 1;\n    if ({slot}state != 1) {{\n")
+        append_text(output, f"    {slot}refs = 1;\n    if ({slot}state != 1) {{\n")
     } else {
-        append_text(ref output, f"static ly_unit ly_c{id}_destroy(ly_c{id} value, ly_site site) {{\n")
-        append_text(ref output, f"    if ({missing} || {slot}state != 1) {{\n")
+        append_text(output, f"static ly_unit ly_c{id}_destroy(ly_c{id} value, ly_site site) {{\n")
+        append_text(output, f"    if ({missing} || {slot}state != 1) {{\n")
     }
-    append_text(ref output, "        ly_fail(\"LYR009\", site, \"invalid object destruction\");\n    }\n")
-    append_text(ref output, f"    {slot}state = 2;\n")
+    append_text(output, "        ly_fail(\"LYR009\", site, \"invalid object destruction\");\n    }\n")
+    append_text(output, f"    {slot}state = 2;\n")
     if owner.counted_class {
-        append_text(ref output, f"    (void)f{id}(value, site);\n}}\n")
+        append_text(output, f"    (void)f{id}(value, site);\n}}\n")
         // Even [[C]] requires [C]. No array child means no leaf helpers.
         let nominal: SemanticType = owner.nominal_type.get_parent()!
         if nominal.arrays.get_first() != null {
-            emission_managed_arrays(ref output, nominal)
+            emission_managed_arrays(output, nominal)
         }
     } else {
-        append_text(ref output, f"    return f{id}(value, site);\n}}\n")
+        append_text(output, f"    return f{id}(value, site);\n}}\n")
     }
-    append_text(ref output, f"static void ly_c{id}_reclaim(ly_c{id} value, ly_site site) {{\n")
-    append_text(ref output, f"    if ({missing} || {slot}state != 2")
+    append_text(output, f"static void ly_c{id}_reclaim(ly_c{id} value, ly_site site) {{\n")
+    append_text(output, f"    if ({missing} || {slot}state != 2")
     if owner.counted_class {
-        append_text(ref output, f" || {slot}refs != 1")
+        append_text(output, f" || {slot}refs != 1")
     }
-    append_text(ref output, ") {\n        ly_fail(\"LYR009\", site, \"invalid object reclamation\");\n    }\n")
+    append_text(output, ") {\n        ly_fail(\"LYR009\", site, \"invalid object reclamation\");\n    }\n")
     if owner.counted_class {
-        append_text(ref output, f"    {slot}refs = 0;\n")
+        append_text(output, f"    {slot}refs = 0;\n")
     }
-    append_text(ref output, f"    {slot}state = 0;\n    {slot}next = ly_c{id}_free;\n    ly_c{id}_free = value;\n}}\n")
+    append_text(output, f"    {slot}state = 0;\n    {slot}next = ly_c{id}_free;\n    ly_c{id}_free = value;\n}}\n")
 }
 
-func emission_managed_arrays(output: ref [u8], leaf: SemanticType) {
+func emission_managed_arrays(var output: [u8], leaf: SemanticType) {
     let name = emission_storage_type(leaf)
     let acquire = if leaf.kind is Class { "retain" } else { "copy" }
     let discard = if leaf.kind is Class { "release" } else { "drop" }
     // A full drop is resize to zero. Hide the removed suffix before any hook.
-    append_text(ref output, f"static ly_array {name}_array_copy(ly_array source, unsigned depth, ly_site site) {{\n")
-    append_text(ref output, f"    size_t stride = depth > 1 ? sizeof(ly_array) : sizeof({name});\n")
-    append_text(ref output, f"    ly_array result = ly_array_new(source.length, stride, site);\n")
-    append_text(ref output, f"    for (uint64_t i = 0; i < source.length; ++i) {{\n")
-    append_text(ref output, f"        if (depth > 1) {{\n")
-    append_text(ref output, f"            ly_array child = ((ly_array *)source.data)[i];\n")
-    append_text(ref output, f"            ((ly_array *)result.data)[i] = {name}_array_copy(child, depth - 1, site);\n")
-    append_text(ref output, f"        }} else {{\n")
-    append_text(ref output, f"            {name} value = (({name} *)source.data)[i];\n")
-    append_text(ref output, f"            (({name} *)result.data)[i] = {name}_{acquire}(value, site);\n")
-    append_text(ref output, f"        }}\n")
-    append_text(ref output, f"        ++result.length;\n")
-    append_text(ref output, f"    }}\n")
-    append_text(ref output, f"    return result;\n")
-    append_text(ref output, f"}}\n")
-    append_text(ref output, f"static void {name}_array_resize(ly_array *array, uint64_t length,\n")
-    append_text(ref output, f"    unsigned depth, bool truncate_only, ly_site site) {{\n")
-    append_text(ref output, f"    if (length > array->length) {{\n")
-    append_text(ref output, f"        ly_array_resize(array, length, depth, sizeof({name}), truncate_only, site);\n")
-    append_text(ref output, f"        return;\n")
-    append_text(ref output, f"    }}\n")
-    append_text(ref output, f"    ly_array old = *array;\n")
-    append_text(ref output, f"    bool discard = length == 0 && !truncate_only;\n")
-    append_text(ref output, f"    if (discard) {{\n")
-    append_text(ref output, f"        *array = (ly_array){{0}};\n")
-    append_text(ref output, f"    }} else {{\n")
-    append_text(ref output, f"        array->length = length;\n")
-    append_text(ref output, f"    }}\n")
-    append_text(ref output, f"    while (old.length > length) {{\n")
-    append_text(ref output, f"        uint64_t i = --old.length;\n")
-    append_text(ref output, f"        if (depth > 1) {{\n")
-    append_text(ref output, f"            {name}_array_resize(&((ly_array *)old.data)[i], 0, depth - 1, false, site);\n")
-    append_text(ref output, f"        }} else {{\n")
-    append_text(ref output, f"            {name}_{discard}(&(({name} *)old.data)[i], site);\n")
-    append_text(ref output, f"        }}\n")
-    append_text(ref output, f"    }}\n")
-    append_text(ref output, f"    if (discard) {{\n")
-    append_text(ref output, f"        free(old.data);\n")
-    append_text(ref output, f"    }}\n")
-    append_text(ref output, f"}}\n")
+    append_text(output, f"static ly_array {name}_array_copy(ly_array source, unsigned depth, ly_site site) {{\n")
+    append_text(output, f"    size_t stride = depth > 1 ? sizeof(ly_array) : sizeof({name});\n")
+    append_text(output, f"    ly_array result = ly_array_new(source.length, stride, site);\n")
+    append_text(output, f"    for (uint64_t i = 0; i < source.length; ++i) {{\n")
+    append_text(output, f"        if (depth > 1) {{\n")
+    append_text(output, f"            ly_array child = ((ly_array *)source.data)[i];\n")
+    append_text(output, f"            ((ly_array *)result.data)[i] = {name}_array_copy(child, depth - 1, site);\n")
+    append_text(output, f"        }} else {{\n")
+    append_text(output, f"            {name} value = (({name} *)source.data)[i];\n")
+    append_text(output, f"            (({name} *)result.data)[i] = {name}_{acquire}(value, site);\n")
+    append_text(output, f"        }}\n")
+    append_text(output, f"        ++result.length;\n")
+    append_text(output, f"    }}\n")
+    append_text(output, f"    return result;\n")
+    append_text(output, f"}}\n")
+    append_text(output, f"static void {name}_array_resize(ly_array *array, uint64_t length,\n")
+    append_text(output, f"    unsigned depth, bool truncate_only, ly_site site) {{\n")
+    append_text(output, f"    if (length > array->length) {{\n")
+    append_text(output, f"        ly_array_resize(array, length, depth, sizeof({name}), truncate_only, site);\n")
+    append_text(output, f"        return;\n")
+    append_text(output, f"    }}\n")
+    append_text(output, f"    ly_array old = *array;\n")
+    append_text(output, f"    bool discard = length == 0 && !truncate_only;\n")
+    append_text(output, f"    if (discard) {{\n")
+    append_text(output, f"        *array = (ly_array){{0}};\n")
+    append_text(output, f"    }} else {{\n")
+    append_text(output, f"        array->length = length;\n")
+    append_text(output, f"    }}\n")
+    append_text(output, f"    while (old.length > length) {{\n")
+    append_text(output, f"        uint64_t i = --old.length;\n")
+    append_text(output, f"        if (depth > 1) {{\n")
+    append_text(output, f"            {name}_array_resize(&((ly_array *)old.data)[i], 0, depth - 1, false, site);\n")
+    append_text(output, f"        }} else {{\n")
+    append_text(output, f"            {name}_{discard}(&(({name} *)old.data)[i], site);\n")
+    append_text(output, f"        }}\n")
+    append_text(output, f"    }}\n")
+    append_text(output, f"    if (discard) {{\n")
+    append_text(output, f"        free(old.data);\n")
+    append_text(output, f"    }}\n")
+    append_text(output, f"}}\n")
 }
 
 // A field Place has no C temporary. Only its receiver was evaluated earlier.
@@ -202,13 +202,13 @@ func emission_place(source: SourceFile, node: IrNode) -> [u8] {
     return f"t{id}"
 }
 
-func emission_object(output: ref [u8], source: SourceFile, node: IrNode) -> Result<unit> {
+func emission_object(var output: [u8], source: SourceFile, node: IrNode) -> Result<unit> {
     let kind = node.kind
     let id = node.output_id
     if kind is ReclaimObject {
         let owner = node.symbol.get_parent()!.output_id
         let slot = node.operands.get_first()!.definition.get_parent()!.output_id
-        append_text(ref output, f"ly_c{owner}_reclaim(t{slot}, site);\n")
+        append_text(output, f"ly_c{owner}_reclaim(t{slot}, site);\n")
         return Result<unit>.Ok(())
     }
     if node.origin == null {
@@ -216,21 +216,21 @@ func emission_object(output: ref [u8], source: SourceFile, node: IrNode) -> Resu
     }
     if kind is NewObject {
         let owner = node.symbol.get_parent()!.output_id
-        append_text(ref output, f"t{id} = ly_c{owner}_new(")
+        append_text(output, f"t{id} = ly_c{owner}_new(")
     } else {
         let input: IrNode = node.operands.get_first()!.definition.get_parent()!
         let nominal = input.semantic_type.get_parent()!
         let owner = nominal.class_symbol.get_child()!.output_id
         let place = emission_place(source, input)
         if kind is DestroyObject {
-            append_text(ref output, f"t{id} = ly_c{owner}_destroy({place}, ")
+            append_text(output, f"t{id} = ly_c{owner}_destroy({place}, ")
         } else if kind is Ref {
-            append_text(ref output, f"t{id} = ly_c{owner}_retain({place}, ")
+            append_text(output, f"t{id} = ly_c{owner}_retain({place}, ")
         } else {
-            append_text(ref output, f"ly_c{owner}_release(&{place}, ")
+            append_text(output, f"ly_c{owner}_release(&{place}, ")
         }
     }
-    emission_site(ref output, source, node.origin!)
-    append_text(ref output, ");\n")
+    emission_site(output, source, node.origin!)
+    append_text(output, ");\n")
     return Result<unit>.Ok(())
 }

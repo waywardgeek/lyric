@@ -345,38 +345,38 @@ static inline uint64_t ly_urem(uint64_t a, uint64_t b, uint64_t maximum,
 
 """
 
-func emission_runtime(output: ref [u8], unsafe_mode: bool) {
+func emission_runtime(var output: [u8], unsafe_mode: bool) {
     if unsafe_mode {
-        append_text(ref output, "/* UNSAFE: numeric checks and assertion failure disabled. */\n#define LY_SAFE 0\n")
+        append_text(output, "/* UNSAFE: numeric checks and assertion failure disabled. */\n#define LY_SAFE 0\n")
     } else {
-        append_text(ref output, "#define LY_SAFE 1\n")
+        append_text(output, "#define LY_SAFE 1\n")
     }
-    append_text(ref output, EMISSION_RUNTIME)
+    append_text(output, EMISSION_RUNTIME)
     // Select at emission time: unsafe C must omit the bounds diagnostic,
     // not merely hide it behind a disabled preprocessor branch.
-    append_text(ref output, "static inline uint64_t ly_array_index(ly_array array, uint64_t index, bool negative, ly_site site) {\n")
+    append_text(output, "static inline uint64_t ly_array_index(ly_array array, uint64_t index, bool negative, ly_site site) {\n")
     if unsafe_mode {
-        append_text(ref output, "    (void)array;\n    (void)negative;\n    (void)site;\n")
+        append_text(output, "    (void)array;\n    (void)negative;\n    (void)site;\n")
     } else {
-        append_text(ref output, "    if (negative || index >= array.length) {\n")
-        append_text(ref output, "        ly_fail(\"LYR006\", site, \"array index out of bounds\");\n    }\n")
+        append_text(output, "    if (negative || index >= array.length) {\n")
+        append_text(output, "        ly_fail(\"LYR006\", site, \"array index out of bounds\");\n    }\n")
     }
-    append_text(ref output, "    return index;\n}\n")
+    append_text(output, "    return index;\n}\n")
     output.push(10u8)
-    emission_checked_helpers(ref output, ScalarKind.I8, unsafe_mode)
-    emission_checked_helpers(ref output, ScalarKind.I16, unsafe_mode)
-    emission_checked_helpers(ref output, ScalarKind.I32, unsafe_mode)
-    emission_checked_helpers(ref output, ScalarKind.I64, unsafe_mode)
-    emission_checked_helpers(ref output, ScalarKind.U8, unsafe_mode)
-    emission_checked_helpers(ref output, ScalarKind.U16, unsafe_mode)
-    emission_checked_helpers(ref output, ScalarKind.U32, unsafe_mode)
-    emission_checked_helpers(ref output, ScalarKind.U64, unsafe_mode)
+    emission_checked_helpers(output, ScalarKind.I8, unsafe_mode)
+    emission_checked_helpers(output, ScalarKind.I16, unsafe_mode)
+    emission_checked_helpers(output, ScalarKind.I32, unsafe_mode)
+    emission_checked_helpers(output, ScalarKind.I64, unsafe_mode)
+    emission_checked_helpers(output, ScalarKind.U8, unsafe_mode)
+    emission_checked_helpers(output, ScalarKind.U16, unsafe_mode)
+    emission_checked_helpers(output, ScalarKind.U32, unsafe_mode)
+    emission_checked_helpers(output, ScalarKind.U64, unsafe_mode)
 }
 
 // One template emits exact-width helpers. The builtin result pointer fixes
 // the overflow boundary even when C promotes narrow arithmetic operands.
 // No manual-guard fallback remains alongside this implementation.
-func emission_checked_helpers(output: ref [u8], kind: ScalarKind, unsafe_mode: bool) {
+func emission_checked_helpers(var output: [u8], kind: ScalarKind, unsafe_mode: bool) {
     let c_type = emission_c_type(kind)
     let name = semantic_scalar_name(kind)
     var operation = 0u64
@@ -395,7 +395,7 @@ func emission_checked_helpers(output: ref [u8], kind: ScalarKind, unsafe_mode: b
         } else {
             "multiplication"
         }
-        append_text(ref output, f"static inline {c_type} ly_{name}_{suffix}({c_type} a, {c_type} b, ly_site site) {{\n")
+        append_text(output, f"static inline {c_type} ly_{name}_{suffix}({c_type} a, {c_type} b, ly_site site) {{\n")
         if unsafe_mode {
             // Unsigned 64-bit operations avoid narrow integer promotions and
             // signed overflow. Reconstruct signed results only after masking.
@@ -412,18 +412,18 @@ func emission_checked_helpers(output: ref [u8], kind: ScalarKind, unsafe_mode: b
             } else {
                 f"((UINT64_C(1) << {width}) - 1)"
             }
-            append_text(ref output, f"    uint64_t bits = ((uint64_t)a {operator} (uint64_t)b) & {mask};\n")
+            append_text(output, f"    uint64_t bits = ((uint64_t)a {operator} (uint64_t)b) & {mask};\n")
             if semantic_signed(kind) {
-                append_text(ref output, f"    return ({c_type})ly_signed_bits(bits, {width});\n")
+                append_text(output, f"    return ({c_type})ly_signed_bits(bits, {width});\n")
             } else {
-                append_text(ref output, f"    return ({c_type})bits;\n")
+                append_text(output, f"    return ({c_type})bits;\n")
             }
-            append_text(ref output, "}\n\n")
+            append_text(output, "}\n\n")
         } else {
-            append_text(ref output, f"    {c_type} result;\n")
-            append_text(ref output, f"    if (__builtin_{suffix}_overflow(a, b, &result)) {{\n")
-            append_text(ref output, f"        ly_overflow(\"{name}\", \"{description}\", site);\n")
-            append_text(ref output, "    }\n    return result;\n}\n\n")
+            append_text(output, f"    {c_type} result;\n")
+            append_text(output, f"    if (__builtin_{suffix}_overflow(a, b, &result)) {{\n")
+            append_text(output, f"        ly_overflow(\"{name}\", \"{description}\", site);\n")
+            append_text(output, "    }\n    return result;\n}\n\n")
         }
         operation += 1u64
     }

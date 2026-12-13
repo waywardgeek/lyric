@@ -142,7 +142,7 @@ func ir_check(program: IrProgram) -> Result<unit>
 // Label a fixed program for one nonoverlapping output pass. Clear on every exit.
 func ir_labels(program: IrProgram, clear: bool) -> u64
 // Immediate serialization only: no edits between ir_check and this call.
-func ir_write_checked(program: IrProgram, output: ref [u8])
+func ir_write_checked(program: IrProgram, var output: [u8])
 // Revalidate before serialization. On refusal output is empty; the caller
 // owns the buffer and decides whether to publish it.
-func ir_inspect(program: IrProgram, output: ref [u8]) -> Result<unit>
+func ir_inspect(program: IrProgram, var output: [u8]) -> Result<unit>

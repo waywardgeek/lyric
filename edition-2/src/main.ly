@@ -130,30 +130,30 @@ ffi func main() {
     let diagnostic = source.scan(false)
     if diagnostic.code != 0u32 {
         var message: [u8] = []
-        append_json(ref message, path)
-        append_text(ref message, ref coordinate_separator)
-        append_number(ref message, diagnostic.line)
-        append_text(ref message, ref coordinate_separator)
-        append_number(ref message, diagnostic.column)
+        append_json(message, path)
+        append_text(message, coordinate_separator)
+        append_number(message, diagnostic.line)
+        append_text(message, coordinate_separator)
+        append_number(message, diagnostic.column)
         if diagnostic.code == 1u32 {
-            append_text(ref message, ref malformed_message)
+            append_text(message, malformed_message)
         } else if diagnostic.code == 3u32 {
-            append_text(ref message, ref carriage_message)
+            append_text(message, carriage_message)
         } else {
-            append_text(ref message, ref forbidden_message)
-            append_scalar(ref message, diagnostic.scalar)
-            append_text(ref message, ref property_prefix)
+            append_text(message, forbidden_message)
+            append_scalar(message, diagnostic.scalar)
+            append_text(message, property_prefix)
             let scalar = diagnostic.scalar
             if scalar < 32u32 || (scalar >= 127u32 && scalar <= 159u32) {
-                append_text(ref message, ref control_property)
+                append_text(message, control_property)
             } else {
-                append_text(ref message, ref ignorable_property)
+                append_text(message, ignorable_property)
             }
-            append_text(ref message, ref property_suffix)
+            append_text(message, property_suffix)
         }
-        append_text(ref message, ref byte_prefix)
-        append_number(ref message, diagnostic.offset)
-        append_text(ref message, ref diagnostic_suffix)
+        append_text(message, byte_prefix)
+        append_number(message, diagnostic.offset)
+        append_text(message, diagnostic_suffix)
         let written = write_bytes(2u32, message)
         compilation.destroy()
         let status = host_status(1)
@@ -163,18 +163,18 @@ ffi func main() {
         let result = tokenize(source)
         if result.code != 0u32 {
             var message: [u8] = []
-            append_json(ref message, path)
-            append_text(ref message, ref coordinate_separator)
-            append_number(ref message, result.position.line)
-            append_text(ref message, ref coordinate_separator)
-            append_number(ref message, result.position.column)
-            append_text(ref message, ref lexer_error_prefix)
-            append_number(ref message, result.code as u64)
-            append_text(ref message, ref lexer_error_separator)
-            append_text(ref message, ref result.message)
-            append_text(ref message, ref byte_prefix)
-            append_number(ref message, result.position.offset)
-            append_text(ref message, ref diagnostic_suffix)
+            append_json(message, path)
+            append_text(message, coordinate_separator)
+            append_number(message, result.position.line)
+            append_text(message, coordinate_separator)
+            append_number(message, result.position.column)
+            append_text(message, lexer_error_prefix)
+            append_number(message, result.code as u64)
+            append_text(message, lexer_error_separator)
+            append_text(message, result.message)
+            append_text(message, byte_prefix)
+            append_number(message, result.position.offset)
+            append_text(message, diagnostic_suffix)
             let written = write_bytes(2u32, message)
             compilation.destroy()
             let status = host_status(1)
@@ -198,10 +198,10 @@ ffi func main() {
                     }
                 }
                 if ir_mode && parsed.code == 0u32 {
-                    ir_write_checked(analysis.ir.get_child()!, ref document)
+                    ir_write_checked(analysis.ir.get_child()!, document)
                 }
                 if emit_mode && parsed.code == 0u32 {
-                    match emission_checked(compilation, ref document) {
+                    match emission_checked(compilation, document) {
                         Ok(ignored) => {}
                         Err(error) => {
                             parsed = copy analysis.diagnostic
@@ -217,18 +217,18 @@ ffi func main() {
             }
             if parsed.code != 0u32 {
                 var message: [u8] = []
-                append_json(ref message, path)
-                append_text(ref message, ref coordinate_separator)
-                append_number(ref message, parsed.position.line)
-                append_text(ref message, ref coordinate_separator)
-                append_number(ref message, parsed.position.column)
-                append_text(ref message, ref lexer_error_prefix)
-                append_number(ref message, parsed.code as u64)
-                append_text(ref message, ref lexer_error_separator)
-                append_text(ref message, ref parsed.message)
-                append_text(ref message, ref byte_prefix)
-                append_number(ref message, parsed.position.offset)
-                append_text(ref message, ref diagnostic_suffix)
+                append_json(message, path)
+                append_text(message, coordinate_separator)
+                append_number(message, parsed.position.line)
+                append_text(message, coordinate_separator)
+                append_number(message, parsed.position.column)
+                append_text(message, lexer_error_prefix)
+                append_number(message, parsed.code as u64)
+                append_text(message, lexer_error_separator)
+                append_text(message, parsed.message)
+                append_text(message, byte_prefix)
+                append_number(message, parsed.position.offset)
+                append_text(message, diagnostic_suffix)
                 let written = write_bytes(2u32, message)
                 compilation.destroy()
                 let status = host_status(1)

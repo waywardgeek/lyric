@@ -12,9 +12,9 @@ func emission_record(program: IrProgram, selected: SemanticType) {
 
 // The input record is borrowed. Replace each owning descriptor in the
 // result with a deep copy; never release the borrowed bits it started with.
-func emission_record_operations(output: ref [u8], record: SemanticType) {
+func emission_record_operations(var output: [u8], record: SemanticType) {
     let name = emission_storage_type(record)
-    append_text(ref output, f"static inline {name} {name}_copy({name} value, ly_site site) {{\n")
+    append_text(output, f"static inline {name} {name}_copy({name} value, ly_site site) {{\n")
     var field = 0u64
     while field < semantic_part_count(record) {
         let part = semantic_part(record, field)
@@ -27,21 +27,21 @@ func emission_record_operations(output: ref [u8], record: SemanticType) {
             }
             let scalar = emission_storage_type(leaf)
             if semantic_owned_contents(leaf) {
-                append_text(ref output, f"    value.f{field} = {scalar}_array_copy(value.f{field}, {depth}, site);\n")
+                append_text(output, f"    value.f{field} = {scalar}_array_copy(value.f{field}, {depth}, site);\n")
             } else {
-                append_text(ref output, f"    value.f{field} = ly_array_copy(value.f{field}, {depth}, sizeof({scalar}), site);\n")
+                append_text(output, f"    value.f{field} = ly_array_copy(value.f{field}, {depth}, sizeof({scalar}), site);\n")
             }
         } else if semantic_owned_contents(part) {
             let nested = emission_storage_type(part)
             let action = if part.kind is Class { "retain" } else { "copy" }
-            append_text(ref output, f"    value.f{field} = {nested}_{action}(value.f{field}, site);\n")
+            append_text(output, f"    value.f{field} = {nested}_{action}(value.f{field}, site);\n")
         }
         field += 1u64
     }
-    append_text(ref output, "    return value;\n}\n")
+    append_text(output, "    return value;\n}\n")
     // Detach before a finalizer can relocate the original storage.
-    append_text(ref output, f"static inline void {name}_drop({name} *holder, ly_site site) {{\n")
-    append_text(ref output, f"    {name} value = *holder;\n    *holder = ({name}){{0}};\n")
+    append_text(output, f"static inline void {name}_drop({name} *holder, ly_site site) {{\n")
+    append_text(output, f"    {name} value = *holder;\n    *holder = ({name}){{0}};\n")
     field = 0u64
     while field < semantic_part_count(record) {
         let part = semantic_part(record, field)
@@ -54,25 +54,25 @@ func emission_record_operations(output: ref [u8], record: SemanticType) {
             }
             if semantic_owned_contents(leaf) {
                 let scalar = emission_storage_type(leaf)
-                append_text(ref output, f"    {scalar}_array_resize(&value.f{field}, 0, {depth}, false, site);\n")
+                append_text(output, f"    {scalar}_array_resize(&value.f{field}, 0, {depth}, false, site);\n")
             } else {
-                append_text(ref output, f"    ly_array_drop(&value.f{field}, {depth});\n")
+                append_text(output, f"    ly_array_drop(&value.f{field}, {depth});\n")
             }
         } else if semantic_owned_contents(part) {
             let nested = emission_storage_type(part)
             let action = if part.kind is Class { "release" } else { "drop" }
-            append_text(ref output, f"    {nested}_{action}(&value.f{field}, site);\n")
+            append_text(output, f"    {nested}_{action}(&value.f{field}, site);\n")
         }
         field += 1u64
     }
-    append_text(ref output, "}\n")
+    append_text(output, "}\n")
 }
 
-func emission_records(program: IrProgram, output: ref [u8]) {
+func emission_records(program: IrProgram, var output: [u8]) {
     var index = 0u64
     while index < program.output_types.get_length() {
         let record = program.output_types.get_at(index)
-        append_text(ref output, f"typedef struct ly_t{index} ly_t{index};\n")
+        append_text(output, f"typedef struct ly_t{index} ly_t{index};\n")
         var field = 0u64
         while field < semantic_part_count(record) {
             emission_record(program, semantic_part(record, field))
@@ -86,36 +86,36 @@ func emission_records(program: IrProgram, output: ref [u8]) {
     while index < len(order) {
         let record: SemanticType = order[index]
         let name = emission_storage_type(record)
-        append_text(ref output, f"struct {name} {{\n")
+        append_text(output, f"struct {name} {{\n")
         let count = semantic_part_count(record)
         if count == 0u64 {
             // C11 has no empty record. This byte has no source-level field.
-            append_text(ref output, "    uint8_t unused;\n")
+            append_text(output, "    uint8_t unused;\n")
         }
         var field = 0u64
         while field < count {
             let spelling = emission_storage_type(semantic_part(record, field))
-            append_text(ref output, f"    {spelling} f{field};\n")
+            append_text(output, f"    {spelling} f{field};\n")
             field += 1u64
         }
-        append_text(ref output, "};\n")
+        append_text(output, "};\n")
         index += 1u64
     }
 }
 
 // Retain and release definitions must be visible before record helpers.
-func emission_record_helpers(program: IrProgram, output: ref [u8]) {
+func emission_record_helpers(program: IrProgram, var output: [u8]) {
     // Helper calls can cross descriptors in either direction.
     var index = 0u64
     while index < program.output_types.get_length() {
         let record = program.output_types.get_at(index)
         if semantic_owned_contents(record) {
             let name = emission_storage_type(record)
-            append_text(ref output, f"static inline {name} {name}_copy({name}, ly_site);\n")
-            append_text(ref output, f"static inline void {name}_drop({name} *, ly_site);\n")
+            append_text(output, f"static inline {name} {name}_copy({name}, ly_site);\n")
+            append_text(output, f"static inline void {name}_drop({name} *, ly_site);\n")
             if record.arrays.get_first() != null {
-                append_text(ref output, f"static ly_array {name}_array_copy(ly_array, unsigned, ly_site);\n")
-                append_text(ref output, f"static void {name}_array_resize(ly_array *, uint64_t, unsigned, bool, ly_site);\n")
+                append_text(output, f"static ly_array {name}_array_copy(ly_array, unsigned, ly_site);\n")
+                append_text(output, f"static void {name}_array_resize(ly_array *, uint64_t, unsigned, bool, ly_site);\n")
             }
         }
         index += 1u64
@@ -124,9 +124,9 @@ func emission_record_helpers(program: IrProgram, output: ref [u8]) {
     while index < program.output_types.get_length() {
         let record = program.output_types.get_at(index)
         if semantic_owned_contents(record) {
-            emission_record_operations(ref output, record)
+            emission_record_operations(output, record)
             if record.arrays.get_first() != null {
-                emission_managed_arrays(ref output, record)
+                emission_managed_arrays(output, record)
             }
         }
         index += 1u64

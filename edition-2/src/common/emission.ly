@@ -28,12 +28,12 @@ func emission_c_type(kind: ScalarKind) -> [u8]
 // Storage spelling preserves nominal identity through the per-class C typedef.
 // Requires emission_prepare and an attached checked analysis.
 func emission_storage_type(semantic_type: SemanticType) -> [u8]
-func emission_quote(output: ref [u8], bytes: [u8])
-func emission_integer(output: ref [u8], value: IntegerConstant, kind: ScalarKind)
+func emission_quote(var output: [u8], bytes: [u8])
+func emission_integer(var output: [u8], value: IntegerConstant, kind: ScalarKind)
 
 // Append scalar/array runtime support with the compilation's check policy.
 // Allocation-integrity checks remain mandatory in unsafe output.
-func emission_runtime(output: ref [u8], unsafe_mode: bool)
+func emission_runtime(var output: [u8], unsafe_mode: bool)
 
 // Collect interned literal payloads from checked IR before writing declarations.
 func emission_prepare(compilation: Compilation)
@@ -41,6 +41,6 @@ func emission_prepare(compilation: Compilation)
 // Recheck editable IR before publication. The driver can use emission_checked
 // directly after semantic_check with no intervening edits. Both leave empty
 // output on failure and clear temporary labels before returning.
-func emission_program(compilation: Compilation, output: ref [u8]) -> Result<unit>
-func emission_checked(compilation: Compilation, output: ref [u8]) -> Result<unit>
-func emission_site(output: ref [u8], source: SourceFile, node: SyntaxNode)
+func emission_program(compilation: Compilation, var output: [u8]) -> Result<unit>
+func emission_checked(compilation: Compilation, var output: [u8]) -> Result<unit>
+func emission_site(var output: [u8], source: SourceFile, node: SyntaxNode)

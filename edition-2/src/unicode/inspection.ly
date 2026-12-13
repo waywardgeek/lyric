@@ -16,7 +16,7 @@ func json_space(byte: u8) -> bool {
 // Parse precisely the inspection protocol's JSON integer array. No generic
 // JSON object graph is needed. Limit arithmetic before multiplying, so hostile
 // decimal input cannot overflow even though the accepted bound is small.
-func parse_unicode_line(bytes: [u8], begin: u64, end: u64, values: ref [u32]) -> bool {
+func parse_unicode_line(bytes: [u8], begin: u64, end: u64, var values: [u32]) -> bool {
     values.truncate(0)
     var cursor = begin
     while cursor < end && json_space(bytes[cursor]) {
@@ -74,11 +74,11 @@ func parse_unicode_line(bytes: [u8], begin: u64, end: u64, values: ref [u32]) ->
     return cursor == end
 }
 
-func append_boolean(output: ref [u8], value: bool) {
+func append_boolean(var output: [u8], value: bool) {
     if value {
-        append_text(ref output, ref true_text)
+        append_text(output, true_text)
     } else {
-        append_text(ref output, ref false_text)
+        append_text(output, false_text)
     }
 }
 
@@ -93,43 +93,43 @@ func SourceFile.inspect_unicode(self, emit: bool) -> bool {
         while cursor < len(self.bytes) && self.bytes[cursor] != 10u8 {
             cursor += 1
         }
-        if !parse_unicode_line(self.bytes, begin, cursor, ref values) {
+        if !parse_unicode_line(self.bytes, begin, cursor, values) {
             return false
         }
         if cursor < len(self.bytes) {
             cursor += 1
         }
         if emit {
-            normalize_nfc(ref values, ref decomposed, ref normalized)
+            normalize_nfc(values, decomposed, normalized)
             output.truncate(0)
-            append_text(ref output, ref nfc_prefix)
+            append_text(output, nfc_prefix)
             var index = 0u64
             while index < len(normalized) {
                 if index != 0 {
-                    append_text(ref output, ref comma)
+                    append_text(output, comma)
                 }
-                append_number(ref output, normalized[index] as u64)
+                append_number(output, normalized[index] as u64)
                 index += 1
             }
-            append_text(ref output, ref start_prefix)
+            append_text(output, start_prefix)
             index = 0
             while index < len(values) {
                 if index != 0 {
-                    append_text(ref output, ref comma)
+                    append_text(output, comma)
                 }
-                append_boolean(ref output, values[index] == 95u32 || xid_start(values[index]))
+                append_boolean(output, values[index] == 95u32 || xid_start(values[index]))
                 index += 1
             }
-            append_text(ref output, ref continuation_prefix)
+            append_text(output, continuation_prefix)
             index = 0
             while index < len(values) {
                 if index != 0 {
-                    append_text(ref output, ref comma)
+                    append_text(output, comma)
                 }
-                append_boolean(ref output, values[index] == 95u32 || xid_continue(values[index]))
+                append_boolean(output, values[index] == 95u32 || xid_continue(values[index]))
                 index += 1
             }
-            append_text(ref output, ref unicode_suffix)
+            append_text(output, unicode_suffix)
             if !write_bytes(1u32, output) {
                 return false
             }

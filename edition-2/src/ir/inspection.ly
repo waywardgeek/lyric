@@ -3,22 +3,22 @@ import "common"
 
 // Only validation is fallible. Keep every label within this non-destructive
 // pass, including the identities of builtins which have no source body.
-func ir_inspect(program: IrProgram, output: ref [u8]) -> Result<unit> {
+func ir_inspect(program: IrProgram, var output: [u8]) -> Result<unit> {
     output.truncate(0u64)
     ir_check(program)?
-    ir_write_checked(program, ref output)
+    ir_write_checked(program, output)
     return Result<unit>.Ok(())
 }
 
-func ir_write_checked(program: IrProgram, output: ref [u8]) {
+func ir_write_checked(program: IrProgram, var output: [u8]) {
     var last = ir_labels(program, false)
-    append_text(ref output, "{\"format\":\"lyric-ir-1\",\"unsafe\":")
+    append_text(output, "{\"format\":\"lyric-ir-1\",\"unsafe\":")
     if program.analysis.get_parent()!.compilation.get_parent()!.unsafe_mode {
-        append_text(ref output, "true")
+        append_text(output, "true")
     } else {
-        append_text(ref output, "false")
+        append_text(output, "false")
     }
-    append_text(ref output, ",\"functions\":[")
+    append_text(output, ",\"functions\":[")
     var current = program.functions.get_first()
     while current != null {
         let function: IrFunction = current!
@@ -28,40 +28,40 @@ func ir_write_checked(program: IrProgram, output: ref [u8]) {
         var owner = declaration.scope.get_parent()!.class_owner.get_parent()
         if declaration.kind is Class {
             owner = declaration
-            append_text(ref output, "{\"kind\":\"Destruction\",\"name\":")
+            append_text(output, "{\"kind\":\"Destruction\",\"name\":")
         } else if declaration.kind is Field {
-            append_text(ref output, "{\"kind\":\"Initializer\",\"name\":")
+            append_text(output, "{\"kind\":\"Initializer\",\"name\":")
         } else {
-            append_text(ref output, "{\"kind\":\"Source\",\"name\":")
+            append_text(output, "{\"kind\":\"Source\",\"name\":")
         }
-        append_json(ref output, declaration.name.get_name())
-        append_text(ref output, ",\"symbolId\":")
-        append_number(ref output, declaration.output_id)
-        append_text(ref output, ",\"ownerClass\":")
-        ir_write_class(ref output, owner)
+        append_json(output, declaration.name.get_name())
+        append_text(output, ",\"symbolId\":")
+        append_number(output, declaration.output_id)
+        append_text(output, ",\"ownerClass\":")
+        ir_write_class(output, owner)
         if ir_borrowed_receiver(declaration) {
-            append_text(ref output, ",\"borrowedReceiver\":true,\"body\":")
+            append_text(output, ",\"borrowedReceiver\":true,\"body\":")
         } else {
-            append_text(ref output, ",\"borrowedReceiver\":false,\"body\":")
+            append_text(output, ",\"borrowedReceiver\":false,\"body\":")
         }
-        append_number(ref output, root.output_id)
-        append_text(ref output, ",\"nodes\":[")
+        append_number(output, root.output_id)
+        append_text(output, ",\"nodes\":[")
         var item = function.nodes.get_first()
         while item != null {
             let node: IrNode = item!
-            ir_write_node(ref output, program, source, node)
+            ir_write_node(output, program, source, node)
             item = node.function.get_next()
             if item != null {
                 output.push(44u8)
             }
         }
-        append_text(ref output, "]}")
+        append_text(output, "]}")
         current = function.program.get_next()
         if current != null {
             output.push(44u8)
         }
     }
-    append_text(ref output, "],\"types\":[")
+    append_text(output, "],\"types\":[")
     // Writing a record can append previously unseen components.
     var index = 0u64
     while index < program.output_types.get_length() {
@@ -71,74 +71,74 @@ func ir_write_checked(program: IrProgram, output: ref [u8]) {
         let item = program.output_types.get_at(index)
         // Structs have no destruction body to supply their declaration ID.
         if item.kind is Struct {
-            ir_label(item.class_symbol.get_child()!, ref last, false)
+            ir_label(item.class_symbol.get_child()!, last, false)
         }
-        ir_write_type(ref output, program, item)
+        ir_write_type(output, program, item)
         index += 1u64
     }
-    append_text(ref output, "]}\n")
+    append_text(output, "]}\n")
     ir_labels(program, true)
 }
 
-func ir_write_type_id(output: ref [u8], program: IrProgram, item: SemanticType?) {
+func ir_write_type_id(var output: [u8], program: IrProgram, item: SemanticType?) {
     if item == null {
-        append_text(ref output, "null")
+        append_text(output, "null")
         return
     }
     let identity: SemanticType = item!
     if identity.type_output.get_parent() == null {
         program.output_types.append(identity)
     }
-    append_number(ref output, identity.type_output.get_index())
+    append_number(output, identity.type_output.get_index())
 }
 
-func ir_write_type(output: ref [u8], program: IrProgram, item: SemanticType) {
-    append_text(ref output, "{\"id\":")
-    append_number(ref output, item.type_output.get_index())
-    append_text(ref output, ",\"name\":")
-    append_json(ref output, semantic_type_name(item))
-    append_text(ref output, ",\"kind\":")
+func ir_write_type(var output: [u8], program: IrProgram, item: SemanticType) {
+    append_text(output, "{\"id\":")
+    append_number(output, item.type_output.get_index())
+    append_text(output, ",\"name\":")
+    append_json(output, semantic_type_name(item))
+    append_text(output, ",\"kind\":")
     if item.kind is Array {
-        append_text(ref output, "\"Array\",\"scalar\":null")
+        append_text(output, "\"Array\",\"scalar\":null")
     } else if item.kind is Tuple {
-        append_text(ref output, "\"Tuple\",\"scalar\":null")
+        append_text(output, "\"Tuple\",\"scalar\":null")
     } else if item.nominal_name != null {
-        append_text(ref output, "\"Nominal\",\"scalar\":null")
+        append_text(output, "\"Nominal\",\"scalar\":null")
     } else {
-        append_text(ref output, "\"Scalar\",\"scalar\":")
-        ir_write_scalar(ref output, item.kind)
+        append_text(output, "\"Scalar\",\"scalar\":")
+        ir_write_scalar(output, item.kind)
     }
-    append_text(ref output, ",\"elementTypeId\":")
-    ir_write_type_id(ref output, program, item.element.get_parent())
-    append_text(ref output, ",\"classId\":")
-    ir_write_nominal(ref output, item.class_symbol.get_child())
-    append_text(ref output, ",\"componentTypeIds\":[")
+    append_text(output, ",\"elementTypeId\":")
+    ir_write_type_id(output, program, item.element.get_parent())
+    append_text(output, ",\"classId\":")
+    ir_write_nominal(output, item.class_symbol.get_child())
+    append_text(output, ",\"componentTypeIds\":[")
     var index = 0u64
     while index < item.components.get_length() {
         if index != 0u64 {
             output.push(44u8)
         }
         let position = item.components.get_at(index)
-        ir_write_type_id(ref output, program, position.target.get_parent())
+        ir_write_type_id(output, program, position.target.get_parent())
         index += 1u64
     }
-    append_text(ref output, "]}")
+    append_text(output, "]}")
 }
 
-func ir_write_scalar(output: ref [u8], kind: ScalarKind) {
+func ir_write_scalar(var output: [u8], kind: ScalarKind) {
     match kind {
-        ScalarKind.Unit => { append_text(ref output, "\"Unit\"") }
-        ScalarKind.Bool => { append_text(ref output, "\"Bool\"") }
-        ScalarKind.I8 => { append_text(ref output, "\"I8\"") }
-        ScalarKind.I16 => { append_text(ref output, "\"I16\"") }
-        ScalarKind.I32 => { append_text(ref output, "\"I32\"") }
-        ScalarKind.I64 => { append_text(ref output, "\"I64\"") }
-        ScalarKind.U8 => { append_text(ref output, "\"U8\"") }
-        ScalarKind.U16 => { append_text(ref output, "\"U16\"") }
-        ScalarKind.U32 => { append_text(ref output, "\"U32\"") }
-        ScalarKind.U64 => { append_text(ref output, "\"U64\"") }
-        ScalarKind.F32 => { append_text(ref output, "\"F32\"") }
-        ScalarKind.F64 => { append_text(ref output, "\"F64\"") }
+        ScalarKind.Unit => { append_text(output, "\"Unit\"") }
+        ScalarKind.Bool => { append_text(output, "\"Bool\"") }
+        ScalarKind.I8 => { append_text(output, "\"I8\"") }
+        ScalarKind.I16 => { append_text(output, "\"I16\"") }
+        ScalarKind.I32 => { append_text(output, "\"I32\"") }
+        ScalarKind.I64 => { append_text(output, "\"I64\"") }
+        ScalarKind.U8 => { append_text(output, "\"U8\"") }
+        ScalarKind.U16 => { append_text(output, "\"U16\"") }
+        ScalarKind.U32 => { append_text(output, "\"U32\"") }
+        ScalarKind.U64 => { append_text(output, "\"U64\"") }
+        ScalarKind.F32 => { append_text(output, "\"F32\"") }
+        ScalarKind.F64 => { append_text(output, "\"F64\"") }
         ScalarKind.Array => { assert(false) }
         ScalarKind.Class => { assert(false) }
         ScalarKind.Struct => { assert(false) }
@@ -148,7 +148,7 @@ func ir_write_scalar(output: ref [u8], kind: ScalarKind) {
 
 // Arena order gives deterministic labels, not execution order. A Call may
 // give a declaration its label before we reach that function's body.
-func ir_label(symbol: SemanticSymbol, last: ref u64, clear: bool) {
+func ir_label(symbol: SemanticSymbol, var last: u64, clear: bool) {
     if clear {
         symbol.output_id = 0u64
     } else if symbol.output_id == 0u64 {
@@ -166,7 +166,7 @@ func ir_labels(program: IrProgram, clear: bool) -> u64 {
     while current != null {
         let function: IrFunction = current!
         let owner = function.declaration.get_parent()!
-        ir_label(owner, ref last, clear)
+        ir_label(owner, last, clear)
         // Layout includes unused fields too. Give each its own spelling.
         if owner.kind is Class {
             let declaration: SyntaxNode = owner.declaration.get_child()!
@@ -175,7 +175,7 @@ func ir_labels(program: IrProgram, clear: bool) -> u64 {
                 let child: SyntaxNode = member!
                 member = child.parent.get_next()
                 if child.kind is Field {
-                    ir_label(child.declared_symbol.get_parent()!, ref last, clear)
+                    ir_label(child.declared_symbol.get_parent()!, last, clear)
                 }
             }
         }
@@ -189,7 +189,7 @@ func ir_labels(program: IrProgram, clear: bool) -> u64 {
             node.output_id = number
             let symbol = node.symbol.get_parent()
             if symbol != null {
-                ir_label(symbol!, ref last, clear)
+                ir_label(symbol!, last, clear)
             }
             item = node.function.get_next()
         }
@@ -198,138 +198,138 @@ func ir_labels(program: IrProgram, clear: bool) -> u64 {
     return last
 }
 
-func ir_write_class(output: ref [u8], owner: SemanticSymbol?) {
+func ir_write_class(var output: [u8], owner: SemanticSymbol?) {
     // Both kinds of nominal declaration own member scopes, but only classes
     // have an object identity and a destruction body.
     if owner != null && owner!.kind is SymbolKind.Class {
-        ir_write_nominal(ref output, owner)
+        ir_write_nominal(output, owner)
     } else {
-        append_text(ref output, "null")
+        append_text(output, "null")
     }
 }
 
-func ir_write_nominal(output: ref [u8], owner: SemanticSymbol?) {
+func ir_write_nominal(var output: [u8], owner: SemanticSymbol?) {
     if owner == null {
-        append_text(ref output, "null")
+        append_text(output, "null")
     } else {
-        append_number(ref output, owner!.output_id)
+        append_number(output, owner!.output_id)
     }
 }
 
-func ir_write_node(output: ref [u8], program: IrProgram, source: SourceFile, node: IrNode) {
-    append_text(ref output, "{\"id\":")
-    append_number(ref output, node.output_id)
-    append_text(ref output, ",\"kind\":")
+func ir_write_node(var output: [u8], program: IrProgram, source: SourceFile, node: IrNode) {
+    append_text(output, "{\"id\":")
+    append_number(output, node.output_id)
+    append_text(output, ",\"kind\":")
     match node.kind {
-        Region => { append_text(ref output, "\"Region\"") }
-        If => { append_text(ref output, "\"If\"") }
-        While => { append_text(ref output, "\"While\"") }
-        Break => { append_text(ref output, "\"Break\"") }
-        Continue => { append_text(ref output, "\"Continue\"") }
-        Return => { append_text(ref output, "\"Return\"") }
-        Yield => { append_text(ref output, "\"Yield\"") }
-        Constant => { append_text(ref output, "\"Constant\"") }
-        Local => { append_text(ref output, "\"Local\"") }
-        Borrow => { append_text(ref output, "\"Borrow\"") }
-        AddressOf => { append_text(ref output, "\"AddressOf\"") }
-        SelectStruct => { append_text(ref output, "\"SelectStruct\"") }
-        SelectTuple => { append_text(ref output, "\"SelectTuple\"") }
-        SelectIndex => { append_text(ref output, "\"SelectIndex\"") }
-        Load => { append_text(ref output, "\"Load\"") }
-        Store => { append_text(ref output, "\"Store\"") }
-        CallInitializer => { append_text(ref output, "\"CallInitializer\"") }
-        Call => { append_text(ref output, "\"Call\"") }
-        Unary => { append_text(ref output, "\"Unary\"") }
-        Binary => { append_text(ref output, "\"Binary\"") }
-        Convert => { append_text(ref output, "\"Convert\"") }
-        Copy => { append_text(ref output, "\"Copy\"") }
-        Move => { append_text(ref output, "\"Move\"") }
-        Ref => { append_text(ref output, "\"Ref\"") }
-        Unref => { append_text(ref output, "\"Unref\"") }
-        NewStruct => { append_text(ref output, "\"NewStruct\"") }
-        NewTuple => { append_text(ref output, "\"NewTuple\"") }
-        NewArray => { append_text(ref output, "\"NewArray\"") }
-        DropRecord => { append_text(ref output, "\"DropRecord\"") }
-        FreeArray => { append_text(ref output, "\"FreeArray\"") }
-        ArrayLength => { append_text(ref output, "\"ArrayLength\"") }
-        ArrayCapacity => { append_text(ref output, "\"ArrayCapacity\"") }
-        ArrayReserve => { append_text(ref output, "\"ArrayReserve\"") }
-        ArrayResize => { append_text(ref output, "\"ArrayResize\"") }
-        ArrayTruncate => { append_text(ref output, "\"ArrayTruncate\"") }
-        ArrayPush => { append_text(ref output, "\"ArrayPush\"") }
-        SelectField => { append_text(ref output, "\"SelectField\"") }
-        NewObject => { append_text(ref output, "\"NewObject\"") }
-        DestroyObject => { append_text(ref output, "\"DestroyObject\"") }
-        ReclaimObject => { append_text(ref output, "\"ReclaimObject\"") }
+        Region => { append_text(output, "\"Region\"") }
+        If => { append_text(output, "\"If\"") }
+        While => { append_text(output, "\"While\"") }
+        Break => { append_text(output, "\"Break\"") }
+        Continue => { append_text(output, "\"Continue\"") }
+        Return => { append_text(output, "\"Return\"") }
+        Yield => { append_text(output, "\"Yield\"") }
+        Constant => { append_text(output, "\"Constant\"") }
+        Local => { append_text(output, "\"Local\"") }
+        Borrow => { append_text(output, "\"Borrow\"") }
+        AddressOf => { append_text(output, "\"AddressOf\"") }
+        SelectStruct => { append_text(output, "\"SelectStruct\"") }
+        SelectTuple => { append_text(output, "\"SelectTuple\"") }
+        SelectIndex => { append_text(output, "\"SelectIndex\"") }
+        Load => { append_text(output, "\"Load\"") }
+        Store => { append_text(output, "\"Store\"") }
+        CallInitializer => { append_text(output, "\"CallInitializer\"") }
+        Call => { append_text(output, "\"Call\"") }
+        Unary => { append_text(output, "\"Unary\"") }
+        Binary => { append_text(output, "\"Binary\"") }
+        Convert => { append_text(output, "\"Convert\"") }
+        Copy => { append_text(output, "\"Copy\"") }
+        Move => { append_text(output, "\"Move\"") }
+        Ref => { append_text(output, "\"Ref\"") }
+        Unref => { append_text(output, "\"Unref\"") }
+        NewStruct => { append_text(output, "\"NewStruct\"") }
+        NewTuple => { append_text(output, "\"NewTuple\"") }
+        NewArray => { append_text(output, "\"NewArray\"") }
+        DropRecord => { append_text(output, "\"DropRecord\"") }
+        FreeArray => { append_text(output, "\"FreeArray\"") }
+        ArrayLength => { append_text(output, "\"ArrayLength\"") }
+        ArrayCapacity => { append_text(output, "\"ArrayCapacity\"") }
+        ArrayReserve => { append_text(output, "\"ArrayReserve\"") }
+        ArrayResize => { append_text(output, "\"ArrayResize\"") }
+        ArrayTruncate => { append_text(output, "\"ArrayTruncate\"") }
+        ArrayPush => { append_text(output, "\"ArrayPush\"") }
+        SelectField => { append_text(output, "\"SelectField\"") }
+        NewObject => { append_text(output, "\"NewObject\"") }
+        DestroyObject => { append_text(output, "\"DestroyObject\"") }
+        ReclaimObject => { append_text(output, "\"ReclaimObject\"") }
     }
-    append_text(ref output, ",\"role\":")
+    append_text(output, ",\"role\":")
     match node.role {
-        None => { append_text(ref output, "\"None\"") }
-        Body => { append_text(ref output, "\"Body\"") }
-        Condition => { append_text(ref output, "\"Condition\"") }
-        Then => { append_text(ref output, "\"Then\"") }
-        Else => { append_text(ref output, "\"Else\"") }
+        None => { append_text(output, "\"None\"") }
+        Body => { append_text(output, "\"Body\"") }
+        Condition => { append_text(output, "\"Condition\"") }
+        Then => { append_text(output, "\"Then\"") }
+        Else => { append_text(output, "\"Else\"") }
     }
-    append_text(ref output, ",\"result\":")
+    append_text(output, ",\"result\":")
     match node.result {
-        None => { append_text(ref output, "\"None\"") }
-        Value => { append_text(ref output, "\"Value\"") }
-        Address => { append_text(ref output, "\"Address\"") }
-        Place => { append_text(ref output, "\"Place\"") }
+        None => { append_text(output, "\"None\"") }
+        Value => { append_text(output, "\"Value\"") }
+        Address => { append_text(output, "\"Address\"") }
+        Place => { append_text(output, "\"Place\"") }
     }
-    append_text(ref output, ",\"operator\":")
+    append_text(output, ",\"operator\":")
     match node.operation {
-        None => { append_text(ref output, "null") }
-        Widen => { append_text(ref output, "\"widen\"") }
-        Cast => { append_text(ref output, "\"as\"") }
-        WrapCast => { append_text(ref output, "\"!as\"") }
-        Not => { append_text(ref output, "\"!\"") }
-        Add => { append_text(ref output, "\"+\"") }
-        Subtract => { append_text(ref output, "\"-\"") }
-        Multiply => { append_text(ref output, "\"*\"") }
-        Divide => { append_text(ref output, "\"/\"") }
-        Remainder => { append_text(ref output, "\"%\"") }
-        WrapAdd => { append_text(ref output, "\"!+\"") }
-        WrapSubtract => { append_text(ref output, "\"!-\"") }
-        WrapMultiply => { append_text(ref output, "\"!*\"") }
-        LeftShift => { append_text(ref output, "\"<<\"") }
-        RightShift => { append_text(ref output, "\">>\"") }
-        BitAnd => { append_text(ref output, "\"&\"") }
-        BitOr => { append_text(ref output, "\"|\"") }
-        BitXor => { append_text(ref output, "\"^\"") }
-        Equal => { append_text(ref output, "\"==\"") }
-        NotEqual => { append_text(ref output, "\"!=\"") }
-        Less => { append_text(ref output, "\"<\"") }
-        LessEqual => { append_text(ref output, "\"<=\"") }
-        Greater => { append_text(ref output, "\">\"") }
-        GreaterEqual => { append_text(ref output, "\">=\"") }
+        None => { append_text(output, "null") }
+        Widen => { append_text(output, "\"widen\"") }
+        Cast => { append_text(output, "\"as\"") }
+        WrapCast => { append_text(output, "\"!as\"") }
+        Not => { append_text(output, "\"!\"") }
+        Add => { append_text(output, "\"+\"") }
+        Subtract => { append_text(output, "\"-\"") }
+        Multiply => { append_text(output, "\"*\"") }
+        Divide => { append_text(output, "\"/\"") }
+        Remainder => { append_text(output, "\"%\"") }
+        WrapAdd => { append_text(output, "\"!+\"") }
+        WrapSubtract => { append_text(output, "\"!-\"") }
+        WrapMultiply => { append_text(output, "\"!*\"") }
+        LeftShift => { append_text(output, "\"<<\"") }
+        RightShift => { append_text(output, "\">>\"") }
+        BitAnd => { append_text(output, "\"&\"") }
+        BitOr => { append_text(output, "\"|\"") }
+        BitXor => { append_text(output, "\"^\"") }
+        Equal => { append_text(output, "\"==\"") }
+        NotEqual => { append_text(output, "\"!=\"") }
+        Less => { append_text(output, "\"<\"") }
+        LessEqual => { append_text(output, "\"<=\"") }
+        Greater => { append_text(output, "\">\"") }
+        GreaterEqual => { append_text(output, "\">=\"") }
     }
     let selected_type = node.semantic_type.get_parent()
-    append_text(ref output, ",\"typeId\":")
-    ir_write_type_id(ref output, program, selected_type)
-    append_text(ref output, ",\"type\":")
+    append_text(output, ",\"typeId\":")
+    ir_write_type_id(output, program, selected_type)
+    append_text(output, ",\"type\":")
     if selected_type == null {
-        append_text(ref output, "null")
+        append_text(output, "null")
     } else {
-        append_json(ref output, semantic_type_name(selected_type!))
+        append_json(output, semantic_type_name(selected_type!))
     }
-    append_text(ref output, ",\"symbol\":")
+    append_text(output, ",\"symbol\":")
     let symbol = node.symbol.get_parent()
     if symbol == null {
-        append_text(ref output, "null,\"symbolId\":null")
+        append_text(output, "null,\"symbolId\":null")
     } else {
         let selected: SemanticSymbol = symbol!
-        append_json(ref output, selected.name.get_name())
-        append_text(ref output, ",\"symbolId\":")
-        append_number(ref output, selected.output_id)
+        append_json(output, selected.name.get_name())
+        append_text(output, ",\"symbolId\":")
+        append_number(output, selected.output_id)
     }
     // The selected member's owner and the result's leaf class are independent.
     var owner: SemanticSymbol? = null
     if symbol != null {
         owner = symbol!.scope.get_parent()!.class_owner.get_parent()
     }
-    append_text(ref output, ",\"ownerClass\":")
-    ir_write_class(ref output, owner)
+    append_text(output, ",\"ownerClass\":")
+    ir_write_class(output, owner)
     var nominal: SemanticSymbol? = null
     if selected_type != null {
         var leaf: SemanticType = selected_type!
@@ -340,39 +340,39 @@ func ir_write_node(output: ref [u8], program: IrProgram, source: SourceFile, nod
             nominal = leaf.class_symbol.get_child()
         }
     }
-    append_text(ref output, ",\"classId\":")
-    ir_write_class(ref output, nominal)
+    append_text(output, ",\"classId\":")
+    ir_write_class(output, nominal)
     if nominal != null && nominal!.counted_class {
-        append_text(ref output, ",\"counted\":true,\"offset\":")
+        append_text(output, ",\"counted\":true,\"offset\":")
     } else {
-        append_text(ref output, ",\"counted\":false,\"offset\":")
+        append_text(output, ",\"counted\":false,\"offset\":")
     }
     if node.origin == null {
-        append_text(ref output, "-1")
+        append_text(output, "-1")
     } else {
         let position = semantic_position(source, node.origin!)
-        append_number(ref output, position.offset)
+        append_number(output, position.offset)
     }
-    append_text(ref output, ",\"target\":")
+    append_text(output, ",\"target\":")
     let loop = node.target.get_parent()
     if loop == null {
-        append_text(ref output, "null")
+        append_text(output, "null")
     } else {
-        append_number(ref output, loop!.output_id)
+        append_number(output, loop!.output_id)
     }
-    append_text(ref output, ",\"literal\":")
+    append_text(output, ",\"literal\":")
     var payload: [u8] = []
     match node.literal {
         Bytes(spelling) => {
-            append_text(ref output, "null")
+            append_text(output, "null")
             payload = spelling.get_name()
         }
-        None => { append_text(ref output, "null") }
+        None => { append_text(output, "null") }
         Boolean(value) => {
             if value {
-                append_text(ref output, "\"true\"")
+                append_text(output, "\"true\"")
             } else {
-                append_text(ref output, "\"false\"")
+                append_text(output, "\"false\"")
             }
         }
         Integer(negative, magnitude) => {
@@ -380,38 +380,38 @@ func ir_write_node(output: ref [u8], program: IrProgram, source: SourceFile, nod
             if negative {
                 output.push(45u8)
             }
-            append_number(ref output, magnitude)
+            append_number(output, magnitude)
             output.push(34u8)
         }
     }
-    append_text(ref output, ",\"bytes\":[")
+    append_text(output, ",\"bytes\":[")
     var index = 0u64
     while index < len(payload) {
         if index != 0u64 {
             output.push(44u8)
         }
-        append_number(ref output, payload[index] as u64)
+        append_number(output, payload[index] as u64)
         index = index + 1u64
     }
-    append_text(ref output, "],\"children\":[")
+    append_text(output, "],\"children\":[")
     var child = node.children.get_first()
     while child != null {
         let nested: IrNode = child!
-        append_number(ref output, nested.output_id)
+        append_number(output, nested.output_id)
         child = nested.parent.get_next()
         if child != null {
             output.push(44u8)
         }
     }
-    append_text(ref output, "],\"operands\":[")
+    append_text(output, "],\"operands\":[")
     var input = node.operands.get_first()
     while input != null {
         let operand: IrOperand = input!
-        append_number(ref output, operand.definition.get_parent()!.output_id)
+        append_number(output, operand.definition.get_parent()!.output_id)
         input = operand.consumer.get_next()
         if input != null {
             output.push(44u8)
         }
     }
-    append_text(ref output, "]}")
+    append_text(output, "]}")
 }

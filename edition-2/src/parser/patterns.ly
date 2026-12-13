@@ -8,20 +8,20 @@ const PATTERN_MINUS: [u8] = "-"
 
 // Pattern recursion shares the parser's resource guard. No pattern draft is
 // attached to an existing tree until the complete alternative has succeeded.
-func parse_pattern(source: SourceFile, state: ref ParseState) -> Result<SyntaxNode> {
-    if !parse_enter(source, ref state) {
-        return Result<SyntaxNode>.Err(parse_error(ref state))
+func parse_pattern(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+    if !parse_enter(source, state) {
+        return Result<SyntaxNode>.Err(parse_error(state))
     }
-    let start = parse_current(source, ref state).span.start
-    let result = parse_pattern_inner(source, ref state)
+    let start = parse_current(source, state).span.start
+    let result = parse_pattern_inner(source, state)
     state.depth = state.depth - 1u64
     let node = result?
-    parse_finish_span(source, ref state, node, start)
+    parse_finish_span(source, state, node, start)
     return Result<SyntaxNode>.Ok(node)
 }
 
-func parse_pattern_inner(source: SourceFile, state: ref ParseState) -> Result<SyntaxNode> {
-    let token = parse_current(source, ref state)
+func parse_pattern_inner(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+    let token = parse_current(source, state)
     match token.kind {
         TokenKind.Discard => {
             state.index = state.index + 1u64
@@ -29,30 +29,30 @@ func parse_pattern_inner(source: SourceFile, state: ref ParseState) -> Result<Sy
         }
         _ => {}
     }
-    if parse_take(source, ref state, ref PARSE_OPEN_PAREN) {
-        let tuple = parse_wrapper(source, ref state, SyntaxKind.PatternTuple)
-        let first = parse_pattern(source, ref state)?
+    if parse_take(source, state, PARSE_OPEN_PAREN) {
+        let tuple = parse_wrapper(source, state, SyntaxKind.PatternTuple)
+        let first = parse_pattern(source, state)?
         tuple.children.append(first)
-        parse_expect(source, ref state, ref PARSE_COMMA)?
-        while !parse_at(source, ref state, ref PARSE_CLOSE_PAREN) {
-            let child = parse_pattern(source, ref state)?
+        parse_expect(source, state, PARSE_COMMA)?
+        while !parse_at(source, state, PARSE_CLOSE_PAREN) {
+            let child = parse_pattern(source, state)?
             tuple.children.append(child)
-            if !parse_take(source, ref state, ref PARSE_COMMA) {
+            if !parse_take(source, state, PARSE_COMMA) {
                 break
             }
-            if parse_at(source, ref state, ref PARSE_CLOSE_PAREN) {
+            if parse_at(source, state, PARSE_CLOSE_PAREN) {
                 break
             }
         }
-        parse_expect(source, ref state, ref PARSE_CLOSE_PAREN)?
+        parse_expect(source, state, PARSE_CLOSE_PAREN)?
         return Result<SyntaxNode>.Ok(tuple)
     }
-    if parse_take(source, ref state, ref PATTERN_MINUS) {
-        let integer = parse_current(source, ref state)
+    if parse_take(source, state, PATTERN_MINUS) {
+        let integer = parse_current(source, state)
         match integer.kind {
             TokenKind.Integer => {}
             _ => {
-                return Result<SyntaxNode>.Err(parse_failure(source, ref state))
+                return Result<SyntaxNode>.Err(parse_failure(source, state))
             }
         }
         state.index = state.index + 1u64
@@ -85,84 +85,84 @@ func parse_pattern_inner(source: SourceFile, state: ref ParseState) -> Result<Sy
         }
         _ => {}
     }
-    if (parse_at(source, ref state, ref PARSE_TRUE)
-        || parse_at(source, ref state, ref PARSE_FALSE)
-        || parse_at(source, ref state, ref PARSE_NULL)) {
+    if (parse_at(source, state, PARSE_TRUE)
+        || parse_at(source, state, PARSE_FALSE)
+        || parse_at(source, state, PARSE_NULL)) {
         literal = true
     }
     if literal {
         state.index = state.index + 1u64
         return Result<SyntaxNode>.Ok(parse_leaf(token, SyntaxKind.PatternLiteral))
     }
-    let name = parse_qualified_name(source, ref state)?
-    let result = parse_wrapper(source, ref state, SyntaxKind.PatternName)
+    let name = parse_qualified_name(source, state)?
+    let result = parse_wrapper(source, state, SyntaxKind.PatternName)
     result.children.append(name)
-    let arguments_start = parse_current(source, ref state).span.start
-    if parse_take(source, ref state, ref PARSE_OPEN_PAREN) {
-        let arguments = parse_wrapper(source, ref state, SyntaxKind.PatternArguments)
-        if !parse_at(source, ref state, ref PARSE_CLOSE_PAREN) {
+    let arguments_start = parse_current(source, state).span.start
+    if parse_take(source, state, PARSE_OPEN_PAREN) {
+        let arguments = parse_wrapper(source, state, SyntaxKind.PatternArguments)
+        if !parse_at(source, state, PARSE_CLOSE_PAREN) {
             while true {
-                let argument = parse_pattern(source, ref state)?
+                let argument = parse_pattern(source, state)?
                 arguments.children.append(argument)
-                if !parse_take(source, ref state, ref PARSE_COMMA) {
+                if !parse_take(source, state, PARSE_COMMA) {
                     break
                 }
-                if parse_at(source, ref state, ref PARSE_CLOSE_PAREN) {
+                if parse_at(source, state, PARSE_CLOSE_PAREN) {
                     break
                 }
             }
         }
-        parse_expect(source, ref state, ref PARSE_CLOSE_PAREN)?
-        parse_finish_span(source, ref state, arguments, arguments_start)
+        parse_expect(source, state, PARSE_CLOSE_PAREN)?
+        parse_finish_span(source, state, arguments, arguments_start)
         result.children.append(arguments)
     }
     return Result<SyntaxNode>.Ok(result)
 }
 
-func parse_match(source: SourceFile, state: ref ParseState) -> Result<SyntaxNode> {
-    let start = parse_current(source, ref state).span.start
+func parse_match(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+    let start = parse_current(source, state).span.start
     state.index = state.index + 1u64
-    let result = parse_wrapper(source, ref state, SyntaxKind.Match)
-    let scrutinee = parse_expression_context(source, ref state, 1u64, true)?
+    let result = parse_wrapper(source, state, SyntaxKind.Match)
+    let scrutinee = parse_expression_context(source, state, 1u64, true)?
     result.children.append(scrutinee)
-    parse_expect(source, ref state, ref ST_OPEN)?
-    parse_skip_separators(source, ref state)
-    while !parse_at(source, ref state, ref ST_CLOSE) {
-        let arm = parse_wrapper(source, ref state, SyntaxKind.MatchArm)
-        let alternatives = parse_wrapper(source, ref state, SyntaxKind.Patterns)
+    parse_expect(source, state, ST_OPEN)?
+    parse_skip_separators(source, state)
+    while !parse_at(source, state, ST_CLOSE) {
+        let arm = parse_wrapper(source, state, SyntaxKind.MatchArm)
+        let alternatives = parse_wrapper(source, state, SyntaxKind.Patterns)
         while true {
-            let pattern = parse_pattern(source, ref state)?
+            let pattern = parse_pattern(source, state)?
             alternatives.children.append(pattern)
-            if !parse_take(source, ref state, ref PATTERN_OR) {
+            if !parse_take(source, state, PATTERN_OR) {
                 break
             }
         }
-        parse_finish_span(source, ref state, alternatives, alternatives.span.start)
+        parse_finish_span(source, state, alternatives, alternatives.span.start)
         arm.children.append(alternatives)
-        let guard_start = parse_current(source, ref state).span.start
-        if parse_take(source, ref state, ref ST_IF) {
-            let condition = parse_expression(source, ref state, 1u64)?
-            let guard = parse_wrapper(source, ref state, SyntaxKind.Guard)
+        let guard_start = parse_current(source, state).span.start
+        if parse_take(source, state, ST_IF) {
+            let condition = parse_expression(source, state, 1u64)?
+            let guard = parse_wrapper(source, state, SyntaxKind.Guard)
             guard.children.append(condition)
-            parse_finish_span(source, ref state, guard, guard_start)
+            parse_finish_span(source, state, guard, guard_start)
             arm.children.append(guard)
         }
-        parse_expect(source, ref state, ref MATCH_ARROW)?
+        parse_expect(source, state, MATCH_ARROW)?
         var body: SyntaxNode? = null
-        if parse_at(source, ref state, ref ST_OPEN) {
-            body = parse_block(source, ref state)?
+        if parse_at(source, state, ST_OPEN) {
+            body = parse_block(source, state)?
         } else {
-            body = parse_expression(source, ref state, 1u64)?
+            body = parse_expression(source, state, 1u64)?
         }
         arm.children.append(body!)
-        parse_finish_span(source, ref state, arm, arm.span.start)
+        parse_finish_span(source, state, arm, arm.span.start)
         result.children.append(arm)
-        if parse_take(source, ref state, ref PARSE_COMMA) {
-            return Result<SyntaxNode>.Err(parse_failure(source, ref state))
+        if parse_take(source, state, PARSE_COMMA) {
+            return Result<SyntaxNode>.Err(parse_failure(source, state))
         }
-        parse_skip_separators(source, ref state)
+        parse_skip_separators(source, state)
     }
-    parse_expect(source, ref state, ref ST_CLOSE)?
-    parse_finish_span(source, ref state, result, start)
+    parse_expect(source, state, ST_CLOSE)?
+    parse_finish_span(source, state, result, start)
     return Result<SyntaxNode>.Ok(result)
 }

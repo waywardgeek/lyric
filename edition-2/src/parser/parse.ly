@@ -17,27 +17,27 @@ func parse_syntax(source: SourceFile, expression: bool) -> ParseResult {
         message: [],
     }
     var root: SyntaxNode? = null
-    while parse_take(source, ref state, ref PARSE_NEWLINE) {
+    while parse_take(source, state, PARSE_NEWLINE) {
     }
     if expression {
-        match parse_expression(source, ref state, 1u64) {
+        match parse_expression(source, state, 1u64) {
             Ok(node) => {
                 root = node
             }
             Err(status) => {}
         }
     } else {
-        match parse_file(source, ref state) {
+        match parse_file(source, state) {
             Ok(node) => {
                 root = node
             }
             Err(status) => {}
         }
     }
-    while parse_take(source, ref state, ref PARSE_NEWLINE) {
+    while parse_take(source, state, PARSE_NEWLINE) {
     }
     var at_end = false
-    let token = parse_current(source, ref state)
+    let token = parse_current(source, state)
     match token.kind {
         TokenKind.End => {
             at_end = !state.half_close
@@ -45,7 +45,7 @@ func parse_syntax(source: SourceFile, expression: bool) -> ParseResult {
         _ => {}
     }
     if !at_end {
-        parse_fail(source, ref state)
+        parse_fail(source, state)
     }
     if state.code == 0u32 && root != null {
         if expression {

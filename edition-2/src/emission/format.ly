@@ -45,7 +45,7 @@ func emission_storage_type(semantic_type: SemanticType) -> [u8] {
     return emission_c_type(semantic_type.kind)
 }
 
-func emission_quote(output: ref [u8], bytes: [u8]) {
+func emission_quote(var output: [u8], bytes: [u8]) {
     output.push(34u8)
     for byte in bytes {
         if byte == 34u8 || byte == 92u8 {
@@ -65,28 +65,28 @@ func emission_quote(output: ref [u8], bytes: [u8]) {
     output.push(34u8)
 }
 
-func emission_integer(output: ref [u8], value: IntegerConstant, kind: ScalarKind) {
+func emission_integer(var output: [u8], value: IntegerConstant, kind: ScalarKind) {
     assert(value.present)
     if semantic_signed(kind) {
         if value.negative && value.magnitude == 9223372036854775808u64 {
             // The positive magnitude cannot be a signed C integer constant.
-            append_text(ref output, "(-INT64_C(9223372036854775807) - INT64_C(1))")
+            append_text(output, "(-INT64_C(9223372036854775807) - INT64_C(1))")
         } else {
             if value.negative {
-                append_text(ref output, "(-INT64_C(")
+                append_text(output, "(-INT64_C(")
             } else {
-                append_text(ref output, "INT64_C(")
+                append_text(output, "INT64_C(")
             }
-            append_number(ref output, value.magnitude)
+            append_number(output, value.magnitude)
             if value.negative {
-                append_text(ref output, "))")
+                append_text(output, "))")
             } else {
                 output.push(41u8)
             }
         }
     } else {
-        append_text(ref output, "UINT64_C(")
-        append_number(ref output, value.magnitude)
+        append_text(output, "UINT64_C(")
+        append_number(output, value.magnitude)
         output.push(41u8)
     }
 }

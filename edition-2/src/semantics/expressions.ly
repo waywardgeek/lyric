@@ -243,7 +243,7 @@ func semantic_expression(analysis: SemanticAnalysis, source: SourceFile,
     root.semantic_expected = expected
     // Capture the Result before cleanup: ? here would leak traversal state.
     var open_branches = 0u64
-    let result = semantic_evaluate(analysis, source, scope, table, root, ref open_branches)
+    let result = semantic_evaluate(analysis, source, scope, table, root, open_branches)
     // An operand error can leave nested short-circuit frames open. They all
     // belong to this invocation's scope; restore innermost first before returning.
     while open_branches != 0u64 {
@@ -258,7 +258,7 @@ func semantic_expression(analysis: SemanticAnalysis, source: SourceFile,
 // Child expectations are fixed before entry. Publish parents only after success.
 func semantic_evaluate(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, table: CanonicalTypes, root: SyntaxNode,
-    open_branches: ref u64) -> Result<SemanticFact> {
+    var open_branches: u64) -> Result<SemanticFact> {
     var node: SyntaxNode = root
     while true {
         let binary = semantic_binary(source, node) || node.kind is SyntaxKind.Index
@@ -439,7 +439,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
                         input.span.start, 302u32, "Duplicate struct field."))
                 }
             }
-            let binding = IdentifierBinding(const ref input, field!)
+            let binding = IdentifierBinding(input, field!)
             current = input.parent.get_next()
         }
         if node.children.get_count() != members.fields.get_length() + 1u64 {
@@ -551,7 +551,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
                     semantic_position(source, node), 307u32,
                     f"Local '{spelling}' is not definitely assigned."))
             }
-            let binding = IdentifierBinding(const ref node, symbol!)
+            let binding = IdentifierBinding(node, symbol!)
             semantic_self_use(analysis, source, node)?
             let fact = SemanticFact(symbol!.semantic_type!, ValueCategory.Place, absent)
             fact.read_only_storage = symbol!.read_only_storage
@@ -580,7 +580,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                     return Result<SemanticFact>.Err(semantic_error(analysis, source,
                         semantic_position(source, callee), 304u32, "Expected a static struct method."))
                 }
-                IdentifierBinding(const ref base, symbol!)
+                IdentifierBinding(base, symbol!)
                 selected_method = member
             }
         }
@@ -612,7 +612,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             // not manufacture a function merely to satisfy call traversal.
             let hook = owner.finalizer.get_child()
             if hook != null {
-                IdentifierBinding(const ref callee, hook!)
+                IdentifierBinding(callee, hook!)
             }
             let table = analysis.compilation.get_parent()!.types.get_parent()!
             let fact = SemanticFact(canonical_type(table, ScalarKind.Unit),
@@ -699,7 +699,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             semantic_position(source, callee), 303u32,
             f"Function '{spelling}' expects {required} argument(s), got {count}."))
     }
-    IdentifierBinding(const ref callee, function!)
+    IdentifierBinding(callee, function!)
     if function!.builtin is BuiltinKind.Length || function!.builtin is BuiltinKind.Capacity {
         let argument: SyntaxNode = callee.parent.get_next()!
         let fact = semantic_expression(analysis, source, scope, argument, null)?

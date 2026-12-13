@@ -51,7 +51,7 @@ func canonical_type(table: CanonicalTypes, kind: ScalarKind) -> SemanticType
 func canonical_array(element: SemanticType) -> SemanticType
 // Reuse the identity saved on surviving declaration syntax. Only a new
 // declaration allocates a nominal identity; no syntax or symbol is retained.
-func canonical_nominal(table: CanonicalTypes, declaration: const ref SyntaxNode,
+func canonical_nominal(table: CanonicalTypes, declaration: SyntaxNode,
     name: Sym) -> SemanticType
 // Current-analysis navigation only. Symbol destruction detaches both endpoints;
 // the permanent identity and declaration association remain valid.

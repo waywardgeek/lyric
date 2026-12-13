@@ -131,24 +131,24 @@ ffi func inspect_syntax(source: SourceFile, expression: bool) -> bool {
     var output: [u8] = []
     while true {
         if entering {
-            append_text(ref output, ref SYNTAX_KIND)
+            append_text(output, SYNTAX_KIND)
             let name = syntax_kind_name(node.kind)
-            append_json(ref output, name)
-            append_text(ref output, ref SYNTAX_TEXT)
+            append_json(output, name)
+            append_text(output, SYNTAX_TEXT)
             if node.has_text {
-                append_json_span(ref output, source.bytes,
+                append_json_span(output, source.bytes,
                     node.text_offset, node.text_length)
             } else {
-                append_text(ref output, ref SYNTAX_NULL)
+                append_text(output, SYNTAX_NULL)
             }
-            append_text(ref output, ref SYNTAX_CHILDREN)
+            append_text(output, SYNTAX_CHILDREN)
             let child: SyntaxNode? = node.children.get_first()
             if child != null {
                 node = child!
                 continue
             }
         }
-        append_text(ref output, ref SYNTAX_CLOSE)
+        append_text(output, SYNTAX_CLOSE)
         if node == root {
             break
         }

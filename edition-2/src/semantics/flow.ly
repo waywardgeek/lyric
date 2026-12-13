@@ -97,7 +97,7 @@ func loop_validate(scope: SemanticScope, source: SourceFile) -> Result<unit> {
             let symbol = entry!
             if symbol.kind is SymbolKind.Local || symbol.kind is SymbolKind.Field {
                 let index = len(symbol.loop_frames) - 1u64
-                let frame = const ref symbol.loop_frames[index]
+                let frame = symbol.loop_frames[index]
                 if (frame.has_write && frame.back_possible &&
                     (name == null || frame.write_order < order)) {
                     name = symbol.name

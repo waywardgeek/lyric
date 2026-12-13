@@ -14,13 +14,13 @@ struct LexState {
     message: [u8],
 }
 
-func lex_position(state: ref LexState) -> Position {
+func lex_position(var state: LexState) -> Position {
     return Position {offset: state.offset, line: state.line, column: state.column}
 }
 
 // Source validation precedes tokenization, so a scalar always decodes here.
 // A CRLF is one logical newline but spans both original bytes.
-func lex_advance(source: SourceFile, state: ref LexState) {
+func lex_advance(source: SourceFile, var state: LexState) {
     let scalar = decode(source.bytes, state.offset)
     state.offset = state.offset + scalar.width
     if scalar.value == 13u32 {
@@ -36,7 +36,7 @@ func lex_advance(source: SourceFile, state: ref LexState) {
     }
 }
 
-func lex_at(source: SourceFile, state: ref LexState, spelling: const ref [u8]) -> bool {
+func lex_at(source: SourceFile, var state: LexState, const spelling: [u8]) -> bool {
     if len(spelling) > len(source.bytes) - state.offset {
         return false
     }
@@ -51,7 +51,7 @@ func lex_at(source: SourceFile, state: ref LexState, spelling: const ref [u8]) -
 }
 
 func lex_spells(source: SourceFile, start: u64, length: u64,
-    spelling: const ref [u8]) -> bool {
+    const spelling: [u8]) -> bool {
     if length != len(spelling) {
         return false
     }
@@ -76,8 +76,8 @@ func lex_digit(value: u8) -> bool {
 }
 
 // First failure wins; callers stop scanning once code is nonzero.
-func lex_fail(state: ref LexState, code: u32, position: Position,
-    message: const ref [u8]) {
+func lex_fail(var state: LexState, code: u32, position: Position,
+    const message: [u8]) {
     if state.code == 0u32 {
         state.code = code
         state.error_position = position
@@ -85,7 +85,7 @@ func lex_fail(state: ref LexState, code: u32, position: Position,
     }
 }
 
-func lex_publish(source: SourceFile, state: ref LexState, kind: TokenKind,
+func lex_publish(source: SourceFile, var state: LexState, kind: TokenKind,
     start: Position, has_value: bool, suffix_offset: u64, suffix_length: u64) {
     let span = Span {start: start, byte_length: state.offset - start.offset}
     let token = Token(source, kind, span, suffix_offset, suffix_length,

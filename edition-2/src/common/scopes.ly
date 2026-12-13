@@ -123,7 +123,7 @@ class SemanticSymbol {
 // either destroys the binding, detaching it from the surviving parent. A binding
 // does not retain its identifier or keep its symbol/scope alive.
 class IdentifierBinding {
-    func IdentifierBinding(self, identifier: const ref SyntaxNode, symbol: SemanticSymbol)
+    func IdentifierBinding(self, identifier: SyntaxNode, symbol: SemanticSymbol)
 }
 
 relation relations.OneToOne<Compilation:analysis, SemanticAnalysis:compilation> owns
@@ -168,7 +168,7 @@ func semantic_name(source: SourceFile, node: SyntaxNode) -> Sym
 // Reuse a block's real scope and prepare immediate local identities exactly once.
 // This does not publish types, diagnostics, use bindings or assignment effects.
 func semantic_prepare_block(analysis: SemanticAnalysis, source: SourceFile,
-    parent: SemanticScope, block: const ref SyntaxNode) -> SemanticScope
+    parent: SemanticScope, block: SyntaxNode) -> SemanticScope
 
 
 // Run once on a fresh analysis after every source has an accepted syntax root.

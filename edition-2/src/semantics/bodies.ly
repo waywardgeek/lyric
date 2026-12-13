@@ -243,7 +243,7 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_error(analysis, source, semantic_position(source, target),
             308u32, f"Cannot assign immutable binding '{spelling}' again."))
     }
-    let binding = IdentifierBinding(const ref target, symbol)
+    let binding = IdentifierBinding(target, symbol)
     target.fact = SemanticFact(symbol.semantic_type!, ValueCategory.Place,
         IntegerConstant { present: false, negative: false, magnitude: 0u64 })
     if single_assignment {
@@ -362,7 +362,7 @@ func semantic_value_if(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: SemanticScope,
     function: SemanticSymbol, block: SyntaxNode, expected: SemanticType?,
     value_mode: bool) -> Result<bool> {
-    let scope = semantic_prepare_block(analysis, source, parent, const ref block)
+    let scope = semantic_prepare_block(analysis, source, parent, block)
     let table = analysis.compilation.get_parent()!.types.get_parent()!
     var tail_type = canonical_type(table, ScalarKind.Unit)
     var current: SyntaxNode? = block.children.get_first()
