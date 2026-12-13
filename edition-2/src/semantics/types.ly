@@ -154,16 +154,11 @@ func SemanticFact.SemanticFact(self, semantic_type: SemanticType,
     self.object_operation = ObjectOperation.None
 }
 
-// Temporary boundary: array helpers currently copy scalar leaves only
-// inside records. Nested tuple positions are validated at construction.
+// Arrays of records still need element-specific copy and cleanup.
 func semantic_tuple_part(t: SemanticType) -> bool {
     var leaf = t
     while leaf.kind is Array {
         leaf = leaf.element.get_parent()!
-    }
-    if leaf.kind is Class {
-        let owner = leaf.class_symbol.get_child()
-        return leaf == t && owner != null && !owner!.counted_class
     }
     return leaf == t || !(leaf.kind is Tuple)
 }

@@ -65,6 +65,7 @@ func emission_translation_unit(compilation: Compilation, output: ref [u8]) -> Re
             emission_class_lifetime(ref output, owner, compilation.class_layout)
         }
     }
+    emission_record_helpers(program, ref output)
     var pass = 0u64
     while pass < 2u64 {
         var current = program.functions.get_first()

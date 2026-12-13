@@ -51,15 +51,22 @@ func emission_tuple_helpers(output: ref [u8], record: SemanticType) {
                 depth += 1u64
             }
             let scalar = emission_storage_type(leaf)
-            append_text(ref output, f"    value.f{field} = ly_array_copy(value.f{field}, {depth}, sizeof({scalar}), site);\n")
+            if leaf.kind is Class && semantic_owned_contents(leaf) {
+                append_text(ref output, f"    value.f{field} = {scalar}_array_copy(value.f{field}, {depth}, site);\n")
+            } else {
+                append_text(ref output, f"    value.f{field} = ly_array_copy(value.f{field}, {depth}, sizeof({scalar}), site);\n")
+            }
         } else if semantic_owned_contents(part) {
             let nested = emission_storage_type(part)
-            append_text(ref output, f"    value.f{field} = {nested}_copy(value.f{field}, site);\n")
+            let action = if part.kind is Class { "retain" } else { "copy" }
+            append_text(ref output, f"    value.f{field} = {nested}_{action}(value.f{field}, site);\n")
         }
         field += 1u64
     }
     append_text(ref output, "    return value;\n}\n")
-    append_text(ref output, f"static inline void {name}_drop({name} *value) {{\n")
+    // Detach before a finalizer can relocate the original storage.
+    append_text(ref output, f"static inline void {name}_drop({name} *holder, ly_site site) {{\n")
+    append_text(ref output, f"    {name} value = *holder;\n    *holder = ({name}){{0}};\n")
     field = 0u64
     while field < record.components.get_length() {
         let position = record.components.get_at(field)
@@ -71,14 +78,20 @@ func emission_tuple_helpers(output: ref [u8], record: SemanticType) {
                 leaf = leaf.element.get_parent()!
                 depth += 1u64
             }
-            append_text(ref output, f"    ly_array_drop(&value->f{field}, {depth});\n")
+            if leaf.kind is Class && semantic_owned_contents(leaf) {
+                let scalar = emission_storage_type(leaf)
+                append_text(ref output, f"    {scalar}_array_resize(&value.f{field}, 0, {depth}, false, site);\n")
+            } else {
+                append_text(ref output, f"    ly_array_drop(&value.f{field}, {depth});\n")
+            }
         } else if semantic_owned_contents(part) {
             let nested = emission_storage_type(part)
-            append_text(ref output, f"    {nested}_drop(&value->f{field});\n")
+            let action = if part.kind is Class { "release" } else { "drop" }
+            append_text(ref output, f"    {nested}_{action}(&value.f{field}, site);\n")
         }
         field += 1u64
     }
-    append_text(ref output, f"    *value = ({name}){{0}};\n}}\n")
+    append_text(ref output, "}\n")
 }
 
 func emission_records(program: IrProgram, output: ref [u8]) {
@@ -95,6 +108,15 @@ func emission_records(program: IrProgram, output: ref [u8]) {
         }
         append_text(ref output, "} ")
         append_text(ref output, f"ly_t{index};\n")
+        index += 1u64
+    }
+}
+
+// Retain and release definitions must be visible before tuple helpers.
+func emission_record_helpers(program: IrProgram, output: ref [u8]) {
+    var index = 0u64
+    while index < program.output_types.get_length() {
+        let record = program.output_types.get_at(index)
         if semantic_owned_contents(record) {
             emission_tuple_helpers(ref output, record)
         }

@@ -98,7 +98,11 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 while index < record.components.get_length() {
                     let position = record.components.get_at(index)
                     let part = position.target.get_parent()!
-                    ir_live_class(part, function)?
+                    var component = part
+                    while component.kind is Array {
+                        component = component.element.get_parent()!
+                    }
+                    ir_live_class(component, function)?
                     if !semantic_tuple_part(part) {
                         return Result<unit>.Err(Status.error(StatusCode.Internal, "Unsupported IR tuple component"))
                     }

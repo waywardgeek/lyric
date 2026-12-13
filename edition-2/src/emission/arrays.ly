@@ -54,8 +54,10 @@ func emission_array(output: ref [u8], source: SourceFile, node: IrNode) -> Resul
         let name = emission_storage_type(array)
         if kind is Move {
             append_text(ref output, f"t{id} = {place};\n{place} = ({name}){{0}};\n")
-        } else if kind is DropTuple {
-            append_text(ref output, f"{name}_drop(&{place});\n")
+        } else if kind is DropTuple && node.origin != null {
+            append_text(ref output, f"{name}_drop(&{place}, ")
+            emission_site(ref output, source, node.origin!)
+            append_text(ref output, ");\n")
         } else if kind is Copy && node.origin != null {
             append_text(ref output, f"t{id} = {name}_copy({place}, ")
             emission_site(ref output, source, node.origin!)
