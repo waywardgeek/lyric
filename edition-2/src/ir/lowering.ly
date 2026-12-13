@@ -309,15 +309,13 @@ func ir_destruction(body: IrNode, owner: SemanticSymbol, unit_type: SemanticType
         ir_operand(call, receiver)?
         ir_append(body, call)?
     }
-    var member: SyntaxNode? = origin.children.get_last()
-    while member != null {
-        let node: SyntaxNode = member!
-        member = node.parent.get_previous()
-        if !(node.kind is SyntaxKind.Field) {
-            continue
-        }
-        let field = node.declared_symbol.get_parent()!
+    let members = owner.member_scope.get_child()!
+    var index = members.fields.get_length()
+    while index != 0u64 {
+        index -= 1u64
+        let field = members.fields.get_at(index)
         if semantic_owned_contents(field.semantic_type!) {
+            let node = field.declaration.get_child()!
             let place = IrNode(function, IrKind.SelectField, IrRole.None, IrResult.Place,
                 field.semantic_type, node)
             ir_select(place, field)?

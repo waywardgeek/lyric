@@ -4,6 +4,29 @@
 package compiler
 import "common"
 
+// Lexical scopes track local bindings. A constructor also tracks every
+// physical field, including those looked up inside a role namespace.
+func assignment_first(owner: SemanticScope) -> SemanticSymbol? {
+    if owner.class_owner.get_parent() == null {
+        return owner.symbols.get_first()
+    }
+    if owner.fields.get_length() == 0u64 {
+        return null
+    }
+    return owner.fields.get_at(0u64)
+}
+
+func assignment_next(owner: SemanticScope, symbol: SemanticSymbol) -> SemanticSymbol? {
+    if owner.class_owner.get_parent() == null {
+        return symbol.scope.get_next()
+    }
+    let next = symbol.field_scope.get_index() + 1u64
+    if next == owner.fields.get_length() {
+        return null
+    }
+    return owner.fields.get_at(next)
+}
+
 func assignment_step(scope: SemanticScope, step: AssignmentStep,
                      then_continues: bool, else_continues: bool) {
     // Exclude globals: unrelated function/type declarations cannot carry local
@@ -12,7 +35,7 @@ func assignment_step(scope: SemanticScope, step: AssignmentStep,
     var current: SemanticScope? = scope
     while current != null && current != global {
         let owner = current!
-        var entry: SemanticSymbol? = owner.symbols.get_first()
+        var entry: SemanticSymbol? = assignment_first(owner)
         while entry != null {
             let symbol = entry!
             // Parameters are immutable and assigned on entry in Chapter 4.
@@ -55,7 +78,7 @@ func assignment_step(scope: SemanticScope, step: AssignmentStep,
                     }
                 }
             }
-            entry = symbol.scope.get_next()
+            entry = assignment_next(owner, symbol)
         }
         current = assignment_parent(owner)
     }
@@ -92,7 +115,7 @@ func loop_validate(scope: SemanticScope, source: SourceFile) -> Result<unit> {
     var position = Position { offset: 0u64, line: 1u64, column: 1u64 }
     while current != null && current != global {
         let owner = current!
-        var entry = owner.symbols.get_first()
+        var entry = assignment_first(owner)
         while entry != null {
             let symbol = entry!
             if symbol.kind is SymbolKind.Local || symbol.kind is SymbolKind.Field {
@@ -105,7 +128,7 @@ func loop_validate(scope: SemanticScope, source: SourceFile) -> Result<unit> {
                     position = frame.write_position
                 }
             }
-            entry = symbol.scope.get_next()
+            entry = assignment_next(owner, symbol)
         }
         current = assignment_parent(owner)
     }
@@ -132,7 +155,7 @@ func loop_step(scope: SemanticScope, source: SourceFile, step: LoopStep) -> Resu
     var current: SemanticScope? = scope
     while current != null && current != global {
         let owner = current!
-        var entry = owner.symbols.get_first()
+        var entry = assignment_first(owner)
         while entry != null {
             let symbol = entry!
             if symbol.kind is SymbolKind.Local || symbol.kind is SymbolKind.Field {
@@ -186,7 +209,7 @@ func loop_step(scope: SemanticScope, source: SourceFile, step: LoopStep) -> Resu
                     }
                 }
             }
-            entry = symbol.scope.get_next()
+            entry = assignment_next(owner, symbol)
         }
         current = assignment_parent(owner)
     }

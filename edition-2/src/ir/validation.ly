@@ -1,6 +1,13 @@
 package compiler
 import "common"
 
+func ir_matches_release(actual: IrKind, t: SemanticType) -> bool {
+    let expected = ir_release_kind(t)
+    return ((expected is FreeArray && actual is FreeArray) ||
+        (expected is Unref && actual is Unref) ||
+        (expected is DropRecord && actual is DropRecord))
+}
+
 func ir_clear_types(program: IrProgram) {
     var index = program.output_types.get_length()
     while index != 0u64 {
@@ -95,14 +102,11 @@ func ir_valid_destruction(function: IrFunction, owner: SemanticSymbol) -> bool {
         let call: IrNode = next!
         next = call.parent.get_next()
     }
-    var member: SyntaxNode? = owner.declaration.get_child()!.children.get_last()
-    while member != null {
-        let node: SyntaxNode = member!
-        member = node.parent.get_previous()
-        if !(node.kind is SyntaxKind.Field) {
-            continue
-        }
-        let field = node.declared_symbol.get_parent()!
+    let members = owner.member_scope.get_child()!
+    var index = members.fields.get_length()
+    while index != 0u64 {
+        index -= 1u64
+        let field = members.fields.get_at(index)
         if !semantic_owned_contents(field.semantic_type!) {
             continue
         }
@@ -112,7 +116,7 @@ func ir_valid_destruction(function: IrFunction, owner: SemanticSymbol) -> bool {
         }
         let place: IrNode = next!
         next = place.parent.get_next()
-        if (next == null || !(next!.kind is FreeArray || next!.kind is DropRecord || next!.kind is Unref) ||
+        if (next == null || !ir_matches_release(next!.kind, field.semantic_type!) ||
             next!.operands.get_first()!.definition.get_parent() != place) {
             return false
         }

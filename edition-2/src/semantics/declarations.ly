@@ -461,9 +461,8 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
             let field_type = semantic_read_type(analysis, source, global,
                 node.children.get_first()!)?
             let field = SemanticSymbol(members, node, name, SymbolKind.Field, field_type, true)
-            if record {
-                members.fields.append(field)
-            }
+            // Physical order is independent of the scope used for lookup.
+            members.fields.append(field)
             if semantic_body(field) != null {
                 if !record {
                     return Result<unit>.Err(semantic_error(analysis, source,
@@ -542,25 +541,24 @@ func semantic_layouts(analysis: SemanticAnalysis) -> Result<unit> {
             declaration = node.parent.get_next()
             // Only now are all forward-declared record fields available.
             if node.kind is SyntaxKind.Class {
-                var child: SyntaxNode? = node.children.get_first()
-                while child != null {
-                    let field: SyntaxNode = child!
-                    child = field.parent.get_next()
-                    if field.kind is SyntaxKind.Field {
-                        let member: SemanticSymbol = field.declared_symbol.get_parent()!
-                        let leaf = semantic_array_leaf(member.semantic_type!)
-                        let record = leaf.kind is Tuple || leaf.kind is Struct
-                        if semantic_ordinary_handle(leaf, null) {
-                            semantic_clear_layout(analysis)
-                            return Result<unit>.Err(semantic_error(analysis, file,
-                                field.span.start, 304u32, "Unmanaged ordinary handles cannot be stored in fields."))
-                        }
-                        let handle = (member.semantic_type == leaf && (leaf.kind is Class || leaf.kind is Nullable))
-                        if (!record && !handle && !(leaf.kind is Bool) && semantic_integer_width(leaf.kind) == 0u64) {
-                            semantic_clear_layout(analysis)
-                            return Result<unit>.Err(semantic_error(analysis, file,
-                                field.span.start, 306u32, "Unsupported semantic construct: Field."))
-                        }
+                let members = node.declared_symbol.get_parent()!.member_scope.get_child()!
+                var index = 0u64
+                while index < members.fields.get_length() {
+                    let member = members.fields.get_at(index)
+                    index += 1u64
+                    let field = member.declaration.get_child()!
+                    let leaf = semantic_array_leaf(member.semantic_type!)
+                    let record = leaf.kind is Tuple || leaf.kind is Struct
+                    if semantic_ordinary_handle(leaf, null) {
+                        semantic_clear_layout(analysis)
+                        return Result<unit>.Err(semantic_error(analysis, file,
+                            field.span.start, 304u32, "Unmanaged ordinary handles cannot be stored in fields."))
+                    }
+                    let handle = (member.semantic_type == leaf && (leaf.kind is Class || leaf.kind is Nullable))
+                    if (!record && !handle && !(leaf.kind is Bool) && semantic_integer_width(leaf.kind) == 0u64) {
+                        semantic_clear_layout(analysis)
+                        return Result<unit>.Err(semantic_error(analysis, file,
+                            field.span.start, 306u32, "Unsupported semantic construct: Field."))
                     }
                 }
             } else if node.kind is SyntaxKind.Struct {

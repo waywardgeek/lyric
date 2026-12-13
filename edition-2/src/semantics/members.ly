@@ -12,16 +12,15 @@ func semantic_constructor(function: SemanticSymbol) -> SemanticSymbol? {
 }
 
 func semantic_reset_fields(owner: SemanticSymbol) {
-    var current = owner.member_scope.get_child()!.symbols.get_first()
-    while current != null {
-        let field = current!
-        current = field.scope.get_next()
-        if field.kind is SymbolKind.Field {
-            field.definitely_assigned = false
-            field.possibly_assigned = false
-            field.assignment_frames.truncate(0u64)
-            field.loop_frames.truncate(0u64)
-        }
+    let members = owner.member_scope.get_child()!
+    var index = 0u64
+    while index < members.fields.get_length() {
+        let field = members.fields.get_at(index)
+        index += 1u64
+        field.definitely_assigned = false
+        field.possibly_assigned = false
+        field.assignment_frames.truncate(0u64)
+        field.loop_frames.truncate(0u64)
     }
 }
 
@@ -31,23 +30,19 @@ func semantic_complete_constructor(analysis: SemanticAnalysis, source: SourceFil
     if owner == null {
         return Result<unit>.Ok(())
     }
-    // The hash index is intentionally unordered; diagnostics use source order.
-    let declaration = owner!.declaration.get_child()!
-    var current: SyntaxNode? = declaration.children.get_first()
-    while current != null {
-        let member: SyntaxNode = current!
-        current = member.parent.get_next()
-        if member.kind is SyntaxKind.Field {
-            let field = member.declared_symbol.get_parent()!
-            if !field.definitely_assigned {
-                let spelling = field.name.get_name()
-                var message: [u8] = []
-                append_text(message, "Field '")
-                append_text(message, spelling)
-                append_text(message, "' is not definitely initialized.")
-                return Result<unit>.Err(semantic_error(analysis, source,
-                    semantic_position(source, site), 328u32, message))
-            }
+    let members = owner!.member_scope.get_child()!
+    var index = 0u64
+    while index < members.fields.get_length() {
+        let field = members.fields.get_at(index)
+        index += 1u64
+        if !field.definitely_assigned {
+            let spelling = field.name.get_name()
+            var message: [u8] = []
+            append_text(message, "Field '")
+            append_text(message, spelling)
+            append_text(message, "' is not definitely initialized.")
+            return Result<unit>.Err(semantic_error(analysis, source,
+                semantic_position(source, site), 328u32, message))
         }
     }
     return Result<unit>.Ok(())

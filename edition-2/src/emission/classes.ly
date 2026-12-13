@@ -6,7 +6,7 @@ import "common"
 func emission_class_storage(var output: [u8], object_class: SemanticSymbol,
     layout: ClassLayout) {
     let id = object_class.output_id
-    let declaration: SyntaxNode = object_class.declaration.get_child()!
+    let members = object_class.member_scope.get_child()!
     let aos = layout is ClassLayout.Aos
     if aos {
         append_text(output, f"struct ly_c{id}_record {{\n")
@@ -20,19 +20,16 @@ func emission_class_storage(var output: [u8], object_class: SemanticSymbol,
     if !aos {
         append_text(output, f"}} ly_c{id}_meta;\nstatic ly_array ly_c{id}_slots;\n")
     }
-    var cursor = declaration.children.get_first()
-    while cursor != null {
-        let member: SyntaxNode = cursor!
-        cursor = member.parent.get_next()
-        if member.kind is SyntaxKind.Field {
-            let field = member.declared_symbol.get_parent()!
-            if aos {
-                append_text(output, "    ")
-                append_text(output, emission_storage_type(field.semantic_type!))
-                append_text(output, f" f{field.output_id};\n")
-            } else {
-                append_text(output, f"static ly_array ly_f{field.output_id};\n")
-            }
+    var index = 0u64
+    while index < members.fields.get_length() {
+        let field = members.fields.get_at(index)
+        index += 1u64
+        if aos {
+            append_text(output, "    ")
+            append_text(output, emission_storage_type(field.semantic_type!))
+            append_text(output, f" f{field.output_id};\n")
+        } else {
+            append_text(output, f"static ly_array ly_f{field.output_id};\n")
         }
     }
     if aos {
@@ -58,9 +55,9 @@ func emission_class_storage(var output: [u8], object_class: SemanticSymbol,
         append_text(output, f"        uint64_t index = ly_c{id}_used;\n")
         append_text(output, "        if (index > UINT32_MAX) ly_fail(\"LYR007\", site, \"allocation too large\");\n")
         append_text(output, f"        ly_class_reserve(&ly_c{id}_slots, index + 1, sizeof(ly_c{id}_meta), site);\n")
-        emission_columns(output, declaration, true)
+        emission_columns(output, members, true)
         append_text(output, f"        value = (uint32_t)index;\n        ++ly_c{id}_used;\n    }}\n")
-        emission_columns(output, declaration, false)
+        emission_columns(output, members, false)
         append_text(output, f"    ((ly_c{id}_meta *)ly_c{id}_slots.data)[value] = (ly_c{id}_meta){{.state = 1")
     }
     if object_class.counted_class {
@@ -70,20 +67,17 @@ func emission_class_storage(var output: [u8], object_class: SemanticSymbol,
 }
 
 // New indices need capacity; both new and recycled slots need clean storage.
-func emission_columns(var output: [u8], declaration: SyntaxNode, reserve: bool) {
-    var cursor = declaration.children.get_first()
-    while cursor != null {
-        let member: SyntaxNode = cursor!
-        cursor = member.parent.get_next()
-        if member.kind is SyntaxKind.Field {
-            let field = member.declared_symbol.get_parent()!
-            let name = emission_storage_type(field.semantic_type!)
-            let id = field.output_id
-            if reserve {
-                append_text(output, f"        ly_class_reserve(&ly_f{id}, index + 1, sizeof({name}), site);\n")
-            } else {
-                append_text(output, f"    (({name} *)ly_f{id}.data)[value] = ({name}){{0}};\n")
-            }
+func emission_columns(var output: [u8], members: SemanticScope, reserve: bool) {
+    var index = 0u64
+    while index < members.fields.get_length() {
+        let field = members.fields.get_at(index)
+        index += 1u64
+        let name = emission_storage_type(field.semantic_type!)
+        let id = field.output_id
+        if reserve {
+            append_text(output, f"        ly_class_reserve(&ly_f{id}, index + 1, sizeof({name}), site);\n")
+        } else {
+            append_text(output, f"    (({name} *)ly_f{id}.data)[value] = ({name}){{0}};\n")
         }
     }
 }
