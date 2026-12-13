@@ -5,7 +5,7 @@ alias std.relations as relations
 enum IrKind {
     Region, If, While, Break, Continue, Return, Yield,
     Constant, Local, Borrow, AddressOf, SelectIndex, SelectTuple, SelectStruct, SelectField, Load, Store, Call, NewObject, DestroyObject, ReclaimObject,
-    Unary, Binary, Convert, Copy, Move, Ref, Unref, NewTuple, NewStruct, DropTuple, NewArray, FreeArray,
+    Unary, Binary, Convert, Copy, Move, Ref, Unref, NewTuple, NewStruct, DropRecord, NewArray, FreeArray,
     ArrayLength, ArrayCapacity, ArrayReserve, ArrayResize, ArrayTruncate, ArrayPush
 }
 enum IrRole { None, Body, Condition, Then, Else }

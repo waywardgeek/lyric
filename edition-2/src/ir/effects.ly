@@ -320,26 +320,7 @@ func ir_leaf_class(node: IrNode) -> SemanticSymbol? {
     return leaf.class_symbol.get_child()
 }
 
-// Unlike ownership of backing storage, possible finalization follows
-// array elements too. A tuple can contain several different classes.
-func ir_has_counted(t: SemanticType) -> bool {
-    var leaf = t
-    while leaf.kind is Array {
-        leaf = leaf.element.get_parent()!
-    }
-    if leaf.kind is Class {
-        return leaf.class_symbol.get_child()!.counted_class
-    }
-    var index = 0u64
-    while index < leaf.components.get_length() {
-        let part = leaf.components.get_at(index)
-        if ir_has_counted(part.target.get_parent()!) { return true }
-        index += 1u64
-    }
-    return false
-}
-
-// A proper inline component cannot have its enclosing tuple type.
+// A proper inline component cannot have its enclosing record type.
 func ir_whole_slot(root: IrNode, slot: IrNode, depth: u64) -> bool {
     return depth == 0u64 && root.semantic_type.get_parent() == slot.semantic_type.get_parent()
 }
@@ -354,7 +335,7 @@ func ir_occupied(node: IrNode) -> bool {
 func ir_occupancy(node: IrNode) {
     if node.kind is Store || node.kind is ArrayPush {
         let target = node.operands.get_first()!.definition.get_parent()!
-        if !ir_has_counted(target.semantic_type.get_parent()!) { return }
+        if !semantic_has_counted(target.semantic_type.get_parent()!) { return }
         var depth = 0u64
         let root = ir_storage_root(target, ref depth)
         let value = node.operands.get_last()!.definition.get_parent()!
@@ -366,13 +347,13 @@ func ir_occupancy(node: IrNode) {
         return
     }
     let selected = node.semantic_type.get_parent()
-    if selected == null || !ir_has_counted(selected!) { return }
+    if selected == null || !semantic_has_counted(selected!) { return }
     if node.kind is Local {
         let symbol = node.symbol.get_parent()
         node.occupied = symbol == null || symbol!.parameter_function.get_parent() != null
     } else if node.kind is Borrow {
         node.occupied = node.operands.get_first() == null
-    } else if node.kind is NewArray || node.kind is NewTuple {
+    } else if node.kind is NewArray || node.kind is NewTuple || node.kind is NewStruct {
         node.occupied = false
         var current = node.operands.get_first()
         while current != null {
@@ -448,7 +429,7 @@ func ir_object_inputs(function: IrFunction, node: IrNode) -> Result<unit> {
         // Empty cleanup is harmless. Whole stores initialize even through
         // aliases. An indexed store still needs its containing array.
         if !(root.kind is SelectField) && ir_whole_slot(root, value, depth) {
-            if node.kind is DropTuple || node.kind is FreeArray || node.kind is Unref {
+            if node.kind is DropRecord || node.kind is FreeArray || node.kind is Unref {
                 if ir_owner(root) { root.unavailable = true }
                 continue
             }
@@ -517,7 +498,7 @@ func ir_import_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect
                 continue
             }
             let actual = ir_actual(node, changed)
-            if ir_has_counted(actual.semantic_type.get_parent()!) {
+            if semantic_has_counted(actual.semantic_type.get_parent()!) {
                 var depth = 0u64
                 let root = ir_storage_root(actual, ref depth)
                 root.occupied = true
@@ -537,20 +518,14 @@ func ir_import_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect
 
 func ir_release_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect?,
     local: bool, t: SemanticType) -> Result<unit> {
-    var leaf = t
-    while leaf.kind is Array {
-        leaf = leaf.element.get_parent()!
-    }
-    if leaf.kind is Class {
-        let owner: SemanticSymbol = leaf.class_symbol.get_child()!
-        if owner.counted_class {
-            ir_import_effects(function, node, focus, local, owner)?
-        }
-    }
+    // Importing effects can ask another contents question. Finish the
+    // type walk first; no symbol can retire during this IR pass.
+    var classes: [SemanticSymbol] = []
+    semantic_release_classes(t, classes)
     var index = 0u64
-    while index < leaf.components.get_length() {
-        let part = leaf.components.get_at(index)
-        ir_release_effects(function, node, focus, local, part.target.get_parent()!)?
+    while index < len(classes) {
+        let owner: SemanticSymbol = classes[index]
+        ir_import_effects(function, node, focus, local, owner)?
         index += 1u64
     }
     return Result<unit>.Ok(())
@@ -596,14 +571,14 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
         ir_import_effects(function, node, focus, local, node.symbol.get_parent())?
     } else if node.kind is NewObject {
         ir_import_effects(function, node, focus, local, null)?
-    } else if (node.kind is Unref || node.kind is DropTuple || node.kind is FreeArray ||
+    } else if (node.kind is Unref || node.kind is DropRecord || node.kind is FreeArray ||
         node.kind is ArrayResize || node.kind is ArrayTruncate) {
         let holder = node.operands.get_first()!.definition.get_parent()!
         var depth = 0u64
         let root = ir_storage_root(holder, ref depth)
         if root.occupied {
             if (ir_whole_slot(root, holder, depth) &&
-                (node.kind is DropTuple || node.kind is FreeArray || node.kind is Unref)) {
+                (node.kind is DropRecord || node.kind is FreeArray || node.kind is Unref)) {
                 root.occupied = false
             }
             ir_release_effects(function, node, focus, local, holder.semantic_type.get_parent()!)?
@@ -611,7 +586,7 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
     }
     // Establish the result after applying effects to earlier values.
     if local { node.object_dead = false }
-    if (node.kind is DropTuple || node.kind is FreeArray || node.kind is ArrayReserve || node.kind is ArrayResize ||
+    if (node.kind is DropRecord || node.kind is FreeArray || node.kind is ArrayReserve || node.kind is ArrayResize ||
         node.kind is ArrayTruncate || node.kind is ArrayPush) {
         let address = node.operands.get_first()!.definition.get_parent()!
         if local {
@@ -640,13 +615,13 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) 
         let address: IrNode = candidate!
         let leaf = ir_leaf_class(address)
         let selected = address.semantic_type.get_parent()
-        var needed = selected != null && ir_has_counted(selected!)
+        var needed = selected != null && semantic_has_counted(selected!)
         if local || focus != null {
             needed = needed || address.kind is Borrow || address.kind is SelectIndex || address.kind is SelectTuple || address.kind is SelectStruct
         }
         if local {
             needed = (needed || ir_owner(address) || leaf != null || address.kind is SelectField ||
-                address.kind is AddressOf || (selected != null && selected!.kind is Tuple &&
+                address.kind is AddressOf || (selected != null && semantic_aggregate(selected!.kind) &&
                 semantic_ordinary_handle(selected!, null)))
         }
         if needed { function.captures.prepend(address) }

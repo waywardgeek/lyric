@@ -50,11 +50,11 @@ func emission_array(output: ref [u8], source: SourceFile, node: IrNode) -> Resul
     let holder: IrNode = node.operands.get_first()!.definition.get_parent()!
     let array = holder.semantic_type.get_parent()!
     let place = emission_place(source, holder)
-    if array.kind is Tuple {
+    if array.kind is Tuple || array.kind is Struct {
         let name = emission_storage_type(array)
         if kind is Move {
             append_text(ref output, f"t{id} = {place};\n{place} = ({name}){{0}};\n")
-        } else if kind is DropTuple && node.origin != null {
+        } else if kind is DropRecord && node.origin != null {
             append_text(ref output, f"{name}_drop(&{place}, ")
             emission_site(ref output, source, node.origin!)
             append_text(ref output, ");\n")

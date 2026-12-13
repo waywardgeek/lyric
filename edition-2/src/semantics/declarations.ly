@@ -28,19 +28,12 @@ func semantic_unique(analysis: SemanticAnalysis, source: SourceFile,
 // Resolve canonical scalar and nested array types; acquisition is separate.
 func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<SemanticType> {
-    return semantic_resolve_type(analysis, source, scope, node, false)
-}
-
-// Resolve all dependencies for layout, but only executable records elsewhere.
-func semantic_resolve_type(analysis: SemanticAnalysis, source: SourceFile,
-    scope: SemanticScope, node: SyntaxNode, allow_struct: bool) -> Result<SemanticType> {
     if (node.kind is SyntaxKind.TypeName) {
         let name = semantic_name(source, node)
         let symbol = scope_lookup_at(scope, name, node.span.start.offset)
         if symbol != null {
             if (symbol!.kind is SymbolKind.Type || symbol!.kind is SymbolKind.Class ||
-                (symbol!.kind is SymbolKind.Struct && (allow_struct ||
-                    semantic_plain_record(analysis, symbol!.semantic_type!)))) {
+                symbol!.kind is SymbolKind.Struct) {
                 return Result<SemanticType>.Ok(symbol!.semantic_type!)
             }
         }
@@ -52,13 +45,13 @@ func semantic_resolve_type(analysis: SemanticAnalysis, source: SourceFile,
         let first: SyntaxNode = node.children.get_first()!
         // Only the singleton tuple carries a comma token on the group.
         if first.parent.get_next() == null && !node.has_text {
-            return semantic_resolve_type(analysis, source, scope, first, allow_struct)
+            return semantic_read_type(analysis, source, scope, first)
         }
         var key = semantic_type_key(ScalarKind.Tuple)
         var child = node.children.get_first()
         while child != null {
             let part: SyntaxNode = child!
-            let component = semantic_resolve_type(analysis, source, scope, part, allow_struct)?
+            let component = semantic_read_type(analysis, source, scope, part)?
             key.parts.push(component)
             child = part.parent.get_next()
         }
@@ -69,8 +62,8 @@ func semantic_resolve_type(analysis: SemanticAnalysis, source: SourceFile,
         }
     }
     if (node.kind is SyntaxKind.ArrayType) {
-        let element = semantic_resolve_type(analysis, source, scope,
-            node.children.get_first()!, allow_struct)?
+        let element = semantic_read_type(analysis, source, scope,
+            node.children.get_first()!)?
         if (semantic_integer_width(element.kind) != 0u64 ||
             element.kind is ScalarKind.Bool || semantic_aggregate(element.kind) ||
             element.kind is ScalarKind.Class || element.kind is ScalarKind.Struct) {
@@ -259,15 +252,8 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
                     node.span.start, 306u32, "Unsupported semantic construct: Field."))
             }
             let record = symbol.kind is SymbolKind.Struct
-            let field_type = semantic_resolve_type(analysis, source, global,
-                node.children.get_first()!, record)?
-            let leaf = semantic_array_leaf(field_type)
-            let stored_tuple = leaf.kind is ScalarKind.Tuple && !semantic_ordinary_handle(leaf, null)
-            if (!record && !stored_tuple && !(leaf.kind is ScalarKind.Bool) &&
-                semantic_integer_width(leaf.kind) == 0u64) {
-                return Result<unit>.Err(semantic_error(analysis, source,
-                    node.span.start, 306u32, "Unsupported semantic construct: Field."))
-            }
+            let field_type = semantic_read_type(analysis, source, global,
+                node.children.get_first()!)?
             let field = SemanticSymbol(members, node, name, SymbolKind.Field, field_type, true)
             if record {
                 members.fields.append(field)
@@ -339,7 +325,25 @@ func semantic_layouts(analysis: SemanticAnalysis) -> Result<unit> {
         while declaration != null {
             let node: SyntaxNode = declaration!
             declaration = node.parent.get_next()
-            if node.kind is SyntaxKind.Struct {
+            // Only now are all forward-declared record fields available.
+            if node.kind is SyntaxKind.Class {
+                var child: SyntaxNode? = node.children.get_first()
+                while child != null {
+                    let field: SyntaxNode = child!
+                    child = field.parent.get_next()
+                    if field.kind is SyntaxKind.Field {
+                        let member: SemanticSymbol = field.declared_symbol.get_parent()!
+                        let leaf = semantic_array_leaf(member.semantic_type!)
+                        let record = leaf.kind is Tuple || leaf.kind is Struct
+                        if ((!record && !(leaf.kind is Bool) && semantic_integer_width(leaf.kind) == 0u64) ||
+                            semantic_ordinary_handle(leaf, null)) {
+                            semantic_clear_layout(analysis)
+                            return Result<unit>.Err(semantic_error(analysis, file,
+                                field.span.start, 306u32, "Unsupported semantic construct: Field."))
+                        }
+                    }
+                }
+            } else if node.kind is SyntaxKind.Struct {
                 let symbol: SemanticSymbol = node.declared_symbol.get_parent()!
                 if !semantic_finite(analysis, symbol.semantic_type!, work, unused, false) {
                     result = Result<unit>.Err(semantic_error(analysis, file,

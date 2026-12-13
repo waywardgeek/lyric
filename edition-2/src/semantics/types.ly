@@ -183,43 +183,74 @@ func semantic_has_default(t: SemanticType) -> bool {
     return true
 }
 
-// Null asks about any ordinary handle. A destruction effect instead
-// asks whether the saved value could contain that particular class.
-func semantic_ordinary_handle(t: SemanticType, affected: SemanticSymbol?) -> bool {
-    let value = semantic_array_leaf(t)
-    if value.kind is Class {
-        let owner: SemanticSymbol = value.class_symbol.get_child()!
-        return !owner.counted_class && (affected == null || affected == owner)
+enum ContentQuery { Owned; Ordinary; Counted; Releases }
+
+// A descriptor answers ownership immediately. Other questions follow its
+// elements, so a recursive record can lead back to an earlier queue entry.
+func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticSymbol?,
+    classes: [SemanticSymbol]) -> bool {
+    if !(t.kind is Class) && !semantic_aggregate(t.kind) {
+        return false
     }
-    var index = 0u64
-    while index < value.components.get_length() {
-        let part = value.components.get_at(index)
-        if semantic_ordinary_handle(part.target.get_parent()!, affected) {
-            return true
+    let table = t.table.get_parent()!
+    var cursor = 0u64
+    var found = false
+    table.query_types.append(t)
+    while cursor < table.query_types.get_length() && !found {
+        let current = table.query_types.get_at(cursor)
+        cursor += 1u64
+        if current.kind is Array {
+            if query is Owned {
+                found = true
+            } else {
+                let element = current.element.get_parent()!
+                if element.query_table.get_parent() == null {
+                    table.query_types.append(element)
+                }
+            }
+        } else if current.kind is Class {
+            let owner: SemanticSymbol = current.class_symbol.get_child()!
+            if query is Ordinary {
+                found = !owner.counted_class && (affected == null || affected == owner)
+            } else if query is Releases {
+                if owner.counted_class {
+                    classes.push(owner)
+                }
+            } else {
+                found = owner.counted_class
+            }
+        } else {
+            var index = 0u64
+            while index < semantic_part_count(current) {
+                let part = semantic_part(current, index)
+                if part.query_table.get_parent() == null {
+                    table.query_types.append(part)
+                }
+                index += 1u64
+            }
         }
-        index += 1u64
     }
-    return false
+    while table.query_types.get_length() != 0u64 {
+        let last = table.query_types.get_length() - 1u64
+        table.query_types.remove(table.query_types.get_at(last))
+    }
+    return found
 }
 
-// Follow inline storage only. An array owns its backing, not the
-// transitive closure of the objects reachable through its elements.
+func semantic_ordinary_handle(t: SemanticType, affected: SemanticSymbol?) -> bool {
+    return semantic_contents(t, ContentQuery.Ordinary, affected, [])
+}
+
 func semantic_owned_contents(t: SemanticType) -> bool {
-    if t.kind is Class {
-        return t.class_symbol.get_child()!.counted_class
-    }
-    if !(t.kind is Tuple) {
-        return t.kind is Array
-    }
-    var index = 0u64
-    while index < t.components.get_length() {
-        let position = t.components.get_at(index)
-        if semantic_owned_contents(position.target.get_parent()!) {
-            return true
-        }
-        index += 1u64
-    }
-    return false
+    return semantic_contents(t, ContentQuery.Owned, null, [])
+}
+
+func semantic_has_counted(t: SemanticType) -> bool {
+    return semantic_contents(t, ContentQuery.Counted, null, [])
+}
+
+func semantic_release_classes(t: SemanticType, classes: [SemanticSymbol]) {
+    let collected = semantic_contents(t, ContentQuery.Releases, null, classes)
 }
 
 func semantic_part_count(record: SemanticType) -> u64 {
@@ -239,35 +270,6 @@ func semantic_part(record: SemanticType, index: u64) -> SemanticType {
     }
     let part = record.components.get_at(index)
     return part.target.get_parent()!
-}
-
-// Temporary execution boundary until structs support nested ownership.
-// No other layout walk is active during signature or expression checking.
-func semantic_plain_record(analysis: SemanticAnalysis, root: SemanticType) -> bool {
-    var work: [SemanticType] = [root]
-    var plain = true
-    while len(work) != 0u64 && plain {
-        let top = len(work) - 1u64
-        let record: SemanticType = work[top]
-        work.truncate(top)
-        if record.layout_analysis.get_parent() != null {
-            continue
-        }
-        analysis.layout_types.prepend(record)
-        var index = 0u64
-        while index < semantic_part_count(record) {
-            let part = semantic_part(record, index)
-            if part.kind is Tuple || part.kind is Struct {
-                work.push(part)
-            } else if !(part.kind is Bool) && semantic_integer_width(part.kind) == 0u64 {
-                plain = false
-                break
-            }
-            index += 1u64
-        }
-    }
-    semantic_clear_layout(analysis)
-    return plain
 }
 
 func semantic_aggregate(kind: ScalarKind) -> bool {

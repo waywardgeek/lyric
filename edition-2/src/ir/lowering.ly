@@ -223,7 +223,7 @@ func ir_move(region: IrNode, holder: IrNode, origin: SyntaxNode) -> Result<unit>
 }
 
 func ir_release_kind(t: SemanticType) -> IrKind {
-    if t.kind is Tuple { return IrKind.DropTuple }
+    if t.kind is Tuple || t.kind is Struct { return IrKind.DropRecord }
     return if t.kind is Array { IrKind.FreeArray } else { IrKind.Unref }
 }
 
@@ -895,13 +895,14 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     let input: IrOperand = consumer.operands.get_last()!
                     if input.definition.get_parent()!.result is Address { input.origin = node }
                     formal = parameter.parameter_function.get_next()
-                } else if consumer.kind is NewStruct {
-                    let field = node.binding.get_child()!.symbol.get_parent()!
-                    ir_value_input(region, consumer, value!, field.semantic_type!)?
-                } else if consumer.kind is NewTuple {
-                    let tuple = consumer.semantic_type.get_parent()!
-                    let position = tuple.components.get_at(consumer.operands.get_count())
-                    let component = position.target.get_parent()!
+                } else if consumer.kind is NewStruct || consumer.kind is NewTuple {
+                    let record = consumer.semantic_type.get_parent()!
+                    var index: u64 = consumer.operands.get_count()
+                    if consumer.kind is NewStruct {
+                        let field = node.binding.get_child()!.symbol.get_parent()!
+                        index = field.field_scope.get_index()
+                    }
+                    let component = semantic_part(record, index)
                     if value!.result is Address && semantic_owned_contents(component) {
                         ir_stage_copy(region, value!, node, ref owners)?
                         value = region.children.get_last()!
@@ -937,7 +938,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     }
                     // Until the last input completes, an early exit must still
                     // clean every evaluated holder in the caller.
-                    if (consumer.kind is Call || consumer.kind is NewTuple || (consumer.kind is NewArray &&
+                    if (consumer.kind is Call || consumer.kind is NewStruct || consumer.kind is NewTuple || (consumer.kind is NewArray &&
                         semantic_owned_contents(consumer.semantic_type.get_parent()!.element.get_parent()!))) {
                         ir_transfer_inputs(region, consumer)?
                     }

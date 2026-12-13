@@ -236,7 +236,7 @@ func ir_write_node(output: ref [u8], program: IrProgram, source: SourceFile, nod
         NewStruct => { append_text(ref output, "\"NewStruct\"") }
         NewTuple => { append_text(ref output, "\"NewTuple\"") }
         NewArray => { append_text(ref output, "\"NewArray\"") }
-        DropTuple => { append_text(ref output, "\"DropTuple\"") }
+        DropRecord => { append_text(ref output, "\"DropRecord\"") }
         FreeArray => { append_text(ref output, "\"FreeArray\"") }
         ArrayLength => { append_text(ref output, "\"ArrayLength\"") }
         ArrayCapacity => { append_text(ref output, "\"ArrayCapacity\"") }

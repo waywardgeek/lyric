@@ -43,8 +43,8 @@ func ir_owner(node: IrNode) -> bool {
         return node.kind is Ref || node.kind is NewObject || node.kind is Call || node.kind is If
     }
     let t = node.semantic_type.get_parent()!
-    if t.kind is Tuple {
-        return semantic_owned_contents(t) && (node.kind is NewTuple || node.kind is Copy || node.kind is Call || node.kind is If)
+    if t.kind is Tuple || t.kind is Struct {
+        return semantic_owned_contents(t) && (node.kind is NewStruct || node.kind is NewTuple || node.kind is Copy || node.kind is Call || node.kind is If)
     }
     return ir_array_temporary(node)
 }
@@ -99,9 +99,6 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 var index = 0u64
                 while index < semantic_part_count(record) {
                     let component = semantic_part(record, index)
-                    if record.kind is Struct && !ir_plain_component(component) {
-                        return Result<unit>.Err(Status.error(StatusCode.Internal, "Unsupported IR field type"))
-                    }
                     let part = semantic_array_leaf(component)
                     ir_live_nominal(part, function)?
                     if (part.kind is Tuple || part.kind is Struct) && part.type_output.get_parent() == null {
@@ -122,21 +119,6 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
         cursor = node.function.get_next()
     }
     return Result<unit>.Ok(())
-}
-
-// A nested nominal is checked by the worklist, not dereferenced here.
-func ir_plain_component(part: SemanticType) -> bool {
-    if !(part.kind is Tuple) {
-        return part.kind is Struct || part.kind is Bool || semantic_integer_width(part.kind) != 0u64
-    }
-    var index = 0u64
-    while index < part.components.get_length() {
-        if !ir_plain_component(semantic_part(part, index)) {
-            return false
-        }
-        index += 1u64
-    }
-    return true
 }
 
 func ir_live_nominal(leaf: SemanticType, function: IrFunction) -> Result<unit> {
@@ -169,7 +151,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     if (selected != null && selected!.kind is Array &&
         !(kind is NewArray || kind is Borrow || kind is AddressOf || kind is Local ||
             kind is Copy || kind is Move || kind is Call || kind is If ||
-            kind is SelectIndex || kind is SelectTuple || kind is SelectField)) {
+            kind is SelectIndex || kind is SelectTuple || kind is SelectStruct || kind is SelectField)) {
         return false
     }
     let symbol = node.symbol.get_parent()
@@ -266,13 +248,10 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     if kind is Constant {
         return count == 0u64 && node.result is Value && ir_valid_constant(node.literal, selected!.kind)
     }
-    if kind is NewStruct {
-        if !(node.result is Value && selected!.kind is Struct) {
-            return false
-        }
-        let owner = selected!.class_symbol.get_child()!
-        let members = owner.member_scope.get_child()!
-        if count != members.fields.get_length() {
+    if kind is NewStruct || kind is NewTuple {
+        let record: SemanticType = selected!
+        if (!(node.result is Value) || (kind is NewTuple && !(record.kind is Tuple)) ||
+            (kind is NewStruct && !(record.kind is Struct)) || count != semantic_part_count(record)) {
             return false
         }
         var index = 0u64
@@ -280,30 +259,8 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         while cursor != null {
             let slot: IrOperand = cursor!
             let item: IrNode = slot.definition.get_parent()!
-            let field = members.fields.get_at(index)
-            if !(item.result is Value) || item.semantic_type.get_parent() != field.semantic_type {
-                return false
-            }
-            index += 1u64
-            cursor = slot.consumer.get_next()
-        }
-        return true
-    }
-    if kind is NewTuple {
-        if !(node.result is Value && selected!.kind is Tuple) {
-            return false
-        }
-        let tuple: SemanticType = selected!
-        if count != tuple.components.get_length() {
-            return false
-        }
-        var index = 0u64
-        var cursor = node.operands.get_first()
-        while cursor != null {
-            let slot: IrOperand = cursor!
-            let item: IrNode = slot.definition.get_parent()!
-            let position = tuple.components.get_at(index)
-            if (!(item.result is Value) || item.semantic_type.get_parent() != position.target.get_parent() ||
+            let component = semantic_part(record, index)
+            if (!(item.result is Value) || item.semantic_type.get_parent() != component ||
                 (semantic_owned_contents(item.semantic_type.get_parent()!) && !(item.kind is Move))) {
                 return false
             }
@@ -374,14 +331,15 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
         let use: IrOperand = node.uses.get_first()!
         let sink: IrNode = use.consumer.get_parent()!
-        return sink.kind is Call || sink.kind is NewTuple || sink.kind is NewArray || sink.kind is Return || sink.kind is Yield || ((sink.kind is Store || sink.kind is ArrayPush) && sink.operands.get_last() == use)
+        return sink.kind is Call || sink.kind is NewTuple || sink.kind is NewStruct || sink.kind is NewArray || sink.kind is Return || sink.kind is Yield || ((sink.kind is Store || sink.kind is ArrayPush) && sink.operands.get_last() == use)
     }
-    if kind is DropTuple || (kind is Copy && source.kind is Tuple) {
-        if (!(source.kind is Tuple) || !semantic_owned_contents(source) ||
+    let record_source = source.kind is Tuple || source.kind is Struct
+    if kind is DropRecord || (kind is Copy && record_source) {
+        if (!record_source || !semantic_owned_contents(source) ||
             !(input.result is Address || input.result is Place || ir_owner(input))) {
             return false
         }
-        if kind is DropTuple {
+        if kind is DropRecord {
             return node.result is None && (ir_owner(input) || ir_writable(input))
         }
         return node.result is Value && selected == source

@@ -414,7 +414,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
     let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
     if node.kind is SyntaxKind.Record {
         let name: SyntaxNode = node.children.get_first()!
-        let record = semantic_resolve_type(analysis, source, scope, name, true)?
+        let record = semantic_read_type(analysis, source, scope, name)?
         if !(record.kind is Struct) {
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 node.span.start, 306u32, "Unsupported record construction."))
@@ -454,10 +454,6 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             let value = semantic_expression(analysis, source, scope, expression, field.semantic_type)?
             semantic_require_type(analysis, source, expression, field.semantic_type!, value.semantic_type)?
             current = input.parent.get_next()
-        }
-        if !semantic_plain_record(analysis, record) {
-            return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                node.span.start, 306u32, "Unsupported record fields."))
         }
         return Result<SemanticFact>.Ok(SemanticFact(record, ValueCategory.Value, absent))
     }

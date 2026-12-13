@@ -12,13 +12,12 @@ func emission_record(program: IrProgram, selected: SemanticType) {
 
 // The input record is borrowed. Replace each owning descriptor in the
 // result with a deep copy; never release the borrowed bits it started with.
-func emission_tuple_helpers(output: ref [u8], record: SemanticType) {
+func emission_record_operations(output: ref [u8], record: SemanticType) {
     let name = emission_storage_type(record)
     append_text(ref output, f"static inline {name} {name}_copy({name} value, ly_site site) {{\n")
     var field = 0u64
-    while field < record.components.get_length() {
-        let position = record.components.get_at(field)
-        let part = position.target.get_parent()!
+    while field < semantic_part_count(record) {
+        let part = semantic_part(record, field)
         if part.kind is Array {
             var leaf = part
             var depth = 0u64
@@ -44,9 +43,8 @@ func emission_tuple_helpers(output: ref [u8], record: SemanticType) {
     append_text(ref output, f"static inline void {name}_drop({name} *holder, ly_site site) {{\n")
     append_text(ref output, f"    {name} value = *holder;\n    *holder = ({name}){{0}};\n")
     field = 0u64
-    while field < record.components.get_length() {
-        let position = record.components.get_at(field)
-        let part = position.target.get_parent()!
+    while field < semantic_part_count(record) {
+        let part = semantic_part(record, field)
         if part.kind is Array {
             var leaf = part
             var depth = 0u64
@@ -105,7 +103,7 @@ func emission_records(program: IrProgram, output: ref [u8]) {
     }
 }
 
-// Retain and release definitions must be visible before tuple helpers.
+// Retain and release definitions must be visible before record helpers.
 func emission_record_helpers(program: IrProgram, output: ref [u8]) {
     // Helper calls can cross descriptors in either direction.
     var index = 0u64
@@ -126,7 +124,7 @@ func emission_record_helpers(program: IrProgram, output: ref [u8]) {
     while index < program.output_types.get_length() {
         let record = program.output_types.get_at(index)
         if semantic_owned_contents(record) {
-            emission_tuple_helpers(ref output, record)
+            emission_record_operations(ref output, record)
             if record.arrays.get_first() != null {
                 emission_managed_arrays(ref output, record)
             }
