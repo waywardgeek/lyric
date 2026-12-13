@@ -77,7 +77,7 @@ Self-hosting is useful evidence of capability, not proof of correctness or memor
 
 The original reference, original full specification, and multi-class interface redesign are preserved unchanged in `background/`. Earlier reconciliation drafts, frozen sources, and verification receipts are preserved in Git history at commit `d2cf0c0`. Their historical alternatives do not compete with the current rules.
 
-The current design deliberately uses ordinary constructors instead of attach clauses, explicit `value class` instead of inferred lifetime policy or a root modifier, visible interface requirements instead of privileged hidden Collection contracts, and `ref` instead of a second view type. It does not impose an immutable-only restriction on counted values. There is no new declaration-file extension, manual application structural destructor, finalization-view type, or broad effect-annotation language.
+The current design deliberately uses ordinary constructors instead of attach clauses, explicit `value class` instead of inferred lifetime policy or a root modifier, visible interface requirements instead of privileged hidden Collection contracts, and borrowing instead of a second view type. It does not impose an immutable-only restriction on counted values. There is no new declaration-file extension, manual application structural destructor, finalization-view type, or broad effect-annotation language.
 
 The original implementation's admitted unchecked casts, stale references after destruction, and placeholder-supported constructs are not compatibility requirements. Nor are its performance claims established properties of this design. Parser, runtime, safety, and performance claims require their own evidence (Section 18).
 
@@ -132,7 +132,7 @@ Identifiers are case-sensitive. Capitalization does not determine visibility, ty
 
 Newlines terminate statements except inside parentheses and square brackets. Wrap a continued expression in parentheses; an operator at the end of a line does not introduce implicit continuation. Declaration clauses remain on the same logical line. Braces delimit blocks; semicolons may explicitly separate statements on one line. There is no backslash line continuation. The nearest unmatched delimiter controls newline handling: parentheses, square brackets, and interpolation-expression openings suppress ordinary newlines; nested block/record/dictionary braces restore significant newlines until they close.
 
-`func` declares functions; `fn(T) -> U` spells callable types. Parameters and return values are typed; omission of a return type means `unit`. Local binding types may be inferred. Generic variables must be declared explicitly as in `func identity<T>(value: T) -> T`; they are never inferred from capitalization or a misspelled type name. `let`, `var`, and `ref` have the storage semantics in Section 5. `mut` and `let mut` are not alternate spellings.
+`func` declares functions; `fn(T) -> U` spells callable types. Parameters and return values are typed; omission of a return type means `unit`. Local binding types may be inferred. Generic variables must be declared explicitly as in `func identity<T>(value: T) -> T`; they are never inferred from capitalization or a misspelled type name. `let`, `var`, and `const` have the storage semantics in Section 5. `mut` and `let mut` are not alternate spellings.
 
 ### Library and example naming convention
 
@@ -312,10 +312,10 @@ The concrete recommendations in D1–D5 below are adopted. Explicitly open detai
 
 - **D1 — identifiers and keywords.** UTF-8/XID identifiers, required NFC, case sensitivity, ASCII keyword spellings, and standalone `_` are adopted. Hard words are `func class struct enum interface relation destructor import impl as is type where owns refs ref self from true false null pub let var if else for in while match return break continue yield extends`. They cannot be ordinary identifiers. `value`, `final`, `safe`, `field`, `gen`, and `fn` are contextual in their documented syntactic positions and ordinary names elsewhere. The old exceptions permitting hard keywords as identifiers are not retained. The initial Unicode data version is 16.0.0. Name shadowing is prohibited under Section 5.
 - **D2 — literal edges.** Numeric underscores occur singly between digits, never leading, trailing, or consecutive. Ordinary strings exclude raw newlines. Triple strings contain raw text through the first closing triple quote, with no escape processing; trim only leading/trailing ASCII whitespace (U+0009–U+000D and U+0020), not internal indentation. Source-wide character validation precedes trimming, so prohibited controls cannot be hidden in trimmed text. Backtick symbols contain raw text without escapes or boundary trimming; empty symbols denote the canonical interned empty byte string. Unknown punctuation is a lexical diagnostic. Triple f-strings are not included. Ordinary-string Unicode escapes and source-character exclusions remain as specified above.
-- **D3 — generic priority and header/body braces.** Generic-first parsing is adopted. Direct record/dictionary literals are excluded from unparenthesized `if`, `while`, `for ... in`, `match`, and guard headers. Parentheses and call arguments restore ordinary expressions: `match (Point { x: 1, y: 2 }) { ... }`. A body brace cannot be consumed as a direct header literal.
+- **D3 — generic priority and header/body braces.** Generic-first parsing is adopted. Direct record/dictionary literals are excluded from unparenthesized `if`, `while`, `for ... in`, `match`, and guard headers. Parentheses and call arguments restore ordinary expressions: `match (Point(1, 2)) { ... }`. A body brace cannot be consumed as a direct header literal.
 - **D4 — cast boundaries.** `x as u32 | y` means `(x as u32) | y`; a union target is grouped as `x as (A | B)`. `x as T?` names optional T, while `(x as T)?` applies propagation to a result-producing expression if its type permits it. A dotted target is a qualified type name; use `(x as T).member` for member access after conversion. These parse forms do not authorize arbitrary class/union casts.
 - **D5 — separators and block values.** the nearest unmatched delimiter controls newline handling, so a block within a call has statement newlines. A trailing newline preserves an if/match branch's final expression value; an explicit trailing semicolon discards it. Ordinary function bodies still require explicit non-unit returns, except for the specified success fallthrough of Status and Result<unit> functions. Opening function braces stay on the signature's logical line. `else` may follow newlines but not a separating semicolon. Where requirements use commas; trailing commas are admitted in ordinary lists but not angle lists. CRLF is one logical newline; lone CR is rejected.
-- **D6 — references and patterns.** Proposed: prefix `ref` has unary precedence, so `ref a[i]` references indexed storage and `ref a + b` parses as `(ref a) + b`, subject to checking. Bare enum-pattern names resolve by the matched type, with variant precedence over introducing a binding, without capitalization; see Patterns and optionals. They do not perform ordinary value-expression lookup. Explicit borrowed payload patterns are deferred beyond Chapter 15; that chapter implements immutable copied payload bindings. Their syntax remains unspecified; the payload-borrow safety requirements below remain the contract for future support.
+- **D6 — patterns.** Bare enum-pattern names resolve by the matched type, with variant precedence over introducing a binding, without capitalization; see Patterns and optionals. They do not perform ordinary value-expression lookup. Explicit borrowed payload patterns are deferred beyond Chapter 15; that chapter implements immutable copied payload bindings. Their syntax remains unspecified; the payload-borrow safety requirements below remain the contract for future support.
 
 Generic-first priority selects a syntactically complete generic angle list followed by a call or member continuation before comparison parsing: `a<b>(c)` is generic syntax; `(a < b) > c` requests comparisons. Later type failure does not trigger reinterpretation. `>>` can supply two generic closing brackets; speculative parsing must restore split tokens and source offsets on failure. The review draft does not split `>=` into a generic close and assignment: use separation in that case. Longest applicable punctuation tokens distinguish wrapping assignment, wrapping negation/subtraction, and contiguous `!as` with a word boundary; `!assert` is not a wrapping cast.
 
@@ -347,7 +347,7 @@ Literal syntax is specified in Section 3; numeric conversions and overflow are s
 
 ### Strings are byte arrays
 
-`string` is a transparent standard alias for `[u8]`, not a distinct nominal type or a separate immutable object category. String literals construct fresh writable byte-array owners, including when bound with `let`. Ordinary bindings and parameters borrow existing writable array storage; `const ref` restricts mutation through a readonly path. Explicit `copy` creates logically independent storage, including nested arrays of strings. The `string` alias does not change array mutation, equality, or stable-borrow rules.
+`string` is a transparent standard alias for `[u8]`, not a distinct nominal type or a separate immutable object category. String literals construct fresh writable byte-array owners, including when bound with `let`. Ordinary bindings and parameters borrow existing writable array storage; `const` restricts mutation through a readonly path. Explicit `copy` creates logically independent storage, including nested arrays of strings. The `string` alias does not change array mutation, equality, or stable-borrow rules.
 
 ```lyric
 let original = "hello"
@@ -388,7 +388,6 @@ T | U            tagged union
 (T, U)           tuple
 fn(T) -> U       callable type
 gen T            generator result
-ref T            borrow of existing T storage that must remain stable and valid
 ```
 
 A single-element tuple is supported: its type is `(T,)` and its expression is `(value,)`. The trailing comma distinguishes a tuple from grouping: `(value)` is the grouped value, not a one-element tuple, and `(T)` does not introduce a tuple type. Empty parentheses `()` remain the unit value described above. This distinction is syntactic and must not depend on expected types or name resolution.
@@ -418,7 +417,7 @@ let second = nested.0.1   // two tuple-field selections, result i32
 let (left, right) = sample
 ```
 
-Tuple field selection has ordinary member/postfix precedence and evaluates its receiver once. Reading a selected value follows that type's ordinary copy/retention rules. Assignment to a tuple field requires mutable storage; borrowing a field uses the ordinary ref rules and depends on the containing tuple storage remaining stable and valid. Selecting a class-reference component does not clone or deep-freeze its object.
+Tuple field selection has ordinary member/postfix precedence and evaluates its receiver once. Reading a selected value follows that type's ordinary copy/retention rules. Assignment to a tuple field requires mutable storage; borrowing a field uses the ordinary borrowing rules and depends on the containing tuple storage remaining stable and valid. Selecting a class-reference component does not clone or deep-freeze its object.
 
 A tuple field selector is not array indexing: `tuple[index]`, including a literal index, is not an alternate tuple-access form. Runtime-indexed heterogeneous tuples are not introduced. Tuple destructuring remains available.
 
@@ -460,9 +459,9 @@ struct Position { x: i32, y: i32 }
 struct Velocity { x: i32, y: i32 }
 
 // In a function body:
-let position = Position { x: 1, y: 2 }
+let position = Position(1, 2)
 // let velocity: Velocity = position  // rejected: distinct nominal types
-let velocity = Velocity { x: position.x, y: position.y }
+let velocity = Velocity(x: position.x, y: position.y)
 ```
 
 Struct fields store values, including nested structs, tuples, owned arrays (including strings), class handles and noncapturing functions. No field, tuple component, array element or other stored payload can hold a borrow of a storage slot, even a read-only one. A class handle identifies an object; it is not an alias to a variable containing that handle.
@@ -478,13 +477,14 @@ struct Point {
 }
 ```
 
-Ordinary struct bindings and parameters borrow existing struct storage by default; fresh construction and explicit `copy` results own their storage. Explicit copying recursively copies the fields, but reference-valued fields retain the same referents and do not extend their lifetimes. Writable reference parameters may also use the explicit `ref` spelling in the type, with an explicit reference expression at the call site:
+Ordinary struct bindings and parameters borrow existing storage. Fresh construction and explicit `copy` results own their storage. Recursive copying duplicates array backing, preserves class identity and retains counted handles in the new owner. A writable parameter selects the original slot:
 
 ```lyric
-func translate(point: ref Point, dx: f64) {
+func translate(var point: Point, dx: f64) {
     point.x = point.x + dx
 }
-translate(ref p, 3.0)
+// In a function body:
+translate(p, 3.0)
 ```
 
 Structs may have methods without acquiring object identity, class allocation, or an object lifetime. An instance method's unannotated `self` has the enclosing struct type and follows the ordinary aggregate-parameter default: it borrows mutable caller storage, rather than copying the struct. Changes through `self` affect that storage. This is a storage borrow, not a class handle, and obeys ordinary permissions, stable-storage, and last-use rules. The receiver passing mode is part of the signature and must match in a separately supplied body.
@@ -493,7 +493,7 @@ Struct methods follow Section 2's separate declaration/body model. Declare the c
 
 Calls to a method declaring plain `self` use ordinary member syntax, such as `point.sum()` or `point.translate(3, 4)`. Existing receiver storage must permit mutable borrowing, even when a particular body only reads it. A fresh computed struct is kept alive through the call and cleaned up afterward. The receiver storage is selected before later arguments: later in-place updates are visible to the method, but invalidating the selected storage before the call is rejected. Use an explicit `copy` when independent storage is wanted, by binding `var working = copy point` and calling `working.translate(3, 4)`.
 
-Explicit receiver declarations remain available: `self: ref Point` requires `(ref point).method(...)`; `self: const ref Point` requires `(const ref point).method(...)` and forbids writes through the receiver. These explicit forms retain the ordinary reference-argument contract. They are not required for the default mutable borrow of plain `self`.
+`const self: Point` restricts the receiver to reading. A `var self: Point` receiver requires an existing writable slot. Both use ordinary `point.method(...)` syntax. The declaration and any separate implementation must agree on access.
 
 ```lyric
 // Common/Point.ly
@@ -516,7 +516,7 @@ func Point.translate(self, dx: i32, dy: i32) {
 }
 
 // In a function body:
-var point = Point { x: 1, y: 2 }
+var point = Point(1, 2)
 let total = point.sum()             // borrowed receiver; total is 3
 point.translate(3, 4)               // modifies point to x=4, y=6
 var working = copy point
@@ -535,7 +535,7 @@ struct Point {
 
 // Geometry/Point.ly — same package
 func Point.origin() -> Point {
-    return Point { x: 0, y: 0 }
+    return Point(x: 0, y: 0)
 }
 
 // In a function body:
@@ -652,7 +652,7 @@ Methods may be declared in a class and defined separately using qualified names.
 
 ### Construction expressions
 
-Named-field struct construction uses `Point { x: 1.0, y: 2.0 }`. Field names must match exactly, and fields cannot be specified twice. Every field must be supplied unless its declaration explicitly provides a default initializer. A supplied value overrides that field's declaration default. Omitting a field without a declaration default is a compile-time error: the compiler must not invent zero, an empty array, or null merely because the field was omitted.
+Construct structs with the same argument list as a function call. Positional inputs match fields in declaration order. Named inputs follow positional inputs and must match declared names exactly. Each field can be supplied only once. Only fields with explicit defaults may be omitted. An explicit input skips that field's default entirely.
 
 ```lyric
 struct Point {
@@ -661,9 +661,9 @@ struct Point {
 }
 
 // In a function body:
-let first = Point { x: 5 }          // accepted: y defaults to 0
-let second = Point { x: 5, y: 8 }   // accepted: explicit y overrides the default
-// let missing = Point { y: 8 }    // rejected: x has no declaration default
+let first = Point(5)          // accepted: y defaults to 0
+let second = Point(5, y: 8)   // accepted: explicit y overrides the default
+// let missing = Point(y: 8)    // rejected: x has no declaration default
 ```
 
 This rule makes required inputs visible and prevents a forgotten field from silently becoming a plausible but unintended value. It does not change the separate contracts for array-growth defaults or internal cleanup-safe initialization. A declaration default may be an expression, including a function call. For each construction that omits the field, evaluate its default exactly once for that construction. If the field is supplied explicitly, do not evaluate its default. Defaults are not evaluated once at declaration time and cached across instances; their results follow the ordinary value-copy and reference-ownership rules.
@@ -674,8 +674,8 @@ struct Record {
 }
 
 // In a function body; next_id() is a declared function returning u64:
-let generated = Record {}          // evaluates next_id() once
-let supplied = Record { id: 42 }   // does not evaluate next_id()
+let generated = Record()          // evaluates next_id() once
+let supplied = Record(id: 42)   // does not evaluate next_id()
 ```
 
 Struct construction evaluates explicitly supplied field expressions left to right in their written order, preserving each resulting value before evaluating the next expression. It then evaluates defaults for omitted fields in field declaration order. Defaults for supplied fields are skipped. Field declaration order must not reorder explicitly supplied expressions.
@@ -689,7 +689,7 @@ struct Sample {
 
 // Calls supplied_c(), supplied_b(), then default_a(), in that order.
 // default_b() is not called.
-let sample = Sample { c: supplied_c(), b: supplied_b() }
+let sample = Sample(c: supplied_c(), b: supplied_b())
 ```
 
 This preserves visible left-to-right evaluation at the construction site while giving omitted defaults a deterministic order. Default initializers cannot access `self` or read sibling fields of the instance being constructed, whether those fields were supplied explicitly or have earlier defaults. They resolve otherwise available names in their declaration scope, not the caller's local scope, and may call functions under the ordinary rules. Declaration order determines evaluation order; it does not expose a partially initialized instance.
@@ -705,7 +705,13 @@ struct Rectangle {
 
 When fields depend on one another, use an ordinary factory function to calculate their values and construct the struct with explicit named fields. Keeping defaults independent avoids field-dependency graphs, forward-reference rules, and escape of partially initialized `self`.
 
-Struct construction uses named fields only. Positional struct construction is not supported: `Point { 1.0, 2.0 }` is rejected, and `Point(1.0, 2.0)` is not an alternative struct-construction form. Explicit field names make the meaning visible and independent of field declaration order. Use a tuple when an unnamed positional aggregate is intended.
+### Arguments and defaults
+
+Functions, methods, class constructors and struct construction share the `ArgumentList` grammar. `Point(1.0, 2.0)`, `Point(1.0, y: 2.0)` and `Point(y: 2.0, x: 1.0)` supply the same fields. Parentheses replace the earlier brace construction syntax. Binding arguments is independent of how their results are stored.
+
+Bind positional arguments to successive declarations, excluding the receiver. After the first named argument all remaining arguments must be named. Reject unknown names, repeated destinations (including a position supplied again by name), excess inputs and omissions without defaults. A `var` parameter requires an explicit argument, not a default. A receiver cannot be supplied by name.
+
+Evaluate the receiver first, then supplied expressions once in written order. Preserve scalar snapshots and selected borrow targets. Evaluate only the omitted defaults, once each in declaration order, in declaration scope without caller locals, sibling inputs or partial `self`. Check every default even when all calls override it. Arrange the saved inputs in declaration order only after evaluation. A struct stores owned values; a call follows each parameter's access and ownership rules. A field default does not authorize default array growth.
 
 A class with an explicit constructor uses `ClassName(arguments)`. Generic construction uses `ClassName<T>(arguments)`. Field-literal class construction is allowed only when it cannot bypass a required constructor, parent attachment, or initialization invariant. The exact eligibility check must be specified rather than treating all class literals as harmless records.
 
@@ -763,9 +769,9 @@ let (left, right) = pair()
 
 A local declaration without an initializer is permitted only when definite-assignment analysis proves initialization before use. Scalar `let` bindings may be initialized once and cannot subsequently be assigned; scalar `var` bindings are mutable. Neither spelling makes a referenced class object immutable.
 
-Arrays (including strings), tuples, and value structs have distinct ownership and permission rules. A fresh aggregate construction or explicit `copy` result creates writable owned local storage, including when bound with `let`. Binding existing writable aggregate storage instead creates a bounded mutable alias with a fixed target. Both `let alias = owner` and `var alias = owner` select that aliasing behavior: `var` does not make an alias retargetable. Explicit `const ref` selects a readonly alias, including to readonly storage; default mutable borrowing cannot escalate that permission. Scalars and class handles keep their existing value-binding behavior.
+Arrays (including strings), tuples, and value structs have distinct ownership and permission rules. A fresh aggregate construction or explicit `copy` result creates writable owned local storage, including when bound with `let`. Binding existing writable aggregate storage instead creates a bounded mutable alias with a fixed target. Both `let alias = owner` and `var alias = owner` select that aliasing behavior: `var` does not make an alias retargetable. A `const` aggregate parameter accepts read-only storage without copying.
 
-Reference aliases do not own cleanup, extend lifetimes, or escape their permitted scope. Existing `ref`, `const ref`, and `for ref` forms remain available; explicit scalar reference acquisition remains required. Ordinary aggregate fields remain owned fields, not implicit reference fields. Thus identical type spelling can denote owned storage in a field and borrowed storage in a parameter; the declaration context determines the mode.
+Reference aliases do not own cleanup, extend lifetimes, or escape their permitted scope. A `var` parameter selects a writable slot; `for ref` is a loop binding, not an address expression. Ordinary aggregate fields remain owned fields, not implicit reference fields. Thus identical type spelling can denote owned storage in a field and borrowed storage in a parameter; the declaration context determines the mode.
 
 ### Globals and explicit program initialization
 
@@ -786,7 +792,7 @@ No program-exit teardown mechanism is required. Ordinary replacement and explici
 A module may declare `const name: Type = initializer`, optionally prefixed by
 `pub`. The type and initializer are mandatory. This is distinct from mutable
 `var` globals: constants do not introduce startup execution or permit global
-`let` declarations. `const` retains its contextual uses, including `const ref`.
+`let` declarations. `const` retains its contextual uses, including read-only parameters.
 
 Supported constant values are booleans, fixed-width integers, `f32`, `f64`, byte
 strings, and recursively eligible arrays, tuples, and value structs. Every stored
@@ -805,7 +811,7 @@ arbitrary compile-time arithmetic is executed to produce constant data.
 
 Constant backing is recursively immutable static storage. Establishing that
 backing requires no runtime initialization, heap allocation, reference counting,
-or shutdown cleanup. An explicit `const ref` can borrow it without copying;
+or shutdown cleanup. A `const` aggregate parameter can borrow it without copying;
 writable acquisition and assignment through the constant are rejected. Use
 `copy constant` to create independent writable owned storage. Default local or
 parameter borrowing must not turn immutable static storage into a writable alias.
@@ -896,58 +902,32 @@ Failure to allocate a nonzero requested amount of backing storage is fatal: repo
 
 This backing is distinct from the class-property storage described in the object-storage rules. A dynamic-array descriptor in an object and its element backing have separate stability requirements; stability of the descriptor does not establish stability of its elements. Growth, replacement, shrinking, and destruction must obey the stable-storage borrow requirements below, including dependencies through nested arrays and helper calls. In particular, a potentially relocating append or capacity increase cannot cross a still-needed element borrow merely because spare capacity or an in-place allocator result happens to exist at runtime.
 
-### Named references are fixed aliases
+### Fixed targets and scalar snapshots
 
-Default aggregate aliases introduced by either `let alias = owner` or `var alias = owner` also have fixed targets. This does not admit explicit `var alias = ref owner` or make an alias retargetable. Assignment through either admitted alias modifies its selected storage.
-
-A named reference denotes fixed existing storage. Reading it in a value context reads the referenced value; assignment and compound assignment through a writable reference write through to that storage; a read-only reference rejects those writes. A `let` reference binding fixes the storage it denotes, not the contents of mutable source storage. It cannot grant write permission to immutable storage.
+A local binding of an existing array, tuple or struct selects its storage once. Assignment through the binding replaces the selected value; it never redirects the binding. The binding inherits the storage's permissions. `copy` creates independent aggregate storage, not independent objects for class handles inside it.
 
 ```lyric
-var count = 1
-let slot = ref count
-slot = 2
-let snapshot = slot
-let alias = ref slot
-alias += 1
-assert_eq(count, 3)
-assert_eq(snapshot, 2)
-```
-
-Here `snapshot` is an ordinary value copy. `ref slot` aliases the same storage as `slot`; it does not create a reference-to-reference. Forwarding that alias to a reference parameter uses the ordinary explicit argument form, such as `increment(ref slot)`. The alias carries the original storage provenance, permissions, and lifetime obligations; creating it does not revive an invalid reference.
-
-The initial language has no rebindable reference variables. A reference local is declared with `let`, not `var`; `var slot: ref T` and inferred `var slot = ref storage` are rejected. Reference parameters are fixed aliases too. Assignment never retargets an existing reference binding, and a reference expression is not accepted as a retargeting assignment. To denote another location, introduce another binding. In a value context, ordinary reference reads still copy according to the referenced type's value semantics.
-
-For a storage reference, fixed identity means the borrowed storage location, not a recipe for finding a replacement location. It cannot retarget after relocation or storage replacement. Borrowing an array element is distinct from borrowing the variable that holds the array value, as specified below.
-
-The root's lifetime is checked, not automatically extended by inventing a new heap owner. References to local array storage cannot outlive that storage. References to object-owned arrays require the object to remain alive and, in concurrent code, its class lock to remain held. Global roots have program lifetime but still require protection against concurrent mutation.
-
-### Read-only borrowing
-
-A read-only borrow names existing storage without granting writes through that access path. It may borrow immutable or mutable storage, including arrays and fixed-length windows. Reading copies values under the ordinary value rules; the borrow itself neither copies the whole source nor extends its lifetime. It remains a fixed alias with the same stable-storage, bounds, active-payload, nonescape, and owner-lifetime obligations as other references.
-
-Writes, compound assignment, resize, whole-value replacement, and forwarding to a writable-reference parameter through a read-only borrow are rejected. A writable borrow may supply a read-only requirement, but a read-only borrow cannot be promoted to writable access. These permissions survive helper calls, captures, and specialization. A read-only array borrow permits inspection of its value elements, not writes to nested value storage through that path.
-
-Read-only access is not deep object immutability: reading a class-reference value does not freeze that separate object. Nor does a read-only borrow freeze the source against mutation through another permitted alias. It observes the current contents of the same valid storage; mutations through another alias are allowed only when they preserve that storage and satisfy all other safety requirements. In concurrent code, read-only access still requires protection against conflicting writes and destruction.
-
-Accepted behavior includes inspecting a let-bound array without acquiring writable access, and passing a mutable array to a helper requiring only read access. Rejected behavior includes writing through that helper's borrow or forwarding it to a resize-capable helper. Ordinary non-foreign array, tuple, and value-struct parameters instead use the bounded mutable borrowing rules in “Ordinary parameter modes” below. Scalars and class handles retain value parameter behavior; an explicit aggregate `copy` supplies independent storage, not a readonly view.
-
-The read-only type spelling is `const ref T`. At a call, `ref storage` explicitly borrows storage with the access permission required by the declared parameter: `const ref T` accepts initialized immutable or mutable storage, while `ref T` requires writable storage. Explicitly declared `ref` and `const ref` parameters require explicit acquisition at the call. This is distinct from an ordinary non-foreign aggregate parameter, whose unprefixed argument follows the default borrowing rule. Explicit `const ref storage` arguments remain accepted for readonly parameters but are not required in place of `ref storage`. For local aliases, unannotated `let view = ref storage` requests writable access; `let view = const ref storage` or an explicit `const ref T` annotation requests read-only access. `const` remains contextual only in the complete pair.
-
-```lyric
-func inspect(bytes: const ref [u8]) {
-    // Inspect existing bytes without copying or mutating through this path.
+func increment(var count: i32) {
+    count += 1
 }
+
+func first(const values: [i32]) -> i32 {
+    return values[0]
+}
+
 func example() {
-    let bytes = [65u8, 0u8, 255u8]
-    inspect(ref bytes)
-    let view = const ref bytes
-    inspect(ref view)
+    var counts = [3]
+    let view = counts
+    let before = counts[0]
+    increment(view[0])
+    assert(before == 3)
+    assert(first(counts) == 4)
+    view = [7]
+    assert(counts[0] == 7)
 }
 ```
 
-`const ref view` forwards the same storage without creating a reference-to-reference. A writable reference argument can also satisfy a read-only parameter; the callee receives only read permission. Passing `ref view` to a read-only parameter is allowed; passing it to a writable parameter or acquiring an unannotated writable local alias is rejected. Named read-only aliases use `let`, just like writable fixed aliases. `const ref [u8]` is a read-only reference to an array, not an array of references. Existing restrictions on nested references, escape, and admissible reference storage remain unchanged. This spelling does not introduce borrowed-pattern syntax.
-
-Implementation status: explicit const-reference parameters and local aliases are implemented through parsing, permission checking, lifetime analysis, lowering, and native execution. The retained Chapter 20 checks cover forwarding, generic and separate-body contracts, alias observation without a reference-boundary copy, and read-only native buffer prototypes. Const-reference fields and borrowed-pattern syntax remain outside this increment; these checks are not a proof of general memory safety.
+`before` saves an integer, not a reference to an element. Only the `var` parameter in `increment` selects that writable integer slot. A literal, a conversion or a read-only path cannot supply it. A `const` parameter restricts writes without changing how the argument travels: a scalar is still a snapshot and an existing aggregate is still borrowed. Read-only access can be forwarded to another read-only parameter, not to a writable one. It does not freeze the storage against writes through other paths.
 
 ### Stable-storage borrow requirement
 
@@ -958,42 +938,40 @@ A usable lifetime is not necessarily the whole lexical scope of a reference vari
 Potentially relocating operations such as array growth are initially treated as invalidating regardless of whether a particular execution happens to have spare capacity. An implementation may accept additional cases only when it proves storage and type validity are preserved. The source cannot rely on unproved allocator behavior.
 
 ```lyric
-var numbers = [1, 2]
-let element = ref numbers[0]
-element = 9
-numbers.push(3)          // accepted: element has no later use
-
-var other = [1, 2]
-let held = ref other[0]
-// other.push(3)        // rejected if followed by the use of held below
-held = 9
+var rows = [[1], [2]]
+let row = rows[0]
+row[0] = 9
+rows.push([3])           // accepted: row has no later use
+let held = rows[0]
+// rows.push([4])        // rejected if followed by the use below
+held[0] = 10
 ```
 
 An invalidated borrow is never revived by restoring the array length, inserting a new value at the same index, or reusing an allocation address. Obtain a new reference after the invalidating operation. Index and optional/tag checks occur when obtaining the borrow; invalid acquisition produces checked failure before any invalid access.
 
 ### Array variables, elements, and separate objects
 
-`ref array` borrows the storage holding the array value (its descriptor), not every element in its backing allocation. A writable whole-array reference may resize or replace that array value when its own storage remains stable and no still-needed element, range, or nested-storage borrow would be invalidated. Resize permission alone is not proof that no such borrow exists.
+Binding `let view = array` borrows the storage holding the array value (its descriptor), not every element in its backing allocation. A writable whole-array reference may resize or replace that array value when its own storage remains stable and no still-needed element, range, or nested-storage borrow would be invalidated. Resize permission alone is not proof that no such borrow exists.
 
-`ref array[index]` borrows the selected element's storage. The array and index expressions evaluate once, in the normal left-to-right order, with bounds checking before acquisition. A range borrow similarly selects existing backing storage. These borrows do not follow future replacement allocations. A single-element borrow can be implemented as an ordinary pointer; no particular machine representation is required. A range needs its fixed length for bounds checking, but not a root/index reconstruction mechanism.
+Passing `array[index]` to a `var` parameter borrows the selected element's storage. The array and index expressions evaluate once, in the normal left-to-right order, with bounds checking before acquisition. A range borrow similarly selects existing backing storage. These borrows do not follow future replacement allocations. A single-element borrow can be implemented as an ordinary pointer; no particular machine representation is required. A range needs its fixed length for bounds checking, but not a root/index reconstruction mechanism.
 
 An object reference copied from an array selects the separate class object, not its array slot. Relocating the array need not invalidate that object reference, provided the object itself remains alive. Conversely, destroying the object invalidates its references even if the array slot remains allocated. Counted-element releases and all transitive destruction effects still apply.
 
 ### Nested storage and in-place mutation
 
-For `ref matrix[0][1]`, the checker must account for every enclosing value or owner whose mutation can invalidate the selected element storage. Resizing or replacing the selected inner array, removing or replacing the enclosing value that owns it, and destroying the containing object can invalidate the borrow. Checking only the outermost allocation is insufficient. A conservative implementation may reject uncertain cases; it must not assume nested backing remains valid merely because an outer object is stable.
+When passing `matrix[0][1]` to a `var` parameter, the checker must account for every enclosing value or owner whose mutation can invalidate the selected element storage. Resizing or replacing the selected inner array, removing or replacing the enclosing value that owns it, and destroying the containing object can invalidate the borrow. Checking only the outermost allocation is insufficient. A conservative implementation may reject uncertain cases; it must not assume nested backing remains valid merely because an outer object is stable.
 
 Stable storage does not mean immutable contents. Writing a new integer to an existing integer slot can preserve a borrow to that slot. Replacing an owning array value can free its former element storage and invalidate interior borrows even if the array descriptor's address is unchanged. Reordering values within demonstrably stable slots changes their contents, not the identity of a slot borrow; it is not an element-identity tracking mechanism. Sorting, insertion, removal, or replacement is permitted across a borrow only when all relevant storage, active-type, and transitive destruction requirements are established. There is no blanket permission for every in-place-looking operation.
 
 ```lyric
-var matrix = [[1, 2], [3, 4]]
-let slot = ref matrix[0][1]
-slot = 99                  // accepted: ordinary write to existing storage
-// matrix[0] = [10, 20]     // rejected if slot will be used afterward
-let copied = slot
-matrix[0] = [10, 20]        // accepted: slot has no subsequent use
-let fresh = ref matrix[0][1]
-fresh = 30
+var matrix = [[[1, 2], [3, 4]]]
+let slot = matrix[0][1]
+slot[0] = 99                // ordinary write to existing storage
+// matrix[0] = [[10], [20]] // rejected if slot will be used afterward
+let copied = slot[0]
+matrix[0] = [[10], [20]]    // accepted: slot has no subsequent use
+let fresh = matrix[0][1]
+fresh[0] = 30
 ```
 
 Owner destruction and class-access release retain their existing invalidation rules. Neither another object occupying the same slab slot nor reentering a protected region makes an old borrow usable again.
@@ -1005,7 +983,7 @@ An ordinary array slice `array[low:high]` borrows a fixed-length window. Strings
 ```lyric
 var numbers = [10, 20, 30, 40]
 let middle = numbers[1:3]
-let observed = const ref numbers[1:3]
+let observed = numbers[1:3]
 var saved = copy numbers[1:3]
 middle[0] = 99
 assert(numbers[1] == 99)
@@ -1014,13 +992,13 @@ assert(saved[0] == 20)
 saved.push(50)
 ```
 
-The ordinary window inherits the source's write permission. `ref` explicitly requires writable storage; `const ref` restricts this access path without freezing the source. Even `array[:]` selects the current elements, not the resizable descriptor. Slicing a window uses bounds relative to that window. `copy` creates an independent, resizable array containing just the selected elements. Copy nested arrays recursively and copy object references, not objects, with the usual counted ownership rules.
+The ordinary window inherits the source's write permission. A `const` parameter restricts access through that path without freezing the source. Even `array[:]` selects the current elements, not the resizable descriptor. Slicing a window uses bounds relative to that window. `copy` creates an independent, resizable array containing just the selected elements. Copy nested arrays recursively and copy object references, not objects, with the usual counted ownership rules.
 
 The selected storage must remain allocated, stable, and valid throughout the window's usable lifetime. Each element access is checked against the fixed window length; out-of-window access produces checked failure. Resizing or replacing the source is rejected while the window is still needed if it might invalidate the selected storage. An empty window is valid but does not waive owner-lifetime or invalidation checks.
 
 A window permits reads and, when writable, element writes. It cannot resize or reallocate the backing storage, including via `reserve`. Operations that change the window's length, such as push, pop, clear, or length-changing replacement, are rejected. A source mutation through another alias must preserve the still-needed window's storage; the window cannot be retargeted or extended to make an invalidating operation safe. Owner-lifetime checks, nonescape rules, and continuous class-lock requirements apply just as for other borrowed references.
 
-The window uses the `ref` mechanism, not a new user-visible view category. Its fixed-length permission remains enforced through helper calls using the inferred requirements below. Replacement is subject to the stable-storage requirements in this section.
+The window uses ordinary borrowing, not a new user-visible view category. Its fixed-length permission remains enforced through helper calls using the inferred requirements below. Replacement is subject to the stable-storage requirements in this section.
 
 ### Whole-window assignment
 
@@ -1028,7 +1006,7 @@ Assignment to a writable borrowed window copies an equal-length array value into
 
 ```lyric
 var numbers = [1, 2, 3, 4]
-let destination = ref numbers[1:4]
+let destination = numbers[1:4]
 destination = numbers[0:3]
 assert_eq(numbers, [1, 1, 2, 3])
 ```
@@ -1041,24 +1019,24 @@ A window cannot escape as an owned result. To return an independent range, use `
 
 ### Inferred resize requirements at function boundaries
 
-Apply the same resize checks to implicitly borrowed `[T]` parameters and explicit `ref [T]` parameters. Passing a fixed window does not grant resize permission. The compiler infers whether a function may resize storage denoted by each borrowed parameter. Element reads and writes alone require no resize permission. Operations such as push, pop, clear, or whole-array replacement that may change length require it. A whole-window assignment remains equal-length under the fixed-length window contract and does not grant resize permission.
+Apply the same resize checks to implicitly borrowed `[T]` parameters and `var` array parameters. Passing a fixed window does not grant resize permission. The compiler infers whether a function may resize storage denoted by each borrowed parameter. Element reads and writes alone require no resize permission. Operations such as push, pop, clear, or whole-array replacement that may change length require it. A whole-window assignment remains equal-length under the fixed-length window contract and does not grant resize permission.
 
 ```lyric
-func fill(items: ref [i32], value: i32) {
+func fill(items: [i32], value: i32) {
     for item, index in items {
         items[index] = value
     }
 }
 
-func grow(items: ref [i32]) {
+func grow(items: [i32]) {
     items.push(0)
 }
 
 var numbers = [1, 2, 3, 4]
-let window = ref numbers[1:3]
-fill(ref window, 9)  // accepted: element writes only
-// grow(ref window) // rejected: a fixed window cannot supply resize permission
-grow(ref numbers)   // accepted: window has no subsequent use
+let window = numbers[1:3]
+fill(window, 9)  // accepted: element writes only
+// grow(window) // rejected: a fixed window cannot supply resize permission
+grow(numbers)   // accepted: window has no subsequent use
 ```
 
 Requirements propagate transitively through calls, retaining the actual reference arguments' storage origins and enclosing storage dependencies. Resize requirements must account for every reachable call in recursive groups; generic specialization and callbacks must not hide a resize requirement. The requirement belongs to the affected parameter and nested storage level, not indiscriminately to every array argument. Resizing an independently owned local copy does not require permission to resize the caller's storage. Nested-array operations must identify the affected level; permission to write window elements does not mean permission to change the window's own length.
@@ -1068,11 +1046,11 @@ At a call, the compiler checks that each actual argument supplies the inferred p
 These permissions complement rather than replace stable-borrow checking, bounds checks, and locking. A helper that does not resize may still destroy an owner through another argument. A helper with resize permission may use it only when it does not invalidate any borrow still needed inside or after the call. Overlapping arguments must not erase this obligation.
 
 ```lyric
-func invalid_update(element: ref i32, items: ref [i32]) {
+func invalid_update(var element: i32, items: [i32]) {
     items.push(0)
     element = 7
 }
-// invalid_update(ref numbers[0], ref numbers)
+// invalid_update(numbers[0], numbers)
 // rejected: this call would let push invalidate element before its write
 ```
 
@@ -1085,46 +1063,43 @@ A borrow into an optional or enum/union value requires its payload to be present
 The selected payload storage must then remain live, stable, and valid for its type until the borrow is no longer needed. Clearing the optional, changing the active alternative, or replacing/reconstructing the enclosing payload is rejected across a still-needed interior borrow. The same tag and reused bytes are not sufficient to revive a borrow whose payload lifetime ended. Ordinary writes to fields of the existing active payload can preserve validity.
 
 ```lyric
-struct Point { x: i32, y: i32 }
-var point: Point? = Point { x: 1, y: 2 }
-let x = ref point!.x
-x = 99
-// point = null          // rejected if followed by another use of x
-let copied = x
-point = null             // accepted: x has no later use
-point = Point { x: 10, y: 20 }
-let fresh = ref point!.x // new borrow of the new payload
-fresh = 30
+struct Point { x: i32; y: i32 }
+var point: Point? = Point(1, 2)
+let payload = point!
+payload.x = 99
+// point = null        // rejected before the following read
+let copied = payload.x
+point = null           // accepted after the last use of payload
+point = Point(10, 20)
+let fresh = point!
+fresh.x = 30
 ```
 
 Nested field, array, and payload selections retain all enclosing storage dependencies. Read-only borrowing does not waive stability or active-payload requirements. The precise borrowed-pattern spelling remains open; ordinary value-pattern bindings do not silently become writable aliases.
 
 Copying a class-reference value from a payload acquires a reference to that separate object, not to its containing value slot. Replacing the slot does not retarget that object reference, and any destruction caused by releasing the former value still contributes its full invalidation effects.
 
-### Reference parameters and escape
+### Borrowed parameters and escape
 
 ```lyric
-func increment(value: ref u32) {
+func increment(var value: u32) {
     value += 1
 }
 
 var count: u32 = 0
-increment(ref count)
+increment(count)
 ```
 
-A ref parameter borrows existing storage. A function cannot assume that storage is global or heap-owned; it treats the reference as potentially stack-backed. It cannot return that reference or store it in a persistent location. Passing it to a helper is allowed only when the helper preserves the same nonescape obligation.
+A `var` parameter borrows existing writable storage. A function cannot assume that storage is global or heap-owned; it treats the reference as potentially stack-backed. It cannot return that reference or store it in a persistent location. Passing it to a helper is allowed only when the helper preserves the same nonescape obligation.
 
-In a value context, a scalar read through a reference produces its scalar value. To create an owned aggregate return or global value from borrowed aggregate storage, use explicit `copy`; that recursive independent value does not extend the borrow. A prohibited embedded reference does not become escapable merely because its wrapper is copied. In a reference context, an escaping borrowed reference is rejected rather than silently allocating replacement storage to satisfy a `ref T` result.
+In a value context, a scalar read through a reference produces its scalar value. To create an owned aggregate return or global value from borrowed aggregate storage, use explicit `copy`; that recursive independent value does not extend the borrow. Ordinary results never export a borrowed slot.
 
 ```lyric
-func copy_value(value: ref u32) -> u32 {
+func copy_value(var value: u32) -> u32 {
     return value
 }
 
-// Rejected: the caller may have passed a reference to its stack.
-func escape_reference(value: ref u32) -> ref u32 {
-    return value
-}
+// The result is an integer, never access to the caller's slot.
 ```
 
 An array value copied out of a scope has independent value semantics; the implementation may move storage when safe. Copying a class-reference value does not clone its object and does not waive that object's lifetime rules.
@@ -1135,7 +1110,7 @@ An array value copied out of a scope has independent value semantics; the implem
 - **Object-owned:** the object must outlive the reference. Calls that may destroy its class invalidate held references; no later access is allowed without reacquisition. Class locking prevents concurrent deletion, not same-thread invalidation.
 - **Global:** the slot lives for the program's lifetime. Objects or arrays reached through its contents still have their own destruction and relocation rules. A global slot is not a guarantee that its current target lives forever.
 
-For a reference into an object, invalidation follows the **owner's** class, not the scalar type of the field. A `ref u32` into a Node becomes invalid when Node may be destroyed. This provenance is compiler metadata even though the source type remains `ref u32`.
+For a reference into an object, invalidation follows the **owner's** class, not the scalar type of the field. A writable borrow into a Node becomes invalid when Node may be destroyed. This provenance is compiler metadata even though the source type remains `u32`.
 
 ### Optimization
 

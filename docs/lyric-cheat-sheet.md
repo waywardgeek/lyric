@@ -74,6 +74,12 @@ remain. `--soa` selects layout independently.
 
 ## The 30-Second Version
 
+These examples teach the revised language. Edition 2 supports `var` and
+`const` parameters. The PEG also recognizes named arguments and default
+parameters; the handwritten compiler does not yet implement those calls.
+For the older bootstrap, `Point { x: 0, y: 0 }` is the spelling of `Point()`
+for this particular declaration.
+
 ```lyric
 package demo
 
@@ -87,7 +93,7 @@ func squared_length(p: Point) -> i32 {
 }
 
 func main() {
-    var point = Point{x: 0, y: 0}
+    var point = Point()
     point.x = 3
     point.y = 4
     assert(squared_length(point) == 25)
@@ -96,7 +102,7 @@ func main() {
 ```
 
 Newlines end statements; semicolons separate multiple constructs on one line. `let` fixes a binding, `var` lets
-you reassign, and `const` is compile-time. Comments start with `//`. The entry
+you reassign, and `const` on a declaration defines a compile-time constant. On a parameter, `const` means read-only access. Comments start with `//`. The entry
 point is `func main()`. If that much looks obvious, good — the interesting parts
 are ahead.
 
@@ -112,7 +118,7 @@ are ahead.
 | `[T]` | Growable array of `T` |
 | `(T, U)` | Tuple; access fields as `.0`, `.1`, etc. |
 | `struct`, `class`, `enum` | Named compound types |
-| `ref T`, `const ref T` | Aliases into existing storage |
+| `var x: T`, `const x: T` | Writable caller slot, read-only parameter |
 
 Strings are `[u8]` — byte arrays of UTF-8 text. There is no separate `str` type.
 Indexing a string indexes bytes, not characters. Single-quoted characters like
@@ -135,43 +141,43 @@ declaration public. `if` can produce a value:
 
 ## Borrowing and Copying: Who Owns What?
 
-This is the first place Lyric will surprise you. When you bind an aggregate (a
-struct, an array) to a new name, you get a **borrow** — a view into the same
-storage, not a copy.
+A scalar binding saves a value. Binding an existing array, tuple or struct
+borrows its storage. Use `copy` when you want independent storage instead.
 
 ```lyric
-var values: [i32] = [1, 2, 3]
-let view = values                  // borrows the same storage
-var saved = copy values            // independent copy
-let first = ref values[0]          // writable alias to this slot
-first = 9
-let observed = const ref values[1] // read-only alias (not a snapshot)
-assert(observed == 2)
+func increment(var number: i32) {
+    number += 1
+}
+
+func first(const items: [i32]) -> i32 {
+    return items[0]
+}
+
+func example() {
+    var values = [3, 4]
+    let view = values
+    let saved = copy values
+    let before = values[0]
+    increment(view[0])
+    assert(first(values) == 4)
+    assert(first(saved) == 3)
+    assert(before == 3)
+}
 ```
 
-The mental model:
+`var` on a parameter requires a writable slot of exactly the declared type.
+The caller just names the slot. `const` permits reading but not writing through
+that parameter. A scalar argument is still a snapshot; an aggregate parameter
+still borrows. Calls evaluate arguments once, left to right.
 
-| When you want… | Write… |
-| --- | --- |
-| To use existing storage | `let view = source` |
-| An independent copy | `var saved = copy source` |
-| A writable alias | `let slot = ref source.field` |
-| A read-only alias | `let slot = const ref source.field` |
-| To pass a reference explicitly | `f(ref place)` or `f(const ref place)` |
+The target of a borrow is fixed. `view = [7]` would replace the contents of
+`values`, not redirect `view`. Storage must stay alive and stable through the
+last use. A later argument cannot resize the array behind a selected element.
+The compiler checks this even though you never write an address operator.
 
-References are **fixed-target aliases** — not nullable pointers, not rebindable
-handles. Writing through an alias writes the original. `const ref` restricts
-what *you* can do through that alias; it doesn't freeze anything else. The
-backing storage must stay alive and stable through your last use. Resizing an
-array or destroying an object can invalidate references into it. Recreating an
-object at the same address does not revive them.
-
-Function parameters borrow aggregates by default. Explicit reference parameters
-require acquisition syntax at the call site. Fresh aggregate results own their
-storage. An eligible local can transfer ownership on return without `move` — its
-old binding simply becomes unavailable. To return owned storage from a borrowed
-parameter, use `return copy borrowed_value`. Borrowing a container does not make
-its stored elements nonowning.
+Fresh aggregates own their storage. To return an independent value from a
+borrowed parameter, use `return copy items`. A record stores values, not
+borrowed slots. For persistent shared identity, use a class handle.
 
 ---
 
@@ -266,24 +272,36 @@ loop body returns from the *calling* function.
 
 ## Structs, Methods, and Tuples
 
-Structs are value aggregates — borrowing and copying work the same as arrays.
-A struct method's `self` is a **mutable borrow**, not a value receiver:
+Functions, class constructors and struct construction use the same argument
+syntax. Write positional arguments first, then named ones in any order.
 
 ```lyric
-struct Counter {
-    amount: i32 = 0
-    func increment(self) { self.amount = self.amount + 1 }
-    func read(self: const ref Counter) -> i32 { return self.amount }
+struct Point {
+    x: i32 = 0
+    y: i32 = 0
+    func shift(self, dx: i32 = 0, dy: i32 = 0) {
+        self.x = self.x + dx
+        self.y = self.y + dy
+    }
+    func sum(const self: Point) -> i32 { return self.x + self.y }
 }
 
-var counter = Counter{amount: 0}
-counter.increment()
-println(f"{(const ref counter).read()}")
+func demo() {
+    var point = Point(3, y: 4)
+    point.shift(dy: 2)
+    assert(point.sum() == 9)
+}
 ```
 
-Call methods with the receiver's declared acquisition mode:
-`object.method()`, `(ref object).method()`, or `(const ref object).method()`.
-When you need a method to work on independent storage, use a named explicit copy.
+`Point()` uses both defaults. Explicit inputs run in written order, then
+omitted defaults run afresh in declaration order. Construction stores values;
+plain `self` borrows writable caller storage. `const self` allows a read-only
+receiver. Both use `point.method()` at the call site. To work on independent
+storage, first bind `var working = copy point`.
+
+These are the new language spellings. The PEG recognizes named arguments and
+parameter defaults ahead of compiler support. During migration the older
+compiler uses `Point { x: 3, y: 4 }` and explicit `ref` arguments.
 
 For fields and indices, prefer ordinary assignment. Compound assignment works on
 writable local bindings and named writable aliases, but not on arbitrary
@@ -293,6 +311,13 @@ Tuples use positional fields (`pair.0`). Destructuring and match bindings
 **copy** payloads — they don't create borrowed aliases.
 
 ---
+
+### Passing a function
+
+The function name `square` denotes the callable. `square(5)` calls it.
+A parameter or field of type `fn(i32) -> i32` can take `square` itself;
+there is no address operator. A noncapturing function does not borrow the
+caller's locals. This is the language design, not a Chapter 10 execution example.
 
 ## Classes and Relationships
 
@@ -549,6 +574,11 @@ operations, but not built-in hashing or ordering capabilities.
 ---
 
 ## Standard Library Reference
+
+This section shows the existing library and bootstrap syntax. For example,
+`file.read(ref buffer)` passes a writable slot. In the revised language the
+library declares `var bytes: [u8]` and the caller writes `file.read(buffer)`.
+The old `const ref` aggregate inputs become `const` parameters.
 
 Everything below is imported from the `std` package family. The root `std`
 declarations (`Result`, `Status`, `StatusCode`, `Sym`, capabilities) are
@@ -809,7 +839,7 @@ outside assertions when building with it.
 
 And here's what Lyric deliberately doesn't have:
 
-- Closures or callable values
+- Execution of closures and callable values in the Chapter 10 compiler
 - Variadics
 - Async or concurrency primitives
 - General slice syntax
