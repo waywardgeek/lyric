@@ -227,7 +227,7 @@ Check the subject through the same unevaluated operation as `typeof`. Check only
 
 In a value position, require a value-producing selected block under the existing block rules. Do not infer function return signatures from that value or expand the language's treatment of noncontinuing value expressions as an incidental part of this feature.
 
-Borrow analysis must visit only the selected block. Reuse its outgoing-result snapshot and post-cleanup validation. An unselected array resize cannot invalidate a live reference, but a selected resize still can. A struct carrying a reference to an arm-local variable cannot escape through the arm's result merely because its type was selected statically.
+Borrow analysis must visit only the selected block. Reuse its outgoing-result snapshot and post-cleanup validation. An unselected array resize cannot invalidate a live reference, but a selected resize still can. A struct can carry an ordinary object handle, not a stored reference. Save the struct result before releasing arm locals, then check that it remains usable after their finalizers. For example, if a counted local’s finalizer destroys an `Item`, the class-wide effect can invalidate an `Item` inside the result. Reject the outgoing value even if the caller never reads it. A finalizer that just prints must not invalidate the handle.
 
 ## 7. Lower the selection without losing cleanup
 

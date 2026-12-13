@@ -57,6 +57,14 @@ loop transfers, cleanup ordering, and safe/unsafe lifetime distinctions. Unsafe
 lifetime examples are compile-time rejections, never executed by this runner.
 Malformed headers, arrows and unselected bodies require the parser diagnostic.
 
+Chapter 10 rejects stored references at declaration time. `matchtype-live-handle-result`
+replaces `matchtype-live-borrow-result`: a harmless arm-local finalizer prints
+`drop;` before the caller verifies shared object identity and prints `ok`.
+`matchtype-result-invalidated-by-cleanup` replaces `matchtype-borrow-local-escape`:
+the local’s finalizer destroys another object of the result handle’s class.
+Class-wide destruction requires `LYC330` at the outgoing transfer even without a
+later read. The selected array invalidation check still requires `LYC326`.
+
 Run the independent PEG syntax fixtures with:
 
 ```sh

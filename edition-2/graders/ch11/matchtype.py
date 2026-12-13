@@ -81,12 +81,46 @@ CASES += [
     ('matchtype-owned-result-survives', 'value class Box { func Box(self) {}; final func finish(self) { print("drop") } }; func use() { let result=matchtype 7 { i32 => { let local=Box(); (local,) } }; print("live") }; func main() { use(); print("done") }', b'livedropdone'),
     ('matchtype-unselected-effects', 'func main() { var a=[7]; let p=ref a[0]; matchtype a { [i32] => { assert(p==7) }; _ => { a.resize(9) } }; assert(p==7); print("ok") }', b'ok'),
     ('matchtype-first-match', 'func main() { matchtype<U> 7 { U => { print("first") }; i32 => { print("wrong") }; _ => { print("wrong") } } }', b'first'),
-    ('matchtype-live-borrow-result', 'struct Borrowed { target:ref i32 }; func main() { var n=7; let result=matchtype n { i32 => { Borrowed { target:ref n } } }; n=9; assert(result.target==9); print("ok") }', b'ok'),
+    ('matchtype-live-handle-result', '''class Item {
+    n:i32
+    func Item(self) { self.n=7 }
+}
+struct Holder { target:Item }
+value class Drop {
+    func Drop(self) {}
+    final func finish(self) { print("drop;") }
+}
+func main() {
+    let item=Item()
+    let result=matchtype 7 {
+        i32 => { let local=Drop(); Holder { target:item } }
+    }
+    item.n=9
+    assert(result.target.n==9)
+    item.destroy()
+    print("ok")
+}
+''', b'drop;ok'),
 ]
 NEGATIVE_CASES += [
     ('matchtype-unselected-assignment', 'func main() { var n:i32; matchtype 7 { i32 => {}; _ => { n=9 } }; let read=n }', 'LYC307'),
     ('matchtype-selected-invalidation', 'func main() { var a=[7]; let p=ref a[0]; matchtype a { [i32] => { a.resize(9) } }; let n=p }', 'LYC326'),
-    ('matchtype-borrow-local-escape', 'struct Borrowed { target:ref i32 }; func main() { let result=matchtype 7 { i32 => { var local=9; Borrowed { target:ref local } } }; let n=result.target }', 'LYC326'),
+    ('matchtype-result-invalidated-by-cleanup', '''class Item {
+    n:i32
+    func Item(self) { self.n=7 }
+}
+struct Holder { target:Item }
+value class Drop {
+    func Drop(self) {}
+    final func finish(self) { let other=Item(); other.destroy() }
+}
+func main() {
+    let item=Item()
+    let result=matchtype 7 {
+        i32 => { let local=Drop(); Holder { target:item } }
+    }
+}
+''', 'LYC330'),
     ('matchtype-header-shadow', 'func f<T>(value:T) { matchtype<T> value { T => {} } }; func main() { f(7) }', 'LYC302'),
     ('matchtype-empty-header', 'func main() { matchtype<> 7 { _ => {} } }', 'LYC201'),
     ('matchtype-missing-arrow', 'func main() { matchtype 7 { i32 {} } }', 'LYC201'),
