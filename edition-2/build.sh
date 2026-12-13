@@ -13,8 +13,8 @@ esac
 BOOT_DIR=$(CDPATH= cd -- "$(dirname -- "$LYRIC_BOOTSTRAP")" && pwd)
 OUT="$ROOT/build/O$OPT"
 mkdir -p "$OUT"
-"$DOTNET" "$LYRIC_BOOTSTRAP" --emit-c "$ROOT/src/main.ly" > "$OUT/compiler.c"
-"$DOTNET" "$LYRIC_BOOTSTRAP" --emit-c-header "$ROOT/src/main.ly" > "$OUT/lyric_native.h"
+"$DOTNET" "$LYRIC_BOOTSTRAP" --emit-c --header-out "$OUT/lyric_native.h" \
+    "$ROOT/src/main.ly" > "$OUT/compiler.c"
 # Rename only the generated entry: native.c captures argv and returns its status.
 "$CC" -std=c11 "-O$OPT" -Dmain=lyric_entry -c "$OUT/compiler.c" -o "$OUT/compiler.o"
 "$CC" -std=c11 "-O$OPT" -Wall -Wextra -Werror -c "$ROOT/src/native.c" -o "$OUT/native.o"

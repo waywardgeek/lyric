@@ -843,3 +843,26 @@ moved the count out of the holder scheduled for cleanup: the old finalizer ran
 separate Release bootstrap, plain and nullable handle types both printed
 `call;old;after;new;` at native O0 and O2. This tests cleanup timing, not a
 general reference-count optimizer or the Edition 2 candidate's call lowering.
+
+### Emit C and the native header together
+
+Bill spotted two bootstrap invocations for one compiler build. Header-only
+mode ran the compiler again and discarded the C. The native driver already
+passed two writers to `EmitC`. For `--emit-c --header-out PATH INPUT`, stream
+C to stdout and buffer the header from that same call. After success, write
+and close a new temporary beside PATH before renaming it into place. Reject
+duplicate or misplaced options and an output naming the input. Stop the build
+on failure: even a complete C stream does not prove header publication.
+
+The separate Release bootstrap built the Edition 2 O2 compiler with full
+checking in one invocation. Its candidate parsed 68 of 68 compiler sources;
+checking the entry still stopped at the package declaration (LYC306). A bad
+source preserved an existing header; publication to a directory failed after
+C output and left no temporary. These are not self-hosting or timing results.
+
+The comparison with the two-invocation build **failed** for generated C and
+the executable; the full header matched. On a smaller input even repeated
+standalone commands differed in C and header bytes. We observed differences
+in record numbering and declaration order. That does not explain every
+full-build difference. Keep reproducibility separate from successful linking
+and execution; do not normalize away a failed byte comparison.

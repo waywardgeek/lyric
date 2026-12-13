@@ -85,11 +85,18 @@ internal static class Program
         int optimizationLevel = 0;
         bool optimizationSpecified = false;
         bool debugChecks = false;
+        string? headerPath = null;
         if (args.Length >= 2 && args[0] is "--emit-c" or "--emit-c-header" or "--check" or "--check-library" or "--inspect-ir")
         {
             for (int i = 1; i < args.Length - 1; i += 1)
             {
-                if (args[i] == "--fast" && !fast)
+                if (args[i] == "--header-out" && args[0] == "--emit-c" && !native
+                    && headerPath is null && i + 2 < args.Length
+                    && args[i + 1].Length != 0 && !args[i + 1].StartsWith('-'))
+                {
+                    headerPath = args[++i];
+                }
+                else if (args[i] == "--fast" && !fast)
                 {
                     fast = true;
                 }
@@ -118,7 +125,30 @@ internal static class Program
                     return 2;
                 }
             }
+            if (args[^1] == "--header-out")
+            {
+                Console.Error.WriteLine("error: --header-out requires a path and an input.");
+                return 2;
+            }
             args = new[] { args[0], args[^1] };
+            if (headerPath is not null)
+            {
+                try
+                {
+                    headerPath = Path.GetFullPath(headerPath);
+                    if (String.Equals(headerPath, Path.GetFullPath(args[1]), StringComparison.OrdinalIgnoreCase)
+                        || Path.GetDirectoryName(headerPath) is null)
+                    {
+                        Console.Error.WriteLine("error: expected a separate header output file.");
+                        return 2;
+                    }
+                }
+                catch (Exception error) when (error is IOException or ArgumentException or NotSupportedException)
+                {
+                    Console.Error.WriteLine("error: invalid header output path.");
+                    return 2;
+                }
+            }
         }
 
         if (args.Length == 1 && args[0] == "--unicode-version")
@@ -206,7 +236,8 @@ internal static class Program
             if (diagnostic is null && emitC)
             {
                 TextWriter destination = emitHeader ? TextWriter.Null : native ? nativeSource : Console.Out;
-                TextWriter? headerDestination = emitHeader ? Console.Out : native ? nativeHeader : null;
+                TextWriter? headerDestination = emitHeader ? Console.Out
+                    : native || headerPath is not null ? nativeHeader : null;
                 diagnostic = compilation.EmitC(destination, structureOfArrays, debugChecks, headerDestination, optimizationLevel: optimizationLevel);
             }
             if (diagnostic is not null)
@@ -219,6 +250,37 @@ internal static class Program
                 return 1;
             }
 
+            if (headerPath is not null)
+            {
+                // Publish only a complete header, even on a short write. The caller
+                // must still discard redirected C output on any nonzero exit.
+                try
+                {
+                    string directory = Path.GetDirectoryName(headerPath)!;
+                    string temporary = Path.Combine(directory, Path.GetRandomFileName());
+                    FileStream file = new(temporary, FileMode.CreateNew, FileAccess.Write);
+                    try
+                    {
+                        using (file)
+                        using (StreamWriter writer = new(file))
+                        {
+                            writer.Write(nativeHeader.GetStringBuilder());
+                        }
+                        File.Move(temporary, headerPath, overwrite: true);
+                    }
+                    catch
+                    {
+                        File.Delete(temporary);
+                        throw;
+                    }
+                }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException
+                    or ArgumentException or NotSupportedException)
+                {
+                    Console.Error.WriteLine("error: cannot write native header.");
+                    return 1;
+                }
+            }
             if (native)
             {
                 return BuildExecutable(

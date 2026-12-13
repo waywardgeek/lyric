@@ -22,6 +22,21 @@ keeps its original chapter numbers and results.
 See [the approved sequence and core IR model](../docs/ch09-ir-foundation-plan.md)
 and [the order investigation](../docs/ch08-ch09-order-investigation.md).
 
+### One compilation, two native outputs
+
+`build.sh` requires a bootstrap with `--header-out`. When the Lyric driver
+reaches native header support, preserve this interface for self-hosting:
+
+```sh
+lyric --emit-c --header-out lyric_native.h src/main.ly > compiler.c
+```
+
+Check and lower once. Give one emitter the C stream and an optional header
+writer so both outputs use the same declarations, names and layout decisions.
+Keep C-only and header-only requests available. Publish the completed header
+only after successful emission. On a nonzero exit discard redirected C and do
+not use any existing header. The Chapter 10 candidate is not yet this driver.
+
 ## Edition 1 production history
 
 The status sections below retain original implementation and acceptance records. Their commands, approvals, and verification receipts do not certify Edition 2 or authorize new work.
