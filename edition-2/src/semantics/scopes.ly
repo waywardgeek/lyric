@@ -104,7 +104,12 @@ func scope_lookup_at(scope: SemanticScope, name: Sym, offset: u64) -> SemanticSy
             let symbol = found!
             var visible = true
             if symbol.kind is SymbolKind.Local {
-                let declaration = symbol.declaration.get_child()!
+                // A destructured leaf identifies the symbol, but visibility
+                // starts only after the whole initializer, just as for a name.
+                var declaration: SyntaxNode = symbol.declaration.get_child()!
+                while !(declaration.kind is SyntaxKind.Binding) {
+                    declaration = declaration.parent.get_parent()!
+                }
                 let end = declaration.span.start.offset + declaration.span.byte_length
                 visible = offset >= end
             }

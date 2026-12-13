@@ -147,6 +147,46 @@ func ir_read(region: IrNode, origin: SyntaxNode, address: IrNode, owners: ref [I
     return ir_complete(region, retained, ref owners)
 }
 
+// Written selectors and pattern positions use the same logical ordinal.
+// Selection fixes storage; the consumer decides whether to borrow or read.
+func ir_select_tuple(region: IrNode, origin: SyntaxNode, receiver: IrNode, index: u64) -> Result<unit> {
+    let tuple = receiver.semantic_type.get_parent()!
+    let position = tuple.components.get_at(index)
+    let selection = IrNode(region.function.get_parent()!, IrKind.SelectTuple, IrRole.None,
+        IrResult.Address, position.target.get_parent(), origin)
+    selection.literal = IrLiteral.Integer(false, index)
+    ir_operand(selection, receiver)?
+    return ir_append(region, selection)
+}
+
+// A wildcard skips its destination, never the evaluation of the snapshot.
+func ir_pattern(region: IrNode, pattern: SyntaxNode, snapshot: IrNode, owners: ref [IrNode]) -> Result<unit> {
+    let function = region.function.get_parent()!
+    var child = pattern.children.get_first()
+    var index = 0u64
+    while child != null {
+        let part: SyntaxNode = child!
+        if !(part.kind is SyntaxKind.Wildcard) {
+            ir_select_tuple(region, part, snapshot, index)?
+            let selection: IrNode = region.children.get_last()!
+            if part.kind is SyntaxKind.PatternTuple {
+                ir_pattern(region, part, selection, ref owners)?
+            } else {
+                let symbol = part.declared_symbol.get_parent()!
+                ir_define_storage(region, symbol, ref owners)?
+                ir_load(region, part, selection)?
+                let store = IrNode(function, IrKind.Store, IrRole.None, IrResult.None, null, part)
+                ir_operand(store, symbol.ir_users.get_first()!)?
+                ir_operand(store, region.children.get_last()!)?
+                ir_append(region, store)?
+            }
+        }
+        child = part.parent.get_next()
+        index += 1
+    }
+    return Result<unit>.Ok(())
+}
+
 // A transfer, unlike its source, never has its own cleanup obligation.
 func ir_move(region: IrNode, holder: IrNode, origin: SyntaxNode) -> Result<unit> {
     let transfer = IrNode(region.function.get_parent()!, IrKind.Move, IrRole.None,
@@ -308,7 +348,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
             Statement => {
                 // The empty slot belongs to the block. Save the statement depth
                 // after creating it, before evaluating any initializer temporary.
-                if node.kind is SyntaxKind.Binding {
+                if node.kind is SyntaxKind.Binding && node.declared_symbol.get_parent() != null {
                     let local = node.declared_symbol.get_parent()!
                     if ir_owning_binding(local) {
                         ir_define_storage(region, local, ref owners)?
@@ -338,6 +378,11 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                             if next.kind is SyntaxKind.Annotation {
                                 initializer = next.parent.get_next()
                             }
+                        }
+                        if pattern.kind is SyntaxKind.PatternTuple {
+                            schedule(ref work, LowerStep.FinishBinding, region, node)
+                            schedule(ref work, LowerStep.Expression, region, initializer!)
+                            continue
                         }
                         let symbol = node.declared_symbol.get_parent()!
                         if initializer == null {
@@ -387,6 +432,11 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 }
             }
             FinishBinding => {
+                let pattern: SyntaxNode = node.children.get_first()!
+                if pattern.kind is SyntaxKind.PatternTuple {
+                    ir_pattern(region, pattern, value!, ref owners)?
+                    continue
+                }
                 let symbol = node.declared_symbol.get_parent()!
                 ir_define_storage(region, symbol, ref owners)?
                 if ir_borrowed_storage(symbol) {
@@ -551,12 +601,8 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
             SelectTuple => {
                 let tuple = value!.semantic_type.get_parent()!
                 let index = semantic_tuple_index(source, node, tuple.components.get_length())
-                let selection = IrNode(function, IrKind.SelectTuple, IrRole.None,
-                    IrResult.Address, node.fact!.semantic_type, node)
-                selection.literal = IrLiteral.Integer(false, index)
-                ir_operand(selection, value!)?
-                ir_append(region, selection)?
-                value = selection
+                ir_select_tuple(region, node, value!, index)?
+                value = region.children.get_last()!
             }
             SelectField => {
                 let field = node.binding.get_child()!.symbol.get_parent()!

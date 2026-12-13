@@ -1,6 +1,28 @@
 package compiler
 import "common"
 
+// Parser depth bounds this walk. Only the first occurrence gets a link;
+// checking reports duplicates after the initializer has been checked.
+func semantic_prepare_pattern(source: SourceFile, scope: SemanticScope,
+    pattern: SyntaxNode, declaration: SyntaxNode, mutable_binding: bool) {
+    if pattern.kind is SyntaxKind.PatternTuple {
+        var child = pattern.children.get_first()
+        while child != null {
+            let part: SyntaxNode = child!
+            semantic_prepare_pattern(source, scope, part, part, mutable_binding)
+            child = part.parent.get_next()
+        }
+    } else if pattern.kind is SyntaxKind.PatternName && pattern.children.get_count() == 1u64 {
+        let leaf: SyntaxNode = pattern.children.get_first()!
+        if leaf.kind is SyntaxKind.Name {
+            let name = semantic_name(source, leaf)
+            if scope.symbols.get(name) == null {
+                SemanticSymbol(scope, declaration, name, SymbolKind.Local, null, mutable_binding)
+            }
+        }
+    }
+}
+
 // Preparation establishes identities, not successful checking. Populate all
 // immediate locals before branch frames can enumerate this scope, so frame
 // push/pop membership remains stable even for declarations later in the block.
@@ -19,25 +41,10 @@ func semantic_prepare_block(analysis: SemanticAnalysis, source: SourceFile,
         if !(node.kind is SyntaxKind.Binding) {
             continue
         }
-        let pattern = node.children.get_first()
-        if pattern == null {
-            continue
-        }
-        if !(pattern!.kind is SyntaxKind.PatternName) || pattern!.children.get_count() != 1u64 {
-            continue
-        }
-        let name_node: SyntaxNode = pattern!.children.get_first()!
-        if !(name_node.kind is SyntaxKind.Name) {
-            continue
-        }
-        let name = semantic_name(source, name_node)
-        // Keep only the first declaration for a same-scope name. The ordinary
-        // source-order uniqueness check diagnoses later duplicates, without
-        // discovery either emitting an early error or borrowing their type.
-        if scope.symbols.get(name) == null {
-            SemanticSymbol(scope, node, name, SymbolKind.Local, null,
-                semantic_text(source, node, "var"))
-        }
+        // A plain name declares the statement's one symbol. Each nested
+        // name needs a distinct declaration endpoint on its own leaf.
+        let pattern: SyntaxNode = node.children.get_first()!
+        semantic_prepare_pattern(source, scope, pattern, node, semantic_text(source, node, "var"))
     }
     return scope
 }

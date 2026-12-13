@@ -8,15 +8,17 @@ import "common"
 func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<unit> {
     let pattern: SyntaxNode = node.children.get_first()!
-    if !(pattern.kind is SyntaxKind.PatternName) || pattern.children.get_count() != 1u64 {
-        return Result<unit>.Err(semantic_unsupported(analysis, source, pattern))
+    if !(pattern.kind is SyntaxKind.PatternTuple) {
+        if !(pattern.kind is SyntaxKind.PatternName) || pattern.children.get_count() != 1u64 {
+            return Result<unit>.Err(semantic_unsupported(analysis, source, pattern))
+        }
+        let name_node: SyntaxNode = pattern.children.get_first()!
+        if !(name_node.kind is SyntaxKind.Name) {
+            return Result<unit>.Err(semantic_unsupported(analysis, source, pattern))
+        }
+        let name = semantic_name(source, name_node)
+        semantic_unique(analysis, source, scope, name_node, name)?
     }
-    let name_node: SyntaxNode = pattern.children.get_first()!
-    if !(name_node.kind is SyntaxKind.Name) {
-        return Result<unit>.Err(semantic_unsupported(analysis, source, pattern))
-    }
-    let name = semantic_name(source, name_node)
-    semantic_unique(analysis, source, scope, name_node, name)?
     var next: SyntaxNode? = pattern.parent.get_next()
     var declared: SemanticType? = null
     var mode = Acquisition.Value
@@ -67,6 +69,13 @@ func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
             semantic_position(source, node), 327u32,
             "Reference binding requires an initializer."))
     }
+    if pattern.kind is SyntaxKind.PatternTuple {
+        if next == null || !(mode is Acquisition.Value) {
+            return Result<unit>.Err(semantic_unsupported(analysis, source, pattern))
+        }
+        semantic_pattern(analysis, source, scope, pattern, declared!, false)?
+        return semantic_pattern(analysis, source, scope, pattern, declared!, true)
+    }
     // Preparation established identity; checking alone publishes its type/state.
     let symbol = node.declared_symbol.get_parent()!
     symbol.semantic_type = declared!
@@ -84,6 +93,50 @@ func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
     }
     symbol.definitely_assigned = next != null
     symbol.possibly_assigned = next != null
+    return Result<unit>.Ok(())
+}
+
+// Validate the entire pattern before publishing any assignment state.
+// Walking the bounded syntax again avoids a separate list of proposed locals.
+func semantic_pattern(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
+    pattern: SyntaxNode, component: SemanticType, publish: bool) -> Result<unit> {
+    if pattern.kind is SyntaxKind.Wildcard {
+        return Result<unit>.Ok(())
+    }
+    if pattern.kind is SyntaxKind.PatternTuple {
+        if !(component.kind is Tuple) || component.components.get_length() != pattern.children.get_count() {
+            return Result<unit>.Err(semantic_error(analysis, source, semantic_position(source, pattern),
+                304u32, "Tuple pattern must match the initializer shape."))
+        }
+        var child = pattern.children.get_first()
+        var index = 0u64
+        while child != null {
+            let part: SyntaxNode = child!
+            let position = component.components.get_at(index)
+            semantic_pattern(analysis, source, scope, part, position.target.get_parent()!, publish)?
+            index += 1
+            child = part.parent.get_next()
+        }
+    } else if publish {
+        let symbol = pattern.declared_symbol.get_parent()!
+        symbol.semantic_type = component
+        symbol.owns_aggregate = semantic_aggregate(component.kind)
+        symbol.definitely_assigned = true
+        symbol.possibly_assigned = true
+    } else {
+        if !(pattern.kind is SyntaxKind.PatternName) || pattern.children.get_count() != 1u64 {
+            return Result<unit>.Err(semantic_unsupported(analysis, source, pattern))
+        }
+        let leaf: SyntaxNode = pattern.children.get_first()!
+        if !(leaf.kind is SyntaxKind.Name) {
+            return Result<unit>.Err(semantic_unsupported(analysis, source, pattern))
+        }
+        if pattern.declared_symbol.get_parent() == null {
+            return Result<unit>.Err(semantic_error(analysis, source, leaf.span.start,
+                302u32, "Duplicate declaration in binding."))
+        }
+        semantic_unique(analysis, source, scope, leaf, semantic_name(source, leaf))?
+    }
     return Result<unit>.Ok(())
 }
 
