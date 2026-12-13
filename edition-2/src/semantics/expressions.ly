@@ -443,8 +443,19 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             current = input.parent.get_next()
         }
         if node.children.get_count() != members.fields.get_length() + 1u64 {
-            return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                node.span.start, 304u32, "Missing required field."))
+            // Before descending into expressions, the newest use still
+            // identifies any explicit input belonging to this construction.
+            var position = 0u64
+            while position < members.fields.get_length() {
+                let field = members.fields.get_at(position)
+                let use = field.uses.get_first()
+                if (field.function_scope.get_child() == null &&
+                    (use == null || use!.identifier.get_parent()!.parent.get_parent() != node)) {
+                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                        node.span.start, 304u32, "Missing required field."))
+                }
+                position += 1u64
+            }
         }
         current = name.parent.get_next()
         while current != null {

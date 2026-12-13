@@ -56,7 +56,7 @@ func ir_validate_program(program: IrProgram) -> Result<unit> {
                 owner.nominal_type.get_parent() != owner.semantic_type) {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid destruction owner"))
             }
-        } else if !(owner.kind is Function) || owner.function_scope.get_child() == null {
+        } else if !(owner.kind is Function || owner.kind is Field) || owner.function_scope.get_child() == null {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR function declaration"))
         }
         ir_validate_structure(function)?

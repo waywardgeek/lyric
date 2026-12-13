@@ -588,6 +588,14 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
                     let member: SyntaxNode = next_member!
                     if member.kind is SyntaxKind.Function {
                         semantic_function_body(analysis, source, member)?
+                    } else if member.kind is SyntaxKind.Field {
+                        let field = member.declared_symbol.get_parent()!
+                        let scope = field.function_scope.get_child()
+                        if scope != null {
+                            let expression: SyntaxNode = semantic_body(field)!
+                            let value = semantic_expression(analysis, source, scope!, expression, field.semantic_type)?
+                            semantic_require_type(analysis, source, expression, field.semantic_type!, value.semantic_type)?
+                        }
                     }
                     next_member = member.parent.get_next()
                 }

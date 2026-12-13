@@ -29,6 +29,8 @@ func ir_write_checked(program: IrProgram, output: ref [u8]) {
         if declaration.kind is Class {
             owner = declaration
             append_text(ref output, "{\"kind\":\"Destruction\",\"name\":")
+        } else if declaration.kind is Field {
+            append_text(ref output, "{\"kind\":\"Initializer\",\"name\":")
         } else {
             append_text(ref output, "{\"kind\":\"Source\",\"name\":")
         }
@@ -235,6 +237,7 @@ func ir_write_node(output: ref [u8], program: IrProgram, source: SourceFile, nod
         SelectIndex => { append_text(ref output, "\"SelectIndex\"") }
         Load => { append_text(ref output, "\"Load\"") }
         Store => { append_text(ref output, "\"Store\"") }
+        CallInitializer => { append_text(ref output, "\"CallInitializer\"") }
         Call => { append_text(ref output, "\"Call\"") }
         Unary => { append_text(ref output, "\"Unary\"") }
         Binary => { append_text(ref output, "\"Binary\"") }

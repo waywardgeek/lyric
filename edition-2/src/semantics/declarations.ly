@@ -137,6 +137,14 @@ func semantic_body(function: SemanticSymbol) -> SyntaxNode? {
     if syntax == null {
         syntax = function.declaration.get_child()
     }
+    if function.kind is SymbolKind.Field {
+        let field_type: SyntaxNode = syntax!.children.get_first()!
+        let value = field_type.parent.get_next()
+        if value != null && !(value!.kind is SyntaxKind.Visibility) {
+            return value
+        }
+        return null
+    }
     var part: SyntaxNode? = syntax!.children.get_first()
     while part != null && !(part!.kind is SyntaxKind.Block) {
         part = part!.parent.get_next()
@@ -339,23 +347,21 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
         } else if node.kind is SyntaxKind.Field {
             let name = semantic_name(source, node)
             semantic_unique(analysis, source, members, node, name)?
-            // The parser appends visibility after the type. An initializer is
-            // a different child and remains outside this chapter's field syntax.
-            let field_children = node.children.get_count()
-            var declaration_only = field_children == 1
-            if field_children == 2 {
-                declaration_only = node.children.get_last()!.kind is SyntaxKind.Visibility
-            }
-            if !declaration_only {
-                return Result<unit>.Err(semantic_error(analysis, source,
-                    node.span.start, 306u32, "Unsupported semantic construct: Field."))
-            }
             let record = symbol.kind is SymbolKind.Struct
             let field_type = semantic_read_type(analysis, source, global,
                 node.children.get_first()!)?
             let field = SemanticSymbol(members, node, name, SymbolKind.Field, field_type, true)
             if record {
                 members.fields.append(field)
+            }
+            if semantic_body(field) != null {
+                if !record {
+                    return Result<unit>.Err(semantic_error(analysis, source,
+                        node.span.start, 306u32, "Unsupported semantic construct: Field."))
+                }
+                // The field owns the scope, but lookup starts outside the record.
+                let initializer = SemanticScope(analysis, global, field)
+                source.body_owners.prepend(field)
             }
         } else if (!(node.kind is SyntaxKind.DiscardResult) &&
             !(node.kind is SyntaxKind.Modifier && symbol.counted_class)) {

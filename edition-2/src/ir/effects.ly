@@ -567,7 +567,7 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
         }
     }
     ir_occupancy(node)
-    if node.kind is Call || node.kind is DestroyObject {
+    if node.kind is Call || node.kind is CallInitializer || node.kind is DestroyObject {
         ir_import_effects(function, node, focus, local, node.symbol.get_parent())?
     } else if node.kind is NewObject {
         ir_import_effects(function, node, focus, local, null)?

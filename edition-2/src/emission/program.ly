@@ -267,7 +267,7 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
             index += 1u64
             input = slot.consumer.get_next()
         }
-    } else if kind is Call {
+    } else if kind is Call || kind is CallInitializer {
         let target = node.symbol.get_parent()!
         append_text(ref output, f"t{id} = ")
         if target.builtin is None {

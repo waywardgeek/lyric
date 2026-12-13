@@ -40,11 +40,11 @@ func ir_owner(node: IrNode) -> bool {
         return false
     }
     if ir_counted(node.semantic_type.get_parent()!) {
-        return node.kind is Ref || node.kind is NewObject || node.kind is Call || node.kind is If
+        return node.kind is Ref || node.kind is NewObject || node.kind is Call || node.kind is CallInitializer || node.kind is If
     }
     let t = node.semantic_type.get_parent()!
     if t.kind is Tuple || t.kind is Struct {
-        return semantic_owned_contents(t) && (node.kind is NewStruct || node.kind is NewTuple || node.kind is Copy || node.kind is Call || node.kind is If)
+        return semantic_owned_contents(t) && (node.kind is NewStruct || node.kind is NewTuple || node.kind is Copy || node.kind is Call || node.kind is CallInitializer || node.kind is If)
     }
     return ir_array_temporary(node)
 }
@@ -52,7 +52,7 @@ func ir_owner(node: IrNode) -> bool {
 func ir_array_temporary(node: IrNode) -> bool {
     let kind = node.kind
     return (node.result is Value && node.semantic_type.get_parent()!.kind is Array &&
-        (kind is NewArray || kind is Copy || kind is Call || kind is If))
+        (kind is NewArray || kind is Copy || kind is Call || kind is CallInitializer || kind is If))
 }
 
 // Check all definitions before consulting their types through operands. A
@@ -150,7 +150,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     let selected = node.semantic_type.get_parent()
     if (selected != null && selected!.kind is Array &&
         !(kind is NewArray || kind is Borrow || kind is AddressOf || kind is Local ||
-            kind is Copy || kind is Move || kind is Call || kind is If ||
+            kind is Copy || kind is Move || kind is Call || kind is CallInitializer || kind is If ||
             kind is SelectIndex || kind is SelectTuple || kind is SelectStruct || kind is SelectField)) {
         return false
     }
@@ -215,6 +215,14 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         if count != 1u64 || !(node.result is Address) { return false }
         let captured: IrNode = node.operands.get_first()!.definition.get_parent()!
         return captured.result is Address && captured.semantic_type.get_parent() == selected
+    }
+    if kind is CallInitializer {
+        if (symbol == null || !(symbol!.kind is Field) || symbol!.semantic_type != selected ||
+            count != 0u64 || !(node.result is Value)) {
+            return false
+        }
+        let body = symbol!.ir_body.get_child()
+        return body != null && body!.program.get_parent() == node.function.get_parent()!.program.get_parent()
     }
     if kind is Call || kind is Local || kind is Borrow {
         if symbol == null || symbol!.semantic_type != selected {

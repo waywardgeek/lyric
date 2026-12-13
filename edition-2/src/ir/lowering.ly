@@ -46,7 +46,8 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
                 var member: SyntaxNode? = node.children.get_first()
                 while member != null {
                     let part: SyntaxNode = member!
-                    if part.kind is SyntaxKind.Function {
+                    if (part.kind is SyntaxKind.Function || (part.kind is SyntaxKind.Field &&
+                        part.declared_symbol.get_parent()!.function_scope.get_child() != null)) {
                         ir_declare_body(program, part)?
                     }
                     member = part.parent.get_next()
@@ -326,7 +327,12 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
     }
     let block = semantic_body(declaration)
     var work: [LowerTask] = []
-    schedule(ref work, LowerStep.Block, body, block!)
+    if declaration.kind is Field {
+        schedule(ref work, LowerStep.ReturnValue, body, block!)
+        schedule(ref work, LowerStep.Expression, body, block!)
+    } else {
+        schedule(ref work, LowerStep.Block, body, block!)
+    }
     var loop_depth = 0u64
     var value: IrNode? = null
     while len(work) != 0u64 {
@@ -543,6 +549,10 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
             }
             ReturnValue => {
                 if semantic_owned_contents(declaration.semantic_type!) {
+                    if declaration.kind is Field && value!.result is Address {
+                        ir_stage_copy(region, value!, node, ref owners)?
+                        value = region.children.get_last()!
+                    }
                     ir_move(region, value!, node)?
                     value = region.children.get_last()!
                 }
@@ -939,12 +949,9 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 if next != null && !(consumer.kind is IrKind.Convert) {
                     schedule_input(ref work, region, next!, consumer, formal)
                 } else {
-                    if consumer.kind is NewStruct {
-                        ir_arrange_fields(consumer)?
-                    }
                     // Until the last input completes, an early exit must still
                     // clean every evaluated holder in the caller.
-                    if (consumer.kind is Call || consumer.kind is NewStruct || consumer.kind is NewTuple || (consumer.kind is NewArray &&
+                    if (consumer.kind is Call || consumer.kind is NewTuple || (consumer.kind is NewArray &&
                         semantic_owned_contents(consumer.semantic_type.get_parent()!.element.get_parent()!))) {
                         ir_transfer_inputs(region, consumer)?
                     }
@@ -958,7 +965,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
 
 // The evaluations and conversions already ran in written order. Only now
 // associate fields with saved definitions: nested constructions are finished.
-func ir_arrange_fields(record: IrNode) -> Result<unit> {
+func ir_arrange_fields(region: IrNode, record: IrNode, owners: ref [IrNode]) -> Result<unit> {
     let syntax: SyntaxNode = record.origin!
     let name: SyntaxNode = syntax.children.get_first()!
     var current = name.parent.get_next()
@@ -974,12 +981,14 @@ func ir_arrange_fields(record: IrNode) -> Result<unit> {
     }
     let owner = record.semantic_type.get_parent()!.class_symbol.get_child()!
     let members = owner.member_scope.get_child()!
-    let result = ir_order_fields(record, members)
+    let result = ir_order_fields(region, record, members, ref owners)
     var index = 0u64
     while index < members.fields.get_length() {
         let field = members.fields.get_at(index)
-        let saved: IrNode = field.saved_input.get_parent()!
-        saved.supplied_fields.remove(field)
+        let saved: IrNode? = field.saved_input.get_parent()
+        if saved != null {
+            saved!.supplied_fields.remove(field)
+        }
         index += 1u64
     }
     return result
@@ -987,8 +996,24 @@ func ir_arrange_fields(record: IrNode) -> Result<unit> {
 
 // Redirecting a slot can overwrite a later source. Read from the saved
 // definitions, never from an operand position that we already changed.
-func ir_order_fields(record: IrNode, members: SemanticScope) -> Result<unit> {
+func ir_order_fields(region: IrNode, record: IrNode, members: SemanticScope,
+    owners: ref [IrNode]) -> Result<unit> {
+    // All explicit inputs are saved. Fill the holes in declaration order
+    // before redirecting any slots or moving any earlier owners.
     var index = 0u64
+    while index < members.fields.get_length() {
+        let field = members.fields.get_at(index)
+        if field.saved_input.get_parent() == null {
+            let call = IrNode(region.function.get_parent()!, IrKind.CallInitializer,
+                IrRole.None, IrResult.Value, field.semantic_type, record.origin)
+            ir_select(call, field)?
+            ir_complete(region, call, ref owners)?
+            ir_operand(record, call)?
+            call.supplied_fields.prepend(field)
+        }
+        index += 1u64
+    }
+    index = 0u64
     var cursor = record.operands.get_first()
     while cursor != null {
         let slot: IrOperand = cursor!
@@ -1032,6 +1057,10 @@ func ir_transfer_inputs(region: IrNode, consumer: IrNode) -> Result<unit> {
 // constructor receives a still-detached allocation as its first operand.
 func ir_finish_operation(region: IrNode, operation: IrNode, owners: ref [IrNode],
     value: ref IrNode?) -> Result<unit> {
+    if operation.kind is NewStruct {
+        ir_arrange_fields(region, operation, ref owners)?
+        ir_transfer_inputs(region, operation)?
+    }
     if operation.kind is Call && operation.operands.get_first() != null {
         let first: IrNode = operation.operands.get_first()!.definition.get_parent()!
         if first.kind is NewObject && first.parent.get_parent() == null {
