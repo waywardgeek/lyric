@@ -2,6 +2,15 @@
 
 **Draft 4 — reviewed reconstruction, with approved safety and library upgrades.**
 
+### Ordinary Lyric: the compiler handles addresses
+
+This revision takes precedence over older reference syntax and stored-borrow examples below. It defines the target language, not what the pinned bootstrap accepts. The trusted native interface remains a separate contract.
+
+Programmers select storage by naming a variable, field or element. There is no address-of, dereference or `ref` expression. A scalar binding saves a value. Binding an existing aggregate borrows its fixed storage; assignment through the binding writes there rather than redirecting it. Fresh aggregates and explicit `copy` results own their storage. The compiler must still reject a use after the selected storage expires or becomes unstable, including invalidation during evaluation of later arguments.
+
+Parameter declarations specify access. Calls supply ordinary expressions, not address operators. A function name denotes a callable; parentheses invoke it. For example, `square` can supply an `fn(i32) -> i32` parameter or field, while `square(5)` supplies its result. A noncapturing function does not borrow a caller's locals. A callable cannot circumvent the prohibition on storing borrowed addresses.
+
+
 This document specifies the current Lyric design. It consolidates the main rules and former appendices into one reading order; subsequent approved upgrades are integrated with their affected contracts. The [canonical specification](lyric-language-spec.md) is the current editing target. [Reviews and provenance](reviews/README.md) describe the retained comparisons and how to retrieve the historical reconstruction record from Git.
 
 ## Contents
@@ -456,36 +465,9 @@ let position = Position { x: 1, y: 2 }
 let velocity = Velocity { x: position.x, y: position.y }
 ```
 
-Struct fields may contain ordinary values, owned arrays, class handles, and borrowed `ref T` values. A class handle is not a borrowed storage alias and remains subject to its ordinary class lifetime policy and validity rules. A struct containing a borrow, directly or through nested value components, is a **nonescaping borrow-containing value**.
+Struct fields store values, including nested structs, tuples, owned arrays (including strings), class handles and noncapturing functions. No field, tuple component, array element or other stored payload can hold a borrow of a storage slot, even a read-only one. A class handle identifies an object; it is not an alias to a variable containing that handle.
 
-Borrow-containing structs may be constructed as local values, copied locally, and passed to synchronous functions. They must not be returned or stored in globals, object fields, or arrays. These are conservative initial language restrictions even when a particular target might live longer. Wrapping a borrow-containing struct in another struct, tuple, optional, or other value aggregate preserves the restriction; a wrapper cannot hide an escape. Ordinary structs without contained borrows are not subject to this additional restriction.
-
-Copying such a struct copies its contained aliases, not their referents, and does not retain an owner or extend a target's lifetime. The checker must track contained borrows through local copies, nested aggregates, and synchronous calls. Every target must remain allocated, stable, and valid through the last possible use of any contained alias. Calls, array growth, object destruction, and other invalidating operations cannot be followed by a possible use of an invalid contained borrow. Being local is not by itself proof of safety; an unknown reference argument remains potentially stack-backed rather than acquiring an invented owning lifetime.
-
-```lyric
-struct BorrowedInt {
-    target: ref i32
-}
-
-func read(holder: BorrowedInt) -> i32 {
-    return holder.target           // copies the referred-to integer, not the borrow
-}
-
-func example() -> i32 {
-    var number: i32 = 7
-    let holder = BorrowedInt { target: ref number }
-    let duplicate = copy holder    // copies the wrapper; number is still the referent
-    return read(duplicate)         // borrows the wrapper; returns an ordinary integer
-}
-
-// Rejected: a borrow-containing struct cannot be returned.
-// func escape() -> BorrowedInt {
-//     var number: i32 = 7
-//     return BorrowedInt { target: ref number }
-// }
-```
-
-Passing a struct by `ref`, using a reference receiver, and borrowing a field also remain subject to the ordinary stable-storage rules. Supporting borrow-containing structs requires aggregate-aware escape and invalidation analysis; scalar-reference support alone does not establish this behavior.
+To update a caller's slot, accept a writable parameter. To share persistent identity, use a class. For example, a point can contain two coordinates, but not the addresses of two variables. Copying a point never creates an implicit route back to those variables. This keeps value records from becoming a second way to build pointer graphs.
 
 A simple struct declaration is:
 
@@ -1249,7 +1231,21 @@ cleanup; an escaping reference to expired arm-local storage is rejected.
 
 ### Ordinary parameter modes
 
-Plain struct-method `self` uses the same mutable aggregate-borrow default described below. Explicitly annotated receiver forms retain their explicit acquisition syntax; see **Methods and separate bodies**.
+A plain scalar parameter receives a value. `var` selects an initialized, writable caller slot of exactly the declared type, without conversion or a temporary. `const` restricts access through the parameter to reading; it does not freeze unrelated aliases. Plain struct-method `self` borrows writable storage. These modes belong to the signature, not the call expression.
+
+```lyric
+func increment(var count: u64) {
+    count += 1u64
+}
+
+func example() {
+    var counts = [0u64]
+    increment(counts[0])
+    assert(counts[0] == 1u64)
+}
+```
+
+Evaluate the index once and select the slot before evaluating later arguments. Reject a later argument that invalidates that selection. A literal or a narrower integer cannot supply this `var` parameter: updating an intermediate value would lose the caller's update.
 
 Ordinary non-foreign parameters of array, tuple, and value-struct types are bounded mutable references by default. Their canonical parameter mode is established with their type, including generic specializations and separate declaration/body pairs. An unprefixed argument selects existing writable storage without copying, or supplies a scoped owner for a fresh construction or explicit `copy` result. Mutable borrowing cannot select a constant or readonly path. An explicitly declared `const ref` parameter instead permits readonly access; explicit scalar reference parameters still require reference acquisition.
 

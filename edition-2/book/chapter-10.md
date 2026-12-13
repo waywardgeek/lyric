@@ -39,6 +39,8 @@ The earlier declaration-syntax and IR-body relationships remain in use: field in
 
 ## Introduction
 
+> **Language revision — storage stays under compiler control.** The [ordinary Lyric rules](../../lyric-language-spec.md#ordinary-lyric-the-compiler-handles-addresses) supersede the contained-reference portions of this chapter, including §6 and the alias-copy walkthrough. Do not implement a graph of stored borrows. Reject reference fields at declaration, even in unused structs. Preserve ordinary aggregate borrowing, ownership of stored values, class handles and the ordered lifetime checks on actual caller storage. An IR address is still needed to update an element selected before later arguments; it is not a source-language value. Earlier `ref` spellings and grader inventories below describe the pre-migration compiler, not verification of the new rules.
+
 An array gives us many values of one type. A tuple or struct lets us put different values together. That sounds like a small extension until the components own storage or borrow it.
 
 Consider a struct containing an array and a reference. Explicitly copying the struct copies the array’s owned storage, but preserves the reference without copying or owning its target. Replacing an owning struct releases its old owned contents without destroying that borrowed target. Ordinary aggregate bindings and parameters borrow storage instead of making private copies; writes through them can affect the caller. Even a genuinely independent copy can still reach caller storage through its reference fields.
