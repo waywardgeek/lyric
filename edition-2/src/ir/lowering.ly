@@ -278,13 +278,14 @@ func ir_destruction(body: IrNode, owner: SemanticSymbol, unit_type: SemanticType
             continue
         }
         let field = node.declared_symbol.get_parent()!
-        if field.semantic_type!.kind is Array {
+        if semantic_owned_contents(field.semantic_type!) {
             let place = IrNode(function, IrKind.SelectField, IrRole.None, IrResult.Place,
                 field.semantic_type, node)
             ir_select(place, field)?
             ir_operand(place, receiver)?
             ir_append(body, place)?
-            let release = IrNode(function, IrKind.FreeArray, IrRole.None, IrResult.None, null, node)
+            let release = IrNode(function, ir_release_kind(field.semantic_type!),
+                IrRole.None, IrResult.None, null, node)
             ir_operand(release, place)?
             ir_append(body, release)?
         }

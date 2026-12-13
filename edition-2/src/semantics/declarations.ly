@@ -252,21 +252,16 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
             }
             let field_type = semantic_read_type(analysis, source, global,
                 node.children.get_first()!)?
-            var scalar = field_type
-            while scalar.element.get_parent() != null {
-                scalar = scalar.element.get_parent()!
-            }
-            let plain_tuple = (field_type.kind is ScalarKind.Tuple && !semantic_owned_contents(field_type) &&
-                !semantic_ordinary_handle(field_type, null))
-            if (!plain_tuple && !(scalar.kind is ScalarKind.Bool) &&
-                semantic_integer_width(scalar.kind) == 0u64) {
+            let leaf = semantic_array_leaf(field_type)
+            let stored_tuple = leaf.kind is ScalarKind.Tuple && !semantic_ordinary_handle(leaf, null)
+            if (!stored_tuple && !(leaf.kind is ScalarKind.Bool) &&
+                semantic_integer_width(leaf.kind) == 0u64) {
                 return Result<unit>.Err(semantic_error(analysis, source,
                     node.span.start, 306u32, "Unsupported semantic construct: Field."))
             }
             let field = SemanticSymbol(members, node, name, SymbolKind.Field, field_type, true)
-        } else if node.kind is SyntaxKind.Modifier && semantic_text(source, node, "value") {
-            symbol.counted_class = true
-        } else if !(node.kind is SyntaxKind.DiscardResult) {
+        } else if (!(node.kind is SyntaxKind.DiscardResult) &&
+            !(node.kind is SyntaxKind.Modifier && symbol.counted_class)) {
             return Result<unit>.Err(semantic_error(analysis, source,
                 node.span.start, 306u32, "Unsupported semantic construct: Class."))
         }
@@ -295,6 +290,11 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                 semantic_unique(analysis, file, global, node, name)?
                 let nominal = canonical_nominal(table, const ref node, name)
                 let symbol = SemanticSymbol(global, node, name, SymbolKind.Class, nominal, false)
+                // Earlier fields may need the ownership policy of this class.
+                let first = node.children.get_first()
+                if first != null && first!.kind is SyntaxKind.Modifier {
+                    symbol.counted_class = semantic_text(file, first!, "value")
+                }
                 nominal.class_symbol.insert(symbol)
                 file.body_owners.prepend(symbol)
                 // The isolated qualified namespace is also owned by analysis;

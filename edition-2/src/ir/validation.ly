@@ -97,7 +97,7 @@ func ir_valid_destruction(function: IrFunction, owner: SemanticSymbol) -> bool {
             continue
         }
         let field = node.declared_symbol.get_parent()!
-        if !(field.semantic_type!.kind is Array) {
+        if !semantic_owned_contents(field.semantic_type!) {
             continue
         }
         if (next == null || !(next!.kind is SelectField) || next!.symbol.get_parent() != field ||
@@ -106,7 +106,7 @@ func ir_valid_destruction(function: IrFunction, owner: SemanticSymbol) -> bool {
         }
         let place: IrNode = next!
         next = place.parent.get_next()
-        if (next == null || !(next!.kind is FreeArray) ||
+        if (next == null || !(next!.kind is FreeArray || next!.kind is DropTuple) ||
             next!.operands.get_first()!.definition.get_parent() != place) {
             return false
         }
