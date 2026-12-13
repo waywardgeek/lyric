@@ -21,6 +21,10 @@ func emission_c_type(kind: ScalarKind) -> [u8] {
             assert(false)
             ""
         }
+        Struct => {
+            assert(false)
+            ""
+        }
         Class => {
             assert(false)
             ""

@@ -24,6 +24,7 @@ func semantic_type_tag(kind: ScalarKind) -> u64 {
         ScalarKind.Array => { return 12u64 }
         ScalarKind.Class => { return 13u64 }
         ScalarKind.Tuple => { return 14u64 }
+        ScalarKind.Struct => { return 15u64 }
     }
 }
 
@@ -48,7 +49,7 @@ pub func SemanticType.key_equals(self, key: TypeKey) -> bool {
         self.components.get_length() != len(key.parts)) {
         return false
     }
-    if self.kind is ScalarKind.Class {
+    if self.nominal_name != null {
         return key.nominal == self
     }
     var index = 0u64
@@ -65,9 +66,10 @@ pub func SemanticType.key_equals(self, key: TypeKey) -> bool {
 func SemanticType.SemanticType(self, table: CanonicalTypes, kind: ScalarKind,
     key: TypeKey, nominal_name: Sym?) {
     self.kind = kind
+    self.layout_active = false
     self.nominal_name = nominal_name
     // Initialize every field before exposing self in the nominal lookup key.
-    if kind is ScalarKind.Class {
+    if nominal_name != null {
         self.hash_value = nominal_name!.get_hash() !* 31u64 !+ key.tag
         key.nominal = self
     } else {
@@ -87,7 +89,8 @@ func SemanticType.SemanticType(self, table: CanonicalTypes, kind: ScalarKind,
 }
 
 func canonical_type(table: CanonicalTypes, kind: ScalarKind) -> SemanticType {
-    assert(!(kind is ScalarKind.Array) && !(kind is ScalarKind.Class) && !(kind is ScalarKind.Tuple))
+    assert(!(kind is ScalarKind.Array) && !(kind is ScalarKind.Class) &&
+        !(kind is ScalarKind.Struct) && !(kind is ScalarKind.Tuple))
     let key = semantic_type_key(kind)
     let existing = table.entries.get(key)
     if existing != null {
@@ -138,8 +141,9 @@ func canonical_nominal(table: CanonicalTypes, declaration: const ref SyntaxNode,
     }
     // A declaration is the uniqueness check: different declarations with the
     // same spelling deliberately allocate distinct permanent identities.
-    let key = semantic_type_key(ScalarKind.Class)
-    let created = SemanticType(table, ScalarKind.Class, key, name)
+    let kind = if declaration.kind is SyntaxKind.Struct { ScalarKind.Struct } else { ScalarKind.Class }
+    let key = semantic_type_key(kind)
+    let created = SemanticType(table, kind, key, name)
     declaration.nominal_type = created
     return created
 }
@@ -165,7 +169,7 @@ func semantic_array_leaf(t: SemanticType) -> SemanticType {
 // A descriptor defaults to empty without constructing any elements.
 // Inline components must each supply an observable default value.
 func semantic_has_default(t: SemanticType) -> bool {
-    if t.kind is Class {
+    if t.kind is Class || t.kind is Struct {
         return false
     }
     var index = 0u64
@@ -323,6 +327,7 @@ func semantic_scalar_name(kind: ScalarKind) -> [u8] {
         F64 => { "f64" }
         Array => { "array" }
         Class => { "class" }
+        Struct => { "struct" }
         Tuple => { "tuple" }
     }
 }
@@ -330,7 +335,7 @@ func semantic_scalar_name(kind: ScalarKind) -> [u8] {
 // Each pending tuple position tells us which sibling comes next. A null
 // entry closes an array. Shared component types have no unique way back.
 func semantic_type_name(semantic_type: SemanticType) -> [u8] {
-    if semantic_type.kind is ScalarKind.Class {
+    if semantic_type.nominal_name != null {
         return semantic_type.nominal_name!.get_name()
     }
     if !(semantic_type.kind is ScalarKind.Array || semantic_type.kind is ScalarKind.Tuple) {
@@ -353,7 +358,7 @@ func semantic_type_name(semantic_type: SemanticType) -> [u8] {
             current = first.target.get_parent()!
             continue
         }
-        let name = if current.kind is ScalarKind.Class {
+        let name = if current.nominal_name != null {
             current.nominal_name!.get_name()
         } else {
             semantic_scalar_name(current.kind)

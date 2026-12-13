@@ -584,7 +584,7 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
                 current = declaration.parent.get_next()
                 continue
             }
-            if declaration.kind is SyntaxKind.Class {
+            if declaration.kind is SyntaxKind.Class || declaration.kind is SyntaxKind.Struct {
                 var next_member: SyntaxNode? = declaration.children.get_first()
                 while next_member != null {
                     let member: SyntaxNode = next_member!

@@ -28,11 +28,19 @@ func semantic_unique(analysis: SemanticAnalysis, source: SourceFile,
 // Resolve canonical scalar and nested array types; acquisition is separate.
 func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<SemanticType> {
+    return semantic_resolve_type(analysis, source, scope, node, false)
+}
+
+// Until value lowering supports records, resolve struct dependencies only
+// inside struct declarations, including under arrays and tuples.
+func semantic_resolve_type(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, node: SyntaxNode, allow_struct: bool) -> Result<SemanticType> {
     if (node.kind is SyntaxKind.TypeName) {
         let name = semantic_name(source, node)
         let symbol = scope_lookup_at(scope, name, node.span.start.offset)
         if symbol != null {
-            if (symbol!.kind is SymbolKind.Type || symbol!.kind is SymbolKind.Class) {
+            if (symbol!.kind is SymbolKind.Type || symbol!.kind is SymbolKind.Class ||
+                (allow_struct && symbol!.kind is SymbolKind.Struct)) {
                 return Result<SemanticType>.Ok(symbol!.semantic_type!)
             }
         }
@@ -44,13 +52,13 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
         let first: SyntaxNode = node.children.get_first()!
         // Only the singleton tuple carries a comma token on the group.
         if first.parent.get_next() == null && !node.has_text {
-            return semantic_read_type(analysis, source, scope, first)
+            return semantic_resolve_type(analysis, source, scope, first, allow_struct)
         }
         var key = semantic_type_key(ScalarKind.Tuple)
         var child = node.children.get_first()
         while child != null {
             let part: SyntaxNode = child!
-            let component = semantic_read_type(analysis, source, scope, part)?
+            let component = semantic_resolve_type(analysis, source, scope, part, allow_struct)?
             key.parts.push(component)
             child = part.parent.get_next()
         }
@@ -61,11 +69,11 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
         }
     }
     if (node.kind is SyntaxKind.ArrayType) {
-        let element = semantic_read_type(analysis, source, scope,
-            node.children.get_first()!)?
+        let element = semantic_resolve_type(analysis, source, scope,
+            node.children.get_first()!, allow_struct)?
         if (semantic_integer_width(element.kind) != 0u64 ||
             element.kind is ScalarKind.Bool || semantic_aggregate(element.kind) ||
-            element.kind is ScalarKind.Class) {
+            element.kind is ScalarKind.Class || element.kind is ScalarKind.Struct) {
             return Result<SemanticType>.Ok(canonical_array(element))
         }
     }
@@ -250,11 +258,12 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
                 return Result<unit>.Err(semantic_error(analysis, source,
                     node.span.start, 306u32, "Unsupported semantic construct: Field."))
             }
-            let field_type = semantic_read_type(analysis, source, global,
-                node.children.get_first()!)?
+            let record = symbol.kind is SymbolKind.Struct
+            let field_type = semantic_resolve_type(analysis, source, global,
+                node.children.get_first()!, record)?
             let leaf = semantic_array_leaf(field_type)
             let stored_tuple = leaf.kind is ScalarKind.Tuple && !semantic_ordinary_handle(leaf, null)
-            if (!stored_tuple && !(leaf.kind is ScalarKind.Bool) &&
+            if (!record && !stored_tuple && !(leaf.kind is ScalarKind.Bool) &&
                 semantic_integer_width(leaf.kind) == 0u64) {
                 return Result<unit>.Err(semantic_error(analysis, source,
                     node.span.start, 306u32, "Unsupported semantic construct: Field."))
@@ -268,6 +277,93 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
         current = node.parent.get_next()
     }
     return Result<unit>.Ok(())
+}
+
+// A descriptor or handle has fixed size. Only embedded records contribute
+// dependencies, and only a return to the active path proves infinite size.
+struct LayoutStep {
+    target: SemanticType,
+    leaving: bool
+}
+
+func semantic_finite(analysis: SemanticAnalysis, root: SemanticType,
+    work: [LayoutStep]) -> bool {
+    work.push(LayoutStep{target:root, leaving:false})
+    while len(work) != 0u64 {
+        let top = len(work) - 1u64
+        let step = work[top]
+        let current: SemanticType = step.target
+        let leaving = step.leaving
+        work.truncate(top)
+        if leaving {
+            current.layout_active = false
+            continue
+        }
+        if !(current.kind is Struct || current.kind is Tuple) {
+            continue
+        }
+        if current.layout_active {
+            return false
+        }
+        if current.layout_analysis.get_parent() != null {
+            continue
+        }
+        analysis.layout_types.prepend(current)
+        current.layout_active = true
+        work.push(LayoutStep{target:current, leaving:true})
+        if current.kind is Tuple {
+            var index = current.components.get_length()
+            while index != 0u64 {
+                index -= 1u64
+                let part = current.components.get_at(index)
+                work.push(LayoutStep{target:part.target.get_parent()!, leaving:false})
+            }
+        } else {
+            let symbol: SemanticSymbol = current.class_symbol.get_child()!
+            let declaration: SyntaxNode = symbol.declaration.get_child()!
+            var member: SyntaxNode? = declaration.children.get_last()
+            while member != null {
+                let node: SyntaxNode = member!
+                if node.kind is SyntaxKind.Field {
+                    let field: SemanticSymbol = node.declared_symbol.get_parent()!
+                    work.push(LayoutStep{target:field.semantic_type!, leaving:false})
+                }
+                member = node.parent.get_previous()
+            }
+        }
+    }
+    return true
+}
+
+func semantic_layouts(analysis: SemanticAnalysis) -> Result<unit> {
+    var work: [LayoutStep] = []
+    var result = Result<unit>.Ok(())
+    var source = analysis.compilation.get_parent()!.source_files.get_first()
+    while source != null {
+        let file = source!
+        source = file.sources.get_next()
+        var declaration: SyntaxNode? = file.syntax_root!.children.get_first()
+        while declaration != null {
+            let node: SyntaxNode = declaration!
+            declaration = node.parent.get_next()
+            if node.kind is SyntaxKind.Struct {
+                let symbol: SemanticSymbol = node.declared_symbol.get_parent()!
+                if !semantic_finite(analysis, symbol.semantic_type!, work) {
+                    result = Result<unit>.Err(semantic_error(analysis, file,
+                        node.span.start, 341u32, "Struct has infinite inline layout."))
+                    source = null
+                    break
+                }
+            }
+        }
+    }
+    // Permanent types outlive this analysis, including a failed analysis.
+    while analysis.layout_types.get_first() != null {
+        let current: SemanticType = analysis.layout_types.get_first()!
+        current.layout_active = false
+        analysis.layout_types.remove(current)
+    }
+    return result
 }
 
 func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
@@ -285,18 +381,21 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                 declaration = node.parent.get_next()
                 continue
             }
-            if node.kind is SyntaxKind.Class {
+            if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
                 let name = semantic_name(file, node)
                 semantic_unique(analysis, file, global, node, name)?
                 let nominal = canonical_nominal(table, const ref node, name)
-                let symbol = SemanticSymbol(global, node, name, SymbolKind.Class, nominal, false)
+                let kind = if node.kind is SyntaxKind.Struct { SymbolKind.Struct } else { SymbolKind.Class }
+                let symbol = SemanticSymbol(global, node, name, kind, nominal, false)
                 // Earlier fields may need the ownership policy of this class.
                 let first = node.children.get_first()
-                if first != null && first!.kind is SyntaxKind.Modifier {
+                if kind is SymbolKind.Class && first != null && first!.kind is SyntaxKind.Modifier {
                     symbol.counted_class = semantic_text(file, first!, "value")
                 }
                 nominal.class_symbol.insert(symbol)
-                file.body_owners.prepend(symbol)
+                if kind is SymbolKind.Class {
+                    file.body_owners.prepend(symbol)
+                }
                 // The isolated qualified namespace is also owned by analysis;
                 // destruction of either prerequisite detaches the other owner.
                 let members = SemanticScope(analysis, null, symbol)
@@ -328,24 +427,29 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
         var declaration: SyntaxNode? = file.syntax_root!.children.get_first()
         while declaration != null {
             let node: SyntaxNode = declaration!
-            if node.kind is SyntaxKind.Class {
+            if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
                 semantic_members(analysis, file, node)?
             }
             declaration = node.parent.get_next()
         }
         source = file.sources.get_next()
     }
+    semantic_layouts(analysis)?
     source = compilation.source_files.get_first()
     while source != null {
         let file = source!
         var declaration: SyntaxNode? = file.syntax_root!.children.get_first()
         while declaration != null {
             let node: SyntaxNode = declaration!
-            if node.kind is SyntaxKind.Class {
+            if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
                 var member: SyntaxNode? = node.children.get_first()
                 while member != null {
                     let part: SyntaxNode = member!
                     if part.kind is SyntaxKind.Function {
+                        if node.kind is SyntaxKind.Struct {
+                            return Result<unit>.Err(semantic_error(analysis, file,
+                                part.span.start, 306u32, "Unsupported struct method."))
+                        }
                         semantic_signature(analysis, file, part)?
                     }
                     member = part.parent.get_next()

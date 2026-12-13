@@ -96,7 +96,7 @@ func ir_write_type(output: ref [u8], program: IrProgram, item: SemanticType) {
         append_text(ref output, "\"Array\",\"scalar\":null")
     } else if item.kind is Tuple {
         append_text(ref output, "\"Tuple\",\"scalar\":null")
-    } else if item.kind is Class {
+    } else if item.nominal_name != null {
         append_text(ref output, "\"Nominal\",\"scalar\":null")
     } else {
         append_text(ref output, "\"Scalar\",\"scalar\":")
@@ -135,6 +135,7 @@ func ir_write_scalar(output: ref [u8], kind: ScalarKind) {
         ScalarKind.F64 => { append_text(ref output, "\"F64\"") }
         ScalarKind.Array => { assert(false) }
         ScalarKind.Class => { assert(false) }
+        ScalarKind.Struct => { assert(false) }
         ScalarKind.Tuple => { assert(false) }
     }
 }

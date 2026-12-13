@@ -4,7 +4,7 @@ alias std.relations as relations
 // Type kinds, including canonical arrays and nominal identities. Element identity lives in the
 // maintained element relationship, not in a spelling or a numeric type ID.
 enum ScalarKind {
-    Unit; Bool; I8; I16; I32; I64; U8; U16; U32; U64; F32; F64; Array; Class; Tuple
+    Unit; Bool; I8; I16; I32; I64; U8; U16; U32; U64; F32; F64; Array; Class; Tuple; Struct
 }
 
 // Value-only lookup key, computed before allocating a permanent type. The tag
@@ -27,6 +27,9 @@ create_only class CanonicalTypes {
 }
 create_only class SemanticType {
     kind: ScalarKind
+    // Temporary layout extension. Linked types are active or complete until
+    // the declaration pass clears both the path flag and cleanup membership.
+    layout_active: bool
     // Immutable cached hash of the complete canonical key.
     hash_value: u64
     // Permanent diagnostic spelling; identity is this type, not its name.
@@ -38,6 +41,7 @@ create_only class SemanticType {
     pub func get_hash(self) -> u64
     pub func key_equals(self, key: TypeKey) -> bool
 }
+relation relations.LinkedList<SemanticAnalysis:layout_types, SemanticType:layout_analysis> refs
 relation relations.HashIndex<CanonicalTypes:entries, SemanticType:table, TypeKey> refs
 relation relations.LinkedList<CanonicalTypes:compilations, Compilation:types> owns
 
