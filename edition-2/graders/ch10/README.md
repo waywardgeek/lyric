@@ -1,7 +1,7 @@
 # Chapter 10 graders — under development
 
 The retained suite covers canonical types, tuples, structs, array-growth defaults,
-and contained borrows while preserving earlier chapters. Chapter 10 teaching,
+and the storage boundary while preserving earlier chapters. Chapter 10 teaching,
 independent review, reconstruction, and human acceptance remain unfinished; passing
 these graders alone does not complete the chapter.
 
@@ -104,7 +104,7 @@ cover nested and singleton patterns, one initializer evaluation, mutable versus
 immutable bindings, independent array copies, immediate discard cleanup, retained
 counted leaves, cleanup invalidation of named leaves, and duplicate/hidden names.
 
-Struct and contained-reference checks are described below. Tuple array-growth
+Struct and storage checks are described below. Tuple array-growth
 defaults exist exactly when every component has a default; structs never have
 implicit array-growth defaults, even when their fields declare defaults.
 Cleanup-safe internal empty holders do not imply public defaults.
@@ -124,7 +124,7 @@ before layout validation. Inline struct/tuple cycles are invalid; array
 backing storage and class handles do not contribute recursively to inline size.
 Every struct is checked, including one reached only through an array.
 This declaration suite also checks inline method signatures and bodies. It does
-not by itself establish execution or contained-borrow support; the value suite
+not by itself establish execution or the storage restriction; the value suite
 below exercises construction, defaults, and method execution.
 
 ## Struct values and explicit field defaults
@@ -165,7 +165,7 @@ overload. `LYC342` rejects missing, duplicate, undeclared, or mismatched bodies.
 These fixtures place declarations and bodies in one input file; they do not
 establish configured multi-file package support.
 
-Array-growth defaults and aggregate-contained references have separate retained
+Array-growth defaults and stored-reference refusals have separate retained
 suites below; the struct-value suite alone does not establish those behaviors.
 
 
@@ -217,42 +217,11 @@ Chapter 18 instead checks that admitted inert growth does not invoke it. These
 checks are not an allocation-leak or sanitizer proof.
 
 
-## Contained-reference structs
+## Struct storage and parameter borrowing
 
-From the repository root, after building the supplied implementation:
+Run `python3 graders/ch10/borrowed_structs.py COMPILER [ARG ...]` using the tuple runner's invocation and comparison rules. The filename stays stable. The former 20 execution and 23 rejection fixtures described a superseded language that permitted stored aliases. They are retired, not passing evidence for this revision.
 
-```sh
-python3 graders/ch10/borrowed_structs.py /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
-```
-
-All 20 execution and 23 rejection fixtures are retained, with stable identifiers
-and complete public inputs in `borrowed_structs.py`. They run in both build
-configurations through `make test`, using the tuple runner and its Python 3/C11
-prerequisites. Positive cases require compiler exit 0 and empty stderr, C compilation
-at both `-O0` and `-O2`, and execution with exit 0, exact stdout bytes, and empty
-stderr. Each subprocess has a 30-second timeout. Negative cases require compiler
-exit 1, empty stdout, and a located error containing the fixture's expected code;
-the harness does not compare the entire stderr byte-for-byte. A crash, timeout,
-or unrelated diagnostic is not a passing rejection.
-
-A holder copy copies aliases, not their referents or lifetimes. The controls cover
-local copies, nested inline occurrences, live references to other holders, earlier
-value snapshots, branch/destructuring results, synchronous helper effects, caller
-replacement and swaps, and write-through from by-value wrappers. An immutable
-wrapper cannot have its inline storage replaced, but its reference field still
-permits writes to the writable storage borrowed at construction. Reference defaults
-require explicit reference syntax and exact referent types, and their returned
-aliases are checked after initializer cleanup. Separate controls exercise direct address defaults and ordinary value defaults returning an aggregate that contains an alias. Return and array escapes, including
-wrappers and forward-declared array element types, require `LYC343`; invalidated
-or expired borrows require the fixture's lifetime diagnostic.
-
-Recursive formal reachability uses a finite graph: distinct parameter/field
-occurrences remain separate, while repeated referent types along a path fold into
-cycles. Writes to locations representing multiple possibilities preserve untouched
-alternatives. This conservative policy may reject safe programs. The recursive
-fixture checks analysis of an uncalled helper, not runtime traversal or construction
-of a cyclic value. Each positive ordinary-object default control allocates one
-process-lived object; it is not object-reclamation or sanitizer evidence.
+`borrow-struct-parameter` requires a helper to update both a nested point and an array in caller storage without changing a prior copy. Require exact `ok` output at native O0 and O2. Seven `stored-ref-` cases (scalar, readonly, array, recursive, tuple, element and default) require a located `LYC343`, exit 1 and empty stdout even though no holder is constructed. A later lifetime error or a parser failure is not a substitute.
 
 ## Class-stored aggregate bootstrap regression
 

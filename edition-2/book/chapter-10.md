@@ -39,11 +39,11 @@ The earlier declaration-syntax and IR-body relationships remain in use: field in
 
 ## Introduction
 
-> **Language revision — storage stays under compiler control.** The [ordinary Lyric rules](../../lyric-language-spec.md#ordinary-lyric-the-compiler-handles-addresses) supersede the contained-reference portions of this chapter, including §6 and the alias-copy walkthrough. Do not implement a graph of stored borrows. Reject reference fields at declaration, even in unused structs. Preserve ordinary aggregate borrowing, ownership of stored values, class handles and the ordered lifetime checks on actual caller storage. An IR address is still needed to update an element selected before later arguments; it is not a source-language value. Earlier `ref` spellings and grader inventories below describe the pre-migration compiler, not verification of the new rules.
+> **Migration note.** This chapter uses the Edition 2 compiler's current call and construction syntax. The [language revision](../../lyric-language-spec.md#ordinary-lyric-the-compiler-handles-addresses) moves parameter access to declarations. The storage rule below applies already.
 
 An array gives us many values of one type. A tuple or struct lets us put different values together. That sounds like a small extension until the components own storage or borrow it.
 
-Consider a struct containing an array and a reference. Explicitly copying the struct copies the array’s owned storage, but preserves the reference without copying or owning its target. Replacing an owning struct releases its old owned contents without destroying that borrowed target. Ordinary aggregate bindings and parameters borrow storage instead of making private copies; writes through them can affect the caller. Even a genuinely independent copy can still reach caller storage through its reference fields.
+A record can own an array. Copy the record and you get independent array storage. Pass the record to a helper instead and a write can reach the caller's array. The difference comes from the operation, not a pointer hidden in a field.
 
 We need a model that makes those distinctions explicit. We also need a reliable answer to a simpler question: when do two composite type descriptions name the same type?
 
@@ -53,9 +53,7 @@ This chapter builds both foundations on Chapter 9's execution representation. We
 
 Intern types in the same permanent table across compilations. Scalars use their scalar kind; arrays use their canonical element type; tuples use their ordered canonical component types; nominal types use the actual declaration identity. Hashes select candidates, not answers. Published keys do not change.
 
-Construct aggregates in the language's evaluation order, then assemble fields in declaration order. Copy owned components according to their existing ownership rules. Copy reference fields as aliases, never as owners of their referents. Keep a value snapshot distinct from an address that observes live storage.
-
-Allow contained borrows in local values and synchronous calls, with lifetime checking through copies, projections, defaults and caller-visible writes. Do not allow borrow-containing values to escape through returns or array storage, including nested wrappers. Keep recursive analysis finite without discarding potentially stale aliases.
+Evaluate supplied expressions in written order, then omitted defaults in declaration order. Assemble the saved results in declaration order. Fields store values. Parameters can borrow storage. Reject a stored reference when resolving its type, before asking whether any execution path uses it.
 
 ## 1. Give each type one identity
 
@@ -67,7 +65,7 @@ Use the same boundary as `canonical_array` in `src/semantics/types.ly`. Gather t
 
 For nominal types, `canonical_nominal` saves the permanent identity on the declaration syntax. Rechecking that declaration reuses the identity. A new declaration with the same spelling gets a different identity. The diagnostic name can contribute to the hash without deciding equality.
 
-Canonical identity answers exact type equality, not whether a language conversion is permitted. Preserve the existing scalar widening rules at checked conversion boundaries. A scalar value with no address or contained-alias slots carries no alias state to transport; do not make an exact-type assertion in that transport path reject an already-validated scalar conversion. Reference and aggregate occurrence shapes still require their exact contracts.
+Canonical identity answers exact type equality, not whether a language conversion is permitted. Preserve the existing scalar widening rules at checked conversion boundaries.
 
 ### Ordered occurrences are relationships too
 
@@ -113,7 +111,7 @@ Only after the entire pattern succeeds, give each named leaf its checked compone
 
 Lower the initializer once into an aggregate snapshot. Walk the same pattern shape, selecting component addresses from that snapshot. Copy each named leaf according to its type and store it in its newly declared local. A wildcard needs no destination. After all named leaves have their own ownership, release the aggregate snapshot if it owns contents.
 
-That final ordering is essential. Ignoring a component does not suppress its cleanup, and cleanup can run a finalizer. Establish the named owners first; then release the snapshot, including discarded components. The binding branch in `IR/Lowering.cs` uses precisely this ordering rather than dropping each wildcard as soon as the traversal encounters it. Contained aliases require an additional lifetime check across this cleanup; copying an alias does not make its target live longer.
+That final ordering is essential. Ignoring a component does not suppress its cleanup, and cleanup can run a finalizer. Establish the named owners first; then release the snapshot, including discarded components. The binding branch in `IR/Lowering.cs` uses precisely this ordering rather than dropping each wildcard as soon as the traversal encounters it.
 
 Test nested and singleton patterns, shape mismatches, duplicate names, shadowing, one-time initializer evaluation, and cleanup of discarded owned values. A successful scalar destructuring example alone cannot establish these ownership properties.
 
@@ -144,11 +142,11 @@ The `NewStruct` branch in `IR/Lowering.cs` then performs three steps:
 
 1. Associate each saved explicit operand with its resolved field symbol. This map rearranges results; it does not evaluate expressions.
 2. Visit fields in declaration order. For each missing field, emit its `CallInitializer` and retain the result. Supplied fields skip their defaults entirely.
-3. Visit fields in declaration order again to assemble the operands for `NewStruct`. Ordinary fields use the existing permitted widening and ownership-transfer operations. Reference fields require an exact canonical referent type and an Address result; forward that address unchanged.
+3. Visit fields in declaration order again to assemble the operands for `NewStruct`. Ordinary fields use the existing permitted widening and ownership-transfer operations.
 
 Do not transfer the first owned result into the aggregate before evaluating the remaining inputs. Keeping the results as temporary owners through all explicit inputs and defaults preserves cleanup on early exits and allows lifetime checking to account for later effects. Reordering saved operands is harmless; reordering evaluations or changing ownership early is not.
 
-A reference field stores an alias, not a copied referent. Widening its value would lose the required storage identity, while moving its referent would steal ownership from storage the construction merely borrows. The IR validator must enforce this distinction as well as the checker: an ordinary Value operand is not an acceptable substitute for an Address just because their type objects match.
+The IR validator must require a Value for a stored scalar. An Address of the same type is not a substitute. For managed inputs require the corresponding ownership transfer.
 
 ### Defaults belong to declarations, not callers
 
@@ -160,9 +158,7 @@ Resolve the expression in its declaration scope. Caller locals do not become vis
 
 Represent a default with its own initializer scope and generated IR function role, associated with the actual field. Do not paste the same default syntax into every caller or manufacture a source-level function symbol. Reusing caller checking context would give the expression the wrong lexical environment; reusing syntax-keyed temporary ownership across callers would merge separate evaluations. `CallInitializer` names the field whose initializer it invokes, keeping that relationship explicit.
 
-Most initializers return values. A reference-field initializer instead returns an exact address, without widening or ownership transfer of the referent. This is a narrow generated-initializer role, not permission for ordinary source functions to return references. Cleanup still runs, and the lifetime checker must validate the saved alias after that cleanup. An address into a temporary counted object cannot become valid merely because it is used as a default.
-
-An ordinary value default can also return an aggregate containing aliases. That requires the same post-cleanup safety guarantee even though its IR result is a Value rather than an Address. Retain separate tests for these two result shapes. The current positive controls use an ordinary process-lived object; they establish usable alias transport, not complete object reclamation. The corresponding counted-owner controls require `LYC326` when temporary-owner cleanup invalidates the alias.
+Every initializer returns a value. Run its cleanup and validate the saved result afterward, as for an ordinary function.
 
 Finally, keep three questions separate: was a named field omitted legally, can an array grow by constructing default elements, and can internal empty storage be cleaned up safely? Explicit field defaults answer only the first. Structs do not become implicitly defaultable array elements merely because every field has a default. The array-growth rule is taught separately below.
 
@@ -208,7 +204,7 @@ A canonical type graph supports several queries, but those queries do not follow
 
 ### Can this value fit in finite inline storage?
 
-`HasFiniteLayout` follows tuple components and ordinary inline struct fields. It stops at array descriptors, object handles, and reference fields: those representations have fixed size without embedding their targets. Consequently, a struct containing an array of its own type can have finite layout; a struct containing itself directly cannot.
+`HasFiniteLayout` follows tuple components and ordinary inline struct fields. It stops at array descriptors and object handles: those representations have fixed size without embedding their targets. Consequently, a struct containing an array of its own type can have finite layout; a struct containing itself directly cannot.
 
 Use an explicit depth-first work stack with entry and exit records, an active-path set, and a completed set. On entry, skip a completed type. Encountering an already-active type proves an inline cycle and rejects the layout. Otherwise mark it active, schedule its exit, and visit its inline dependencies. On exit, move it from active to complete. Reusing a completed dependency is legal sharing, not recursion along the current path.
 
@@ -216,9 +212,9 @@ Collect field types before performing the complete layout check. Checking a decl
 
 ### Does copying or discarding this value manage owned contents?
 
-`HasOwnedContents` answers a different question. An array owns backing storage, so encountering an array is sufficient without expanding its element type. A counted class handle participates in retain/release ownership. A tuple or struct inherits owned contents from ordinary components; a reference field contributes no ownership of its referent. Ordinary object handles do not acquire counted ownership just because they appear inside an aggregate.
+`HasOwnedContents` answers a different question. An array owns backing storage, so encountering an array is sufficient without expanding its element type. A counted class handle participates in retain/release ownership. A tuple or struct inherits owned contents from ordinary components. Ordinary object handles do not acquire counted ownership just because they appear inside an aggregate.
 
-Use this classification to select the existing recursive copy and cleanup operations. Copy arrays according to their independent-storage contract, retain counted handles, and copy borrowed pointers without retaining or destroying their targets. Cleanup mirrors ownership, not arbitrary reachability. Replacing one selected field releases that field's previous owned value, not its siblings. A partial-field update must never be recorded as proof that the whole holder is empty.
+Use this classification to select the existing recursive copy and cleanup operations. Copy arrays according to their independent-storage contract, retain counted handles. Cleanup mirrors ownership, not arbitrary reachability. Replacing one selected field releases that field's previous owned value, not its siblings. A partial-field update must never be recorded as proof that the whole holder is empty.
 
 ### Can array growth create a valid new element?
 
@@ -228,100 +224,33 @@ Thus `([Point], i32)` can default: its first component is an empty array, not a 
 
 For a nondefaultable element type, reserving capacity, appending explicitly supplied values, and shrinking remain legal. Growth that would expose unspecified new values fails with `LYR011` before mutation. Unsafe mode does not waive this initialization rule. For defaultable elements, initialize every newly live slot, including previously used slots exposed again after shrinkage; stale bytes are not a default value.
 
-### Does a value contain a forbidden escaping borrow?
+## 6. Borrow storage without storing a borrow
 
-`HasContainedBorrows` follows array element types as well as tuple components and ordinary struct fields, and succeeds on a reference field. It stops at object handles rather than treating every object they reach as inline contents. A visited set terminates recursive type graphs.
+Suppose a helper updates a point in an array. It needs access to the selected point for the duration of the call. It does not need a field that can remember the address of that point after the array grows.
 
-Unlike layout checking, this query cannot stop at an array descriptor: hiding a borrowed aggregate behind an array type must not bypass the storage prohibition. Unlike lifetime analysis, it may deduplicate canonical types, because it asks only whether any forbidden contained reference exists. Tracking which of two fields refers to which storage requires distinct occurrence identities, even when both fields have the same canonical type. That is the next section's job.
+```lyric
+struct Point { x:i32 }
+func update(point:Point) { point.x=9 }
+func example() {
+    var points=[Point { x:1 }]
+    let saved=copy points[0]
+    update(points[0])
+    assert(points[0].x==9)
+    assert(saved.x==1)
+}
+```
 
-## 6. Preserve aliases without pretending to own their targets
+The selection produces an address in IR. The call borrows the actual slot. The copy reads the slot into independent storage. If a later argument could resize `points`, the checker must protect the already selected address through its last use. Do not evaluate the index again to manufacture a replacement address. The compiler needs addresses; the record does not.
 
-A contained reference is a fixed, nonowning alias. Copying its struct copies that alias; it neither copies the referent nor extends the referent's lifetime. Reading a reference field reads through the alias. Assigning through that field changes the referent, whereas replacing the whole struct can replace the aliases stored in its fields. An immutable wrapper does not make its already-writable referenced storage immutable; ordinary inline fields still inherit their holder's mutation restrictions.
+### Reject the type, not the first escape
 
-Keep these rules inside the existing borrow-flow analysis. A second checker with its own approximation of calls, cleanup, and branches would create competing authorities for the same lifetime facts. Extend the existing flow events and worklist states instead. The new facts must participate in the same invalidation, last-use, and scope-expiry checks as direct references.
+In `src/semantics/declarations.ly`, resolve parameter access separately before passing the underlying value type to `semantic_read_type`. When the reader itself encounters a reference prefix, diagnose `LYC343`. The same reader descends through tuple components and array elements. Thus even an unused `struct Bad { slot:ref i32 }` fails. So does a read-only reference: prohibiting writes cannot keep the target alive. Do not wait for construction, a return or an array insertion to discover the problem.
 
-Preserve the earlier storage distinctions when extending invalidation. Class-table growth can relocate field descriptors without moving an array field's separately allocated payload; destruction is a different event and invalidates the object itself. A direct class-field assignment saves an object index and reselects its destination after the right-hand side, whereas a saved pointer must remain stable. Check the saved object destination after right-hand-side effects and before publishing contained-alias writes, retaining the existing diagnostic contract. Do not exempt genuine reference or aggregate addresses from pointer checks merely because index-based stores can survive table growth. The retained earlier-chapter suites exercise these boundaries; focused composite tests alone do not establish compatibility.
+A class handle is an object identity, not the address of the variable holding that identity. Use a class when several records must identify the same object. Retain the class lifetime and persistent-storage restrictions from Chapter 9. An owned array descriptor also remains legal: copying its owner copies its live elements according to their own ownership rules.
 
-### Give occurrences identities, not just types
+### Why this boundary matters
 
-Enumerate reference occurrences in declaration order through ordinary inline struct fields and tuple components. Stop at a reference field: its referent is not embedded storage. Do not deduplicate equal component types. Two fields of type `ref i32` can refer to different arrays or objects and can become invalid for different reasons.
-
-A value holder has an ordered slot for each such occurrence. A saved expression value has its own ordered snapshot handles. Each handle's flow state records possible target paths, invalidation causes, and scope expiry. Addresses additionally carry ordered sets of possible live referent-slot identities. These are analysis facts, not runtime ownership of the referents and not a new canonical type cache.
-
-There are two questions to answer separately: **which address does this alias designate?** and **which aliases are currently stored at that address?** A reference to a holder keeps following that holder after its contents change. An earlier value copy of the holder keeps the aliases it copied before that change.
-
-### Snapshot values; read referenced storage when it is used
-
-For an ordinary value read, copy the current occurrence states into expression snapshot handles. Preserve their target paths, invalidation causes, expiry, and reachable-storage identities. Never acquire a fresh valid borrow merely because an existing alias was copied. A stale alias copied into another aggregate remains stale.
-
-For a read through a reference, first check the address itself. At the flow event for the read, resolve its possible live slots for each occurrence and collect their current states into a new value snapshot. This is what `SnapshotReferent` and `ReadReferentOccurrence` arrange in `Semantics/Check.cs`; `SnapshotContained` handles ordinary value snapshots. Resolving storage only while walking syntax would freeze an earlier relationship and miss later assignments or branch-dependent targets.
-
-For an ordinary inline projection, select the appropriate contiguous occurrence range. For a reference field, select its stored alias and then follow its live referent storage if the referent itself contains aliases. Preserve occurrence order throughout. A missing slot or mismatched occurrence count is an internal invariant failure, not permission to silently omit a lifetime obligation.
-
-### Apply writes to the selected storage, conservatively where necessary
-
-Capture the assignment destination before evaluating the right-hand side, just as lowering captures ordinary destinations. Save the right-hand value's aliases at their evaluation points. When the assignment event executes, resolve the captured address's possible destination slots and copy those saved states into them. Do not reevaluate the source expression or reconstruct an address from its spelling.
-
-A single definite concrete destination permits replacement of its previous state. If an address may designate either of two destinations, each destination must retain its old state as an alternative: the runtime write changes one, not necessarily both. The same rule applies when a single abstract slot summarizes multiple concrete locations. Union the new source with the untouched possibility instead of claiming that every represented location was overwritten.
-
-At control-flow joins, union possible targets and invalidation facts position by position; do not merge distinct occurrences into one unordered collection. Branch-result snapshots must be captured before branch-local cleanup, then checked after that cleanup. Otherwise the analysis can lose the fact that a branch produced an alias to expired storage. Destructuring similarly creates independent named slots from the initializer snapshot; a wildcard still advances the occurrence position and does not erase cleanup effects on other aliases.
-
-These rules explain why local copying is permitted without making contained borrows unrestricted. Last possible uses still have to precede invalidation or scope expiry. Replacing a holder with a valid alias may make its later uses valid; copying an invalid alias, restoring an old address, or reusing storage must not revive the old borrow.
-
-### Bound recursive reachability without an arbitrary depth limit
-
-A helper can follow references inside a parameter, including a reference back to the same nominal type. Enumerating textual paths such as `next`, `next.next`, and `next.next.next` cannot provide a finite summary. Stopping after a chosen depth would instead omit obligations beyond that depth. Build a finite symbolic storage graph for each parameter.
-
-Begin with a root node and its ordered inline reference occurrences. For each occurrence, consider its referent type. Walk the current node's ancestry: if that type already occurs on this same path, link to the matching ancestor; otherwise create a new node with that type and its own ordered occurrences. Continue until every slot has a referent edge. Equal types in sibling branches do not merge merely because their canonical identities agree. Different parameters also retain distinct graphs.
-
-Root treatment follows actual storage. Ordinary aggregate parameters borrow external storage, just as explicitly borrowed parameters do; their roots may participate in ancestry folding. Only a genuinely independent copy has a private root excluded from external back-edge candidates. Replacing that copy’s fields is local, but writes through its reference fields still reach their referents. The absence of a `ref` annotation does not establish private storage.
-
-Mark a folded node as potentially representing multiple concrete locations, and propagate that mark through its reachable descendants. Writes to those slots preserve untouched alternatives even when the analysis names only one slot. Allocate all slot identities before connecting referent edges so cycles need no partially initialized lookup or recursive construction.
-
-This is a deliberately conservative analysis policy, not a new source-language recursion limit. It preserves stale-alias possibilities at the cost of potentially rejecting safe recursive programs. A finite graph alone does not require this particular loss of precision; ancestry folding and conservative updates are the chosen implementation. Keep that limitation visible instead of presenting successful nonrecursive tests as proof of exact recursive behavior.
-
-The implementation's `FormalStorage` routine returns deterministic node and slot order. Summaries identify a formal occurrence by its actual parameter and stable component number, not by a local worklist handle. Canonical type identity helps terminate graph construction; it must not replace the distinct lifetime identities of parameters and field occurrences.
-
-### Substitute real arguments, then apply caller-visible replacements
-
-A call needs both saved input values and writable caller destinations. Evaluate arguments in source order. An explicit copied value preserves its contained-alias snapshot. A borrowed aggregate or reference argument preserves the selected storage; the callee reads its current contents after later arguments, which may have replaced a holder or changed its aliases. Revalidate saved addresses after later arguments and helpers. References carried inside a saved copy still lead to live nested storage: copying the wrapper does not snapshot the entire reachable world.
-
-Map the finite formal graph to the actual graph with a queue of `(formal slot, actual handle)` pairs and a visited-pair set. Seed it with the root inputs. At each pair, collect the actual source state, then follow corresponding ordered referent occurrences and collect writable destinations separately. Finish traversal before publishing mapped snapshot handles. Visiting the product of the two finite graphs terminates even when both have cycles; following unbounded source-level paths does not.
-
-Keep the input snapshots separate from destination handles. The former preserve values and history for substitution; the latter identify storage that the callee may replace. A missing actual mapping is an internal error, not an invitation to leave a callee-local formal identity in the caller's state. Check argument aliases at call entry before applying callee effects. Constructor allocation can itself invalidate storage, so retain the existing post-allocation validity check as well.
-
-Export replacement summaries from reachable successful exits after cleanup. Include target paths, invalidation causes, and expiry, not just the final target spelling. Export writes through ordinary borrowed aggregates, explicit reference parameters, and their reachable reference fields. Replacement confined to a genuinely independent local copy stays local, but reference fields in that copy can still reach caller storage. The private-root exception follows actual ownership, not parameter spelling.
-
-At the caller, substitute formal occurrences with mapped actual states and capture all replacement sources before writing any destination. Resolve all destination sets and merge outputs that target the same caller slot. Then apply the replacements. Preserve untouched alternatives for ambiguous or summarized destinations just as for local assignment. This batch ordering is required for swaps and aliased arguments: updating one output must not change the input used to compute another output.
-
-The interprocedural fixed point also needs a returning-path fact. Initially, an unanalyzed callee has no established returning path; this is the bottom of the summary computation, not a promise that it returns with unchanged aliases. Do not propagate caller continuation through that unknown result yet. Once a reachable exit is established, its summary contributes to subsequent iterations. Otherwise an early unchanged-alias guess can survive monotonically beside a later definite replacement and falsely reject a safe caller. This is summary construction, not a general proof that a source function terminates.
-
-### Defaults transport results, not fresh borrows
-
-An omitted field calls its declaration-scoped initializer. There are two result shapes to handle. A reference field produces one address, possibly leading to storage that itself contains aliases. An ordinary value field can produce an aggregate containing several aliases. Supporting the first shape does not establish that the second works; retain positive and negative cases for both.
-
-Build the initializer's lifetime events in this order:
-
-1. Evaluate once. For a reference default, select and save the address. For a value default, evaluate the value and arrange its ownership transfer, saving its contained-alias handles.
-2. Run initializer cleanup. This can destroy a temporary counted owner and invalidate an address into it.
-3. Check the saved handles after cleanup. Do not select the expression again or acquire a new borrow: either action would lose the history we need to test.
-4. Export the result at the reachable successful exit. Carry target paths, invalidation causes, storage expiry, possible referent relationships, and whether a location represents multiple concrete destinations.
-
-A summary cannot contain flow handles from the initializer's private analysis graph. Give its finite result graph a deterministic ordered set of slots and express referent edges as indices into that set. A direct address occupies its own result position; aggregate value roots use the ordered contained occurrences. Preserve overlap: if two result paths can reach the same storage, importing them as unrelated copies would make a write through one invisible through the other.
-
-At omitted-field construction, allocate the result slots before reconnecting their edges. Restore the exported state directly, including invalidation and expiry, then translate each indexed edge into the corresponding imported slot. Preserve the conservative-write marker for folded or multiply represented storage. Reject an internally missing graph or out-of-range edge rather than silently treating the result as alias-free. As with ordinary calls, an initializer with no established returning path contributes no returning continuation yet; unknown is not a successful empty result.
-
-Finally, protect earlier inputs through later defaults. A later initializer may invalidate an alias saved by an explicit field expression or an earlier default. The result is not safe merely because each input was safe immediately after its own evaluation.
-
-The retained controls distinguish an ordinary object that remains alive from a temporary counted owner destroyed during initializer cleanup. The former can supply a usable field address; the latter must be rejected with `LYC326`. The ordinary-object controls intentionally leave that object process-lived. They establish result transport and use, not complete object reclamation.
-
-### Enforce the escape boundary separately
-
-This chapter permits local copies and synchronous helper calls, not borrow-containing function results or array elements. Use `HasContainedBorrows` to enforce that structural restriction with `LYC343`, independently of the flow analysis that diagnoses invalid use with `LYC326`. A valid address does not grant permission to store it in a forbidden place.
-
-Check both declared function result types and explicit return expressions. Checking only executed return expressions would miss a declaration without a body. Check array literal element types, but also walk declared types: an empty array can have a forbidden element type without containing any element expression to inspect. Walk tuple components and actual struct fields, and inspect every array's element type. A visited set of canonical types bounds recursive declarations; here we are asking a structural yes-or-no question, not identifying distinct lifetime occurrences.
-
-Run the declaration-level array check after struct fields are collected as well as during relevant type reads. Otherwise a forward-declared wrapper can appear harmless before its fields reveal a contained reference. Wrapping a borrow-containing value in another tuple or struct does not remove the restriction. Object fields may store admitted structs and tuples; resolve those names through the same canonical aggregate types used elsewhere. Keep persistent-storage admission separate: wrapping an unmanaged ordinary-object reference in a struct must not make it legal. This chapter does not introduce global storage or another escape route.
+If a record could contain an address, copying it would copy the address. A subsequent whole-record assignment could change the original's target while a saved copy still pointed at the old slot. Two fields of identical type could then have different invalidation histories. Prohibiting the stored address avoids that entire problem. It does not excuse the existing checker from validating a selected destination across right-hand-side effects, a borrowed argument across later arguments or an outgoing value across cleanup.
 
 ## 7. Carry aggregates through the IR-backed C emitter
 
@@ -329,31 +258,29 @@ Keep the Chapter 9 pipeline: checked source lowers into the actual IR, and valid
 
 ### Discover broadly, order narrowly
 
-Generate a named C record for each canonical aggregate type needed by the program. Discovery must follow array elements and reference referents as well as inline fields: those types can require emitted operations or pointer declarations even though they do not contribute inline bytes to the containing record.
+Generate a named C record for each canonical aggregate type needed by the program. Discovery must follow array elements as well as inline fields: those types can require emitted operations or pointer declarations even though they do not contribute inline bytes to the containing record.
 
-Definition order answers a narrower question. Order records by inline aggregate dependencies only. An array field is a descriptor, and a reference field is a pointer; neither requires its element or referent record to be complete at that point. Publish every record's `typedef struct` name first, then emit record definitions in inline dependency order. This supports recursive references without admitting infinitely large inline values. Semantic layout validation has already rejected the latter.
+Definition order answers a narrower question. Order records by inline aggregate dependencies only. An array field is a descriptor and does not require its element record to be complete at that point. Publish every record's `typedef struct` name first, then emit record definitions in inline dependency order. This supports recursive references without admitting infinitely large inline values. Semantic layout validation has already rejected the latter.
 
 When an aggregate lives in a class field, the outer selection is a deferred class place. Resolve that place to a fixed address before selecting a nested tuple component or struct field; the nested selection must not consume an unresolved place. Preserve the established receiver and assignment evaluation order. During class destruction, release aggregate fields recursively with the same tuple/struct cleanup operations used for owning local holders, rather than treating them as scalar counted handles. This releases their arrays and counted contents exactly once, after the user finalizer and relationship teardown.
 
-Represent tuple components and struct fields in their established order. Reference fields use pointers to their exact referent C type. An empty Lyric struct needs a private byte because C11 forbids empty records; that byte is not a language field and cannot become selectable or affect semantic field counts.
+Represent tuple components and struct fields in their established order. An empty Lyric struct needs a private byte because C11 forbids empty records; that byte is not a language field and cannot become selectable or affect semantic field counts.
 
-### Copy ownership, preserve aliases
+### Copy owned storage and preserve object identities
 
 Generate aggregate empty, copy, and drop helpers from the same component descriptions:
 
 - Empty produces cleanup-safe storage. Zero suffices for scalar slots and empty array descriptors, but counted handles need their empty sentinel, including inside nested aggregates. This helper is not permission to default-construct a source value.
-- Copy applies the existing type-directed copy to each ordinary component. Arrays receive independent backing storage, counted handles retain their sharing semantics, and nested aggregates recurse. A reference component copies only its pointer.
-- Drop applies type-directed cleanup to ordinary components in order, skips reference referents, then empties the aggregate holder. Dropping an alias never destroys the storage it designates.
+- Copy applies the existing type-directed copy to each ordinary component. Arrays receive independent backing storage, counted handles retain their sharing semantics, and nested aggregates recurse.
+- Drop detaches the old value and empties the holder before releasing the old components in order. A hook cannot find the old contents still in the holder.
 
-Do not replace those operations with a shallow byte copy for aggregates that own arrays. Conversely, do not deep-copy a reference referent: copying the containing value preserves the alias, not a new object or a longer lifetime. Array helpers retain descriptor recursion and use aggregate copy/drop at the element leaf; this composes existing array ownership with the new value types.
+Do not replace those operations with a shallow byte copy for aggregates that own arrays.
 
-Selection must match this representation. Selecting an inline field takes the address of its slot. Selecting a reference field reads its stored pointer, yielding the referent's address rather than the address of the pointer slot. That distinction is also why assigning through a reference field writes the referent, while replacing the whole containing value can replace its aliases.
+Selecting an inline field takes the address of its slot. The address is an intermediate compiler result for a load, a store or a borrow, never a storable field value.
 
-### Keep address-valued initializers narrow
+### Check the result after cleanup
 
-An ordinary function still returns a value. Only a generated initializer for a reference field returns an address. Carry that distinction through lowering, IR validation, C prototypes, definitions, returns, and call destinations. Require exact type and address category; bypass value widening and ownership transfer. A reference to an owned type is not itself an owner.
-
-The emitter normally represents an address operand as a dereferenced C lvalue. Returning that address therefore takes the lvalue's address. Receiving an address-valued initializer result instead assigns the pointer temporary itself, not the dereferenced destination. Updating the signature alone would leave an uninitialized-pointer write at the call site. Cleanup still occurs in the lowering-defined order, and semantic lifetime analysis must already have checked that the returned address survives it.
+Field defaults return values. Save the result before cleanup, then check it at the outgoing transfer. Cleanup can invoke a finalizer that destroys an ordinary object needed by the result. A successful check at the earlier evaluation point cannot establish that the saved result is still usable.
 
 ## 8. Exercises and completion checks
 
@@ -367,8 +294,8 @@ Implement the increment in checked stages:
 2. Add ordered tuple types and values, numeric selection, and nested declaration destructuring. Preserve one evaluation, exact shape checks, no shadowing, and named ownership before discard cleanup.
 3. Add nominal struct declarations, finite-layout validation, named construction, fresh declaration-scoped defaults, and independent value copies. Keep written evaluation order separate from declaration storage order.
 4. Implement the established borrowing, explicit-copy, and explicit-reference receiver modes and separate qualified bodies on the original callable identity. Match complete signatures, including parameter names and acquisition modes. Retain the existing CLI scope; these checks do not require inventing a package loader.
-5. Carry aggregates through the real IR and C backend, including recursive owned contents and nonowning reference fields. Implement the approved array-growth default query rather than treating cleanup-safe storage as a public value.
-6. Extend the existing lifetime analysis with contained occurrences, live referent storage, finite recursive summaries, caller-visible replacement, and initializer result graphs. Connect forbidden escape checks before admitting source reference fields. Test invalidation and cleanup failures as well as successful use.
+5. Carry aggregates through the real IR and C backend, including recursive owned contents and borrowed call arguments. Implement the approved array-growth default query rather than treating cleanup-safe storage as a public value.
+6. Reject stored references during value-type resolution. Verify that borrowing a nested record still updates the caller and that an explicit copy remains independent.
 
 ### Run the public checks
 
@@ -409,32 +336,23 @@ make test DOTNET="$DOTNET" GRADERS=/absolute/path/to/read-only/graders
 
 This target builds Debug and Release and runs the retained checks through Chapter 10 in both configurations. Its normal build commands may restore; an offline workspace must use its supplied no-restore SDK wrapper or approved environment recipe. The standalone canonical corruption selfcheck above is useful for checking the grader without a compiler; normal canonical grader invocations, including those in this Make target, run the same selfcheck automatically. The reference cumulative run used an explicit temporary no-restore wrapper; that did not change the repository's normal build policy.
 
-All named Chapter 10 fixtures are **retained**; there are no Chapter-10-only behavioral exceptions. Their stable identifiers and full inputs live in the public Python files. `graders/ch10/README.md` gives the exact inspection schema and comparison contracts. Canonical inspection compares JSON structure and links, not record order or formatting. Struct declaration checks exercise `--check-library`. Runtime suites require successful C emission and C compilation, then the expected exit code, exact stdout bytes, and required stderr at both `-O0` and `-O2`. Intended compiler rejections require exit 1 and the specified located diagnostic, not merely any nonzero exit. Array-default runtime rejections require the exact `LYR011` diagnostic contract in the guide; they also run in unsafe mode. Crashes, timeouts, and unrelated errors fail.
+The four growth exceptions above are chapter-only; the old stored-alias inventory was retired in favor of declaration refusals. Their stable identifiers and full inputs live in the public Python files. `graders/ch10/README.md` gives the exact inspection schema and comparison contracts. Canonical inspection compares JSON structure and links, not record order or formatting. Struct declaration checks exercise `--check-library`. Runtime suites require successful C emission and C compilation, then the expected exit code, exact stdout bytes, and required stderr at both `-O0` and `-O2`. Intended compiler rejections require exit 1 and the specified located diagnostic, not merely any nonzero exit. Array-default runtime rejections require the exact `LYR011` diagnostic contract in the guide; they also run in unsafe mode. Crashes, timeouts, and unrelated errors fail.
 
 Passing these commands establishes the tested behavior, not all architectural properties. Review actual Common declarations, ownership links, refusal paths, destruction, and the main execution paths against this chapter. Public identity output cannot prove collision handling or internal pointer identity; execution success cannot establish complete reclamation or sanitizer safety. The practical walkthrough and human acceptance remain distinct from automated checks.
 
 ## 9. Take it for a Spin
 
-These disposable examples preserve the original walkthrough’s purpose, with explicit copies where independence is intended. The .NET and launcher commands remain historical pending chapter-entry invocation migration; no Edition 2 run is claimed. Use the already available local toolchain, without installing or downloading anything.
-
-For the build-and-run shortcut, run from the repository root:
-
-```sh
-make spin10 DOTNET=/path/to/dotnet
-```
-
-This builds Release and runs `tools/spin10.py`, which displays the source below, checks its exact output, and removes its temporary files. It requires Python 3 and an installed C11 compiler; set `PYTHON` or `CC` when their defaults need overriding. `make spin09` similarly runs the preceding IR walkthrough. Neither target installs tools or uses network services beyond any dependency restore performed by the normal SDK build.
-
-Use your built Debug compiler from the repository root and the same `DOTNET` setting as above. This walkthrough needs `clang` on `PATH`; substitute your installed C11 compiler if necessary. It uses no credentials, network services, or persistent objects. It creates source, generated C, and an executable in a fresh temporary directory and removes that directory on exit. These local compilation and execution steps are separate from installing the compiler.
+From `edition-2`, with the optimized development compiler already built:
 
 ```sh
 (
     set -eu
     spin=$(mktemp -d "${TMPDIR:-/tmp}/lyric-spin10.XXXXXX")
     trap 'rm -rf "$spin"' EXIT
+
     cat > "$spin/composites.ly" <<'LYRIC'
 struct Point { x:i32; y:i32=4 }
-struct Borrowed { target:ref i32 }
+func update(point:Point) { point.x=9 }
 func main() {
     var point=Point { x:3 }
     let saved=copy point
@@ -444,13 +362,10 @@ func main() {
     assert(point.x==8)
     print("value copy stays independent\n")
 
-    var number=7
-    let holder=Borrowed { target:ref number }
-    let copied=copy holder
-    copied.target=9
-    assert(number==9)
-    assert(holder.target==9)
-    print("alias copy reaches the same storage\n")
+    update(point)
+    assert(point.x==9)
+    assert(saved.x==3)
+    print("parameter updates caller storage\n")
 
     var pairs:[(i32,i32)]=[]
     pairs.resize(2)
@@ -460,8 +375,8 @@ func main() {
     print("tuple growth constructs defaults\n")
 }
 LYRIC
-    "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll \
-        --emit-c "$spin/composites.ly" > "$spin/composites.c"
+    build/O2/lyric --emit-c "$spin/composites.ly" > "$spin/composites.c"
+
     clang -std=c11 -O2 "$spin/composites.c" -o "$spin/composites"
     "$spin/composites"
 )
@@ -471,10 +386,8 @@ Expected output, with exit status zero:
 
 ```text
 value copy stays independent
-alias copy reaches the same storage
+parameter updates caller storage
 tuple growth constructs defaults
 ```
 
-`Point`'s omitted `y` runs its explicit default. Changing `point.x` does not change `saved`. In contrast, copying `Borrowed` copies its address: assigning through `copied.target` changes `number`, which `holder.target` also reads. Neither holder owns `number`. The tuple array can grow because both scalar components have defaults; this does not grant `Point` an implicit array-growth default merely because one of its fields has an explicit initializer.
-
-After trying it, explain which assignments change independent value storage and which write through an alias. Automated assertions check the example, but your use and understanding of it remain the human acceptance step.
+Why can `update` change `point` without changing `saved`? Trace the borrow at the call and the independent snapshot created by `copy`. The tuple array can grow because both scalar components have defaults. An explicit field default on `Point` does not authorize implicit array growth.
