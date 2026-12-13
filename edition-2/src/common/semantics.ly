@@ -30,6 +30,9 @@ create_only class SemanticType {
     // Temporary layout extension. Linked types are active or complete until
     // the declaration pass clears both the path flag and cleanup membership.
     layout_active: bool
+    // Temporary C emission extension. Set in inline definition order;
+    // valid only until ir_clear_types detaches this record from output_types.
+    output_managed: bool
     // Immutable cached hash of the complete canonical key.
     hash_value: u64
     // Permanent diagnostic spelling; identity is this type, not its name.

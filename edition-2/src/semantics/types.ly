@@ -67,6 +67,7 @@ func SemanticType.SemanticType(self, table: CanonicalTypes, kind: ScalarKind,
     key: TypeKey, nominal_name: Sym?) {
     self.kind = kind
     self.layout_active = false
+    self.output_managed = false
     self.nominal_name = nominal_name
     // Initialize every field before exposing self in the nominal lookup key.
     if nominal_name != null {

@@ -10,6 +10,16 @@ func emission_record(program: IrProgram, selected: SemanticType) {
     }
 }
 
+// Inline children already have their answer when we define a parent.
+// An array owns its descriptor backing regardless of its leaf policy.
+func emission_managed(t: SemanticType) -> bool {
+    if t.kind is Class {
+        let owner: SemanticSymbol = t.class_symbol.get_child()!
+        return owner.counted_class
+    }
+    return t.kind is Array || t.output_managed
+}
+
 // The input record is borrowed. Replace each owning descriptor in the
 // result with a deep copy; never release the borrowed bits it started with.
 func emission_record_operations(var output: [u8], record: SemanticType) {
@@ -26,12 +36,12 @@ func emission_record_operations(var output: [u8], record: SemanticType) {
                 depth += 1u64
             }
             let scalar = emission_storage_type(leaf)
-            if semantic_owned_contents(leaf) {
+            if emission_managed(leaf) {
                 append_text(output, f"    value.f{field} = {scalar}_array_copy(value.f{field}, {depth}, site);\n")
             } else {
                 append_text(output, f"    value.f{field} = ly_array_copy(value.f{field}, {depth}, sizeof({scalar}), site);\n")
             }
-        } else if semantic_owned_contents(part) {
+        } else if emission_managed(part) {
             let nested = emission_storage_type(part)
             let action = if part.kind is Class { "retain" } else { "copy" }
             append_text(output, f"    value.f{field} = {nested}_{action}(value.f{field}, site);\n")
@@ -52,13 +62,13 @@ func emission_record_operations(var output: [u8], record: SemanticType) {
                 leaf = leaf.element.get_parent()!
                 depth += 1u64
             }
-            if semantic_owned_contents(leaf) {
+            if emission_managed(leaf) {
                 let scalar = emission_storage_type(leaf)
                 append_text(output, f"    {scalar}_array_resize(&value.f{field}, 0, {depth}, false, site);\n")
             } else {
                 append_text(output, f"    ly_array_drop(&value.f{field}, {depth});\n")
             }
-        } else if semantic_owned_contents(part) {
+        } else if emission_managed(part) {
             let nested = emission_storage_type(part)
             let action = if part.kind is Class { "release" } else { "drop" }
             append_text(output, f"    {nested}_{action}(&value.f{field}, site);\n")
@@ -94,7 +104,11 @@ func emission_records(program: IrProgram, var output: [u8]) {
         }
         var field = 0u64
         while field < count {
-            let spelling = emission_storage_type(semantic_part(record, field))
+            let part = semantic_part(record, field)
+            if emission_managed(part) {
+                record.output_managed = true
+            }
+            let spelling = emission_storage_type(part)
             append_text(output, f"    {spelling} f{field};\n")
             field += 1u64
         }
@@ -109,7 +123,7 @@ func emission_record_helpers(program: IrProgram, var output: [u8]) {
     var index = 0u64
     while index < program.output_types.get_length() {
         let record = program.output_types.get_at(index)
-        if semantic_owned_contents(record) {
+        if record.output_managed {
             let name = emission_storage_type(record)
             append_text(output, f"static inline {name} {name}_copy({name}, ly_site);\n")
             append_text(output, f"static inline void {name}_drop({name} *, ly_site);\n")
@@ -123,7 +137,7 @@ func emission_record_helpers(program: IrProgram, var output: [u8]) {
     index = 0u64
     while index < program.output_types.get_length() {
         let record = program.output_types.get_at(index)
-        if semantic_owned_contents(record) {
+        if record.output_managed {
             emission_record_operations(output, record)
             if record.arrays.get_first() != null {
                 emission_managed_arrays(output, record)

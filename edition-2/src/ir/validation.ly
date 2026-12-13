@@ -10,6 +10,7 @@ func ir_clear_types(program: IrProgram) {
             let owner: SemanticSymbol = item.class_symbol.get_child()!
             owner.output_id = 0u64
         }
+        item.output_managed = false
         program.output_types.remove(item)
     }
 }

@@ -280,9 +280,13 @@ Represent tuple components and struct fields in their established order. An empt
 
 ### Copy owned storage and preserve object identities
 
-Generate aggregate empty, copy, and drop helpers from the same component descriptions:
+Use the child-first order twice in the same field loop in `emission_records`: spell the field and decide whether its parent needs copy and drop helpers. An array always owns backing storage, a class needs management exactly when counted, and an inline record already has its answer. Set `output_managed` on the parent if any field needs management. Look through array descriptors for the leaf helper only **after** all record definitions are complete. Declare all needed helper prototypes before emitting any bodies: an array can lead back to its own enclosing record.
 
-- Empty produces cleanup-safe storage. Zero suffices for scalar slots and empty array descriptors, but counted handles need their empty sentinel, including inside nested aggregates. This helper is not permission to default-construct a source value.
+Why not ask `semantic_owned_contents` afresh for each record? On a chain of *n* inline records ending in one scalar, that visits *n* + (*n* − 1) + … + 1 records just to learn that no helpers are needed. Instead pay one Boolean per canonical type until temporary extensions are available. Initialize it to false and reset it in `ir_clear_types` before removing the output membership. It describes this emission only, never the permanent key.
+
+Use the same component descriptions for all three operations:
+
+- Empty a holder with a typed C zero initializer. In Edition 2 both a null AoS pointer and SoA index zero represent empty handles, including inside nested records. No generated empty function is needed. This is not permission to default-construct a source value.
 - Copy applies the existing type-directed copy to each ordinary component. Arrays receive independent backing storage, counted handles retain their sharing semantics, and nested aggregates recurse.
 - Drop detaches the old value and empties the holder before releasing the old components in order. A hook cannot find the old contents still in the holder.
 
