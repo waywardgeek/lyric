@@ -1,6 +1,6 @@
 # Chapter 10 — revised relationships
 
-The canonical diagram shows permanent identities. In the scope and body diagrams, heavy solid lines own lifetime and thin dashed lines provide navigation.
+The canonical diagram shows permanent identities. In the scope and body diagrams, heavy solid lines own lifetime and thin dashed lines denote `refs`. A `refs` membership retains a counted child, not an ordinary child.
 
 ## Canonical identity and tuple positions
 
@@ -13,20 +13,21 @@ The canonical diagram shows permanent identities. In the scope and body diagrams
 Historical view: [ch04-common](ch04-common.svg), Chapter 4.
 Historical view: [ch08-common](ch08-common.svg), Chapter 8.
 
-- **initializer-scope**: `SemanticSymbol.InitializerScope` → `SemanticScope`; strong.
-  Reverse: `InitializerField`. Predecessors: none (new). A defaulted struct field co-owns its execution scope with the analysis.
+- `SemanticAnalysis.scopes` owns each scope; reverse `analysis`.
+- A struct or class also owns its member scope via `member_scope`; reverse `class_owner`.
+- For each default, construct `SemanticScope(analysis, global, field)`. The field reuses `function_scope` to co-own it; reverse `function`. There is no new scope relationship.
+- Global lookup follows `lexical_parent`, the reverse of `nested`. This ordinary scope membership does not own. The initializer cannot see the member namespace or caller locals.
+
 ## Separate syntax and generated bodies
 
 Historical view: [ch04-common](ch04-common.svg), Chapter 4.
 Historical view: [ch09-ownership](ch09-ownership.svg), Chapter 9.
 Historical view: [ch09-meaning](ch09-meaning.svg), Chapter 9.
 
-- **implementation**: `SemanticSymbol.Implementation` → `SyntaxNode`; weak.
-  Reverse: `ImplementedSymbol`. Predecessors: none (new). Separate implementation syntax links to the original callable identity, not a duplicate symbol.
+- `SemanticSymbol.implementation` → `SyntaxNode`; reverse `implemented_symbol`. The `refs` membership retains one counted syntax node. Detachment releases that count, not a second callable. The reverse link does not retain the symbol.
+- `IrProgram.functions` and `SemanticSymbol.ir_body` both own the generated initializer function; the reverse ends are `program` and `declaration`. The symbol is the field itself.
 
 Retire the IR before its analysis. Symbol destruction detaches live nominal navigation without destroying the canonical type, its arrays or any tuples. The declaration syntax can reuse its identity when checked again.
-
-Initializer scopes are co-owned by their field and analysis. Their lexical parent is the enclosing declaration scope, not the struct member namespace. Generated initializer IR bodies remain program-owned and use the existing Declaration/IrBody link with FieldInitializer kind. Separate implementation syntax remains source-owned.
 
 ### Chapter 17 evolution of the declaration relationship
 

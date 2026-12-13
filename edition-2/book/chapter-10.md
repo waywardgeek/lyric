@@ -24,12 +24,12 @@
 
 **Separate implementation syntax.**
 
-The earlier declaration-syntax and IR-body relationships remain in use: field initializers reuse the Chapter 9 declaration/body link, and their IR bodies remain program-owned. They are not redrawn here.
+The earlier declaration-syntax and IR-body relationships remain in use: field initializers reuse the Chapter 9 declaration/body link, and the program and field co-own the generated IR function. They are not redrawn here.
 
 ![Separate implementation syntax; Chapter 10 model extension.](figures/ch10-bodies.svg)
 
 - **SemanticSymbol:** A declaration identity: class/struct symbols own member scopes, defaulted fields own initializer scopes, and methods link to separate implementation syntax without duplicating the callable.
-- **SyntaxNode:** One parsed construct. Its source owns its lifetime; ordered parent/child links describe syntax without owning neighboring nodes.
+- **SyntaxNode:** One parsed construct. Ordered child memberships retain counted nodes. Parent backlinks do not retain the parent.
 
 [Exact source fields, predecessors, and retirement rules](figures/ch10-relationships.md).
 
@@ -105,7 +105,7 @@ Creating a local symbol, making its name visible and proving it has an initializ
 
 **Decide visibility.** In `scope_lookup_at`, follow a leaf's syntax parents to the enclosing binding. All its names become visible at the end of that statement, not at the ends of their individual leaves. Thus `let (a, b) = (1, a)` fails with `LYC301` when there is no earlier `a`. A preview may distribute initializer type hints to the prepared leaves, but a hint proves neither visibility nor definite assignment.
 
-**Check before publishing.** Type-check the initializer first. Walk the pattern and initializer type together, visiting children left to right (push them in reverse on a work stack). Each tuple pattern requires a tuple of exactly the same arity, including wildcard positions. Reject a missing declaration link for a duplicate name and check for visible enclosing declarations. For example, `let (a, (b, a)) = (1, (2, 3))` fails with `LYC302` at the second `a`, even though the first is not yet visible. The scope index already distinguishes the two occurrences; no separate collection of names is needed.
+**Check before publishing.** Type-check the initializer first. Walk the pattern and initializer type together in `semantic_pattern`, visiting children left to right. The syntax nesting limit bounds this recursion. Check shape and names on the first pass; publish on a second pass. Each tuple pattern requires a tuple of exactly the same arity, including wildcard positions. Reject a missing declaration link for a duplicate name and check for visible enclosing declarations. For example, `let (a, (b, a)) = (1, (2, 3))` fails with `LYC302` at the second `a`, even though the first is not yet visible. The scope index already distinguishes the two occurrences; no separate collection of names is needed.
 
 Only after the entire pattern succeeds, give each named leaf its checked component type and mark it assigned. `let` and `var` choose the new locals' mutability; neither assigns to existing variables. The original C# `CheckDestructuring` postpones symbol construction itself. Edition 2 postpones the checked facts instead, so a failed pattern cannot leave a partially initialized group of locals.
 
@@ -132,17 +132,21 @@ let first = Point { x: 5 }
 let second = Point { y: 8, x: 5 }
 ```
 
-Both constructions supply `x`; only the first evaluates the default for `y`. Named input order is not storage order. The second construction evaluates its `y` expression before its `x` expression even though the declaration lists `x` first. Positional construction is not an alternative spelling: use tuples for unnamed positional values.
+Both constructions supply `x`; only the first evaluates the default for `y`. Named input order is not storage order. The second construction evaluates its `y` expression before its `x` expression even though the declaration lists `x` first. This compiler still requires named fields in braces. The revised language also specifies positional construction, which is not implemented here.
 
 ### Evaluate first, arrange afterward
 
 Extend the expression-lowering work stack so explicit field expressions evaluate left to right in their written order. Preserve each result before proceeding. A later expression may change storage that an earlier expression read; an earlier value must remain the value it already produced, not a delayed load from that storage.
 
-The `NewStruct` branch in `IR/Lowering.cs` then performs three steps:
+In `src/ir/lowering.ly`, separate three responsibilities:
 
-1. Associate each saved explicit operand with its resolved field symbol. This map rearranges results; it does not evaluate expressions.
+1. Associate each saved explicit operand with its resolved field symbol. Use the field’s temporary link, not a second name lookup. Clear temporary links after arranging the saved results.
 2. Visit fields in declaration order. For each missing field, emit its `CallInitializer` and retain the result. Supplied fields skip their defaults entirely.
 3. Visit fields in declaration order again to assemble the operands for `NewStruct`. Ordinary fields use the existing permitted widening and ownership-transfer operations.
+
+The original C# lowering builds a dictionary for each construction. Here each field needs just one answer: which definition supplies me? In `ir_arrange_fields`, wait until **all** explicit expressions have finished before calling `saved.supplied_fields.prepend(field)`. A nested construction of the same struct can then use and clear the same field links without disturbing its caller.
+
+Trace `second` above. The initial slots contain 8 and 5. `ir_order_fields` redirects the first slot to `x`'s saved 5. Both slots now name 5! Reading the first slot to find the old 8 would lose it. Follow `y.saved_input` instead. Save the result of `ir_order_fields`, remove every supplied-field link, then propagate the result. Returning early with `?` at that boundary would leave links behind on failure.
 
 Do not transfer the first owned result into the aggregate before evaluating the remaining inputs. Keeping the results as temporary owners through all explicit inputs and defaults preserves cleanup on early exits and allows lifetime checking to account for later effects. Reordering saved operands is harmless; reordering evaluations or changing ownership early is not.
 
@@ -188,11 +192,13 @@ func Pair.sum(self) -> i32 {
 }
 ```
 
-This is one callable. Preserve the declared member symbol as the authority used by calls, type checking, and IR. Add a separate weak, reciprocal relationship from that symbol to its implementation syntax; do not replace its declaration or register another function under the qualified spelling. `SemanticSymbol.Implementation` and `BodySyntax()` provide that distinction in the reference implementation. Removing either end must detach the relationship and invalidate derived IR rather than leaving a body reachable through stale syntax.
+This is one callable. Preserve the declared member symbol as the authority used by calls, type checking, and IR. Add a separate reciprocal `implementation` relationship from that symbol to its implementation syntax. Its `refs` membership retains one counted node. Use `implemented_symbol` for reverse navigation; do not replace its declaration or register another function under the qualified spelling. Retire derived IR before detaching the body. Removing the membership releases its count; another syntax owner may still retain the node.
 
 Collect nominal declarations and their members before matching qualified bodies. Resolve the qualifier to the actual struct and the member to its existing callable. Reject an undeclared member, a second body, or a missing required body. Match parameter count and names, canonical parameter types, reference modes, receiver status, and result type. The checker uses `LYC342` for these separate-body contract failures.
 
-Parameter names must match exactly, along with their order, types, and reference modes. The declaration supplies the callable's contract; the implementation binds those same names inside its body. Resolve signature types outside body-local names so parameter bindings cannot change the meaning of a type. Check duplicate and shadowing rules on the declaration independently, then create the implementation's local parameter symbols with the matched contract types. `self` is not an arbitrary ordinary parameter rename: whether a parameter is the receiver must agree.
+Parameter names must match exactly, along with their order, types, and reference modes. The declaration supplies the callable's contract; the implementation binds those same names inside its body. Resolve signature types outside body-local names so parameter bindings cannot change the meaning of a type. Check duplicate and shadowing rules on the declaration. Once the names and types match, reuse the declaration’s parameter symbols in the implementation. `self` is not an arbitrary ordinary parameter rename: whether a parameter is the receiver must agree.
+
+Try declaring `func f(self, var x:i32);` and implementing `func S.f(self, x:ref i32) { x=1 }`. Both inputs lower to an address. Even the checked type, `Acquisition.Ref` and writable access agree. But one contract requires `s.f(x)` and the other `s.f(ref x)`. In `semantic_implementation`, compare the modifier on the declaration (via `semantic_parameter_modifier`, as in `semantic_input`) with the incoming annotation for this mode. Reject either mismatch before attaching the body. No extra field on every symbol is needed.
 
 Checking and lowering select the actual body through the relationship, but call operands still name the original member. Lower that callable once. A wrapper function would duplicate identity and introduce an unnecessary second call boundary; replacing the declaration would lose the contract being checked.
 
@@ -200,21 +206,21 @@ The language specification permits declaration and implementation files in diffe
 
 ## 5. Ask separate questions about layout, ownership, and defaults
 
-A canonical type graph supports several queries, but those queries do not follow the same edges. Keep their contracts explicit in `Common/SemanticTypes.cs` and implement them in the semantic module. Compute these properties from the authoritative type and field relationships rather than introducing mutable cached flags that must be repaired when declarations change.
+A canonical type graph supports several queries, but those queries do not follow the same edges. Keep their contracts explicit in `src/common/semantics.ly` and implement them in the semantic module. Compute these properties from the authoritative type and field relationships rather than introducing mutable cached flags that must be repaired when declarations change.
 
 ### Can this value fit in finite inline storage?
 
 `HasFiniteLayout` follows tuple components and ordinary inline struct fields. It stops at array descriptors and object handles: those representations have fixed size without embedding their targets. Consequently, a struct containing an array of its own type can have finite layout; a struct containing itself directly cannot.
 
-Use an explicit depth-first work stack with entry and exit records, an active-path set, and a completed set. On entry, skip a completed type. Encountering an already-active type proves an inline cycle and rejects the layout. Otherwise mark it active, schedule its exit, and visit its inline dependencies. On exit, move it from active to complete. Reusing a completed dependency is legal sharing, not recursion along the current path.
+A chain of shallow declarations can exceed the parser’s nesting limit without nesting any syntax. Use an explicit depth-first work stack in `semantic_finite`. On entry check `layout_active` **before** skipping a type already linked to the analysis. An active type is an inline cycle (`LYC341`); a linked but inactive type is a completed dependency we can share. For a new record, link it, mark it active, schedule its exit and visit the inline dependencies. On exit clear the active flag but keep the link. Drain the temporary links and clear any remaining active flags even on failure. Otherwise a later pass over the same permanent types can see a cycle that no longer exists.
 
-Collect field types before performing the complete layout check. Checking a declaration before a forward-declared dependency's fields are known could miss the cycle. Do not follow every reachable type indiscriminately: that would incorrectly turn an array's element type or a reference's referent into an inline field.
+Collect field types before performing the complete layout check. Checking a declaration before a forward-declared dependency's fields are known could miss the cycle. Do not follow every reachable type indiscriminately: that would incorrectly turn an array's element type into an inline field.
 
 ### Does copying or discarding this value manage owned contents?
 
 `HasOwnedContents` answers a different question. An array owns backing storage, so encountering an array is sufficient without expanding its element type. A counted class handle participates in retain/release ownership. A tuple or struct inherits owned contents from ordinary components. Ordinary object handles do not acquire counted ownership just because they appear inside an aggregate.
 
-Use this classification to select the existing recursive copy and cleanup operations. Copy arrays according to their independent-storage contract, retain counted handles. Cleanup mirrors ownership, not arbitrary reachability. Replacing one selected field releases that field's previous owned value, not its siblings. A partial-field update must never be recorded as proof that the whole holder is empty.
+Use this classification to select the existing recursive copy and cleanup operations. Copy arrays according to their independent-storage contract, retain counted handles. Cleanup mirrors ownership, not arbitrary reachability. Replacing one selected field releases that field's previous owned value, not its siblings. A partial-field update must never be recorded as proof that the whole holder is empty. In `ir_whole_slot`, require both zero array depth and the same canonical type as the root. Selecting an inline field does not increase array depth, but finite layout prevents a proper inline descendant from having the enclosing type.
 
 ### Can array growth create a valid new element?
 
@@ -368,6 +374,48 @@ Use the provisioned Node and Peggy installation for the last comparison. The two
 The four growth exceptions above are chapter-only; the old stored-alias inventory was retired in favor of declaration refusals. Their stable identifiers and full inputs live in the public Python files. `graders/ch10/README.md` gives the exact inspection schema and comparison contracts. Canonical inspection compares JSON structure and links, not record order or formatting. Struct declaration checks exercise `--check-library`. Runtime suites require successful C emission and C compilation, then the expected exit code, exact stdout bytes, and required stderr at both `-O0` and `-O2`. Intended compiler rejections require exit 1 and the specified located diagnostic, not merely any nonzero exit. Array-default runtime rejections require the exact `LYR011` diagnostic contract in the guide; they also run in unsafe mode. Crashes, timeouts, and unrelated errors fail.
 
 Passing these commands establishes the tested behavior, not all architectural properties. Review actual Common declarations, ownership links, refusal paths, destruction, and the main execution paths against this chapter. Public identity output cannot prove collision handling or internal pointer identity; execution success cannot establish complete reclamation or sanitizer safety. The practical walkthrough and human acceptance remain distinct from automated checks.
+
+### Compare the implementations
+
+Compare the original C# compiler from `1aa497c` to `0ea3d8e` with the Lyric changes under `edition-2/src` from `bd45a3e` through `0a28ce0`. Split the latter at the parent of `9dcc461` and resume after that commit to separate the 51-file parameter migration. The C# diff adds 4,862 lines and removes 762. The two Lyric diffs add 1,921 and 65 and remove 419 and 53, respectively. These are source changes including comments and formatting, not counts of algorithms. The subsequent five-line separate-body correction is outside those numbers.
+
+- **Common and parsing.** Edition 2 extends existing canonical identities and already parses much of the composite syntax. It also changes parameter syntax and foreign declaration dispatch for the compiler’s own sources. The original added a canonical type implementation here. Neither comparison includes generated C.
+- **Checking and lifetime.** Follow the declaration through the scope index, checked facts, lowered selection and cleanup. The original `Semantics/Check.cs` also tracks stored references with `ReferenceOccurrences` and `MergeStorage`. Rejecting those types removes that work, not the need to check addresses across effects. An omitted default is a call: include its effects even when no call appears in the source.
+- **IR.** Compare the original per-argument field search for borrowed fields with `NewStruct` validation in `src/ir/operations.ly`. Walk the operand list once alongside indexed components. Require exact types, values rather than addresses, and `Move` for managed components. Ownership queries can still traverse nested types. One `DropRecord` covers both record kinds. For inspection, C# grows a list and indexes it with a dictionary; Lyric uses each type’s `output_types` membership index directly. Both discover children while writing. Lyric must explicitly clear temporary memberships before another use of the permanent table.
+- **C output.** Both emit calls to child helpers rather than expanding all paths inline. The child-first computation in Section 7 replaced repeated ownership searches. On one-field chains ending in a scalar, two development runs at 2,048 records went from 71.6–73.9 ms to 9.3–9.5 ms for emission. Generated C matched byte for byte at 512, 1,024 and 2,048 records. This comparison is between two Lyric versions.
+
+### Time the same work
+
+For a repeatable workload, generate 0, 128 and 256 copies of this group, suffixing both names with the group number starting at zero. Call every `exercise` in order from `main`, then `println("ok")`.
+
+```lyric
+struct Record {
+    items:[i32]=[3,4]
+    scale:i32
+    func update(self) { self.items[0]=self.scale }
+}
+func exercise() {
+    var record=Record { scale:9 }
+    let saved=copy record
+    record.update()
+    let (a,b)=(record.items[0],saved.items[0])
+    assert(a==9)
+    assert(b==3)
+    print(".")
+}
+```
+
+Time a fresh process with stdout redirected to a file, alternating compiler order. Use `--check FILE` and `--emit-c FILE` separately, adding `--fast` **after** the operation for the compatible Release C# bootstrap only. Discard one warm-up and take the median of five further runs. Require success and empty stderr. Outside the timing, compile the first C output from each compiler at each size with `cc -O0` and check for one dot per group followed by `ok` and LF.
+
+Measured milliseconds on Darwin 27 arm64, .NET SDK 10.0.403, native O2 at `0a28ce0` before the separate-body correction:
+
+| Groups | Lyric check | C# check | Lyric emit | C# emit |
+| ---: | ---: | ---: | ---: | ---: |
+| 0 | 2.749 | 433.814 | 2.588 | 553.343 |
+| 128 | 9.957 | 504.451 | 16.191 | 706.107 |
+| 256 | 17.657 | 569.197 | 30.056 | 954.508 |
+
+At 256 groups (83,818 bytes), the ratios were 32.2× for checking and 31.8× for emission. Even the zero-group program costs hundreds of milliseconds under .NET. These are whole-command comparisons, including startup and different checking policies, not algorithm speedups, peak memory measurements or timings of the generated programs.
 
 ## 9. Take it for a Spin
 

@@ -5,5 +5,5 @@ node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=17, marg
 edge [fontname="Helvetica", fontsize=13, arrowsize=1.05];
 "SemanticSymbol" [label="SemanticSymbol\n(existing)", fillcolor="#ffffff"];
 "SyntaxNode" [label="SyntaxNode\n(existing)", fillcolor="#ffffff"];
-"SemanticSymbol" -> "SyntaxNode" [id="implementation", color="#a74b00", penwidth=1.2, style=dashed, arrowhead=onormal, label="NEW\nseparate\nbody", tooltip="SemanticSymbol.Implementation -> SyntaxNode; reverse SyntaxNode.ImplementedSymbol"];
+"SemanticSymbol" -> "SyntaxNode" [id="implementation", color="#a74b00", penwidth=1.2, style=dashed, arrowhead=onormal, label="implementation retains body\nreverse: implemented_symbol", tooltip="OneToOne refs: one counted syntax membership"];
 }
