@@ -697,7 +697,8 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) 
                     ir_storage_step(function, IrStorageStep.Backedge, index)
                 }
             }
-            if local { ir_object_inputs(function, node)? }
+            // Transfers consume saved operands after cleanup, including addresses.
+            ir_storage_effects(function, node, focus, local)?
             continuing = node.kind is Yield
             cursor = null
         } else {
