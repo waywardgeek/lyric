@@ -76,6 +76,12 @@ func parse_aggregate(source: SourceFile, var state: ParseState,
         let requirements = parse_where(source, state)?
         declaration.children.append(requirements)
     }
+    return parse_aggregate_body(source, state, declaration, is_enum, is_interface)
+}
+
+// Participant blocks share class members, but not a class's generic header.
+func parse_aggregate_body(source: SourceFile, var state: ParseState,
+    declaration: SyntaxNode, is_enum: bool, is_interface: bool) -> Result<SyntaxNode> {
     parse_expect(source, state, ST_OPEN)?
     parse_skip_separators(source, state)
     while !parse_at(source, state, ST_CLOSE) {
@@ -90,6 +96,12 @@ func parse_aggregate(source: SourceFile, var state: ParseState,
         var member: SyntaxNode? = null
         if is_enum {
             member = parse_variant(source, state)?
+        } else if is_interface && parse_at(source, state, DECL_CLASS) {
+            state.index = state.index + 1u64
+            let name = parse_current(source, state)
+            parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
+            let participant = parse_leaf(name, SyntaxKind.Class)
+            member = parse_aggregate_body(source, state, participant, false, false)?
         } else if is_interface && parse_at(source, state, INTERFACE_FIELD) {
             member = parse_interface_field(source, state)?
         } else if is_interface && parse_at(source, state, INTERFACE_DESTRUCTOR) {
