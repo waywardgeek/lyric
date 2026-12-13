@@ -159,6 +159,22 @@ func ir_select_tuple(region: IrNode, origin: SyntaxNode, receiver: IrNode, index
     return ir_append(region, selection)
 }
 
+// Named slots live in the enclosing block. Reserve them before recording
+// the temporary cleanup depth, even if evaluation can exit the block early.
+func ir_pattern_storage(region: IrNode, pattern: SyntaxNode, owners: ref [IrNode]) -> Result<unit> {
+    var child = pattern.children.get_first()
+    while child != null {
+        let part: SyntaxNode = child!
+        if part.kind is SyntaxKind.PatternTuple {
+            ir_pattern_storage(region, part, ref owners)?
+        } else if part.kind is SyntaxKind.PatternName {
+            ir_define_storage(region, part.declared_symbol.get_parent()!, ref owners)?
+        }
+        child = part.parent.get_next()
+    }
+    return Result<unit>.Ok(())
+}
+
 // A wildcard skips its destination, never the evaluation of the snapshot.
 func ir_pattern(region: IrNode, pattern: SyntaxNode, snapshot: IrNode, owners: ref [IrNode]) -> Result<unit> {
     let function = region.function.get_parent()!
@@ -173,8 +189,15 @@ func ir_pattern(region: IrNode, pattern: SyntaxNode, snapshot: IrNode, owners: r
                 ir_pattern(region, part, selection, ref owners)?
             } else {
                 let symbol = part.declared_symbol.get_parent()!
-                ir_define_storage(region, symbol, ref owners)?
-                ir_load(region, part, selection)?
+                let selected = symbol.semantic_type!
+                if semantic_aggregate(selected.kind) && ir_transferred(selected) {
+                    ir_stage_array(region, selection, part, ref owners)?
+                } else {
+                    ir_read(region, part, selection, ref owners)?
+                }
+                if ir_transferred(selected) {
+                    ir_move(region, region.children.get_last()!, part)?
+                }
                 let store = IrNode(function, IrKind.Store, IrRole.None, IrResult.None, null, part)
                 ir_operand(store, symbol.ir_users.get_first()!)?
                 ir_operand(store, region.children.get_last()!)?
@@ -348,10 +371,15 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
             Statement => {
                 // The empty slot belongs to the block. Save the statement depth
                 // after creating it, before evaluating any initializer temporary.
-                if node.kind is SyntaxKind.Binding && node.declared_symbol.get_parent() != null {
-                    let local = node.declared_symbol.get_parent()!
-                    if ir_owning_binding(local) {
-                        ir_define_storage(region, local, ref owners)?
+                if node.kind is SyntaxKind.Binding {
+                    let pattern: SyntaxNode = node.children.get_first()!
+                    if pattern.kind is SyntaxKind.PatternTuple {
+                        ir_pattern_storage(region, pattern, ref owners)?
+                    } else if node.declared_symbol.get_parent() != null {
+                        let local = node.declared_symbol.get_parent()!
+                        if ir_owning_binding(local) {
+                            ir_define_storage(region, local, ref owners)?
+                        }
                     }
                 }
                 schedule_exit(ref work, LowerStep.FinishStatement, region, node, len(owners))
