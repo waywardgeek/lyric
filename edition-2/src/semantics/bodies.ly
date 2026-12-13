@@ -597,8 +597,7 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
                         let scope = field.function_scope.get_child()
                         if scope != null {
                             let expression: SyntaxNode = semantic_body(field)!
-                            let value = semantic_expression(analysis, source, scope!, expression, field.semantic_type)?
-                            semantic_require_type(analysis, source, expression, field.semantic_type!, value.semantic_type)?
+                            let value = semantic_input(analysis, source, scope!, expression, field)?
                         }
                     }
                     next_member = member.parent.get_next()
