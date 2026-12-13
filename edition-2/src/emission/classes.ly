@@ -9,9 +9,9 @@ func emission_class_storage(output: ref [u8], object_class: SemanticSymbol,
     let declaration: SyntaxNode = object_class.declaration.get_child()!
     let aos = layout is ClassLayout.Aos
     if aos {
-        append_text(ref output, f"typedef struct ly_c{id}_record *ly_c{id};\nstruct ly_c{id}_record {{\n")
+        append_text(ref output, f"struct ly_c{id}_record {{\n")
     } else {
-        append_text(ref output, f"typedef uint32_t ly_c{id};\ntypedef struct {{\n")
+        append_text(ref output, "typedef struct {\n")
     }
     if object_class.counted_class {
         append_text(ref output, "    uint64_t refs;\n")

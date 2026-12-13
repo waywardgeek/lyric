@@ -394,7 +394,7 @@ func ir_class_effect(function: IrFunction, affected: SemanticSymbol, cause: Life
                     ir_restore_selection(address, true)
                 }
             }
-        } else if ends_instance && ir_leaf_class(holder) == affected {
+        } else if ends_instance && semantic_ordinary_handle(holder.semantic_type.get_parent()!, affected) {
             holder.object_dead = true
         }
     }
@@ -602,7 +602,10 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) 
             needed = needed || address.kind is Borrow || address.kind is SelectIndex || address.kind is SelectTuple
         }
         if local {
-            needed = needed || ir_owner(address) || leaf != null || address.kind is SelectField || address.kind is AddressOf
+            let selected = address.semantic_type.get_parent()
+            needed = (needed || ir_owner(address) || leaf != null || address.kind is SelectField ||
+                address.kind is AddressOf || (selected != null && selected!.kind is Tuple &&
+                semantic_ordinary_handle(selected!, null)))
         }
         if needed { function.captures.prepend(address) }
         candidate = address.function.get_next()

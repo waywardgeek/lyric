@@ -260,7 +260,9 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
             while scalar.element.get_parent() != null {
                 scalar = scalar.element.get_parent()!
             }
-            if ((!(field_type.kind is ScalarKind.Tuple) || semantic_owned_contents(field_type)) && !(scalar.kind is ScalarKind.Bool) &&
+            let plain_tuple = (field_type.kind is ScalarKind.Tuple && !semantic_owned_contents(field_type) &&
+                !semantic_ordinary_handle(field_type, null))
+            if (!plain_tuple && !(scalar.kind is ScalarKind.Bool) &&
                 semantic_integer_width(scalar.kind) == 0u64) {
                 return Result<unit>.Err(semantic_error(analysis, source,
                     node.span.start, 306u32, "Unsupported semantic construct: Field."))

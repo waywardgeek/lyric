@@ -106,6 +106,7 @@ func semantic_single_assignment(symbol: SemanticSymbol) -> bool
 // Aggregate parameters borrow storage, even when no contents need cleanup.
 func semantic_aggregate(kind: ScalarKind) -> bool
 func semantic_tuple_part(t: SemanticType) -> bool
+func semantic_ordinary_handle(t: SemanticType, affected: SemanticSymbol?) -> bool
 func semantic_owned_contents(t: SemanticType) -> bool
 func semantic_tuple_index(source: SourceFile, node: SyntaxNode, arity: u64) -> u64
 func semantic_integer_width(kind: ScalarKind) -> u64

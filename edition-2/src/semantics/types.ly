@@ -161,7 +161,33 @@ func semantic_tuple_part(t: SemanticType) -> bool {
     while leaf.kind is Array {
         leaf = leaf.element.get_parent()!
     }
-    return !(leaf.kind is Class) && (leaf == t || !(leaf.kind is Tuple))
+    if leaf.kind is Class {
+        let owner = leaf.class_symbol.get_child()
+        return leaf == t && owner != null && !owner!.counted_class
+    }
+    return leaf == t || !(leaf.kind is Tuple)
+}
+
+// Null asks about any ordinary handle. A destruction effect instead
+// asks whether the saved value could contain that particular class.
+func semantic_ordinary_handle(t: SemanticType, affected: SemanticSymbol?) -> bool {
+    var value = t
+    while value.kind is Array {
+        value = value.element.get_parent()!
+    }
+    if value.kind is Class {
+        let owner: SemanticSymbol = value.class_symbol.get_child()!
+        return !owner.counted_class && (affected == null || affected == owner)
+    }
+    var index = 0u64
+    while index < value.components.get_length() {
+        let part = value.components.get_at(index)
+        if semantic_ordinary_handle(part.target.get_parent()!, affected) {
+            return true
+        }
+        index += 1u64
+    }
+    return false
 }
 
 // Follow inline storage only. An array owns its backing, not the

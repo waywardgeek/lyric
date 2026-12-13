@@ -98,6 +98,7 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 while index < record.components.get_length() {
                     let position = record.components.get_at(index)
                     let part = position.target.get_parent()!
+                    ir_live_class(part, function)?
                     if !semantic_tuple_part(part) {
                         return Result<unit>.Err(Status.error(StatusCode.Internal, "Unsupported IR tuple component"))
                     }
@@ -117,16 +118,7 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
             if leaf.kind is Tuple {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Unsupported IR tuple array"))
             }
-            if leaf.kind is Class {
-                let owner = leaf.class_symbol.get_child()
-                if owner == null || owner!.ir_body.get_child() == null {
-                    return Result<unit>.Err(Status.error(StatusCode.Internal, "Detached IR class type"))
-                }
-                let body: IrFunction = owner!.ir_body.get_child()!
-                if body.program.get_parent() != node.function.get_parent()!.program.get_parent() {
-                    return Result<unit>.Err(Status.error(StatusCode.Internal, "Foreign IR class type"))
-                }
-            }
+            ir_live_class(leaf, function)?
         }
         cursor = node.function.get_next()
     }
@@ -137,6 +129,20 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid scalar IR operation"))
         }
         cursor = node.function.get_next()
+    }
+    return Result<unit>.Ok(())
+}
+
+func ir_live_class(leaf: SemanticType, function: IrFunction) -> Result<unit> {
+    if leaf.kind is Class {
+        let owner = leaf.class_symbol.get_child()
+        if owner == null || owner!.ir_body.get_child() == null {
+            return Result<unit>.Err(Status.error(StatusCode.Internal, "Detached IR class type"))
+        }
+        let body: IrFunction = owner!.ir_body.get_child()!
+        if body.program.get_parent() != function.program.get_parent() {
+            return Result<unit>.Err(Status.error(StatusCode.Internal, "Foreign IR class type"))
+        }
     }
     return Result<unit>.Ok(())
 }
