@@ -26,8 +26,28 @@ func semantic_unique(analysis: SemanticAnalysis, source: SourceFile,
 }
 
 // Resolve canonical scalar and nested array types; acquisition is separate.
+// Check the real operand, but neither path contributes assignment state.
+func semantic_query(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, operand: SyntaxNode) -> Result<SemanticFact> {
+    let previous = analysis.unevaluated
+    analysis.unevaluated = true
+    assignment_step(scope, AssignmentStep.Begin, true, true)
+    let checked = semantic_expression(analysis, source, scope, operand, null)
+    assignment_step(scope, AssignmentStep.Finish, false, false)
+    analysis.unevaluated = previous
+    return checked
+}
+
 func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<SemanticType> {
+    if node.kind is SyntaxKind.TypeOf {
+        if node.fact == null {
+            let checked = semantic_query(analysis, source, scope, node.children.get_first()!)?
+            let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+            node.fact = SemanticFact(checked.semantic_type, ValueCategory.Value, absent)
+        }
+        return Result<SemanticType>.Ok(node.fact!.semantic_type)
+    }
     // Parameter access is resolved before reading its value type. A reference
     // here would become part of the value, even inside an unused declaration.
     if node.kind is SyntaxKind.TypePrefix && !(semantic_acquisition(source, node) is Acquisition.Value) {
@@ -178,8 +198,8 @@ func semantic_matching_mode(left: Acquisition, right: Acquisition) -> bool {
         (left is Acquisition.ConstRef && right is Acquisition.ConstRef))
 }
 
-// Resolve types outside the parameter scope. Exact name agreement lets the
-// implementation use the already checked declaration's parameter symbols.
+// Implementation queries bind their own parameters. Keep declaration symbols
+// alive in their analysis-owned scope for the original result query.
 func semantic_implementation(analysis: SemanticAnalysis, source: SourceFile,
     syntax: SyntaxNode) -> Result<bool> {
     let global = analysis.global_scope.get_child()!
@@ -200,6 +220,7 @@ func semantic_implementation(analysis: SemanticAnalysis, source: SourceFile,
     if semantic_body(function) != null {
         return Result<bool>.Ok(false)
     }
+    let body_scope = SemanticScope(analysis, global, null)
     var formal: SemanticSymbol? = function.parameters.get_first()
     var unit_result = true
     var next: SyntaxNode? = name.parent.get_next()
@@ -236,11 +257,15 @@ func semantic_implementation(analysis: SemanticAnalysis, source: SourceFile,
                 } else {
                     return Result<bool>.Ok(false)
                 }
+                let local = SemanticSymbol(body_scope, node, parameter.name,
+                    SymbolKind.Parameter, parameter.semantic_type, false)
+                local.acquisition = parameter.acquisition
+                local.read_only_storage = parameter.read_only_storage
                 formal = parameter.parameter_function.get_next()
                 input = node.parent.get_next()
             }
         } else if part.kind is SyntaxKind.ResultType {
-            let result = semantic_read_type(analysis, source, global, part.children.get_first()!)?
+            let result = semantic_read_type(analysis, source, body_scope, part.children.get_first()!)?
             if result != function.semantic_type {
                 return Result<bool>.Ok(false)
             }
@@ -249,6 +274,17 @@ func semantic_implementation(analysis: SemanticAnalysis, source: SourceFile,
             if formal != null || (unit_result && !(function.semantic_type!.kind is ScalarKind.Unit)) {
                 return Result<bool>.Ok(false)
             }
+            // Rotate exactly the declaration prefix, preserving parameter order.
+            let count = function.parameters.get_count()
+            var index = 0u32
+            while index < count {
+                let original = function.parameters.get_first()!
+                let replacement = body_scope.symbols.get(original.name)!
+                function.parameters.remove(original)
+                function.parameters.append(replacement)
+                index += 1u32
+            }
+            function.function_scope.insert(body_scope)
             function.implementation.insert(syntax)
             return Result<bool>.Ok(true)
         } else if !(part.kind is SyntaxKind.Visibility) {
@@ -261,10 +297,32 @@ func semantic_implementation(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode) -> Result<unit> {
     let function = declaration.declared_symbol.get_parent()!
+    if function.signature_state is SignatureState.Complete {
+        return Result<unit>.Ok(())
+    }
+    if function.signature_state is SignatureState.Active {
+        return Result<unit>.Err(semantic_error(analysis, source, declaration.span.start,
+            345u32, "Circular dependency in function signature."))
+    }
+    function.signature_state = SignatureState.Active
+    let checked = semantic_complete_signature(analysis, source, declaration, function)
+    function.signature_state = SignatureState.Pending
+    checked?
+    function.signature_state = SignatureState.Complete
+    return Result<unit>.Ok(())
+}
+
+func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
+    declaration: SyntaxNode, function: SemanticSymbol) -> Result<unit> {
     let class_owner = function.scope.get_parent()!.class_owner.get_parent()
     let instance_required = class_owner != null && class_owner!.kind is SymbolKind.Class
     // Qualified members do not enter lexical lookup. Method scopes see globals.
-    let scope = SemanticScope(analysis, analysis.global_scope.get_child()!, function)
+    let global = analysis.global_scope.get_child()!
+    var body_owner: SemanticSymbol? = function
+    if semantic_body(function) == null {
+        body_owner = null
+    }
+    let scope = SemanticScope(analysis, global, body_owner)
     let instance = function.specialization.get_parent()
     if instance != null {
         let concrete = instance!
@@ -310,7 +368,11 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
                 }
                 let type_node: SyntaxNode = node.children.get_first()!
                 let mode = semantic_acquisition(source, type_node)
-                let parameter_type = semantic_read_type(analysis, source, scope,
+                var outer = global
+                if instance != null {
+                    outer = scope
+                }
+                let parameter_type = semantic_read_type(analysis, source, outer,
                     semantic_parameter_type(source, type_node))?
                 if (class_owner != null && name == `self` &&
                     (!first_member_parameter || parameter_type != class_owner!.semantic_type)) {

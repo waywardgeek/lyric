@@ -212,7 +212,7 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
             "Cannot write through const ref binding."))
     }
     let compound = !semantic_text(source, node, "=")
-    if compound && !symbol.definitely_assigned {
+    if compound && !analysis.unevaluated && !symbol.definitely_assigned {
         let spelling = name.get_name()
         return Result<unit>.Err(semantic_error(analysis, source,
             semantic_position(source, target), 307u32,

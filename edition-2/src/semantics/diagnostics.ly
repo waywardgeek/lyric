@@ -16,6 +16,7 @@ func semantic_kind_name(kind: SyntaxKind) -> [u8] {
         Adapter => { "Adapter" }
         Annotation => { "Annotation" }
         Array => { "Array" }
+        TypeOf => { "TypeOf" }
         ArrayType => { "ArrayType" }
         Assignment => { "Assignment" }
         Binary => { "Binary" }

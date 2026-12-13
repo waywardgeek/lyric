@@ -148,7 +148,7 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
             semantic_position(source, node), 306u32, "Methods must be called."))
     }
     if read_value && semantic_self_constructor(receiver) != null {
-        if !field!.definitely_assigned {
+        if !analysis.unevaluated && !field!.definitely_assigned {
             let spelling = name.get_name()
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 semantic_position(source, node), 328u32,

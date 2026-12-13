@@ -8,6 +8,7 @@ enum SyntaxKind {
     Adapter,
     Annotation,
     Array,
+    TypeOf,
     ArrayType,
     Assignment,
     Binary,

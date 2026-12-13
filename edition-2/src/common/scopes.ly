@@ -9,6 +9,8 @@ class SemanticAnalysis {
     // propagated Result statuses do not duplicate this message.
     diagnostic: ParseResult
     // Checking-order sequence for deterministic loop-write diagnostics, not lookup.
+    // Nested expression checks save and restore this query mode.
+    unevaluated: bool
     next_loop_write: u64
     // Requires no attached analysis. Attaches this fresh run, then clears
     // accepted facts on surviving syntax; the caller destroys the old run first.
@@ -54,6 +56,8 @@ struct AssignmentFrame {
     then_possible: bool
 }
 
+enum SignatureState { Pending; Active; Complete; }
+
 enum AssignmentStep { Begin; Else; Finish; }
 
 // Temporary per-symbol loop extension. Plain values, not saved symbol sets.
@@ -91,6 +95,8 @@ class SemanticSymbol {
     semantic_type: SemanticType?
     mutable_binding: bool
     // True only for value-class declarations; their holders release them.
+    // Temporary extension for demand-driven function signatures.
+    signature_state: SignatureState
     counted_class: bool
     acquisition: Acquisition
     // Borrowed aggregate locals preserve access permission from their initializer.

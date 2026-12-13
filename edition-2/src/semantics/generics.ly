@@ -151,11 +151,11 @@ func semantic_specialize(analysis: SemanticAnalysis, source: SourceFile, scope: 
                 344u32, "Generic discovery depth exceeds 1024."))
         }
         let instance = GenericSpecialization(analysis, template, key, depth)
-        let concrete = instance.callable.get_child()!
-        semantic_signature(analysis, template.declaring_source.get_parent()!, concrete.declaration.get_child()!)?
         found = instance
     }
-    IdentifierBinding(callee, found!.callable.get_child()!)
+    let concrete = found!.callable.get_child()!
+    semantic_signature(analysis, template.declaring_source.get_parent()!, concrete.declaration.get_child()!)?
+    IdentifierBinding(callee, concrete)
     return Result<unit>.Ok(())
 }
 

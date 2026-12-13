@@ -107,7 +107,14 @@ func parse_optional_type(source: SourceFile, var state: ParseState) -> Result<Sy
         }
     }
     if result == null {
-        if parse_take(source, state, PARSE_OPEN_BRACKET) {
+        if parse_take(source, state, "typeof") {
+            parse_expect(source, state, PARSE_OPEN_PAREN)?
+            let operand = parse_expression(source, state, 1u64)?
+            parse_expect(source, state, PARSE_CLOSE_PAREN)?
+            let query = parse_wrapper(source, state, SyntaxKind.TypeOf)
+            query.children.append(operand)
+            result = query
+        } else if parse_take(source, state, PARSE_OPEN_BRACKET) {
             let element = parse_type(source, state, true)?
             parse_expect(source, state, PARSE_CLOSE_BRACKET)?
             let array_type = parse_wrapper(source, state, SyntaxKind.ArrayType)

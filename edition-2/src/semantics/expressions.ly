@@ -545,7 +545,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_position(source, node), 301u32, f"Unknown name '{spelling}'."))
         }
         if (symbol!.kind is SymbolKind.Local) || (symbol!.kind is SymbolKind.Parameter) {
-            if !symbol!.definitely_assigned {
+            if !analysis.unevaluated && !symbol!.definitely_assigned {
                 let spelling = name.get_name()
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,
                     semantic_position(source, node), 307u32,
@@ -700,6 +700,10 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     }
     // A constructor body returns unit, but its call produces the nominal handle.
     // Bind the occurrence to the function so existing call dependencies still apply.
+    // Built-ins already have signatures and no declaring source.
+    if function!.kind is SymbolKind.Function && function!.builtin is BuiltinKind.None {
+        semantic_signature(analysis, function!.declaring_source.get_parent()!, function!.declaration.get_child()!)?
+    }
     let result_type = function!.semantic_type
     if function!.kind is SymbolKind.Class {
         function = function!.member_scope.get_child()!.symbols.get(name)
@@ -709,6 +713,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_position(source, callee), 329u32,
                 f"Class '{spelling}' has no constructor."))
         }
+        semantic_signature(analysis, function!.declaring_source.get_parent()!, function!.declaration.get_child()!)?
     }
     if !(function!.kind is SymbolKind.Function) {
         return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, callee))

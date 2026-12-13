@@ -3,7 +3,7 @@ import "common"
 
 const KEYWORDS: [[u8]] = [
     "func", "class", "struct", "enum", "interface", "relation", "destructor",
-    "import", "impl", "as", "is", "type", "where", "owns", "refs", "ref", "self",
+    "import", "impl", "as", "is", "type", "typeof", "where", "owns", "refs", "ref", "self",
     "from", "true", "false", "null", "pub", "let", "var", "if", "else", "for",
     "in", "while", "match", "return", "break", "continue", "yield", "extends",
 ]

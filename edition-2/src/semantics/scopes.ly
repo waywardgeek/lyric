@@ -2,6 +2,7 @@ package compiler
 import "common"
 
 func SemanticAnalysis.SemanticAnalysis(self, compilation: Compilation) {
+    self.unevaluated = false
     self.next_loop_write = 0u64
     self.diagnostic = ParseResult {
         code: 0u32,
@@ -60,6 +61,7 @@ func SemanticSymbol.SemanticSymbol(self, scope: SemanticScope, declaration: Synt
     self.builtin = BuiltinKind.None
     self.semantic_type = semantic_type
     self.mutable_binding = mutable_binding
+    self.signature_state = SignatureState.Pending
     self.counted_class = false
     self.acquisition = Acquisition.Value
     self.read_only_storage = false

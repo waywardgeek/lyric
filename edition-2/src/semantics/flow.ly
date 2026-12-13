@@ -64,7 +64,7 @@ func assignment_step(scope: SemanticScope, step: AssignmentStep,
 // An immutable store may be repeated by any enclosing loop whose entry already
 // contained this symbol. New body locals have no frame for that loop.
 func loop_write(analysis: SemanticAnalysis, symbol: SemanticSymbol, position: Position) {
-    if symbol.mutable_binding || len(symbol.loop_frames) == 0u64 {
+    if analysis.unevaluated || symbol.mutable_binding || len(symbol.loop_frames) == 0u64 {
         return
     }
     let order = analysis.next_loop_write

@@ -13,6 +13,7 @@ func syntax_kind_name(kind: SyntaxKind) -> [u8] {
         SyntaxKind.Adapter => { return "adapter"; }
         SyntaxKind.Annotation => { return "annotation"; }
         SyntaxKind.Array => { return "array"; }
+        SyntaxKind.TypeOf => { return "type-of"; }
         SyntaxKind.ArrayType => { return "array-type"; }
         SyntaxKind.Assignment => { return "assignment"; }
         SyntaxKind.Binary => { return "binary"; }
