@@ -109,7 +109,7 @@ func ir_write_type(output: ref [u8], program: IrProgram, item: SemanticType) {
     append_text(ref output, ",\"elementTypeId\":")
     ir_write_type_id(ref output, program, item.element.get_parent())
     append_text(ref output, ",\"classId\":")
-    ir_write_class(ref output, item.class_symbol.get_child())
+    ir_write_nominal(ref output, item.class_symbol.get_child())
     append_text(ref output, ",\"componentTypeIds\":[")
     var index = 0u64
     while index < item.components.get_length() {
@@ -197,6 +197,16 @@ func ir_labels(program: IrProgram, clear: bool) -> u64 {
 }
 
 func ir_write_class(output: ref [u8], owner: SemanticSymbol?) {
+    // Both kinds of nominal declaration own member scopes, but only classes
+    // have an object identity and a destruction body.
+    if owner != null && owner!.kind is SymbolKind.Class {
+        ir_write_nominal(ref output, owner)
+    } else {
+        append_text(ref output, "null")
+    }
+}
+
+func ir_write_nominal(output: ref [u8], owner: SemanticSymbol?) {
     if owner == null {
         append_text(ref output, "null")
     } else {
