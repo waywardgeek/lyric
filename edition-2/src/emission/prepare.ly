@@ -17,10 +17,6 @@ func emission_record_operations(output: ref [u8], record: SemanticType) {
     append_text(ref output, f"static inline {name} {name}_copy({name} value, ly_site site) {{\n")
     var field = 0u64
     while field < semantic_part_count(record) {
-        if semantic_reference_part(record, field) {
-            field += 1u64
-            continue
-        }
         let part = semantic_part(record, field)
         if part.kind is Array {
             var leaf = part
@@ -48,10 +44,6 @@ func emission_record_operations(output: ref [u8], record: SemanticType) {
     append_text(ref output, f"    {name} value = *holder;\n    *holder = ({name}){{0}};\n")
     field = 0u64
     while field < semantic_part_count(record) {
-        if semantic_reference_part(record, field) {
-            field += 1u64
-            continue
-        }
         let part = semantic_part(record, field)
         if part.kind is Array {
             var leaf = part
@@ -103,16 +95,7 @@ func emission_records(program: IrProgram, output: ref [u8]) {
         var field = 0u64
         while field < count {
             let spelling = emission_storage_type(semantic_part(record, field))
-            append_text(ref output, "    ")
-            if semantic_reference_part(record, field) {
-                let symbol = record.class_symbol.get_child()!.member_scope.get_child()!.fields.get_at(field)
-                if emission_const_scalar(symbol) {
-                    append_text(ref output, "const ")
-                }
-                append_text(ref output, f"{spelling} *f{field};\n")
-            } else {
-                append_text(ref output, f"{spelling} f{field};\n")
-            }
+            append_text(ref output, f"    {spelling} f{field};\n")
             field += 1u64
         }
         append_text(ref output, "};\n")

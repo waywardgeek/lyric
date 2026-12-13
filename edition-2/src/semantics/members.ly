@@ -158,12 +158,7 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
     let binding = IdentifierBinding(const ref node, field!)
     let fact = SemanticFact(field!.semantic_type!, ValueCategory.Place,
         IntegerConstant { present: false, negative: false, magnitude: 0u64 })
-    // An inline field belongs to the wrapper. A stored alias has its own permission.
-    if field!.acquisition is Acquisition.Value {
-        fact.read_only_storage = receiver_fact.read_only_storage
-    } else {
-        fact.read_only_storage = field!.read_only_storage
-    }
+    fact.read_only_storage = receiver_fact.read_only_storage
     node.fact = fact
     return Result<SemanticFact>.Ok(fact)
 }

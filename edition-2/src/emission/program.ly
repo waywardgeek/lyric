@@ -92,12 +92,7 @@ func emission_translation_unit(compilation: Compilation, output: ref [u8]) -> Re
                 append_text(ref output, f"static ly_unit f{id}(ly_c{id} t{receiver}, ly_site site")
             } else {
                 let c_type = emission_storage_type(function.semantic_type!)
-                append_text(ref output, "static ")
-                if emission_const_scalar(function) {
-                    append_text(ref output, "const ")
-                }
-                let pointer = if function.kind is Field && !(function.acquisition is Value) { "*" } else { "" }
-                append_text(ref output, f"{c_type} {pointer}f{function.output_id}(")
+                append_text(ref output, f"static {c_type} f{function.output_id}(")
                 var parameter: SemanticSymbol? = function.parameters.get_first()
                 while parameter != null {
                     let symbol = parameter!
@@ -163,7 +158,7 @@ func emission_body(output: ref [u8], source: SourceFile, function: IrFunction) -
         if symbol != null && symbol!.kind is Parameter {
             continue
         }
-        if emission_pointer(node) && symbol != null && emission_const_scalar(symbol!) {
+        if node.kind is IrKind.Borrow && symbol != null && emission_const_scalar(symbol!) {
             append_text(ref output, "const ")
         }
         let c_type = emission_storage_type(node.semantic_type.get_parent()!)
@@ -197,14 +192,6 @@ func emission_body(output: ref [u8], source: SourceFile, function: IrFunction) -
         }
     }
     return Result<unit>.Err(Status.error(StatusCode.Internal, "Incomplete IR body traversal"))
-}
-
-// A Local names the storage itself. Every other Address already names a pointer.
-func emission_saved_input(output: ref [u8], input: IrNode) {
-    if input.kind is Local {
-        output.push(38u8)
-    }
-    append_text(ref output, f"t{input.output_id}")
 }
 
 func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) -> Result<unit> {
@@ -256,8 +243,7 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
         let place = emission_place(source, receiver)
         let field = node.symbol.get_parent()!
         let index = field.field_scope.get_index()
-        let address = if field.acquisition is Value { "&" } else { "" }
-        append_text(ref output, f"t{id} = {address}({place}).f{index};\n")
+        append_text(ref output, f"t{id} = &({place}).f{index};\n")
     } else if kind is SelectTuple {
         let receiver: IrNode = node.operands.get_first()!.definition.get_parent()!
         let place = emission_place(source, receiver)
@@ -277,9 +263,7 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
         while input != null {
             let slot: IrOperand = input!
             let item: IrNode = slot.definition.get_parent()!
-            append_text(ref output, f"t{id}.f{index} = ")
-            emission_saved_input(ref output, item)
-            append_text(ref output, ";\n")
+            append_text(ref output, f"t{id}.f{index} = t{item.output_id};\n")
             index += 1u64
             input = slot.consumer.get_next()
         }
@@ -295,7 +279,10 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
                 if slot != node.operands.get_first() {
                     append_text(ref output, ", ")
                 }
-                emission_saved_input(ref output, argument)
+                if argument.kind is Local {
+                    output.push(38u8)
+                }
+                append_text(ref output, f"t{argument.output_id}")
                 input = slot.consumer.get_next()
             }
         } else {
@@ -328,9 +315,7 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
         if kind is If {
             append_text(ref output, f"if (t{value}) {{\n")
         } else if kind is Return {
-            append_text(ref output, "ly_active = frame.previous;\nreturn ")
-            emission_saved_input(ref output, input)
-            append_text(ref output, ";\n")
+            append_text(ref output, f"ly_active = frame.previous;\nreturn t{value};\n")
         } else if kind is Yield {
             let region: IrNode = node.parent.get_parent()!
             let owner = region.parent.get_parent()!.output_id

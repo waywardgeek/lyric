@@ -122,7 +122,6 @@ relation relations.ArrayList<CanonicalTypes:query_types, SemanticType:query_tabl
 // Positions are permanent for tuples and declaration-owned for structs.
 func semantic_part_count(record: SemanticType) -> u64
 func semantic_part(record: SemanticType, index: u64) -> SemanticType
-func semantic_reference_part(t: SemanticType, index: u64) -> bool
 func semantic_definition_order(program: IrProgram, order: [SemanticType])
 func semantic_tuple_index(source: SourceFile, node: SyntaxNode, arity: u64) -> u64
 func semantic_integer_width(kind: ScalarKind) -> u64

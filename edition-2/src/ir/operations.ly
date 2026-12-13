@@ -218,12 +218,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     }
     if kind is CallInitializer {
         if (symbol == null || !(symbol!.kind is Field) || symbol!.semantic_type != selected ||
-            count != 0u64) {
-            return false
-        }
-        if symbol!.acquisition is Value {
-            if !(node.result is Value) { return false }
-        } else if !(node.result is Address) {
+            count != 0u64 || !(node.result is Value)) {
             return false
         }
         let body = symbol!.ir_body.get_child()
@@ -273,15 +268,8 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             let slot: IrOperand = cursor!
             let item: IrNode = slot.definition.get_parent()!
             let component = semantic_part(record, index)
-            if item.semantic_type.get_parent() != component {
-                return false
-            }
-            if semantic_reference_part(record, index) {
-                let field = record.class_symbol.get_child()!.member_scope.get_child()!.fields.get_at(index)
-                if !(item.result is Address) || (field.acquisition is Ref && !ir_writable(item)) {
-                    return false
-                }
-            } else if (!(item.result is Value) || (semantic_owned_contents(component) && !(item.kind is Move))) {
+            if (!(item.result is Value) || item.semantic_type.get_parent() != component ||
+                (semantic_owned_contents(item.semantic_type.get_parent()!) && !(item.kind is Move))) {
                 return false
             }
             index += 1u64
@@ -412,10 +400,6 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         return (node.result is Value && input.result is Value &&
             ir_valid_binary(node.operation, source, other, selected!))
     }
-    if kind is Return && declaration.kind is Field && !(declaration.acquisition is Value) {
-        return (node.result is None && source == declaration.semantic_type && input.result is Address &&
-            (declaration.acquisition is ConstRef || ir_writable(input)))
-    }
     if !(input.result is Value) {
         return false
     }
@@ -468,11 +452,6 @@ func ir_writable(address: IrNode) -> bool {
     var remaining = address.function.get_parent()!.nodes.get_count()
     while remaining != 0u32 {
         let symbol = current.symbol.get_parent()
-        if (current.kind is SelectStruct || current.kind is CallInitializer) && symbol != null {
-            if !(symbol!.acquisition is Value) {
-                return symbol!.acquisition is Ref
-            }
-        }
         if current.kind is Local || current.kind is Borrow && symbol != null {
             return symbol != null && !symbol!.read_only_storage && !semantic_single_assignment(symbol!)
         }

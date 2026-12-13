@@ -87,9 +87,7 @@ func schedule_input(work: ref [LowerTask], region: IrNode, argument: SyntaxNode,
     work.push(LowerTask { step: LowerStep.Input, region: region,
         syntax: argument, consumer: consumer, parameter: formal, depth: 0u64 })
     if consumer.kind is NewStruct {
-        let field = argument.binding.get_child()!.symbol.get_parent()!
-        let step = if field.acquisition is Value { LowerStep.Expression } else { LowerStep.Address }
-        schedule(ref work, step, region, argument.children.get_first()!)
+        schedule(ref work, LowerStep.Expression, region, argument.children.get_first()!)
         return
     }
     schedule_actual(ref work, region, argument, formal)
@@ -331,8 +329,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
     var work: [LowerTask] = []
     if declaration.kind is Field {
         schedule(ref work, LowerStep.ReturnValue, body, block!)
-        let step = if declaration.acquisition is Value { LowerStep.Expression } else { LowerStep.Address }
-        schedule(ref work, step, body, block!)
+        schedule(ref work, LowerStep.Expression, body, block!)
     } else {
         schedule(ref work, LowerStep.Block, body, block!)
     }
@@ -551,7 +548,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 schedule_exit(ref work, step, region, node, task.depth)
             }
             ReturnValue => {
-                if declaration.acquisition is Value && semantic_owned_contents(declaration.semantic_type!) {
+                if semantic_owned_contents(declaration.semantic_type!) {
                     if declaration.kind is Field && value!.result is Address {
                         ir_stage_copy(region, value!, node, ref owners)?
                         value = region.children.get_last()!
@@ -921,16 +918,12 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                         let field = node.binding.get_child()!.symbol.get_parent()!
                         index = field.field_scope.get_index()
                     }
-                    if semantic_reference_part(record, index) {
-                        ir_operand(consumer, value!)?
-                    } else {
-                        let component = semantic_part(record, index)
-                        if value!.result is Address && semantic_owned_contents(component) {
-                            ir_stage_copy(region, value!, node, ref owners)?
-                            value = region.children.get_last()!
-                        }
-                        ir_value_input(region, consumer, value!, component)?
+                    let component = semantic_part(record, index)
+                    if value!.result is Address && semantic_owned_contents(component) {
+                        ir_stage_copy(region, value!, node, ref owners)?
+                        value = region.children.get_last()!
                     }
+                    ir_value_input(region, consumer, value!, component)?
                 } else if consumer.kind is NewArray || consumer.kind is ArrayPush {
                     var array = consumer.semantic_type.get_parent()!
                     if consumer.kind is ArrayPush {
@@ -1011,9 +1004,8 @@ func ir_order_fields(region: IrNode, record: IrNode, members: SemanticScope,
     while index < members.fields.get_length() {
         let field = members.fields.get_at(index)
         if field.saved_input.get_parent() == null {
-            let result = if field.acquisition is Value { IrResult.Value } else { IrResult.Address }
             let call = IrNode(region.function.get_parent()!, IrKind.CallInitializer,
-                IrRole.None, result, field.semantic_type, record.origin)
+                IrRole.None, IrResult.Value, field.semantic_type, record.origin)
             ir_select(call, field)?
             ir_complete(region, call, ref owners)?
             ir_operand(record, call)?
@@ -1052,8 +1044,7 @@ func ir_transfer_inputs(region: IrNode, consumer: IrNode) -> Result<unit> {
             }
         }
         let holder: IrNode = slot.definition.get_parent()!
-        // A stored address never transfers ownership of the referent.
-        if holder.result is Address || !semantic_owned_contents(holder.semantic_type.get_parent()!) {
+        if !semantic_owned_contents(holder.semantic_type.get_parent()!) {
             continue
         }
         ir_move(region, holder, holder.origin!)?
@@ -1104,11 +1095,7 @@ func ir_end(region: IrNode, origin: SyntaxNode, kind: IrKind, value: IrNode?,
         ir_append(region, empty)?
         ir_operand(end, empty)?
     } else {
-        if value!.result is Address {
-            ir_operand(end, value!)?
-        } else {
-            ir_value_input(region, end, value!, expected)?
-        }
+        ir_value_input(region, end, value!, expected)?
     }
     return ir_append(region, end)
 }

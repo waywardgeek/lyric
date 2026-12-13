@@ -28,6 +28,13 @@ func semantic_unique(analysis: SemanticAnalysis, source: SourceFile,
 // Resolve canonical scalar and nested array types; acquisition is separate.
 func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<SemanticType> {
+    // Parameter access is resolved before reading its value type. A reference
+    // here would become part of the value, even inside an unused declaration.
+    if node.kind is SyntaxKind.TypePrefix && !(semantic_acquisition(source, node) is Acquisition.Value) {
+        return Result<SemanticType>.Err(semantic_error(analysis, source,
+            semantic_position(source, node), 343u32,
+            "Cannot store a reference. Pass storage as a parameter or use a class for shared identity."))
+    }
     if (node.kind is SyntaxKind.TypeName) {
         let name = semantic_name(source, node)
         let symbol = scope_lookup_at(scope, name, node.span.start.offset)
@@ -67,10 +74,6 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
         if (semantic_integer_width(element.kind) != 0u64 ||
             element.kind is ScalarKind.Bool || semantic_aggregate(element.kind) ||
             element.kind is ScalarKind.Class || element.kind is ScalarKind.Struct) {
-            if semantic_borrows(element) {
-                return Result<SemanticType>.Err(semantic_error(analysis, source,
-                    node.span.start, 343u32, "Array elements cannot contain references."))
-            }
             return Result<SemanticType>.Ok(canonical_array(element))
         }
     }
@@ -293,10 +296,6 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
         } else if (part.kind is SyntaxKind.ResultType) {
             function.semantic_type = semantic_read_type(analysis, source, scope,
                 part.children.get_first()!)?
-            if semantic_borrows(function.semantic_type!) {
-                return Result<unit>.Err(semantic_error(analysis, source,
-                    part.span.start, 343u32, "Function results cannot contain references."))
-            }
         } else if (instance_required && part.kind is SyntaxKind.Modifier
             && semantic_text(source, part, "final")) {
             is_final = true
@@ -356,18 +355,10 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
             let name = semantic_name(source, node)
             semantic_unique(analysis, source, members, node, name)?
             let record = symbol.kind is SymbolKind.Struct
-            let annotation: SyntaxNode = node.children.get_first()!
-            let mode = semantic_acquisition(source, annotation)
-            if !record && !(mode is Value) {
-                return Result<unit>.Err(semantic_error(analysis, source,
-                    node.span.start, 343u32, "Class storage cannot contain references."))
-            }
             let field_type = semantic_read_type(analysis, source, global,
-                semantic_acquired_node(source, annotation))?
+                node.children.get_first()!)?
             let field = SemanticSymbol(members, node, name, SymbolKind.Field, field_type, true)
             if record {
-                field.acquisition = mode
-                field.read_only_storage = mode is ConstRef
                 members.fields.append(field)
             }
             if semantic_body(field) != null {
@@ -427,30 +418,11 @@ func semantic_finite(analysis: SemanticAnalysis, root: SemanticType,
         var index = semantic_part_count(current)
         while index != 0u64 {
             index -= 1u64
-            if semantic_reference_part(current, index) {
-                continue
-            }
             let child = semantic_part(current, index)
             work.push(LayoutStep{target:child, leaving:false})
         }
     }
     return true
-}
-
-// Revisit only the tuple nesting of the written field type. Each named
-// record gets its own check, even when the first use preceded its fields.
-func semantic_borrow_array(t: SemanticType) -> bool {
-    if t.kind is Array {
-        return semantic_borrows(t)
-    }
-    var index = 0u64
-    while index < t.components.get_length() {
-        if semantic_borrow_array(semantic_part(t, index)) {
-            return true
-        }
-        index += 1u64
-    }
-    return false
 }
 
 func semantic_layouts(analysis: SemanticAnalysis) -> Result<unit> {
@@ -473,11 +445,6 @@ func semantic_layouts(analysis: SemanticAnalysis) -> Result<unit> {
                     child = field.parent.get_next()
                     if field.kind is SyntaxKind.Field {
                         let member: SemanticSymbol = field.declared_symbol.get_parent()!
-                        if semantic_borrows(member.semantic_type!) {
-                            semantic_clear_layout(analysis)
-                            return Result<unit>.Err(semantic_error(analysis, file,
-                                field.span.start, 343u32, "Class storage cannot contain references."))
-                        }
                         let leaf = semantic_array_leaf(member.semantic_type!)
                         let record = leaf.kind is Tuple || leaf.kind is Struct
                         if ((!record && !(leaf.kind is Bool) && semantic_integer_width(leaf.kind) == 0u64) ||
@@ -490,18 +457,6 @@ func semantic_layouts(analysis: SemanticAnalysis) -> Result<unit> {
                 }
             } else if node.kind is SyntaxKind.Struct {
                 let symbol: SemanticSymbol = node.declared_symbol.get_parent()!
-                let fields = symbol.member_scope.get_child()!
-                var index = 0u64
-                while index < fields.fields.get_length() {
-                    let member = fields.fields.get_at(index)
-                    if semantic_borrow_array(member.semantic_type!) {
-                        semantic_clear_layout(analysis)
-                        return Result<unit>.Err(semantic_error(analysis, file,
-                            member.declaration.get_child()!.span.start, 343u32,
-                            "Array elements cannot contain references."))
-                    }
-                    index += 1u64
-                }
                 if !semantic_finite(analysis, symbol.semantic_type!, work, unused, false) {
                     result = Result<unit>.Err(semantic_error(analysis, file,
                         node.span.start, 341u32, "Struct has infinite inline layout."))
