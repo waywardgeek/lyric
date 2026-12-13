@@ -224,6 +224,11 @@ func semantic_implementation(analysis: SemanticAnalysis, source: SourceFile,
                     let actual = semantic_read_type(analysis, source, global,
                         semantic_parameter_type(source, annotation))?
                     let readonly = semantic_read_only_parameter(source, annotation, mode)
+                    // Both var and legacy ref pass an address. Only var accepts a bare slot.
+                    if (mode is Acquisition.Ref &&
+                        semantic_parameter_modifier(parameter) != (annotation.kind is SyntaxKind.Modifier)) {
+                        return Result<bool>.Ok(false)
+                    }
                     if (actual != parameter.semantic_type || readonly != parameter.read_only_storage ||
                         !semantic_matching_mode(mode, parameter.acquisition)) {
                         return Result<bool>.Ok(false)
