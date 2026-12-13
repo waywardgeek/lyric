@@ -766,3 +766,23 @@ execution cases were tested at both C optimization levels by their existing
 runners. Instrumented header outputs matched the approved bootstrap byte-for-byte.
 The fresh compiler workload and clean timing evidence are recorded separately in
 `edition-2/docs/ch06-build-profile.md`. No bootstrap lifetime rule was weakened.
+
+### Edition 2 Chapter 10: Which compiler read the sources?
+
+The bootstrap read the compiler to generate C and a header. Neither pass
+asked the resulting compiler to read a single line of itself. When we ran
+that candidate's `--parse` on each tracked compiler source, only 61 of 68
+passed. Six files used `ffi func`; one used `extern "C" func`. Both forms
+were in the grammar but missing from the candidate's declaration dispatch.
+
+We fixed the candidate, not the bootstrap. The function parser retains the
+ABI string under the `extern` modifier. Recognizing a foreign declaration
+does not give the checker permission to treat it as an ordinary function.
+The development candidate then parsed all 68 files. Its separate `--check
+src/main.ly` still failed at `package compiler` (LYC306, line 1, column 9).
+
+From Chapter 10 onward, run `edition-2/tools/self_source.py` as described in
+[Chapter 10](../edition-2/book/chapter-10.md#8-exercises-and-completion-checks).
+Use the current inventory, not a frozen list of 68 files. Preserve the
+successful stage and report the next failure separately. Reading individual
+files, resolving a package and rebuilding the compiler are different claims.
