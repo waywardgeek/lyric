@@ -130,5 +130,42 @@ NEGATIVE_CASES = [
 
 ]
 
+# Chapter 13 imports the originals to exercise maintained ordinary links.
+# Here only the target needs counting. Holder itself can remain ordinary.
+EXECUTIONS = []
+REFUSALS = list(COUNTED_NEGATIVE_CASES)
+COUNTED_BOX = 'value ' + BOX
+for name, source, expected in CASES:
+    if source.startswith(BOX):
+        REFUSALS.append((name + '-unmanaged-rejected', source, 'LYC304'))
+        source = source.replace(BOX, COUNTED_BOX, 1)
+        if name == 'object-field-detach-and-destroy-in-call':
+            # Give the field the last reference. Clearing it must run the
+            # finalizer inside dispose, before control returns to main.
+            source = COUNTED + """class Holder {
+    item:Box?
+    func Holder(self) { self.item=Box() }
+}
+func dispose(h:Holder) {
+    h.item=null
+    print("cleared")
+}
+func main() {
+    let h=Holder()
+    dispose(h)
+    assert(h.item==null)
+    h.destroy()
+    print("ok")
+}
+"""
+            expected = b'dropclearedok'
+        else:
+            source = source.replace('box.destroy();', 'assert(h.item==null); assert(box.n==7);')
+    EXECUTIONS.append((name, source, expected))
+
+for name, source, diagnostic in NEGATIVE_CASES:
+    REFUSALS.append((name + '-unmanaged-rejected', source, 'LYC304'))
+    REFUSALS.append((name, source.replace(BOX, COUNTED_BOX, 1), diagnostic))
+
 if __name__ == '__main__':
-    raise SystemExit(main(CASES, NEGATIVE_CASES + COUNTED_NEGATIVE_CASES, 'object-field'))
+    raise SystemExit(main(EXECUTIONS, REFUSALS, 'object-field'))

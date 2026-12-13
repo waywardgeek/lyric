@@ -495,5 +495,32 @@ CASES.append(('multi-class-independent-list-memberships', TWO_LISTS + '''func ma
 }
 ''', b'ok'))
 
+# Keep the original sources available to the Chapter 13 migration. Only
+# endpoints stored in explicit fields need counting, not method-only roles.
+LINK_CASES = (
+    'multi-class-participant-link-fields',
+    'multi-class-nullable-role-chain',
+    'multi-class-nullable-concrete-view',
+    'multi-class-list-transitions',
+    'multi-class-independent-list-memberships',
+)
+
+
+def counted_links(source):
+    return source.replace('class Graph {', 'value class Graph {').replace(
+        'class Node {', 'value class Node {').replace(
+        'child.destroy(); owner.destroy();', '').replace('owner.destroy()', '')
+
+
+EXECUTIONS = []
+REFUSALS = []
+for cases, destination in ((CASES, EXECUTIONS), (NEGATIVE_CASES, REFUSALS)):
+    for name, source, expected in cases:
+        source = source.replace('impl ', 'relation ')
+        if name in LINK_CASES:
+            REFUSALS.append((name + '-unmanaged-rejected', source, 'LYC304'))
+            source = counted_links(source)
+        destination.append((name, source, expected))
+
 if __name__ == '__main__':
-    sys.exit(main(CASES, NEGATIVE_CASES, 'multi-class'))
+    sys.exit(main(EXECUTIONS, REFUSALS, 'multi-class'))
