@@ -233,6 +233,13 @@ internal sealed partial class SemanticSymbol
         return false;
     }
 
+    internal partial bool CallerHoldsArgument(SemanticSymbol parameter)
+    {
+        return BorrowsParticipantParameter(parameter)
+            || (!parameter.IsReference && parameter.Type is { ArrayDepth: 0 } type
+                && type.Class?.IsCountedClass() == true && !IsForeignFunction());
+    }
+
     internal partial bool BorrowsParticipantParameter(SemanticSymbol? parameter)
     {
         MultiClassInstantiation? instance = ContributingParticipant?.Instantiation;

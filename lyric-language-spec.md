@@ -1240,6 +1240,10 @@ Arguments are evaluated once, left to right. A selected argument must remain val
 
 Scalars and class handles retain ordinary value parameter behavior. Parameter assignment does not rebind a scalar caller variable; handle copying does not freeze or clone its referenced object. Foreign C declarations retain their separate ABI and acquisition rules: an ordinary C plain-data struct remains passed by value, and a writable native buffer still requires explicit reference acquisition. Default Lyric borrowing is not a change to C linkage.
 
+For an ordinary Lyric call the caller keeps each counted handle value alive from its evaluation through callee cleanup. This applies equally to plain and `const` value parameters and to an ordinary method receiver. It protects the selected object, not the variable: a later argument can replace that variable without changing the saved handle. A fresh result supplies its own hold. Do not transfer the caller's last hold to the callee. A `var` parameter instead selects a slot; constructor and finalizer `self` retain their special contracts.
+
+Secure the result first, then release call-bounded owners in reverse acquisition order before the next caller use. This includes counted snapshots and computed aggregate owners. A release can run a finalizer or destroy an ordinary child reached through the result. Check that result across cleanup. Omitting a redundant retain and release requires proof that the object stays alive without the pair and that observable cleanup and required checks are preserved.
+
 ### Nonescaping closures
 
 The initial closure model uses a concrete compiler-generated environment type for each closure expression and an ordinary function implementing its body. Nonescaping closures may reference caller storage. Their environments can live on the stack or be eliminated by optimization; heap allocation is not required merely because a closure captures variables.

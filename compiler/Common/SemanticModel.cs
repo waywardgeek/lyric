@@ -223,6 +223,9 @@ internal sealed partial class SemanticSymbol
     internal readonly bool Mutable;
     internal bool Destroyed;
 
+    // A counted value is a snapshot kept alive by the caller, not a slot alias.
+    internal partial bool CallerHoldsArgument(SemanticSymbol parameter);
+
     // Registers scope ownership and optional syntax backlink, or cleans up both.
     internal partial SemanticSymbol(SemanticScope scope, SyntaxNode? declaration,
         string name, SymbolKind kind, SemanticType? type, bool mutable,

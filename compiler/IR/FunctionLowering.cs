@@ -60,12 +60,11 @@ internal sealed partial class Compilation
             IrNode local = Add(body, parameter.IsReference ? IrKind.Borrow : IrKind.Local,
                 parameter.Declaration!,
                 parameter.Type, IrResult.Address, symbol: parameter);
-            // Constructors/final hooks borrow self. Relationship participant
-            // parameters also borrow; unrelated value parameters remain owners.
+            // Constructor/finalizer self and caller-held snapshots have no callee drop.
             bool borrowedSelf = p == 0 && declaration.Scope!.Class is SemanticSymbol owner
                 && (declaration.Name == owner.Name || declaration.IsFinalHook()
                     || declaration.IsDestructorFragment());
-            if ((borrowedSelf || declaration.BorrowsParticipantParameter(parameter))
+            if ((borrowedSelf || declaration.CallerHoldsArgument(parameter))
                 && Owned(parameter.Type))
             {
                 owners[body].Remove(local);
@@ -179,26 +178,38 @@ internal sealed partial class Compilation
             Input(move, value);
             return move;
         }
-        void ReleaseBorrowedArguments(IrNode region, SyntaxNode origin,
-            SemanticSymbol target, IrNode[] arguments)
+        IrNode CaptureArgument(IrNode region, SyntaxNode origin, SemanticSymbol? target,
+            SemanticSymbol? parameter, IrNode value, List<IrNode> held)
         {
-            // Borrowing changes the callee contract, not the lifetime of the
-            // caller's evaluated argument holders. Keep those through the
-            // call, then empty them at the former consuming-call boundary.
-            // A direct borrowed value is not registered here and is untouched.
-            if (!owners.TryGetValue(region, out List<IrNode>? holders))
+            if (parameter is null || target is null || target.Builtin != BuiltinKind.None
+                || !target.CallerHoldsArgument(parameter) || !Counted(value.Type))
             {
-                return;
+                return value;
             }
-            for (int index = arguments.Length - 1; index >= 0; index -= 1)
+            // Protect a snapshot before evaluating the next argument. A fresh
+            // result already owns its count. Never retain the constructor self.
+            if (value.IsBorrowedHandleValue())
             {
-                SemanticSymbol parameter = target.FunctionScope!.ParameterAt(index);
-                IrNode argument = arguments[index];
-                if (target.BorrowsParticipantParameter(parameter)
-                    && holders.Contains(argument))
+                IrNode retained = Add(region, IrKind.Ref, origin, value.Type, IrResult.Value);
+                Input(retained, value);
+                value = retained;
+            }
+            // Nullable conversion transfers the hold. Release the converted
+            // value after the call, not its now-empty source.
+            value = Widen(region, origin, value, parameter.Type!);
+            held.Add(value);
+            return value;
+        }
+        void ReleaseArguments(IrNode region, SyntaxNode origin, List<IrNode> held)
+        {
+            // Interleave computed aggregate owners and handles in acquisition order.
+            for (int index = held.Count - 1; index >= 0; index -= 1)
+            {
+                IrNode owner = held[index];
+                if (Owned(owner.Type))
                 {
-                    IrNode release = Add(region, DropKind(argument.Type!), origin);
-                    Input(release, argument);
+                    IrNode release = Add(region, DropKind(owner.Type!), origin, owner.Type);
+                    Input(release, owner);
                 }
             }
         }
@@ -1733,7 +1744,7 @@ internal sealed partial class Compilation
                             // Builtins observe argument values; their temporary owners
                             // remain in this region for explicit cleanup after the call.
                             if (target.Builtin == BuiltinKind.None
-                                && !target.BorrowsParticipantParameter(parameter))
+                                && !target.CallerHoldsArgument(parameter))
                             {
                                 arguments[a] = Transfer(region, node, arguments[a]);
                             }
@@ -1805,17 +1816,7 @@ internal sealed partial class Compilation
                     }
                     if (target is not null && target.Builtin == BuiltinKind.None)
                     {
-                        ReleaseBorrowedArguments(region, node, target, arguments);
-                    // Fresh owners are call-bounded; named storage is absent here.
-                    for (int ownerIndex = computedArgumentOwners.Count - 1; ownerIndex >= 0; ownerIndex -= 1)
-                    {
-                        IrNode owner = computedArgumentOwners[ownerIndex];
-                        if (Owned(owner.Type))
-                        {
-                            IrNode release = Add(region, DropKind(owner.Type!), node, owner.Type);
-                            Input(release, owner);
-                        }
-                    }
+                        ReleaseArguments(region, node, computedArgumentOwners);
                     }
                     done(operation);
                 });
@@ -1843,7 +1844,8 @@ internal sealed partial class Compilation
                         }
                         else
                         {
-                            Expression(child, region, loop, value => arguments[slot] = value);
+                            Expression(child, region, loop, value => arguments[slot] = CaptureArgument(
+                                region, child, node.Fact!.Symbol, parameter, value, computedArgumentOwners));
                         }
                 }
             });
@@ -1865,7 +1867,7 @@ internal sealed partial class Compilation
                     if (!parameter.IsReference)
                     {
                         arguments[a] = Widen(region, node, arguments[a], parameter.Type!);
-                        if (!target.BorrowsParticipantParameter(parameter))
+                        if (!target.CallerHoldsArgument(parameter))
                         {
                             arguments[a] = Transfer(region, node, arguments[a]);
                         }
@@ -1878,7 +1880,7 @@ internal sealed partial class Compilation
                         node.Fact.Type, IrResult.Value, symbol: nominal);
                 }
                 if (!constructing
-                    && !target.BorrowsParticipantParameter(target.FunctionScope.ParameterAt(0)))
+                    && !target.CallerHoldsArgument(target.FunctionScope.ParameterAt(0)))
                 {
                     arguments[0] = Transfer(region, node, arguments[0]);
                 }
@@ -1888,21 +1890,7 @@ internal sealed partial class Compilation
                 {
                     Input(call, argument);
                 }
-                if (!constructing)
-                {
-                    ReleaseBorrowedArguments(region, node, target, arguments);
-                }
-                // Constructor arguments have the same call-bounded lifetime as
-                // method arguments. The new receiver is not one of these owners.
-                for (int ownerIndex = computedArgumentOwners.Count - 1; ownerIndex >= 0; ownerIndex -= 1)
-                {
-                    IrNode owner = computedArgumentOwners[ownerIndex];
-                    if (Owned(owner.Type))
-                    {
-                        IrNode release = Add(region, DropKind(owner.Type!), node, owner.Type);
-                        Input(release, owner);
-                    }
-                }
+                ReleaseArguments(region, node, computedArgumentOwners);
                 done(constructing ? arguments[0] : call);
             });
             for (int a = count - 1; a >= 1; a -= 1)
@@ -1914,13 +1902,16 @@ internal sealed partial class Compilation
                 }
                 else
                 {
-                    Expression(node.ChildAt(a), region, loop, value => arguments[slot] = value);
+                    SyntaxNode child = node.ChildAt(slot);
+                    Expression(child, region, loop, value => arguments[slot] = CaptureArgument(
+                        region, child, target, target.FunctionScope.ParameterAt(slot), value, computedArgumentOwners));
                 }
             }
             if (!constructing)
             {
                 Expression(node.ChildAt(0).ChildAt(0), region, loop,
-                    receiver => arguments[0] = receiver);
+                    receiver => arguments[0] = CaptureArgument(region, node.ChildAt(0), target,
+                        target.FunctionScope.ParameterAt(0), receiver, computedArgumentOwners));
             }
         }
         IrNode TupleAddress(IrNode target, SyntaxNode origin, IrNode value, int slot)

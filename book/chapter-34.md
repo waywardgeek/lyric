@@ -812,3 +812,34 @@ at native O0 and O2. Omitting the legacy acquisition still failed with LYC325.
 The same programs observed a scalar snapshot of 3 and an array element of 9
 across a later mutation. These are focused compatibility checks, not a compiler
 rebuild from migrated sources or a change to the foreign ABI.
+
+### Keep the evaluated handle alive in the caller
+
+The migrated `IdentifierBinding` constructor takes a counted syntax parent and
+attaches the ordinary binding to it. The old bootstrap rejected even an unused
+constructor: releasing its parameter could destroy the parent and therefore the
+new child before publication. Making the value parameter `const` did not help.
+Bill asked why we moved the caller's hold into the callee at all.
+
+Keep a value snapshot in the caller. In `FunctionLowering.CaptureArgument`,
+protect borrowed observations before the next argument and reuse fresh owners.
+Pass the handle, not the address of its variable. `CallerHoldsArgument` tells
+lowering and validation not to transfer that owner and tells lifetime analysis
+not to invent a callee release. After securing the result, release the caller's
+holds together with computed aggregate arguments in reverse acquisition order.
+Constructor allocation does not make the new receiver an argument to release.
+
+Model possible last releases at that same point. An immutable owning name has
+an independent hold. A role label changes lookup, not identity; a stored field
+is different. A mutable local used as the sole value input cannot be replaced
+through that handle. Do not extend this reasoning to a slot exposed to writes.
+With a named parent, ordinary and `const` calls checked successfully. With
+`Child(Parent())`, the temporary's release now caused LYC330 in the caller.
+
+In a second probe a later argument replaced the first argument's original
+owner. The callee read the old object. Widening to a nullable handle initially
+moved the count out of the holder scheduled for cleanup: the old finalizer ran
+*after* the caller's next print. Register the converted owner instead. With the
+separate Release bootstrap, plain and nullable handle types both printed
+`call;old;after;new;` at native O0 and O2. This tests cleanup timing, not a
+general reference-count optimizer or the Edition 2 candidate's call lowering.

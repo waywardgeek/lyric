@@ -202,7 +202,7 @@ internal sealed partial class Compilation
             // lowering does in FunctionLowering. Inventing a release here would
             // export destruction effects for ordinary children of counted parents.
             if (!parameter.IsReference && !borrowedSelf
-                && !function.BorrowsParticipantParameter(parameter)
+                && !function.CallerHoldsArgument(parameter)
                 && parameter.Type is SemanticType ownedParameter)
             {
                 RegisterHolder(parameter.Declaration!, ownedParameter, true);
@@ -2069,14 +2069,45 @@ internal sealed partial class Compilation
                     work.Push(() => Visit(receiver));
                     return;
                 }
-                List<int> callBorrowedStorage = new();
+                List<(int Address, int Holder)> callOwners = new();
+                void CaptureHandle(SyntaxNode input, SemanticSymbol callee, SemanticSymbol formal)
+                {
+                    if (callee.Builtin != BuiltinKind.None || !callee.CallerHoldsArgument(formal)
+                        || formal.Type is not { ArrayDepth: 0 } type || type.Class?.IsCountedClass() != true)
+                    {
+                        return;
+                    }
+                    // An immutable owning name survives the entire call. Other
+                    // snapshots can become the last holder, even before entry.
+                    // A role label changes member lookup, not the saved handle.
+                    while (input.Kind == SyntaxKind.Group || input.Fact?.Symbol?.Kind == SymbolKind.MemberNamespace)
+                    {
+                        input = input.ChildAt(0);
+                    }
+                    if (input.Kind == SyntaxKind.Name && input.Fact?.Symbol is
+                        { Kind: SymbolKind.Local or SymbolKind.Parameter, IsReference: false } binding
+                        // A sole value input cannot expose a local slot for replacement.
+                        && (!binding.Mutable || (binding.Kind == SymbolKind.Local
+                            && callee.FunctionScope!.ParameterCount() == 1)))
+                    {
+                        return;
+                    }
+                    int holder = RegisterHolder(input, type, true);
+                    callOwners.Add((-1, holder));
+                }
                 work.Push(() =>
                 {
                     // Result registration precedes argument finalizer effects.
                     HashSet<int> released = new();
-                    for (int index = callBorrowedStorage.Count - 1; index >= 0; index -= 1)
+                    for (int index = callOwners.Count - 1; index >= 0; index -= 1)
                     {
-                        var root = paths[callBorrowedStorage[index]].Root;
+                        var owner = callOwners[index];
+                        if (owner.Address < 0)
+                        {
+                            Event(node, LifetimeOperation.ReleaseHolder, owner.Holder);
+                            continue;
+                        }
+                        var root = paths[owner.Address].Root;
                         if (root.Temporary is not null
                             && TryStorageHolder(root, out int holder)
                             && released.Add(holder))
@@ -2290,12 +2321,13 @@ internal sealed partial class Compilation
                             arguments.Add((receiver, selected));
                             if (!target.IsForeignFunction() && selected >= 0)
                             {
-                                callBorrowedStorage.Add(selected);
+                                callOwners.Add((selected, -1));
                             }
                         }
                         else
                         {
                             BuildExpression(receiver);
+                            CaptureHandle(receiver, target, target.FunctionScope!.ParameterAt(0));
                         }
                     }
                     for (int i = firstArgument; i < node.ChildCount(); i += 1)
@@ -2316,7 +2348,7 @@ internal sealed partial class Compilation
                             arguments.Add((argument, selected));
                             if (!target.IsForeignFunction() && selected >= 0)
                             {
-                                callBorrowedStorage.Add(selected);
+                                callOwners.Add((selected, -1));
                             }
                             if (parameter.IsForeignByteBuffer() && selected >= 0)
                             {
@@ -2336,6 +2368,7 @@ internal sealed partial class Compilation
                         else
                         {
                             BuildExpression(argument);
+                            CaptureHandle(argument, target, parameter);
                         }
                     }
                     Dictionary<(SemanticSymbol Parameter, int Component), int> actuals = new();

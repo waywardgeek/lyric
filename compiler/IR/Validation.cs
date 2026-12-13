@@ -683,7 +683,7 @@ internal sealed partial class IrProgram
                                 && argument < parameters.ParameterCount()
                                 && !parameters.ParameterAt(argument).IsReference && !borrowedSelf
                                 && !parameters.ParameterAt(argument).IsForeignByteBuffer()
-                                && !selected.BorrowsParticipantParameter(parameters.ParameterAt(argument));
+                                && !selected.CallerHoldsArgument(parameters.ParameterAt(argument));
                         }
                     }
                     Require(consumes, "transfer use does not consume ownership");
@@ -745,7 +745,7 @@ internal sealed partial class IrProgram
                         consumes = selected.Builtin == BuiltinKind.None
                             && !selected.FunctionScope!.ParameterAt(argument).IsReference && !borrowedSelf
                             && !selected.FunctionScope.ParameterAt(argument).IsForeignByteBuffer()
-                            && !selected.BorrowsParticipantParameter(selected.FunctionScope.ParameterAt(argument));
+                            && !selected.CallerHoldsArgument(selected.FunctionScope.ParameterAt(argument));
                     }
                     if (consumes)
                     {
