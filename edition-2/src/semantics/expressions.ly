@@ -638,7 +638,9 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             let required_mode = member!.parameters.get_first()!.acquisition
             let mode = semantic_acquisition(source, semantic_unwrap(receiver))
             if required_mode is Acquisition.Value {
-                semantic_writable(analysis, source, receiver, receiver_fact)?
+                if !member!.parameters.get_first()!.read_only_storage {
+                    semantic_writable(analysis, source, receiver, receiver_fact)?
+                }
             } else if !((required_mode is Acquisition.Ref && mode is Acquisition.Ref) ||
                 (required_mode is Acquisition.ConstRef && mode is Acquisition.ConstRef)) {
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -716,7 +718,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         let value: SyntaxNode = argument!
         let fact = semantic_input(analysis, source, scope, value, parameter!)?
         // Ordinary aggregate parameters borrow mutably, unlike byte output builtins.
-        if (parameter!.acquisition is Acquisition.Value &&
+        if (parameter!.acquisition is Acquisition.Value && !parameter!.read_only_storage &&
             semantic_aggregate(parameter!.semantic_type!.kind) && function!.builtin is BuiltinKind.None) {
             semantic_writable(analysis, source, value, fact)?
         }

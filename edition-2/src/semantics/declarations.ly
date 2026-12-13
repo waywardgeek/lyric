@@ -159,6 +159,19 @@ func semantic_body(function: SemanticSymbol) -> SyntaxNode? {
     return part
 }
 
+// A const modifier restricts access without turning scalar values into aliases.
+func semantic_parameter_type(source: SourceFile, annotation: SyntaxNode) -> SyntaxNode {
+    if annotation.kind is SyntaxKind.Modifier {
+        return annotation.children.get_first()!
+    }
+    return semantic_acquired_node(source, annotation)
+}
+
+func semantic_read_only_parameter(source: SourceFile, annotation: SyntaxNode, mode: Acquisition) -> bool {
+    return (mode is Acquisition.ConstRef ||
+        (annotation.kind is SyntaxKind.Modifier && semantic_text(source, annotation, "const")))
+}
+
 func semantic_matching_mode(left: Acquisition, right: Acquisition) -> bool {
     return ((left is Acquisition.Value && right is Acquisition.Value) ||
         (left is Acquisition.Ref && right is Acquisition.Ref) ||
@@ -202,15 +215,17 @@ func semantic_implementation(analysis: SemanticAnalysis, source: SourceFile,
                 }
                 let parameter = formal!
                 if node.children.get_count() == 0 {
-                    if parameter.name != `self` || !(parameter.acquisition is Acquisition.Value) {
+                    if parameter.name != `self` || parameter.read_only_storage || !(parameter.acquisition is Acquisition.Value) {
                         return Result<bool>.Ok(false)
                     }
                 } else if node.children.get_count() == 1 {
                     let annotation: SyntaxNode = node.children.get_first()!
                     let mode = semantic_acquisition(source, annotation)
                     let actual = semantic_read_type(analysis, source, global,
-                        semantic_acquired_node(source, annotation))?
-                    if actual != parameter.semantic_type || !semantic_matching_mode(mode, parameter.acquisition) {
+                        semantic_parameter_type(source, annotation))?
+                    let readonly = semantic_read_only_parameter(source, annotation, mode)
+                    if (actual != parameter.semantic_type || readonly != parameter.read_only_storage ||
+                        !semantic_matching_mode(mode, parameter.acquisition)) {
                         return Result<bool>.Ok(false)
                     }
                 } else {
@@ -280,7 +295,7 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
                 let type_node: SyntaxNode = node.children.get_first()!
                 let mode = semantic_acquisition(source, type_node)
                 let parameter_type = semantic_read_type(analysis, source, scope,
-                    semantic_acquired_node(source, type_node))?
+                    semantic_parameter_type(source, type_node))?
                 if (class_owner != null && name == `self` &&
                     (!first_member_parameter || parameter_type != class_owner!.semantic_type)) {
                     return Result<unit>.Err(semantic_error(analysis, source,
@@ -289,7 +304,7 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
                 let parameter = SemanticSymbol(scope, node, name, SymbolKind.Parameter,
                     parameter_type, false)
                 parameter.acquisition = mode
-                parameter.read_only_storage = mode is Acquisition.ConstRef
+                parameter.read_only_storage = semantic_read_only_parameter(source, type_node, mode)
                 function.parameters.append(parameter)
                 parameter_node = node.parent.get_next()
             }

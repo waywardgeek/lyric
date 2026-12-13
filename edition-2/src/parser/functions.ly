@@ -35,7 +35,8 @@ func parse_function(source: SourceFile, state: ref ParseState) -> Result<SyntaxN
     while !parse_at(source, ref state, ref PARSE_CLOSE_PAREN) {
         let parameter_start = parse_position(source, ref state)
         var access: SyntaxNode? = null
-        if parse_at(source, ref state, ref ST_VAR) {
+        if (parse_at(source, ref state, ref ST_VAR) ||
+            parse_at(source, ref state, ref TYPE_CONST)) {
             access = parse_leaf(parse_current(source, ref state), SyntaxKind.Modifier)
             state.index = state.index + 1u64
         }

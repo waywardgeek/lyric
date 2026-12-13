@@ -1245,9 +1245,13 @@ func example() {
 }
 ```
 
+Evaluate arguments once, left to right in written order. `const` changes permission, not the passing convention. A scalar is a value snapshot; a borrowed aggregate still designates the selected storage. In `observe(number, change(number))`, if `number` starts at 3 and `change` writes 9 through a `var` parameter, a first parameter `const x: i32` receives 3. A borrow of an array instead observes later in-place updates when the callee reads its elements.
+
+Backend guidance: keep the order in IR, but prefer expressions over unnecessary C locals when it is safe to delay evaluation. A side-effect-free read can still depend on mutable storage. Preserve snapshots, checked failures, short-circuiting and ownership operations. Do not rely on C argument evaluation order. Measure downstream compilation cost as well as the resulting machine code.
+
 Evaluate the index once and select the slot before evaluating later arguments. Reject a later argument that invalidates that selection. A literal or a narrower integer cannot supply this `var` parameter: updating an intermediate value would lose the caller's update.
 
-Ordinary non-foreign parameters of array, tuple, and value-struct types are bounded mutable references by default. Their canonical parameter mode is established with their type, including generic specializations and separate declaration/body pairs. An unprefixed argument selects existing writable storage without copying, or supplies a scoped owner for a fresh construction or explicit `copy` result. Mutable borrowing cannot select a constant or readonly path. An explicitly declared `const ref` parameter instead permits readonly access; explicit scalar reference parameters still require reference acquisition.
+Ordinary non-foreign parameters of array, tuple, and value-struct types are bounded mutable references by default. Their canonical parameter mode is established with their type, including generic specializations and separate declaration/body pairs. An unprefixed argument selects existing writable storage without copying, or supplies a scoped owner for a fresh construction or explicit `copy` result. Mutable borrowing cannot select a constant or readonly path. A `const` aggregate parameter also accepts read-only storage. The earlier `const ref` and explicit argument acquisition spellings are bootstrap migration syntax.
 
 ```lyric
 func change(bytes: [u8]) { bytes[0] = 9u8 }

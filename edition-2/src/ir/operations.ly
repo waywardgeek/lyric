@@ -528,7 +528,7 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
             return false
         }
         if (argument.result is Address && target.builtin is None &&
-            !(formal.acquisition is ConstRef) && !ir_writable(argument)) {
+            !formal.read_only_storage && !ir_writable(argument)) {
             return false
         }
         input = slot.consumer.get_next()
