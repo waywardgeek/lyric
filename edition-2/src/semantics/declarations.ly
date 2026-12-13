@@ -290,7 +290,7 @@ struct LayoutStep {
 }
 
 func semantic_finite(analysis: SemanticAnalysis, root: SemanticType,
-    work: [LayoutStep]) -> bool {
+    work: [LayoutStep], order: [SemanticType], collect: bool) -> bool {
     work.push(LayoutStep{target:root, leaving:false})
     while len(work) != 0u64 {
         let top = len(work) - 1u64
@@ -300,6 +300,9 @@ func semantic_finite(analysis: SemanticAnalysis, root: SemanticType,
         work.truncate(top)
         if leaving {
             current.layout_active = false
+            if collect {
+                order.push(current)
+            }
             continue
         }
         if !(current.kind is Struct || current.kind is Tuple) {
@@ -314,25 +317,11 @@ func semantic_finite(analysis: SemanticAnalysis, root: SemanticType,
         analysis.layout_types.prepend(current)
         current.layout_active = true
         work.push(LayoutStep{target:current, leaving:true})
-        if current.kind is Tuple {
-            var index = current.components.get_length()
-            while index != 0u64 {
-                index -= 1u64
-                let part = current.components.get_at(index)
-                work.push(LayoutStep{target:part.target.get_parent()!, leaving:false})
-            }
-        } else {
-            let symbol: SemanticSymbol = current.class_symbol.get_child()!
-            let declaration: SyntaxNode = symbol.declaration.get_child()!
-            var member: SyntaxNode? = declaration.children.get_last()
-            while member != null {
-                let node: SyntaxNode = member!
-                if node.kind is SyntaxKind.Field {
-                    let field: SemanticSymbol = node.declared_symbol.get_parent()!
-                    work.push(LayoutStep{target:field.semantic_type!, leaving:false})
-                }
-                member = node.parent.get_previous()
-            }
+        var index = semantic_part_count(current)
+        while index != 0u64 {
+            index -= 1u64
+            let child = semantic_part(current, index)
+            work.push(LayoutStep{target:child, leaving:false})
         }
     }
     return true
@@ -340,6 +329,7 @@ func semantic_finite(analysis: SemanticAnalysis, root: SemanticType,
 
 func semantic_layouts(analysis: SemanticAnalysis) -> Result<unit> {
     var work: [LayoutStep] = []
+    var unused: [SemanticType] = []
     var result = Result<unit>.Ok(())
     var source = analysis.compilation.get_parent()!.source_files.get_first()
     while source != null {
@@ -351,7 +341,7 @@ func semantic_layouts(analysis: SemanticAnalysis) -> Result<unit> {
             declaration = node.parent.get_next()
             if node.kind is SyntaxKind.Struct {
                 let symbol: SemanticSymbol = node.declared_symbol.get_parent()!
-                if !semantic_finite(analysis, symbol.semantic_type!, work) {
+                if !semantic_finite(analysis, symbol.semantic_type!, work, unused, false) {
                     result = Result<unit>.Err(semantic_error(analysis, file,
                         node.span.start, 341u32, "Struct has infinite inline layout."))
                     source = null
@@ -360,13 +350,32 @@ func semantic_layouts(analysis: SemanticAnalysis) -> Result<unit> {
             }
         }
     }
+    semantic_clear_layout(analysis)
+    return result
+}
+
+// The published program already has finite layout. Discovery includes array
+// elements; only inline dependencies must precede a record's definition.
+func semantic_definition_order(program: IrProgram, order: [SemanticType]) {
+    let analysis = program.analysis.get_parent()!
+    var work: [LayoutStep] = []
+    var index = 0u64
+    while index < program.output_types.get_length() {
+        let record = program.output_types.get_at(index)
+        let finite = semantic_finite(analysis, record, work, order, true)
+        assert(finite)
+        index += 1u64
+    }
+    semantic_clear_layout(analysis)
+}
+
+func semantic_clear_layout(analysis: SemanticAnalysis) {
     // Permanent types outlive this analysis, including a failed analysis.
     while analysis.layout_types.get_first() != null {
         let current: SemanticType = analysis.layout_types.get_first()!
         current.layout_active = false
         analysis.layout_types.remove(current)
     }
-    return result
 }
 
 func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {

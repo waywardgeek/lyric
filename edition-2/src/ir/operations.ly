@@ -90,18 +90,17 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
             ir_live_nominal(leaf, function)?
             let program = function.program.get_parent()!
             var next = program.output_types.get_length()
-            if leaf.kind is Tuple && leaf.type_output.get_parent() == null {
+            if (leaf.kind is Tuple || leaf.kind is Struct) && leaf.type_output.get_parent() == null {
                 program.output_types.append(leaf)
             }
             while next < program.output_types.get_length() {
                 let record = program.output_types.get_at(next)
                 next += 1u64
                 var index = 0u64
-                while index < record.components.get_length() {
-                    let position = record.components.get_at(index)
-                    let part = semantic_array_leaf(position.target.get_parent()!)
+                while index < semantic_part_count(record) {
+                    let part = semantic_array_leaf(semantic_part(record, index))
                     ir_live_nominal(part, function)?
-                    if part.kind is Tuple && part.type_output.get_parent() == null {
+                    if (part.kind is Tuple || part.kind is Struct) && part.type_output.get_parent() == null {
                         program.output_types.append(part)
                     }
                     index += 1u64

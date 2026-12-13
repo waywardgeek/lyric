@@ -222,6 +222,25 @@ func semantic_owned_contents(t: SemanticType) -> bool {
     return false
 }
 
+func semantic_part_count(record: SemanticType) -> u64 {
+    if record.kind is Struct {
+        let owner = record.class_symbol.get_child()!
+        return owner.member_scope.get_child()!.fields.get_length()
+    }
+    return record.components.get_length()
+}
+
+func semantic_part(record: SemanticType, index: u64) -> SemanticType {
+    if record.kind is Struct {
+        let owner = record.class_symbol.get_child()!
+        let members = owner.member_scope.get_child()!
+        let field = members.fields.get_at(index)
+        return field.semantic_type!
+    }
+    let part = record.components.get_at(index)
+    return part.target.get_parent()!
+}
+
 // Temporary execution boundary until records support nested ownership.
 func semantic_scalar_fields(members: SemanticScope) -> bool {
     var index = 0u64

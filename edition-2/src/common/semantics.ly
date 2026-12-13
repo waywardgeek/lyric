@@ -113,6 +113,10 @@ func semantic_array_leaf(t: SemanticType) -> SemanticType
 func semantic_has_default(t: SemanticType) -> bool
 func semantic_ordinary_handle(t: SemanticType, affected: SemanticSymbol?) -> bool
 func semantic_owned_contents(t: SemanticType) -> bool
+// Positions are permanent for tuples and declaration-owned for structs.
+func semantic_part_count(record: SemanticType) -> u64
+func semantic_part(record: SemanticType, index: u64) -> SemanticType
+func semantic_definition_order(program: IrProgram, order: [SemanticType])
 func semantic_scalar_fields(members: SemanticScope) -> bool
 func semantic_tuple_index(source: SourceFile, node: SyntaxNode, arity: u64) -> u64
 func semantic_integer_width(kind: ScalarKind) -> u64
