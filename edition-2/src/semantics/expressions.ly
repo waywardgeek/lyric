@@ -575,6 +575,10 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             let symbol = scope_lookup_at(scope, semantic_name(source, base), base.span.start.offset)
             if symbol != null && symbol!.kind is SymbolKind.Struct {
                 let member = symbol!.member_scope.get_child()!.symbols.get(semantic_name(source, callee))
+                if member != null && member!.kind is SymbolKind.Function {
+                    semantic_signature(analysis, member!.declaring_source.get_parent()!,
+                        member!.declaration.get_child()!)?
+                }
                 if (member == null || !(member!.kind is SymbolKind.Function) ||
                     semantic_has_receiver(member!)) {
                     return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -630,6 +634,9 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_position(source, callee), 329u32,
                 f"No instance method '{method_name}' exists on {class_name}."))
         }
+        // A query can reach a later method before its receiver is installed.
+        semantic_signature(analysis, member!.declaring_source.get_parent()!,
+            member!.declaration.get_child()!)?
         if record {
             if !semantic_has_receiver(member!) {
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -701,7 +708,8 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     // A constructor body returns unit, but its call produces the nominal handle.
     // Bind the occurrence to the function so existing call dependencies still apply.
     // Built-ins already have signatures and no declaring source.
-    if function!.kind is SymbolKind.Function && function!.builtin is BuiltinKind.None {
+    if (selected_method == null && function!.kind is SymbolKind.Function &&
+        function!.builtin is BuiltinKind.None) {
         semantic_signature(analysis, function!.declaring_source.get_parent()!, function!.declaration.get_child()!)?
     }
     let result_type = function!.semantic_type

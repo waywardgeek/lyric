@@ -257,7 +257,7 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
 // An if statement and a value-if use the same effects, scopes, and joins.
 // Only value mode asks continuing arms to publish a block-tail fact.
 func semantic_if(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
-    function: SemanticSymbol, node: SyntaxNode, expected: SemanticType?,
+    function: SemanticSymbol?, node: SyntaxNode, expected: SemanticType?,
     value_mode: bool) -> Result<bool> {
     let condition: SyntaxNode = node.children.get_first()!
     let then_block: SyntaxNode = condition.parent.get_next()!
@@ -350,12 +350,13 @@ func semantic_value_choice(analysis: SemanticAnalysis, source: SourceFile,
         }
         current = current!.lexical_parent.get_parent()
     }
-    assert(function != null)
+    // Input annotations and field types can query a block outside a function.
+    // They need normal lexical checking, not a fabricated return target.
     var continues = false
     if node.kind is SyntaxKind.MatchType {
-        continues = semantic_match_type(analysis, source, scope, function!, node, expected, true)?
+        continues = semantic_match_type(analysis, source, scope, function, node, expected, true)?
     } else {
-        continues = semantic_if(analysis, source, scope, function!, node, expected, true)?
+        continues = semantic_if(analysis, source, scope, function, node, expected, true)?
     }
     if !continues {
         // Expression-wide never/transfer propagation is not part of this chapter.
@@ -365,7 +366,7 @@ func semantic_value_choice(analysis: SemanticAnalysis, source: SourceFile,
 }
 
 func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: SemanticScope,
-    function: SemanticSymbol, block: SyntaxNode, expected: SemanticType?,
+    function: SemanticSymbol?, block: SyntaxNode, expected: SemanticType?,
     value_mode: bool) -> Result<bool> {
     let scope = semantic_prepare_block(analysis, source, parent, block)
     let table = analysis.compilation.get_parent()!.types.get_parent()!
@@ -387,7 +388,10 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
             Assignment => { semantic_assignment(analysis, source, scope, statement)? }
             Return => {
                 let value: SyntaxNode? = statement.children.get_first()
-                let return_type = function.semantic_type!
+                if function == null {
+                    return Result<bool>.Err(semantic_unsupported(analysis, source, statement))
+                }
+                let return_type = function!.semantic_type!
                 if value != null {
                     let fact = semantic_expression(analysis, source, scope, value!, return_type)?
                     semantic_require_type(analysis, source, value!, return_type, fact.semantic_type)?
@@ -403,10 +407,10 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
                         }
                     }
                 } else {
-                    semantic_require_type(analysis, source, function.declaration.get_child()!,
+                    semantic_require_type(analysis, source, function!.declaration.get_child()!,
                         return_type, canonical_type(table, ScalarKind.Unit))?
                 }
-                semantic_complete_constructor(analysis, source, function, statement)?
+                semantic_complete_constructor(analysis, source, function!, statement)?
                 continues = false
             }
             While => {
@@ -461,7 +465,7 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
 // Resolve the nearest lexical loop, including transfers in a value-if condition.
 // Syntax ancestry is authoritative; no copied active-loop stack is needed.
 func semantic_loop_transfer(analysis: SemanticAnalysis, source: SourceFile,
-    function: SemanticSymbol, node: SyntaxNode, step: LoopStep) -> Result<unit> {
+    function: SemanticSymbol?, node: SyntaxNode, step: LoopStep) -> Result<unit> {
     var current: SyntaxNode? = node.parent.get_parent()
     while current != null {
         let ancestor: SyntaxNode = current!
@@ -482,12 +486,16 @@ func semantic_loop_transfer(analysis: SemanticAnalysis, source: SourceFile,
         current = ancestor.parent.get_parent()
     }
     let spelling = if step is LoopStep.Break { "break" } else { "continue" }
+    var location = node
+    if function != null {
+        location = function!.declaration.get_child()!
+    }
     return Result<unit>.Err(semantic_error(analysis, source,
-        semantic_position(source, function.declaration.get_child()!), 315u32, f"{spelling} requires an enclosing loop."))
+        semantic_position(source, location), 315u32, f"{spelling} requires an enclosing loop."))
 }
 
 func semantic_while(analysis: SemanticAnalysis, source: SourceFile,
-    scope: SemanticScope, function: SemanticSymbol, node: SyntaxNode) -> Result<unit> {
+    scope: SemanticScope, function: SemanticSymbol?, node: SyntaxNode) -> Result<unit> {
     loop_step(scope, source, LoopStep.Begin)?
     // Capture before propagating: every error restores entry flags and pops frames.
     let checked = semantic_while_body(analysis, source, scope, function, node)
@@ -502,7 +510,7 @@ func semantic_while(analysis: SemanticAnalysis, source: SourceFile,
 }
 
 func semantic_while_body(analysis: SemanticAnalysis, source: SourceFile,
-    scope: SemanticScope, function: SemanticSymbol, node: SyntaxNode) -> Result<unit> {
+    scope: SemanticScope, function: SemanticSymbol?, node: SyntaxNode) -> Result<unit> {
     let condition: SyntaxNode = node.children.get_first()!
     let body: SyntaxNode = condition.parent.get_next()!
     let table = analysis.compilation.get_parent()!.types.get_parent()!

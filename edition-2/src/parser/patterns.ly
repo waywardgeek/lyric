@@ -146,7 +146,11 @@ func parse_match_type(source: SourceFile, var state: ParseState) -> Result<Synta
         arm.children.append(body)
         parse_finish_span(source, state, arm, arm.span.start)
         result.children.append(arm)
+        let boundary = state.index
         parse_skip_separators(source, state)
+        if state.index == boundary && !parse_at(source, state, ST_CLOSE) {
+            return Result<SyntaxNode>.Err(parse_failure(source, state))
+        }
     }
     parse_expect(source, state, ST_CLOSE)?
     parse_finish_span(source, state, result, start)

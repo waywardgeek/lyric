@@ -23,7 +23,7 @@ pub func GenericSpecialization.key_equals(self, key: TypeKey) -> bool {
 // recursion nor a stack of pending siblings is necessary. Omit only the
 // template's own binders, not generic calls inside the copied body.
 func semantic_copy_template(root: SyntaxNode) -> SyntaxNode {
-    let result = SyntaxNode(root.kind, root.span, root.text_offset, root.text_length, root.has_text)
+    let result = SyntaxNode(root.kind, copy root.span, root.text_offset, root.text_length, root.has_text)
     var source = root
     var target = result
     while true {
@@ -44,7 +44,7 @@ func semantic_copy_template(root: SyntaxNode) -> SyntaxNode {
             }
         }
         source = next!
-        let child = SyntaxNode(source.kind, source.span, source.text_offset, source.text_length, source.has_text)
+        let child = SyntaxNode(source.kind, copy source.span, source.text_offset, source.text_length, source.has_text)
         target.children.append(child)
         target = child
     }
@@ -286,7 +286,7 @@ func semantic_pattern_types(analysis: SemanticAnalysis, source: SourceFile,
 }
 
 func semantic_match_type(analysis: SemanticAnalysis, source: SourceFile,
-    scope: SemanticScope, function: SemanticSymbol, node: SyntaxNode,
+    scope: SemanticScope, function: SemanticSymbol?, node: SyntaxNode,
     expected: SemanticType?, value_mode: bool) -> Result<bool> {
     let first: SyntaxNode = node.children.get_first()!
     var subject: SyntaxNode = first
