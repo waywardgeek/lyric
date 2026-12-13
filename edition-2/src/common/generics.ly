@@ -20,5 +20,5 @@ class GenericSpecialization {
 // in the source program; the body must see the original template by name.
 relation relations.HashIndex<SemanticSymbol:instances, GenericSpecialization:template, TypeKey> owns
 relation relations.TailLinked<SemanticAnalysis:instances, GenericSpecialization:discovery> owns
-relation relations.OneToOne<GenericSpecialization:private_scope, SemanticScope:instance> owns
+relation relations.DoublyLinkedList<GenericSpecialization:owned_scopes, SemanticScope:instance> owns
 relation relations.OneToOne<GenericSpecialization:callable, SemanticSymbol:specialization> refs

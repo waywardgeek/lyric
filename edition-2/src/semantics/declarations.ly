@@ -322,18 +322,22 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
     if semantic_body(function) == null {
         body_owner = null
     }
-    let scope = SemanticScope(analysis, global, body_owner)
+    // Input annotations see type binders, never earlier value parameters.
+    var inputs = global
     let instance = function.specialization.get_parent()
     if instance != null {
         let concrete = instance!
+        inputs = SemanticScope(analysis, global, null)
+        concrete.owned_scopes.append(inputs)
         var binder = semantic_binders(concrete.template.get_parent()!).children.get_first()
         for argument in concrete.arguments {
             let name = semantic_name(source, binder!)
-            let bound = SemanticSymbol(scope, null, name, SymbolKind.Type, argument, false)
+            let bound = SemanticSymbol(inputs, null, name, SymbolKind.Type, argument, false)
             let position: SyntaxNode = binder!
             binder = position.parent.get_next()
         }
     }
+    let scope = SemanticScope(analysis, inputs, body_owner)
     let name_node: SyntaxNode = declaration.children.get_first()!
     var is_final = false
     var child: SyntaxNode? = name_node.parent.get_next()
@@ -368,10 +372,7 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                 }
                 let type_node: SyntaxNode = node.children.get_first()!
                 let mode = semantic_acquisition(source, type_node)
-                var outer = global
-                if instance != null {
-                    outer = scope
-                }
+                let outer = inputs
                 let parameter_type = semantic_read_type(analysis, source, outer,
                     semantic_parameter_type(source, type_node))?
                 if (class_owner != null && name == `self` &&

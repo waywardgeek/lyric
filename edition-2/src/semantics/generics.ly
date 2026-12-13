@@ -60,7 +60,7 @@ func GenericSpecialization.GenericSpecialization(self, analysis: SemanticAnalysi
     assert(inserted)
     analysis.instances.append(self)
     let scope = SemanticScope(analysis, null, null)
-    self.private_scope.insert(scope)
+    self.owned_scopes.append(scope)
     let root = semantic_copy_template(template.declaration.get_child()!)
     let function = SemanticSymbol(scope, root, template.name, SymbolKind.Function, template.semantic_type, false)
     self.callable.insert(function)
@@ -133,18 +133,9 @@ func semantic_specialize(analysis: SemanticAnalysis, source: SourceFile, scope: 
     var found = template.instances.get(key)
     if found == null {
         var depth = 0u64
-        var outer: SemanticScope? = scope
-        while outer != null {
-            let level = outer!
-            let owner = level.function.get_parent()
-            if owner != null {
-                let requester = owner!.specialization.get_parent()
-                if requester != null {
-                    depth = requester!.depth + 1u64
-                }
-                break
-            }
-            outer = level.lexical_parent.get_parent()
+        let requester = scope.instance.get_parent()
+        if requester != null {
+            depth = requester!.depth + 1u64
         }
         if depth > 1024u64 {
             return Result<unit>.Err(semantic_error(analysis, source, callee.span.start,

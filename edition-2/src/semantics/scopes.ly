@@ -41,7 +41,13 @@ func SemanticAnalysis.SemanticAnalysis(self, compilation: Compilation) {
 func SemanticScope.SemanticScope(self, analysis: SemanticAnalysis, parent: SemanticScope?, owner: SemanticSymbol?) {
     analysis.scopes.prepend(self)
     if parent != null {
-        parent!.nested.prepend(self)
+        let outer = parent!
+        outer.nested.prepend(self)
+        // Lookup does not own children. Retire every nested scope with its instance.
+        let instance = outer.instance.get_parent()
+        if instance != null {
+            instance!.owned_scopes.append(self)
+        }
     }
     if owner != null {
         let symbol = owner!

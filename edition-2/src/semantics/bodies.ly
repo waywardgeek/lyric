@@ -459,6 +459,10 @@ func semantic_loop_transfer(analysis: SemanticAnalysis, source: SourceFile,
     while current != null {
         let ancestor: SyntaxNode = current!
         if ancestor.kind is SyntaxKind.While {
+            // A query checks the transfer target but contributes no runtime edge.
+            if analysis.unevaluated {
+                return Result<unit>.Ok(())
+            }
             var parent: SyntaxNode? = ancestor.parent.get_parent()
             while parent != null {
                 let enclosing: SyntaxNode = parent!
