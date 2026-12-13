@@ -1,21 +1,15 @@
-# Chapter 11 retained checks — increment in development
+# Chapter 11 retained checks
 
-Run from the repository root with the installed .NET 10 SDK. No packages or
-external services are required by these runners. Supply the compiler command as
-positional arguments; the grader code and fixtures are independent of its source.
+From `edition-2`, add these checks to the Chapter 10 retained sequence. Use both fully checked native builds. The command arguments name the candidate, not the bootstrap.
 
 ```sh
-DOTNET=/path/to/dotnet
-"$DOTNET" build compiler/Lyric.csproj -c Debug --no-restore -tl:off
-python3 graders/ch11/generics.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch11/typeof.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch11/matchtype.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+set -euo pipefail
+for opt in 0 2; do
+    for suite in generics typeof matchtype; do
+        python3 "graders/ch11/$suite.py" "build/O$opt/lyric"
+    done
+done
 ```
-
-Repeat with `Release` in both build configuration and assembly path. These checks
-supplement, not replace, the retained Chapters 1–10 checks in `make test`.
-Chapter 11 remains in development; these runners are included in `make test`,
-but passing them alone does not establish chapter completion.
 
 All three runners reuse the public Chapter 10 `tuples.py` execution harness. Successful
 cases require compiler exit 0 and empty stderr, generated C that builds and runs
@@ -34,19 +28,20 @@ existing specializations are reused before applying the limit.
 `typeof.py` checks unevaluated static typing, uninitialized and expired-reference
 operands, type errors, flow-state isolation, generic use, forward signature
 dependencies, and cycle rejection. Its generated C must not execute the queried
-operand. Development model probes under `tools/probes` are separate evidence,
+operand. Development model probes are separate evidence,
 not replacement public graders.
 
 `type-syntax.json` contains retained PEG syntax checks. With the repository's
 already installed Peggy dependencies, run:
 
 ```sh
-DOTNET=/path/to/dotnet node tools/peg/test.mjs graders/ch11/type-syntax.json
+export LYRIC_CANDIDATE_ROOT="$(cd .. && pwd)"
+export NODE_PATH="$LYRIC_CANDIDATE_ROOT/tools/peg/node_modules"
+export LYRIC_LEXER_COMMAND="$(python3 -c 'import json,os; print(json.dumps([os.path.abspath("build/O0/lyric")]))')"
+node tools/peg/test.mjs graders/ch11/type-syntax.json
 ```
 
-The PEG harness uses the Release compiler for lexical tokens, but recognizes the
-syntax independently from the canonical grammar. Missing dependencies are setup
-requirements, not permission to install them silently. Malformed queries also
+The adapter uses native lexer tokens and independently recognizes syntax with the parent PEG. Do not install missing dependencies automatically. Malformed queries also
 run through the real compiler in `typeof.py`, requiring `LYC201` rather than a
 crash or arbitrary failure.
 
@@ -65,10 +60,10 @@ the local’s finalizer destroys another object of the result handle’s class.
 Class-wide destruction requires `LYC330` at the outgoing transfer even without a
 later read. The selected array invalidation check still requires `LYC326`.
 
-Run the independent PEG syntax fixtures with:
+In the same shell run the other independent PEG fixtures:
 
 ```sh
-DOTNET=/path/to/dotnet node tools/peg/test.mjs graders/ch11/matchtype-syntax.json
+node tools/peg/test.mjs graders/ch11/matchtype-syntax.json
 ```
 
 These fixtures are retained. They cover syntax recognition, not semantic checking.

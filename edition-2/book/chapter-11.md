@@ -9,25 +9,19 @@ and analysis ownership remains in force; the companion links to those figures.
 
 ![Template and concrete callable ownership.](figures/ch11-specializations.svg)
 
-- **SemanticAnalysis:** Owns all specializations, scopes, facts, and canonical types; retires derived IR before semantic teardown.
-- **SemanticSymbol:** A declaration identity. Templates remain lookup-visible and own their instances; a separate concrete callable is co-owned by its specialization and lexical scope.
-- **GenericSpecialization:** A concrete callable keyed by its template and ordered canonical bindings. Analysis and template co-own it; it owns its callable, binding occurrences, copied syntax, and concrete-body scopes.
+The template owns instances by ordered key. The analysis co-owns them in discovery order. Each instance owns a private scope whose symbol index owns the concrete callable.
 
 **Ordered bindings and canonical dependencies.**
 
 ![Ordered bindings and canonical dependencies.](figures/ch11-bindings.svg)
 
-- **GenericSpecialization:** A concrete callable keyed by its template and ordered canonical bindings. Analysis and template co-own it; it owns its callable, binding occurrences, copied syntax, and concrete-body scopes.
-- **GenericBinding:** One ordered type-argument occurrence, owned by its specialization. Its canonical type retains the reverse dependency; retiring that type retires the specialization without retiring other argument types.
-- **SemanticType:** One analysis-owned canonical identity. Immutable keys depend on element, nominal declaration, or ordered tuple components; retirement invalidates users, never shared ingredients.
+The immutable argument sequence holds permanent canonical identities. Repeated positions remain distinct. No argument type can retire and take the specialization with it.
 
 **Independent checked bodies and scope lifetimes.**
 
 ![Independent checked bodies and scope lifetimes.](figures/ch11-checked-bodies.svg)
 
-- **GenericSpecialization:** A concrete callable keyed by its template and ordered canonical bindings. Analysis and template co-own it; it owns its callable, binding occurrences, copied syntax, and concrete-body scopes.
-- **SyntaxNode:** Source-owned syntax with original byte offsets. A specialization additionally owns each copied node; its facts are private to that instance, and it never becomes a parsed root.
-- **SemanticScope:** An analysis-owned lexical environment. A specialization additionally owns every concrete-body scope; lexical child links remain non-owning.
+The analysis and specialization co-own concrete scopes. The private function retains a counted syntax root, and each parent retains its children. Lexical lookup and structural backlinks do not reverse ownership.
 
 **SemanticFact** also gains a selected-arm child index. It is value data, not another object relationship.
 
@@ -53,7 +47,7 @@ Infer types by matching declared parameter shapes against once-checked argument 
 
 Check `typeof` operands and `matchtype` subjects for their static types without executing them or leaking their flow-state changes. A type query may inspect a declared but uninitialized variable. It does not initialize that variable or make a later read safe.
 
-For `matchtype<U>`, validate every pattern, then select the first match with a fresh binding map per arm. Check only that arm's body. Feed the selected block through ordinary flow and lifetime checking. Lower it directly, without a runtime condition, while preserving its lexical cleanup boundary.
+For `matchtype<U>`, validate every pattern, then select the first match with fresh bindings for each arm. Check only that arm's body. Feed the selected block through ordinary flow and lifetime checking. Lower it directly, without a runtime condition, while preserving its lexical cleanup boundary.
 
 ## 1. Give each concrete function a stable identity
 
@@ -73,19 +67,17 @@ func main() {
 
 There are two concrete functions here, not three. The third call reuses the first specialization. Their keys are the original `identity` symbol paired with `[i32]` or `[bool]`. The key uses actual canonical objects, not names, hashes alone, generated C labels, or the address of the calling syntax.
 
-Put the new declarations and persistent fields in `Common/GenericSpecialization.cs`; implement their operations in the semantic module. Extend existing Common declarations for the reciprocal links. A specialization owns ordered binding occurrences. Two positions may point to the same type: `<i32,i32>` still has two positions, just as a tuple has two component occurrences. Never collapse them into a set.
+Declare `GenericSpecialization` in `src/common/generics.ly`; implement its operations in `src/semantics/generics.ly`. Use two ownership relationships: the template’s `HashIndex` for lookup and the analysis’s `TailLinked` list for discovery. Use the ordered `parts` of a transient `TypeKey` with tag zero. Check length and every canonical identity on a hash hit. On a miss only, copy the sequence and cache its hash. Never modify the stored key. Two positions can contain the same type. Permanent types need no reverse retirement links.
 
-Before attachment, validate that the template is live, is an ordinary generic function, belongs to a live analysis, and has the right number of parameters. Every concrete type must be live and belong to that same analysis. Refuse a duplicate complete key without modifying the existing specialization or its IR. The lookup operation compares template identity, binding count, and every ordered binding.
+`semantic_specialize` is the admission boundary. Require the template kind and its admitted scope, the analysis’s global template and a requester from this analysis, a complete argument count and types from this compilation’s canonical table. Reject new call bindings on published IR. In the checking phase, reuse a complete key before testing depth. The internal constructor requires a validated miss; do not call it as a fallible insertion operation. Keep the insertion itself outside assertions.
 
 ### One public name, several callable identities
 
 Ordinary scope registration rejects an already-visible name. Adding a second global symbol called `identity` would conflict with that rule. Renaming the specialization and recovering its meaning from the new spelling would merely hide the identity problem.
 
-Keep the template lookup-visible. A concrete callable remains owned by the template's lexical scope but is excluded from ordinary name lookup and additionally owned by its specialization. Calls resolve the template, obtain the concrete callable, and retain that actual symbol in their semantic facts. The emitter can assign a private C name later.
+Give each new instance a private declaration scope with no lexical parent. Let the normal symbol constructor insert the concrete function under its original name there. Its declaration is always the freshly copied root, never a caller-supplied candidate. `callable` is navigation, not another owner. Register the function with the template’s declaring source for diagnostics and IR coverage.
 
-Before constructing the concrete callable, validate all proposed parents together: its scope must be the template’s scope, its declaration must be the specialization’s copied root, and its type must belong to the same live analysis. Do this before attaching to the specialization. Otherwise a later refusal can enter ordinary destruction through the newly installed back-reference and retire an existing specialization and its IR. Test incompatible scope, type, and declaration inputs directly, asserting unchanged memberships and IR.
-
-Concrete type bindings become ordinary type symbols in the callable's private scope. The existing type resolver can then resolve `T`, `[T]`, and `(T,bool)` through its normal scope path. Those type symbols retain normal canonical-type backlinks; no copied type table or alternate resolver is needed.
+The private declaration scope must not hide the public template during recursion. Put the **binder** scope between globals and the function’s parameter scope instead. Install one type symbol per binder with the corresponding permanent identity. The ordinary resolver then handles `T`, `[T]` and `(T,bool)` without substitution by spelling.
 
 Deferring body checking does not defer declaration admission. Before setting a template aside, require an ordinary generic function without a separate implementation or named constraints. Validate type-parameter and value-parameter names using the existing duplicate and no-shadowing rules, including collisions between the two parameter groups. The parser can recognize constraint syntax for the eventual language without this increment admitting constrained declarations.
 
@@ -95,32 +87,19 @@ An unused template body may contain operations that only make sense for some typ
 
 Each syntax node has one semantic fact and declaration links. Checking the same node first as `i32` and then as `bool` would overwrite the first result. The two specializations therefore need separate checked syntax.
 
-Copy the template's callable declaration subtree, including its signature and body, with an explicit traversal stack, preserving kind, original source, byte offset, child order, and token span. Do not copy facts, resolved symbols, or scope state. Omit the root's generic-parameter list in the concrete copy; its bindings now live in the private scope. Retain the template relationship on the specialization instead of reconstructing it from source text.
+In `semantic_copy_template`, start with a fresh root and two cursors, one on each tree. Descend to a first child, skipping only the root’s `TypeParameters`. Append a fresh child on the copy for each descent. When a subtree ends, seek its next sibling while climbing both parent chains together. Stop on climbing back to the original root with no child left. The tree links replace a recursive stack. Do not accidentally strip generic arguments from a nested call.
 
-There is a trap here. Ordinary syntax construction and mutation clear the source's semantic analysis. That is correct for editing parsed source, but doing it while creating a specialization would destroy the analysis performing the copy.
+Copy kind, span, text offset, text length and the text-present bit, never checked links. Use `copy source.span` before allocating another `SyntaxNode`. A plain aggregate argument can borrow a field address; allocating a node may relocate that field before the constructor reads it. Copying a position and byte length suffices. The fast bootstrap skips the lifetime check that found this error.
 
-Introduce an explicit derived-node construction path with the specialization as a parent. The source still owns the node and supplies byte provenance; the specialization co-owns its derived lifetime. Derived nodes never join the parsed-root list or change the original syntax tree. Keep their construction controlled: once the concrete callable is attached, its copied structure is fixed. Do not introduce a general-purpose flag that lets arbitrary source edits bypass invalidation.
-
-The derived-node add operation must itself enforce admission, not rely only on its constructor’s checks. Pass the intended source to that operation; require a fresh node with no source membership, tree links, facts, or symbols, and a live source in the specialization’s compilation. Never adopt an already-parsed node, even from the same compilation. A reciprocal backlink would make such adoption internally consistent but still give the specialization authority to destroy unrelated source syntax.
+The copied root is retained by the private function’s declaration link. Counted children retain their own descendants. No operation adopts an existing parsed node or attaches a second root to the file. Recover source bytes through the function’s declaring source and keep the original text fixed while the analysis is published.
 
 ### Lexical ancestry is not ownership
 
-The first lifecycle probe found a defect that successful execution did not reveal: copied nodes retained semantic relationships after retirement. Ordinary source-node destruction had relied on clearing the whole analysis. Derived-node destruction could not make that assumption.
+A lexical parent lets lookup reach outer names; it does not destroy nested scopes. Add the private declaration and binder scopes to `owned_scopes`. Propagate their instance owner to the function scope, nested blocks and selected arms through scope construction. The analysis remains a co-owner.
 
-Nested scopes exposed the same distinction. A lexical parent lets lookup reach outer declarations; its child links are nonowning. Destroying a function scope does not automatically destroy every nested block scope. The specialization must explicitly co-own those scopes with the analysis. Scope construction propagates that owner into nested blocks and selected type arms.
+An IR program spans functions. Deleting just one IR function would leave a partial program. In the analysis and instance finalizers destroy a present program **before** generated teardown starts. Let generated code detach memberships and destroy owned scopes and symbols. A retained counted root can survive its declaration link; never assume that retaining syntax also keeps its symbols or source bytes alive. Do not edit individual copied nodes or remove scopes from an accepted analysis. Recheck before republishing.
 
-Teach and implement retirement in dependency order:
-
-1. Clear derived IR while its semantic dependencies still exist.
-2. Mark the still-live specialization as retiring before cascading, because another owner can lead back to it. This prevents reentrant teardown; it does not permit inspecting an object after destruction.
-3. Destroy its concrete callable and all owned concrete-body scopes.
-4. Destroy every derived syntax node, including its attached facts and declaration links; remove source memberships through the source's operations.
-5. Destroy binding occurrences, detaching their canonical-type reverse memberships without destroying shared types.
-6. Detach the specialization from its template and analysis through their complete remove operations.
-
-A binding cannot be removed from a live specialization while leaving an incomplete key. Retiring a binding's type retires the dependent specialization. Retiring one specialization must not retire the other canonical types in its key. Failed construction must run the same cleanup for memberships already established. When cascading retirement can remove other members, obtain the next member from the surviving owner collection rather than retaining a snapshot of destructible handles. Never inspect a destroyed object to decide whether to skip it.
-
-Check these paths directly in your own model tests. Preserve parsed-tree serialization while constructing specializations; try retirement through the analysis, template, type, specialization, copied node, and concrete scope. Assert complete detachment, not just that garbage collection can eventually reclaim memory. The public execution graders establish observable language behavior; they do not inspect every in-memory backlink.
+Probe this directly on an isolated build. Request `(i32,i32)`, `(i32,bool)` and the first key again. Check for two instances and distinct parsed and copied roots. Retire the first instance and reacquire the analysis through the compilation. Expect no IR, one remaining key, a detached copied declaration and a loss of exactly the instance’s scope count. Destroy the remaining template through a fresh link; verify the analysis list is empty. Retire the analysis and verify its compilation link cleared. This tests specific relationships, not leak freedom.
 
 ## 3. Discover signatures before bodies
 
@@ -131,7 +110,7 @@ func identity<T>(value:T)->T { return value }
 func forward<T>(value:T)->T { return identity(value) }
 ```
 
-Keep a growing list of concrete bodies to check. Register a new callable before completing its signature, finish the signature before admitting ordinary calls against it, and enqueue its body once. Drain the list by index so additions during checking are included. Field defaults can discover generic calls too; include their discoveries before finishing this drain.
+Use `analysis.instances` as both discovery order and pending work. Register a new callable before completing its signature. Check ordinary bodies and field defaults, then walk concrete bodies by `discovery.get_next()`. Read that link **after** checking the current body. Even the former last item may have acquired a successor. A cache hit never appends again.
 
 Same-key recursion must find the existing callable instead of constructing another. Once all concrete bodies are checked, run the existing borrow/effect fixed point over the complete body set. Do not run safety analysis on an early prefix and silently omit later discoveries.
 
@@ -144,15 +123,13 @@ func answer()->typeof(later()) { return 9 }
 func later()->i32 { return 7 }
 ```
 
-Make signature completion demand-driven and idempotent. Track active and completed function identities in temporary checker state. Before checking a call's arguments, ensure the target's signature is complete. A request for a completed signature is harmless; a request for one already active indicates a signature dependency cycle and produces `LYC345`.
+Make signature completion demand-driven and idempotent. Track active and completed function identities in temporary checker state. Complete the target signature before checking inputs against its parameters. For inferred calls, acquire the arguments first to discover the key. A request for a completed signature is harmless; a request for one already active indicates a signature dependency cycle and produces `LYC345`.
 
-Parameter type annotations retain Chapter 10’s outer-scope resolution. Register parameters before resolving the result annotation so `typeof(parameter)` has a declaration type to inspect. Save and restore the current checking-function context when completing another signature. This context also identifies the requester for specialization-depth accounting.
+Resolve parameter annotations in the outer scope, including the binder scope for a specialization. Register parameters before resolving the result so `typeof(parameter)` sees them. Complete a source method’s signature **before** deciding whether it is static: an empty parameter list on an unchecked method tells us nothing about its receiver. A built-in has no source declaration to complete. Use the requesting scope’s `instance` backlink for discovery depth; checking another signature uses its own scopes.
 
 A separately implemented method has two parameter scopes even though its declaration and implementation must match parameter names and acquisition modes. For `func f(x:i32)->typeof(x)` implemented as `func S.f(x:i32)->typeof(x)`, resolve each result in its own parameter scope, then compare canonical types. Keep the body’s function scope populated with implementation parameters. An analysis-owned sibling lexical scope holds declaration parameters and their syntax backlinks; it does not introduce another callable. Equal spellings do not merge the parameter symbols. Retain the scope with the analysis so query facts keep valid symbol dependencies.
 
-Every signature traversal that can resolve a query must admit discovery, including validation of separate implementation results. Iterate the growing function list by index and complete each newly encountered signature before validating its result contract. Fixing only the initial signature loop leaves the later loop vulnerable to the same collection-growth failure.
-
-Two integration failures justified this design: signature-time generic discovery modified a collection being enumerated, and a forward call reached a missing parameter scope. A growing indexed work list and explicit signature states solve different problems; neither substitutes for the other.
+A query in a separate implementation result can discover an instance too. Complete the signature on demand there as well. The discovery list grows independently of the original declarations; follow successor links after each body, never index a linked list repeatedly or cache its old tail.
 
 ### Bound discovery depth, not program breadth
 
@@ -191,7 +168,9 @@ let value:typeof(source)=7
 
 This is valid because querying the declared type does not read uninitialized storage. A later evaluated read of `source` still fails definite-assignment checking. Similarly, asking for an expired reference's type does not access its target or make the reference valid again.
 
-Use the real expression checker in an explicit unevaluated context. Save definite/possible assignment sets, loop state, and protected-storage context, then restore them on every success and failure path. The original C# implementation used `finally`; the Lyric implementation must preserve the state-restoration contract, not that host-language mechanism. Suppress runtime initialized-read checks there, not name resolution, operand type checking, or writable-storage requirements. Temporary assignments inside a queried conditional must not initialize outer variables or change the evaluated path’s state.
+Use the real expression checker. In `semantic_query`, save `analysis.unevaluated`, set it, and open an assignment frame. Capture the expression result before propagating failure. Finish the frame as if neither branch continued, then restore the previous mode. Suppress uninitialized reads and contributions to enclosing loop writes and transfer edges, not checks of names, writable storage, loop targets or operand types. IR never visits the operand, so it contributes no runtime storage effects.
+
+A parameter annotation can contain `typeof(if true { 1 } else { 2 })`. There is no enclosing body yet. Let the usual block checker accept an absent function context; reject a return without a target. Do not expose earlier parameters or assert that every value choice must have a function.
 
 Cache the resulting canonical type in a fact on the query node. Preview remains a separate nondiagnostic operation that may return an available hint without attaching facts. A cast or branch preview must not accidentally perform the real operand check twice.
 
@@ -215,7 +194,7 @@ Use the existing header-expression parsing boundary so the following brace begin
 
 First validate duplicate and shadowing header names and resolve every concrete name in every pattern. A misspelled concrete type is an error even after an earlier matching arm. Only declared header variables may bind; unknown names never silently become variables.
 
-Then match in source order with a fresh map for each arm. Concrete leaves require exact canonical identity, not argument conversions: an `i32` subject does not match an `i64` pattern. A repeated variable requires equal canonical types. `(U,U)` matches `(i32,i32)`, not `(i32,bool)`. A failed arm's partial bindings must not contaminate the next arm. `_` matches without binding anything. No selected arm produces `LYC346`.
+Then match in source order with empty binder fields for each arm. Concrete leaves require exact canonical identity, not argument conversions: an `i32` subject does not match an `i64` pattern. A repeated variable requires equal canonical types. `(U,U)` matches `(i32,i32)`, not `(i32,bool)`. A failed arm's partial bindings must not contaminate the next arm. `_` matches without binding anything. No selected arm produces `LYC346`. Reuse `semantic_match_shape` from inference, but compare prechecked concrete leaf facts exactly. Clear every header symbol after each attempt, including mismatches. On success copy only bound identities into a new lexical parent for the selected block, before checking its expressions. Never put the scratch header scope on that path.
 
 Create a normal lexical scope for the selected arm and install only the type variables acquired by its pattern. In `matchtype<U> value { i32 => {...} }`, that body's pattern did not bind `U`; using `U` there is an unknown-type error. Bindings do not escape the arm, and independent sibling arms can use the same header names.
 
@@ -243,6 +222,18 @@ Generic lowering also needs a complete callable inventory. Skip unresolved templ
 
 The retained IR inspection looks at `main` in a small selection example. Its only call must target the selected function, and it must contain no runtime `If`. The subject and unselected function declarations may still exist in the program; the requirement concerns executed operations, not an unrelated dead-code elimination pass.
 
+### What the implementation costs
+
+Compare the original `compiler` changes from `0ea3d8e` to `5947bed` with Edition 2 `src` from `23efbd3` to `f46eec5`. The original `FindSpecialization` walks the analysis list, even for unrelated templates. Here a template index hashes the ordered key and compares complete candidates. On a hit we still pay for forming and comparing the key, not a second tree. Each miss costs a syntax copy, private scopes and eventually a body in IR and emitted C. The discovery list supports cheap append and sequential traversal; arbitrary removal can require a predecessor scan.
+
+Generated cleanup replaces hand-maintained reverse links. Permanent types remove the need for a binding object per argument. Existing IR enumeration saves a second inventory in the emitter. Reusing the call’s result cleanup for selected blocks works because lowering first snapshots a borrowed tail. Never drop the source storage before that copy.
+
+There are tradeoffs. Signature state occupies space on symbols and selected positions on facts even when unused. Exact matching and inference share a comparison stack, but each attempt allocates scratch and resetting a header visits all its binders. Keep those costs distinct from lookup. Inference must finish nested calls before touching template binder fields, and must clear them even after a partial mismatch.
+
+On one machine, generate 0, 128 and 256 groups with distinct function names. In each group, define `first<T>(value: T) -> typeof(value[0])`, select `[U]` to return the first item, infer an integer-array call, reuse it explicitly and infer a Boolean-array call. Assert the three results and print one dot per group followed by a final `ok` line. Time separate `--check` and `--emit-c` processes, alternate compiler order, discard the first pair and take the median of five runs for each compiler and operation. Compile and execute the first emitted C outside the timed interval.
+
+At 256 groups the native O2 compiler took 26.42 ms to check and 34.30 ms to emit, versus 654.97 and 979.20 ms for the compatible Release C# bootstrap with `--fast`: 24.8× and 28.5× respectively. The zero-group check alone took 2.45 versus 439.02 ms. These are whole-process measurements, not isolated algorithm speedups or memory results.
+
 ## Exercises and completion
 
 Start from the accepted Chapter 10 implementation. Keep public graders outside your solution and read-only. Do not inspect another Chapter 11 implementation or private repair history. The public language specification, PEG, fixtures, comparison rules, and earlier chapter teaching are available inputs.
@@ -254,34 +245,7 @@ Start from the accepted Chapter 10 implementation. Keep public graders outside y
 5. Extend both grammars for `matchtype`, validate all patterns, and check only the selected body. Integrate flow, result ownership, borrows, and selected-only IR.
 6. Run every retained check through this chapter in both configurations, the separate PEG checks, and the walkthrough. Review declarations and cleanup paths as well as output.
 
-From the repository root, with an installed .NET 10 SDK, Python 3, a C11 compiler, Node 22 or newer, and the repository's installed pinned Peggy dependencies:
-
-The following commands record the original C# toolchain. At chapter entry, align the public invocation with the accepted Lyric predecessor while retaining the existing test purposes; no Edition 2 command or pass is claimed here.
-
-```sh
-DOTNET=/path/to/dotnet
-make DOTNET="$DOTNET" test
-DOTNET="$DOTNET" node tools/peg/test.mjs
-DOTNET="$DOTNET" node tools/peg/test.mjs graders/ch03/cases.json
-DOTNET="$DOTNET" node tools/peg/test.mjs graders/ch11/type-syntax.json
-DOTNET="$DOTNET" node tools/peg/test.mjs graders/ch11/matchtype-syntax.json
-make DOTNET="$DOTNET" spin11
-```
-
-Replace `/path/to/dotnet` with your installed SDK command. If graders are supplied outside the solution, use `make DOTNET="$DOTNET" GRADERS=/absolute/path/to/graders test` and supply their actual paths to the PEG commands. The PEG harness uses the Release assembly for lexical tokens; run the build/cumulative target first. Missing tooling is a setup issue, not permission to download dependencies automatically. The C harness accepts `CC` for the installed C compiler; Make accepts `PYTHON` and `NODE` where applicable.
-
-For an isolated macOS build using already-installed Command Line Tools, use direct tool paths and an explicit SDK rather than relying on Apple launcher discovery:
-
-```sh
-export CC=/Library/Developer/CommandLineTools/usr/bin/clang
-export PYTHON=/Library/Developer/CommandLineTools/usr/bin/python3
-export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
-export DOTNET_GENERATE_ASPNET_CERTIFICATE=false
-/Library/Developer/CommandLineTools/usr/bin/make DOTNET="$DOTNET" PYTHON="$PYTHON" test
-/Library/Developer/CommandLineTools/usr/bin/make DOTNET="$DOTNET" PYTHON="$PYTHON" spin11
-```
-
-Verify those installed paths for your environment; they are not portable requirements. In a confined workspace, also set `DOTNET_CLI_HOME`, `NUGET_PACKAGES`, and `TMPDIR` to writable local directories before the first SDK invocation. `DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1` alone did not suppress the SDK's development-certificate setup message in reconstruction. Set the certificate-generation flag before first use. Direct Clang required the explicit SDK to find system headers; the system Make launcher attempted a sandbox-denied external cache write, whereas direct Make completed the walkthrough without that warning. Preserve setup diagnostics rather than treating them as language failures or attempting host cleanup.
+Run the retained Chapter 10 sequence from `edition-2` with the current sources, not the previous executable. Use the compatible Chapter 10 bootstrap with `var`, `const` and paired C/header emission, without `--fast`. For each build, add the three runners in the [Chapter 11 contract](../graders/ch11/README.md). Run the independent PEG checks there in addition to Chapter 3. Exercise each candidate on its own sources and record the separate entry check even when package support is still missing. Do not install missing prerequisites automatically.
 
 All cases in the three Chapter 11 runners and their syntax fixtures are retained; none is chapter-only. See [the public grader contract](../graders/ch11/README.md) for focused commands and exact comparison rules. Positives require successful C emission and execution at both optimization levels with exact output and no unexpected stderr. Negatives require the intended located diagnostic and exit status, not a crash or arbitrary failure. The IR inspection and its corruption controls are retained too.
 
@@ -289,11 +253,55 @@ The source-linked development model probe is supplementary author evidence, not 
 
 ## Take it for a Spin
 
-These are the historical C# commands and observations, pending chapter-entry invocation migration to the Lyric candidate. They are not an Edition 2 execution receipt.
+Run this Bash example from `edition-2` with the optimized candidate. The aggregate parameter borrows, so the generic function returns an explicit copy. The static query would print an error marker if evaluated. The comma in `(3,)` matters: `(3)` would select the last arm.
 
-Run `make DOTNET=/path/to/dotnet spin11` from the repository root. It builds Release, displays the source, emits C, builds that C with your installed compiler, and executes it. The script uses disposable local files and deletes them afterward, including on failure. The walkthrough script makes no network calls, needs no credentials, and installs nothing; configure SDK first-use behavior as described above.
-
-For the array-independence observation, use an owning-copy variant of `identity<T>` that explicitly returns `copy value`; returning its borrowed aggregate parameter directly does not create an independent array. Infer the specialization from `[3]`, change the owned copy to `[9]`, and assert that the original remains `[3]`. This preserves the historical observation under the explicit-copy contract. The program also declares `number` using `typeof(noisy())`; `noisy` would print an error marker if executed. Finally it calls `describe` on a singleton tuple, an array, and an integer. The existing walkthrough and fixtures await chapter-entry migration. The ordinary scalar identity example does not need copying.
+```sh
+set -euo pipefail
+d=$(mktemp -d)
+cat > "$d/demo.ly" <<'LY'
+func identity<T>(value: T) -> T {
+    return copy value
+}
+func noisy() -> i32 {
+    println("ERROR: type query executed")
+    return 1
+}
+func describe<T>(value: T) {
+    matchtype<U> value {
+        (U,) => { println("singleton tuple") }
+        [U] => { println("array") }
+        _ => { println("other type") }
+    }
+}
+func main() {
+    let original = [3]
+    let saved = identity(original)
+    saved[0] = 9
+    assert(original[0] == 3 && saved[0] == 9)
+    println("generic array copy stays independent")
+    let number: typeof(noisy()) = 7
+    assert(number == 7)
+    println("type query did not execute")
+    describe((3,))
+    describe(original)
+    describe(number)
+}
+LY
+cat "$d/demo.ly"
+build/O2/lyric --emit-c "$d/demo.ly" > "$d/demo.c"
+"${CC:-cc}" -std=c11 -O2 "$d/demo.c" -lm -o "$d/demo"
+"$d/demo" > "$d/actual" 2> "$d/err"
+test ! -s "$d/err"
+cat > "$d/expected" <<'TEXT'
+generic array copy stays independent
+type query did not execute
+singleton tuple
+array
+other type
+TEXT
+cmp "$d/expected" "$d/actual"
+cat "$d/actual"
+```
 
 After the displayed source, the execution section must contain exactly:
 
@@ -307,4 +315,4 @@ other type
 
 There must be no `ERROR: type query executed` line. The script checks the process exit, stdout bytes, and stderr as well as the assertions. Try changing a pattern to an unknown concrete name: it should fail even if an earlier arm matches. Try changing an unselected body to a type-invalid expression while keeping it syntactically valid: it should remain unchecked until a call selects that arm.
 
-These experiments distinguish parsing, pattern validation, selected checking, and execution. The whole chapter is ready for acceptance only after reconstruction and human use, not merely because this demonstration prints five lines.
+These experiments distinguish parsing, pattern validation, selected checking and execution. They do not establish self-hosting.
