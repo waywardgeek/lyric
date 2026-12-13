@@ -85,7 +85,17 @@ func semantic_template(analysis: SemanticAnalysis, source: SourceFile, declarati
                 }
                 let name = semantic_name(source, node)
                 semantic_unique(analysis, source, scope, node, name)?
-                let binder = SemanticSymbol(scope, node, name, SymbolKind.Parameter, null, false)
+                if group.kind is SyntaxKind.TypeParameters {
+                    let binder = SemanticSymbol(scope, node, name, SymbolKind.Type, null, false)
+                } else {
+                    let annotation = node.children.get_first()
+                    if annotation == null {
+                        return Result<unit>.Err(semantic_unsupported(analysis, source, node))
+                    }
+                    let parameter = SemanticSymbol(scope, node, name, SymbolKind.Parameter, null, false)
+                    parameter.acquisition = semantic_acquisition(source, annotation!)
+                    template.parameters.append(parameter)
+                }
                 child = node.parent.get_next()
             }
         } else if (!(group.kind is SyntaxKind.ResultType) && !(group.kind is SyntaxKind.Block) &&
@@ -147,4 +157,107 @@ func semantic_specialize(analysis: SemanticAnalysis, source: SourceFile, scope: 
     }
     IdentifierBinding(callee, found!.callable.get_child()!)
     return Result<unit>.Ok(())
+}
+
+// A pending comparison owns no binding. Syntax and canonical type trees
+// stay fixed while we descend; no expression is checked during this walk.
+struct TypeComparison {
+    pattern: SyntaxNode
+    actual: SemanticType
+}
+
+func semantic_infer_shape(source: SourceFile, scope: SemanticScope,
+    pattern: SyntaxNode, actual: SemanticType) -> bool {
+    var work = [TypeComparison { pattern: pattern, actual: actual }]
+    while len(work) != 0u64 {
+        let top = len(work) - 1u64
+        let node: SyntaxNode = work[top].pattern
+        let value = work[top].actual
+        work.truncate(top)
+        if node.kind is SyntaxKind.TypeName {
+            let binder = scope.symbols.get(semantic_name(source, node))
+            if binder != null && binder!.kind is SymbolKind.Type {
+                if binder!.semantic_type != null && binder!.semantic_type != value {
+                    return false
+                }
+                binder!.semantic_type = value
+            }
+        } else if node.kind is SyntaxKind.ArrayType {
+            if !(value.kind is ScalarKind.Array) {
+                return false
+            }
+            work.push(TypeComparison { pattern: node.children.get_first()!, actual: value.element.get_parent()! })
+        } else if node.kind is SyntaxKind.TypeGroup {
+            let first: SyntaxNode = node.children.get_first()!
+            if first.parent.get_next() == null && !node.has_text {
+                work.push(TypeComparison { pattern: first, actual: value })
+                continue
+            }
+            if (!(value.kind is ScalarKind.Tuple) ||
+                value.components.get_length() != node.children.get_count()) {
+                return false
+            }
+            var child: SyntaxNode? = first
+            var index = 0u64
+            while child != null {
+                let part: SyntaxNode = child!
+                let component = value.components.get_at(index)
+                work.push(TypeComparison { pattern: part, actual: component.target.get_parent()! })
+                index += 1u64
+                child = part.parent.get_next()
+            }
+        }
+    }
+    return true
+}
+
+func semantic_infer(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
+    callee: SyntaxNode, template: SemanticSymbol) -> Result<unit> {
+    let call = callee.parent.get_parent()!
+    if call.children.get_count() - 1u64 != template.parameters.get_count() {
+        return Result<unit>.Err(semantic_error(analysis, source, callee.span.start,
+            303u32, "Incorrect argument count."))
+    }
+    // Nested calls can use this very template. Finish all acquisitions before
+    // borrowing its type symbols for a non-reentrant structural comparison.
+    var argument = callee.parent.get_next()
+    var parameter = template.parameters.get_first()
+    while argument != null {
+        let value: SyntaxNode = argument!
+        let acquired = semantic_acquire_input(analysis, source, scope, value, parameter!, null)?
+        argument = value.parent.get_next()
+        parameter = parameter!.parameter_function.get_next()
+    }
+    let origin = template.declaring_source.get_parent()!
+    let variables = template.function_scope.get_child()!
+    argument = callee.parent.get_next()
+    parameter = template.parameters.get_first()
+    while argument != null {
+        let value: SyntaxNode = argument!
+        let annotation = parameter!.declaration.get_child()!.children.get_first()!
+        let pattern = semantic_parameter_type(origin, annotation)
+        let actual = semantic_unwrap(value).fact!.semantic_type
+        if !semantic_infer_shape(origin, variables, pattern, actual) {
+            break
+        }
+        argument = value.parent.get_next()
+        parameter = parameter!.parameter_function.get_next()
+    }
+    // Collect in declaration order and clear even a partially matched shape.
+    var key = TypeKey { tag: 0u64, element: null, nominal: null, parts: [] }
+    var current = semantic_binders(template).children.get_first()
+    while current != null {
+        let node: SyntaxNode = current!
+        let binder = node.declared_symbol.get_parent()!
+        if binder.semantic_type != null {
+            key.parts.push(binder.semantic_type!)
+            binder.semantic_type = null
+        }
+        current = node.parent.get_next()
+    }
+    if argument != null {
+        return Result<unit>.Err(semantic_error(analysis, source, argument!.span.start,
+            304u32, "Argument conflicts with generic parameter shape."))
+    }
+    return semantic_specialize(analysis, source, scope, callee, template, key)
 }

@@ -672,7 +672,11 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
             semantic_position(source, callee), 301u32, f"Unknown name '{spelling}'."))
     }
-    if callee.kind is SyntaxKind.Generic {
+    let inferred = function!.kind is SymbolKind.Template && !(callee.kind is SyntaxKind.Generic)
+    if inferred {
+        semantic_infer(analysis, source, scope, callee, function!)?
+        function = callee.binding.get_child()!.symbol.get_parent()
+    } else if callee.kind is SyntaxKind.Generic {
         if !(function!.kind is SymbolKind.Template) {
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 callee.span.start, 304u32, "Expected a generic function."))
@@ -720,7 +724,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             semantic_position(source, callee), 303u32,
             f"Function '{spelling}' expects {required} argument(s), got {count}."))
     }
-    if !(callee.kind is SyntaxKind.Generic) {
+    if !inferred && !(callee.kind is SyntaxKind.Generic) {
         IdentifierBinding(callee, function!)
     }
     if function!.builtin is BuiltinKind.Length || function!.builtin is BuiltinKind.Capacity {
@@ -739,7 +743,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     var parameter: SemanticSymbol? = semantic_explicit_parameters(function!)
     while argument != null {
         let value: SyntaxNode = argument!
-        let fact = semantic_input(analysis, source, scope, value, parameter!)?
+        let fact = semantic_call_input(analysis, source, scope, value, parameter!, inferred)?
         // Ordinary aggregate parameters borrow mutably, unlike byte output builtins.
         if (parameter!.acquisition is Acquisition.Value && !parameter!.read_only_storage &&
             semantic_aggregate(parameter!.semantic_type!.kind) && function!.builtin is BuiltinKind.None) {
@@ -765,16 +769,35 @@ func semantic_parameter_modifier(target: SemanticSymbol) -> bool {
 // A reference preserves storage identity. Only a value may widen.
 func semantic_input(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, value: SyntaxNode, target: SemanticSymbol) -> Result<SemanticFact> {
+    return semantic_call_input(analysis, source, scope, value, target, false)
+}
+
+func semantic_call_input(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, value: SyntaxNode, target: SemanticSymbol, checked: bool) -> Result<SemanticFact> {
     let expected = target.semantic_type!
+    var fact: SemanticFact? = null
+    if checked {
+        fact = semantic_unwrap(value).fact
+    } else {
+        fact = semantic_acquire_input(analysis, source, scope, value, target, expected)?
+    }
+    if target.acquisition is Acquisition.Value {
+        semantic_require_type(analysis, source, value, expected, fact!.semantic_type)?
+    } else if fact!.semantic_type != expected {
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            semantic_position(source, value), 325u32,
+            "Reference storage type must match exactly."))
+    }
+    return Result<SemanticFact>.Ok(fact!)
+}
+
+// Inference has no contextual type yet, but the acquisition contract is known.
+func semantic_acquire_input(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, value: SyntaxNode, target: SemanticSymbol, expected: SemanticType?) -> Result<SemanticFact> {
     let mode = semantic_acquisition(source, value)
     let required_mode = target.acquisition
     if required_mode is Acquisition.Ref && semantic_parameter_modifier(target) {
-        let storage = semantic_reference(analysis, source, scope, value, required_mode)?
-        if storage.semantic_type != expected {
-            return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                semantic_position(source, value), 325u32, "Writable argument type must match exactly."))
-        }
-        return Result<SemanticFact>.Ok(storage)
+        return semantic_reference(analysis, source, scope, value, required_mode)
     }
     if (!(required_mode is Acquisition.Value)
         && !((required_mode is Acquisition.Ref && mode is Acquisition.Ref)
@@ -783,15 +806,7 @@ func semantic_input(analysis: SemanticAnalysis, source: SourceFile,
             semantic_position(source, value), 325u32,
             "Reference argument requires explicit ref storage."))
     }
-    let fact = semantic_expression(analysis, source, scope, value, expected)?
-    if required_mode is Acquisition.Value {
-        semantic_require_type(analysis, source, value, expected, fact.semantic_type)?
-    } else if fact.semantic_type != expected {
-        return Result<SemanticFact>.Err(semantic_error(analysis, source,
-            semantic_position(source, value), 325u32,
-            "Reference storage type must match exactly."))
-    }
-    return Result<SemanticFact>.Ok(fact)
+    return semantic_expression(analysis, source, scope, value, expected)
 }
 
 // Branch discovery shares the iterative expression algorithm. Returned canonical
