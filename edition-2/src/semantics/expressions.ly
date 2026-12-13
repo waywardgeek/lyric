@@ -67,6 +67,7 @@ func semantic_binary(source: SourceFile, node: SyntaxNode) -> bool {
 
 func semantic_group(source: SourceFile, node: SyntaxNode) -> bool {
     return ((node.kind is SyntaxKind.Group) || (node.kind is SyntaxKind.Expression) ||
+        (node.kind is SyntaxKind.Postfix && semantic_text(source, node, "!")) ||
         (node.kind is SyntaxKind.Member) || node.kind is SyntaxKind.Cast ||
         ((node.kind is SyntaxKind.Unary) &&
             (semantic_text(source, node, "copy") || semantic_text(source, node, "!-") ||
@@ -149,7 +150,11 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
             }
         } else if group {
             let child: SyntaxNode = node.children.get_first()!
-            if semantic_text(source, node, "!") {
+            if node.kind is SyntaxKind.Postfix {
+                if child.semantic_hint != null && child.semantic_hint!.kind is ScalarKind.Nullable {
+                    node.semantic_hint = child.semantic_hint!.element.get_parent()
+                }
+            } else if semantic_text(source, node, "!") {
                 node.semantic_hint = canonical_type(table, ScalarKind.Bool)
             } else {
                 node.semantic_hint = child.semantic_hint
@@ -283,7 +288,9 @@ func semantic_evaluate(analysis: SemanticAnalysis, source: SourceFile,
             if (node.kind is SyntaxKind.Cast) || (node.kind is SyntaxKind.Member) {
                 context = null
             }
-            if semantic_logical(source, node) || semantic_text(source, node, "!") {
+            if node.kind is SyntaxKind.Postfix {
+                context = null
+            } else if semantic_logical(source, node) || semantic_text(source, node, "!") {
                 context = canonical_type(table, ScalarKind.Bool)
             }
             if node.kind is SyntaxKind.Index {
@@ -328,6 +335,10 @@ func semantic_evaluate(analysis: SemanticAnalysis, source: SourceFile,
                 }
                 context = null
             }
+            // A checked left operand may supply more than its preview did.
+            if semantic_comparison(source, node) && left.fact!.semantic_type.kind is ScalarKind.Nullable {
+                context = left.fact!.semantic_type
+            }
             right.semantic_expected = context
             node.semantic_phase = SEMANTIC_VALUE_RIGHT_PENDING
             node = right
@@ -359,7 +370,15 @@ func semantic_evaluate(analysis: SemanticAnalysis, source: SourceFile,
             node.fact = semantic_field(analysis, source, node, true)?
         } else if group {
             let child: SyntaxNode = node.children.get_first()!
-            if semantic_text(source, node, "!") {
+            if node.kind is SyntaxKind.Postfix {
+                let wrapper = child.fact!.semantic_type
+                if !(wrapper.kind is ScalarKind.Nullable) {
+                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                        semantic_position(source, node), 304u32, "Expected a nullable class handle."))
+                }
+                let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+                node.fact = SemanticFact(wrapper.element.get_parent()!, ValueCategory.Value, absent)
+            } else if semantic_text(source, node, "!") {
                 let boolean = canonical_type(table, ScalarKind.Bool)
                 semantic_require_type(analysis, source, child, boolean, child.fact!.semantic_type)?
                 node.fact = SemanticFact(boolean, ValueCategory.Value, IntegerConstant { present: false, negative: false, magnitude: 0u64 })
@@ -531,6 +550,13 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
         return Result<SemanticFact>.Ok(SemanticFact(
             canonical_type(table, ScalarKind.Unit), ValueCategory.Value, absent))
     }
+    if node.kind is SyntaxKind.Literal && semantic_text(source, node, "null") {
+        if expected == null || !(expected!.kind is ScalarKind.Nullable) {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                semantic_position(source, node), 304u32, "Null requires a nullable class type."))
+        }
+        return Result<SemanticFact>.Ok(SemanticFact(expected!, ValueCategory.Value, absent))
+    }
     if ((node.kind is SyntaxKind.Literal) &&
         (semantic_text(source, node, "true") || semantic_text(source, node, "false"))) {
         return Result<SemanticFact>.Ok(SemanticFact(
@@ -594,6 +620,10 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         let receiver_fact = semantic_expression(analysis, source, scope, receiver, null)?
         if receiver_fact.semantic_type.kind is ScalarKind.Array {
             return semantic_array_method(analysis, source, scope, node, callee, receiver_fact)
+        }
+        if receiver_fact.semantic_type.kind is ScalarKind.Nullable {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                semantic_position(source, callee), 304u32, "Unwrap the nullable receiver before selecting a member."))
         }
         let record = receiver_fact.semantic_type.kind is ScalarKind.Struct
         if !record && !(receiver_fact.semantic_type.kind is ScalarKind.Class) {

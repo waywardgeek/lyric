@@ -336,7 +336,22 @@ func semantic_represents(kind: ScalarKind, value: IntegerConstant) -> bool {
     return value.magnitude < (1u64 << width)
 }
 
+func semantic_same_class(left: SemanticType, right: SemanticType) -> bool {
+    let base = if left.kind is ScalarKind.Nullable {
+        left.element.get_parent()!
+    } else {
+        left
+    }
+    if !(base.kind is ScalarKind.Class) {
+        return false
+    }
+    return right == base || (right.kind is ScalarKind.Nullable && right.element.get_parent() == base)
+}
+
 func semantic_can_widen(source: SemanticType, destination: SemanticType) -> bool {
+    if source.kind is ScalarKind.Class && destination.kind is ScalarKind.Nullable {
+        return destination.element.get_parent() == source
+    }
     if source == destination {
         return true
     }

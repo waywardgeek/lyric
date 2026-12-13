@@ -130,6 +130,10 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
         node.fact = fact
         return Result<SemanticFact>.Ok(fact)
     }
+    if receiver_fact.semantic_type.kind is ScalarKind.Nullable {
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            semantic_position(source, node), 304u32, "Unwrap the nullable receiver before selecting a member."))
+    }
     let owner = receiver_fact.semantic_type.class_symbol.get_child()
     let name = semantic_name(source, node)
     var field: SemanticSymbol? = null

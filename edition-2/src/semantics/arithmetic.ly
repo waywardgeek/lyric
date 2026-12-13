@@ -95,7 +95,14 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
         let booleans = (left_type.kind is ScalarKind.Bool) && (right_type.kind is ScalarKind.Bool)
         let integers = (semantic_integer_width(left_type.kind) != 0u64 &&
             semantic_integer_width(right_type.kind) != 0u64)
-        if !(integers || (equality && booleans)) {
+        let identity = equality && semantic_same_class(left_type, right_type)
+        if !(integers || (equality && booleans) || identity) {
+            if (left_type.kind is ScalarKind.Class || left_type.kind is ScalarKind.Nullable ||
+                right_type.kind is ScalarKind.Class || right_type.kind is ScalarKind.Nullable) {
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    semantic_position(source, node), 313u32,
+                    "Handles support only equality and inequality within the same class."))
+            }
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 semantic_position(source, node), 313u32,
                 "Comparison requires compatible numeric operands."))

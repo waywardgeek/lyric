@@ -135,6 +135,7 @@ func semantic_signed(kind: ScalarKind) -> bool
 func semantic_float(kind: ScalarKind) -> bool
 func semantic_represents(kind: ScalarKind, value: IntegerConstant) -> bool
 // Widening is lossless for every value, not just a particular literal.
+func semantic_same_class(left: SemanticType, right: SemanticType) -> bool
 func semantic_can_widen(source: SemanticType, destination: SemanticType) -> bool
 // Choose an operand type that contains the other; never invent a third type.
 func semantic_arithmetic_type(left: SemanticType, right: SemanticType) -> SemanticType?
