@@ -120,7 +120,7 @@ func emission_class_lifetime(output: ref [u8], owner: SemanticSymbol, layout: Cl
         // Even [[C]] requires [C]. No array child means no leaf helpers.
         let nominal: SemanticType = owner.nominal_type.get_parent()!
         if nominal.arrays.get_first() != null {
-            emission_counted_arrays(ref output, id)
+            emission_managed_arrays(ref output, nominal)
         }
     } else {
         append_text(ref output, f"    return f{id}(value, site);\n}}\n")
@@ -137,27 +137,30 @@ func emission_class_lifetime(output: ref [u8], owner: SemanticSymbol, layout: Cl
     append_text(ref output, f"    {slot}state = 0;\n    {slot}next = ly_c{id}_free;\n    ly_c{id}_free = value;\n}}\n")
 }
 
-func emission_counted_arrays(output: ref [u8], id: u64) {
+func emission_managed_arrays(output: ref [u8], leaf: SemanticType) {
+    let name = emission_storage_type(leaf)
+    let acquire = if leaf.kind is Class { "retain" } else { "copy" }
+    let discard = if leaf.kind is Class { "release" } else { "drop" }
     // A full drop is resize to zero. Hide the removed suffix before any hook.
-    append_text(ref output, f"static ly_array ly_c{id}_array_copy(ly_array source, unsigned depth, ly_site site) {{\n")
-    append_text(ref output, f"    size_t stride = depth > 1 ? sizeof(ly_array) : sizeof(ly_c{id});\n")
+    append_text(ref output, f"static ly_array {name}_array_copy(ly_array source, unsigned depth, ly_site site) {{\n")
+    append_text(ref output, f"    size_t stride = depth > 1 ? sizeof(ly_array) : sizeof({name});\n")
     append_text(ref output, f"    ly_array result = ly_array_new(source.length, stride, site);\n")
     append_text(ref output, f"    for (uint64_t i = 0; i < source.length; ++i) {{\n")
     append_text(ref output, f"        if (depth > 1) {{\n")
     append_text(ref output, f"            ly_array child = ((ly_array *)source.data)[i];\n")
-    append_text(ref output, f"            ((ly_array *)result.data)[i] = ly_c{id}_array_copy(child, depth - 1, site);\n")
+    append_text(ref output, f"            ((ly_array *)result.data)[i] = {name}_array_copy(child, depth - 1, site);\n")
     append_text(ref output, f"        }} else {{\n")
-    append_text(ref output, f"            ly_c{id} value = ((ly_c{id} *)source.data)[i];\n")
-    append_text(ref output, f"            ((ly_c{id} *)result.data)[i] = ly_c{id}_retain(value, site);\n")
+    append_text(ref output, f"            {name} value = (({name} *)source.data)[i];\n")
+    append_text(ref output, f"            (({name} *)result.data)[i] = {name}_{acquire}(value, site);\n")
     append_text(ref output, f"        }}\n")
     append_text(ref output, f"        ++result.length;\n")
     append_text(ref output, f"    }}\n")
     append_text(ref output, f"    return result;\n")
     append_text(ref output, f"}}\n")
-    append_text(ref output, f"static void ly_c{id}_array_resize(ly_array *array, uint64_t length,\n")
+    append_text(ref output, f"static void {name}_array_resize(ly_array *array, uint64_t length,\n")
     append_text(ref output, f"    unsigned depth, bool truncate_only, ly_site site) {{\n")
     append_text(ref output, f"    if (length > array->length) {{\n")
-    append_text(ref output, f"        ly_array_resize(array, length, depth, sizeof(ly_c{id}), truncate_only, site);\n")
+    append_text(ref output, f"        ly_array_resize(array, length, depth, sizeof({name}), truncate_only, site);\n")
     append_text(ref output, f"        return;\n")
     append_text(ref output, f"    }}\n")
     append_text(ref output, f"    ly_array old = *array;\n")
@@ -170,9 +173,9 @@ func emission_counted_arrays(output: ref [u8], id: u64) {
     append_text(ref output, f"    while (old.length > length) {{\n")
     append_text(ref output, f"        uint64_t i = --old.length;\n")
     append_text(ref output, f"        if (depth > 1) {{\n")
-    append_text(ref output, f"            ly_c{id}_array_resize(&((ly_array *)old.data)[i], 0, depth - 1, false, site);\n")
+    append_text(ref output, f"            {name}_array_resize(&((ly_array *)old.data)[i], 0, depth - 1, false, site);\n")
     append_text(ref output, f"        }} else {{\n")
-    append_text(ref output, f"            ly_c{id}_release(&((ly_c{id} *)old.data)[i], site);\n")
+    append_text(ref output, f"            {name}_{discard}(&(({name} *)old.data)[i], site);\n")
     append_text(ref output, f"        }}\n")
     append_text(ref output, f"    }}\n")
     append_text(ref output, f"    if (discard) {{\n")

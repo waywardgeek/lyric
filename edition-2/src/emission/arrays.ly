@@ -110,22 +110,22 @@ func emission_array(output: ref [u8], source: SourceFile, node: IrNode) -> Resul
                 leaf = leaf.element.get_parent()!
                 depth += 1u64
             }
-            let counted = leaf.kind is Class && leaf.class_symbol.get_child()!.counted_class
-            if kind is FreeArray && !counted {
+            let managed = semantic_owned_contents(leaf)
+            if kind is FreeArray && !managed {
                 append_text(ref output, f"ly_array_drop(&{place}, {depth});\n")
                 return Result<unit>.Ok(())
             }
             if node.origin == null {
-                return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing counted release site"))
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing array release site"))
             }
             let scalar = emission_storage_type(leaf)
-            let prefix = if counted { scalar } else { "ly" }
-            let size = if counted { "" } else { f"sizeof({scalar}), " }
+            let prefix = if managed { scalar } else { "ly" }
+            let size = if managed { "" } else { f"sizeof({scalar}), " }
             if kind is Copy {
                 append_text(ref output, f"t{id} = {prefix}_array_copy({place}, {depth}, {size}")
             } else if kind is ArrayResize || kind is ArrayTruncate || kind is FreeArray {
-                // Only direct handle elements lack a default, even in unsafe code.
-                if kind is ArrayResize && element.kind is Class {
+                // Reject before mutation, even when spare capacity exists or checks are off.
+                if kind is ArrayResize && !semantic_has_default(element) {
                     append_text(ref output, f"if (t{value} > {place}.length) ly_fail(\"LYR011\", ")
                     emission_site(ref output, source, node.origin!)
                     append_text(ref output, ", \"array element has no default value\");\n")

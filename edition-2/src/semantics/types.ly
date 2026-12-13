@@ -154,22 +154,35 @@ func SemanticFact.SemanticFact(self, semantic_type: SemanticType,
     self.object_operation = ObjectOperation.None
 }
 
-// Arrays of records still need element-specific copy and cleanup.
-func semantic_tuple_part(t: SemanticType) -> bool {
+func semantic_array_leaf(t: SemanticType) -> SemanticType {
     var leaf = t
     while leaf.kind is Array {
         leaf = leaf.element.get_parent()!
     }
-    return leaf == t || !(leaf.kind is Tuple)
+    return leaf
+}
+
+// A descriptor defaults to empty without constructing any elements.
+// Inline components must each supply an observable default value.
+func semantic_has_default(t: SemanticType) -> bool {
+    if t.kind is Class {
+        return false
+    }
+    var index = 0u64
+    while index < t.components.get_length() {
+        let position = t.components.get_at(index)
+        if !semantic_has_default(position.target.get_parent()!) {
+            return false
+        }
+        index += 1u64
+    }
+    return true
 }
 
 // Null asks about any ordinary handle. A destruction effect instead
 // asks whether the saved value could contain that particular class.
 func semantic_ordinary_handle(t: SemanticType, affected: SemanticSymbol?) -> bool {
-    var value = t
-    while value.kind is Array {
-        value = value.element.get_parent()!
-    }
+    let value = semantic_array_leaf(t)
     if value.kind is Class {
         let owner: SemanticSymbol = value.class_symbol.get_child()!
         return !owner.counted_class && (affected == null || affected == owner)

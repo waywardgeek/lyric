@@ -3,7 +3,8 @@ import "common"
 
 // A position remembers both the parent record and where to resume it.
 // Publish each tuple once, after every record embedded in it by value.
-func emission_record(program: IrProgram, root: SemanticType) {
+func emission_record(program: IrProgram, selected: SemanticType) {
+    let root = semantic_array_leaf(selected)
     if !(root.kind is Tuple) || root.type_output.get_parent() != null {
         return
     }
@@ -13,7 +14,7 @@ func emission_record(program: IrProgram, root: SemanticType) {
     while true {
         if index < current.components.get_length() {
             let position = current.components.get_at(index)
-            let child = position.target.get_parent()!
+            let child = semantic_array_leaf(position.target.get_parent()!)
             index += 1u64
             if child.kind is Tuple && child.type_output.get_parent() == null {
                 path.push(position)
@@ -51,7 +52,7 @@ func emission_tuple_helpers(output: ref [u8], record: SemanticType) {
                 depth += 1u64
             }
             let scalar = emission_storage_type(leaf)
-            if leaf.kind is Class && semantic_owned_contents(leaf) {
+            if semantic_owned_contents(leaf) {
                 append_text(ref output, f"    value.f{field} = {scalar}_array_copy(value.f{field}, {depth}, site);\n")
             } else {
                 append_text(ref output, f"    value.f{field} = ly_array_copy(value.f{field}, {depth}, sizeof({scalar}), site);\n")
@@ -78,7 +79,7 @@ func emission_tuple_helpers(output: ref [u8], record: SemanticType) {
                 leaf = leaf.element.get_parent()!
                 depth += 1u64
             }
-            if leaf.kind is Class && semantic_owned_contents(leaf) {
+            if semantic_owned_contents(leaf) {
                 let scalar = emission_storage_type(leaf)
                 append_text(ref output, f"    {scalar}_array_resize(&value.f{field}, 0, {depth}, false, site);\n")
             } else {
@@ -119,6 +120,9 @@ func emission_record_helpers(program: IrProgram, output: ref [u8]) {
         let record = program.output_types.get_at(index)
         if semantic_owned_contents(record) {
             emission_tuple_helpers(ref output, record)
+            if record.arrays.get_first() != null {
+                emission_managed_arrays(ref output, record)
+            }
         }
         index += 1u64
     }
@@ -151,7 +155,7 @@ func emission_prepare(compilation: Compilation) {
         while item != null {
             let node: IrNode = item!
             let selected = node.semantic_type.get_parent()
-            if selected != null && selected!.kind is Tuple {
+            if selected != null && semantic_aggregate(selected!.kind) {
                 emission_record(program, selected!)
             }
             match node.literal {

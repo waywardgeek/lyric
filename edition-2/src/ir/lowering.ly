@@ -719,22 +719,17 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     schedule(ref work, LowerStep.Address, region, member.children.get_first()!)
                     continue
                 }
-                if expression.kind is SyntaxKind.Member {
+                if expression.kind is SyntaxKind.Member || expression.kind is SyntaxKind.Index {
                     let receiver: SyntaxNode = expression.children.get_first()!
-                    if receiver.fact!.semantic_type.kind is Tuple {
-                        if !semantic_aggregate(selected.kind) || !semantic_owned_contents(selected) {
-                            schedule(ref work, LowerStep.LoadSelection, region, expression)
-                        }
-                        schedule(ref work, LowerStep.Address, region, expression)
+                    if expression.kind is SyntaxKind.Member && receiver.fact!.semantic_type.kind is Class {
+                        let step = if selected.kind is Array { LowerStep.FieldAddress } else { LowerStep.LoadSelection }
+                        schedule(ref work, step, region, expression)
+                        schedule_field(ref work, region, expression)
                         continue
                     }
-                    let step = if selected.kind is Array { LowerStep.FieldAddress } else { LowerStep.LoadSelection }
-                    schedule(ref work, step, region, expression)
-                    schedule_field(ref work, region, expression)
-                    continue
-                }
-                if expression.kind is SyntaxKind.Index {
-                    if !(selected.kind is Array) {
+                    // A managed aggregate selection stays borrowed until the consumer
+                    // asks for an independent copy. A plain load would duplicate owners.
+                    if !semantic_aggregate(selected.kind) || !semantic_owned_contents(selected) {
                         schedule(ref work, LowerStep.LoadSelection, region, expression)
                     }
                     schedule(ref work, LowerStep.Address, region, expression)
@@ -897,7 +892,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                         array = receiver.semantic_type.get_parent()!
                     }
                     let element = array.element.get_parent()!
-                    if element.kind is Array && value!.result is Address {
+                    if value!.result is Address && semantic_owned_contents(element) {
                         ir_stage_copy(region, value!, node, ref owners)?
                         value = region.children.get_last()!
                     }

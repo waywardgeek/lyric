@@ -428,9 +428,6 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             }
             let item = semantic_expression(analysis, source, scope, part, context)?
             let actual = item.semantic_type
-            if !semantic_tuple_part(actual) {
-                return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, part))
-            }
             if context != null {
                 semantic_require_type(analysis, source, part, context!, actual)?
                 key.parts.push(context!)
@@ -456,7 +453,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
                 element = item.semantic_type
             }
             if !(semantic_integer_width(element!.kind) != 0u64 ||
-                element!.kind is ScalarKind.Bool || element!.kind is ScalarKind.Array ||
+                element!.kind is ScalarKind.Bool || semantic_aggregate(element!.kind) ||
                 element!.kind is ScalarKind.Class) {
                 return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, child!))
             }

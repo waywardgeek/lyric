@@ -84,12 +84,14 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
         } else if (selected == null || selected!.table.get_parent() != table ||
             !(semantic_aggregate(selected!.kind) || selected!.kind is Class || selected!.kind is Bool || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR result type"))
-        } else if selected!.kind is Tuple {
-            // Even edited graphs must satisfy the source admission boundary.
+        } else if semantic_aggregate(selected!.kind) || selected!.kind is Class {
+            // Even an empty array needs the live policy of every nominal leaf.
+            let leaf = semantic_array_leaf(selected!)
+            ir_live_class(leaf, function)?
             let program = function.program.get_parent()!
             var next = program.output_types.get_length()
-            if selected!.type_output.get_parent() == null {
-                program.output_types.append(selected!)
+            if leaf.kind is Tuple && leaf.type_output.get_parent() == null {
+                program.output_types.append(leaf)
             }
             while next < program.output_types.get_length() {
                 let record = program.output_types.get_at(next)
@@ -97,32 +99,14 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 var index = 0u64
                 while index < record.components.get_length() {
                     let position = record.components.get_at(index)
-                    let part = position.target.get_parent()!
-                    var component = part
-                    while component.kind is Array {
-                        component = component.element.get_parent()!
-                    }
-                    ir_live_class(component, function)?
-                    if !semantic_tuple_part(part) {
-                        return Result<unit>.Err(Status.error(StatusCode.Internal, "Unsupported IR tuple component"))
-                    }
+                    let part = semantic_array_leaf(position.target.get_parent()!)
+                    ir_live_class(part, function)?
                     if part.kind is Tuple && part.type_output.get_parent() == null {
                         program.output_types.append(part)
                     }
                     index += 1u64
                 }
             }
-        } else if selected!.kind is Array || selected!.kind is Class {
-            // Permanent types outlive their symbols. Even an empty array needs
-            // the current program's leaf policy before we can copy or drop it.
-            var leaf: SemanticType = selected!
-            while leaf.kind is Array {
-                leaf = leaf.element.get_parent()!
-            }
-            if leaf.kind is Tuple {
-                return Result<unit>.Err(Status.error(StatusCode.Internal, "Unsupported IR tuple array"))
-            }
-            ir_live_class(leaf, function)?
         }
         cursor = node.function.get_next()
     }

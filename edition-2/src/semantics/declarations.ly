@@ -51,10 +51,6 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
         while child != null {
             let part: SyntaxNode = child!
             let component = semantic_read_type(analysis, source, scope, part)?
-            if !semantic_tuple_part(component) {
-                return Result<SemanticType>.Err(semantic_error(analysis, source,
-                    part.span.start, 306u32, "Unsupported tuple component."))
-            }
             key.parts.push(component)
             child = part.parent.get_next()
         }
@@ -68,7 +64,7 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
         let element = semantic_read_type(analysis, source, scope,
             node.children.get_first()!)?
         if (semantic_integer_width(element.kind) != 0u64 ||
-            element.kind is ScalarKind.Bool || element.kind is ScalarKind.Array ||
+            element.kind is ScalarKind.Bool || semantic_aggregate(element.kind) ||
             element.kind is ScalarKind.Class) {
             return Result<SemanticType>.Ok(canonical_array(element))
         }
