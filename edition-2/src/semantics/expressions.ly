@@ -412,6 +412,20 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
         }
     }
     let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+    if node.kind is SyntaxKind.Record {
+        let name: SyntaxNode = node.children.get_first()!
+        let record = semantic_resolve_type(analysis, source, scope, name, true)?
+        if !(record.kind is Struct) || name.parent.get_next() != null {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                node.span.start, 306u32, "Unsupported record construction."))
+        }
+        let owner: SemanticSymbol = record.class_symbol.get_child()!
+        if owner.member_scope.get_child()!.symbols.get_length() != 0u64 {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                node.span.start, 304u32, "Missing required field."))
+        }
+        return Result<SemanticFact>.Ok(SemanticFact(record, ValueCategory.Value, absent))
+    }
     if node.kind is SyntaxKind.Tuple {
         var key = semantic_type_key(ScalarKind.Tuple)
         var child = node.children.get_first()

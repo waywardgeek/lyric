@@ -223,7 +223,7 @@ func semantic_owned_contents(t: SemanticType) -> bool {
 }
 
 func semantic_aggregate(kind: ScalarKind) -> bool {
-    return kind is ScalarKind.Array || kind is ScalarKind.Tuple
+    return kind is ScalarKind.Array || kind is ScalarKind.Tuple || kind is ScalarKind.Struct
 }
 
 func semantic_integer_width(kind: ScalarKind) -> u64 {

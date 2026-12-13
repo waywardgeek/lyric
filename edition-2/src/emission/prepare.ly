@@ -5,7 +5,7 @@ import "common"
 // Publish each tuple once, after every record embedded in it by value.
 func emission_record(program: IrProgram, selected: SemanticType) {
     let root = semantic_array_leaf(selected)
-    if !(root.kind is Tuple) || root.type_output.get_parent() != null {
+    if !(root.kind is Tuple || root.kind is Struct) || root.type_output.get_parent() != null {
         return
     }
     var path: [SemanticTypeComponent] = []
@@ -16,7 +16,7 @@ func emission_record(program: IrProgram, selected: SemanticType) {
             let position = current.components.get_at(index)
             let child = semantic_array_leaf(position.target.get_parent()!)
             index += 1u64
-            if child.kind is Tuple && child.type_output.get_parent() == null {
+            if (child.kind is Tuple || child.kind is Struct) && child.type_output.get_parent() == null {
                 path.push(position)
                 current = child
                 index = 0u64
@@ -100,6 +100,10 @@ func emission_records(program: IrProgram, output: ref [u8]) {
     while index < program.output_types.get_length() {
         let record = program.output_types.get_at(index)
         append_text(ref output, "typedef struct {\n")
+        if record.kind is Struct {
+            // C11 has no empty record. This byte has no source-level field.
+            append_text(ref output, "    uint8_t unused;\n")
+        }
         var field = 0u64
         while field < record.components.get_length() {
             let position = record.components.get_at(field)

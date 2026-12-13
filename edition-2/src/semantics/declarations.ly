@@ -31,8 +31,7 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
     return semantic_resolve_type(analysis, source, scope, node, false)
 }
 
-// Until value lowering supports records, resolve struct dependencies only
-// inside struct declarations, including under arrays and tuples.
+// Nonempty records still require field lowering before use as values.
 func semantic_resolve_type(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, allow_struct: bool) -> Result<SemanticType> {
     if (node.kind is SyntaxKind.TypeName) {
@@ -40,7 +39,8 @@ func semantic_resolve_type(analysis: SemanticAnalysis, source: SourceFile,
         let symbol = scope_lookup_at(scope, name, node.span.start.offset)
         if symbol != null {
             if (symbol!.kind is SymbolKind.Type || symbol!.kind is SymbolKind.Class ||
-                (allow_struct && symbol!.kind is SymbolKind.Struct)) {
+                (symbol!.kind is SymbolKind.Struct && (allow_struct ||
+                    symbol!.member_scope.get_child()!.symbols.get_length() == 0u64))) {
                 return Result<SemanticType>.Ok(symbol!.semantic_type!)
             }
         }

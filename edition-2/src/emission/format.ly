@@ -35,7 +35,7 @@ func emission_c_type(kind: ScalarKind) -> [u8] {
 // Class typedefs choose a layout-specific handle representation. Their names
 // use the existing emission ordinal, not a second type-number registry.
 func emission_storage_type(semantic_type: SemanticType) -> [u8] {
-    if semantic_type.kind is Tuple {
+    if semantic_type.kind is Tuple || semantic_type.kind is Struct {
         return f"ly_t{semantic_type.type_output.get_index()}"
     }
     if semantic_type.kind is ScalarKind.Class {

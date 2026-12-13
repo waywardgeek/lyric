@@ -11,7 +11,7 @@ func ir_inspect(program: IrProgram, output: ref [u8]) -> Result<unit> {
 }
 
 func ir_write_checked(program: IrProgram, output: ref [u8]) {
-    ir_labels(program, false)
+    var last = ir_labels(program, false)
     append_text(ref output, "{\"format\":\"lyric-ir-1\",\"unsafe\":")
     if program.analysis.get_parent()!.compilation.get_parent()!.unsafe_mode {
         append_text(ref output, "true")
@@ -67,6 +67,10 @@ func ir_write_checked(program: IrProgram, output: ref [u8]) {
             output.push(44u8)
         }
         let item = program.output_types.get_at(index)
+        // Structs have no destruction body to supply their declaration ID.
+        if item.kind is Struct {
+            ir_label(item.class_symbol.get_child()!, ref last, false)
+        }
         ir_write_type(ref output, program, item)
         index += 1u64
     }
@@ -151,7 +155,7 @@ func ir_label(symbol: SemanticSymbol, last: ref u64, clear: bool) {
     }
 }
 
-func ir_labels(program: IrProgram, clear: bool) {
+func ir_labels(program: IrProgram, clear: bool) -> u64 {
     if clear {
         ir_clear_types(program)
     }
@@ -189,6 +193,7 @@ func ir_labels(program: IrProgram, clear: bool) {
         }
         current = function.program.get_next()
     }
+    return last
 }
 
 func ir_write_class(output: ref [u8], owner: SemanticSymbol?) {
@@ -227,6 +232,7 @@ func ir_write_node(output: ref [u8], program: IrProgram, source: SourceFile, nod
         Move => { append_text(ref output, "\"Move\"") }
         Ref => { append_text(ref output, "\"Ref\"") }
         Unref => { append_text(ref output, "\"Unref\"") }
+        NewStruct => { append_text(ref output, "\"NewStruct\"") }
         NewTuple => { append_text(ref output, "\"NewTuple\"") }
         NewArray => { append_text(ref output, "\"NewArray\"") }
         DropTuple => { append_text(ref output, "\"DropTuple\"") }
@@ -316,7 +322,9 @@ func ir_write_node(output: ref [u8], program: IrProgram, source: SourceFile, nod
         while leaf.element.get_parent() != null {
             leaf = leaf.element.get_parent()!
         }
-        nominal = leaf.class_symbol.get_child()
+        if leaf.kind is Class {
+            nominal = leaf.class_symbol.get_child()
+        }
     }
     append_text(ref output, ",\"classId\":")
     ir_write_class(ref output, nominal)

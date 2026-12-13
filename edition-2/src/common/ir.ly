@@ -5,7 +5,7 @@ alias std.relations as relations
 enum IrKind {
     Region, If, While, Break, Continue, Return, Yield,
     Constant, Local, Borrow, AddressOf, SelectIndex, SelectTuple, SelectField, Load, Store, Call, NewObject, DestroyObject, ReclaimObject,
-    Unary, Binary, Convert, Copy, Move, Ref, Unref, NewTuple, DropTuple, NewArray, FreeArray,
+    Unary, Binary, Convert, Copy, Move, Ref, Unref, NewTuple, NewStruct, DropTuple, NewArray, FreeArray,
     ArrayLength, ArrayCapacity, ArrayReserve, ArrayResize, ArrayTruncate, ArrayPush
 }
 enum IrRole { None, Body, Condition, Then, Else }
@@ -136,7 +136,7 @@ func ir_validate(program: IrProgram) -> Result<unit>
 // Check structure, operation contracts, execution and storage on the fixed graph.
 func ir_check(program: IrProgram) -> Result<unit>
 // Label a fixed program for one nonoverlapping output pass. Clear on every exit.
-func ir_labels(program: IrProgram, clear: bool)
+func ir_labels(program: IrProgram, clear: bool) -> u64
 // Immediate serialization only: no edits between ir_check and this call.
 func ir_write_checked(program: IrProgram, output: ref [u8])
 // Revalidate before serialization. On refusal output is empty; the caller

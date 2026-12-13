@@ -87,7 +87,7 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
         } else if semantic_aggregate(selected!.kind) || selected!.kind is Class {
             // Even an empty array needs the live policy of every nominal leaf.
             let leaf = semantic_array_leaf(selected!)
-            ir_live_class(leaf, function)?
+            ir_live_nominal(leaf, function)?
             let program = function.program.get_parent()!
             var next = program.output_types.get_length()
             if leaf.kind is Tuple && leaf.type_output.get_parent() == null {
@@ -100,7 +100,7 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 while index < record.components.get_length() {
                     let position = record.components.get_at(index)
                     let part = semantic_array_leaf(position.target.get_parent()!)
-                    ir_live_class(part, function)?
+                    ir_live_nominal(part, function)?
                     if part.kind is Tuple && part.type_output.get_parent() == null {
                         program.output_types.append(part)
                     }
@@ -121,7 +121,18 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
     return Result<unit>.Ok(())
 }
 
-func ir_live_class(leaf: SemanticType, function: IrFunction) -> Result<unit> {
+func ir_live_nominal(leaf: SemanticType, function: IrFunction) -> Result<unit> {
+    if leaf.kind is Struct {
+        let symbol = leaf.class_symbol.get_child()
+        let program = function.program.get_parent()!
+        let analysis = program.analysis.get_parent()!
+        if (symbol == null || !(symbol!.kind is Struct) || symbol!.semantic_type != leaf ||
+            symbol!.scope.get_parent() != analysis.global_scope.get_child() ||
+            symbol!.member_scope.get_child() == null ||
+            symbol!.member_scope.get_child()!.symbols.get_length() != 0u64) {
+            return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR struct type"))
+        }
+    }
     if leaf.kind is Class {
         let owner = leaf.class_symbol.get_child()
         if owner == null || owner!.ir_body.get_child() == null {
@@ -232,6 +243,9 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     if kind is Constant {
         return count == 0u64 && node.result is Value && ir_valid_constant(node.literal, selected!.kind)
     }
+    if kind is NewStruct {
+        return node.result is Value && selected!.kind is Struct && count == 0u64
+    }
     if kind is NewTuple {
         if !(node.result is Value && selected!.kind is Tuple) {
             return false
@@ -299,7 +313,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
     }
     if kind is AddressOf {
-        return node.result is Address && selected == source && (input.result is Place || ir_array_temporary(input) || (source.kind is Tuple && input.result is Value))
+        return node.result is Address && selected == source && (input.result is Place || ir_array_temporary(input) || ((source.kind is Tuple || source.kind is Struct) && input.result is Value))
     }
     if kind is Ref {
         return (ir_counted(source) && input.result is Address &&

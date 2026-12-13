@@ -786,6 +786,10 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     kind = IrKind.NewArray
                 } else if expression.kind is SyntaxKind.Tuple {
                     kind = IrKind.NewTuple
+                } else if expression.kind is SyntaxKind.Record {
+                    kind = IrKind.NewStruct
+                    let name: SyntaxNode = argument!
+                    argument = name.parent.get_next()
                 } else if expression.kind is SyntaxKind.Call {
                     let callee: SyntaxNode = argument!
                     if callee.kind is SyntaxKind.Member {

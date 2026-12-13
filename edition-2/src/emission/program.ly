@@ -247,6 +247,8 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
             }
             default => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing tuple position")) }
         }
+    } else if kind is NewStruct {
+        append_text(ref output, f"t{id}.unused = 0;\n")
     } else if kind is NewTuple {
         // All component expressions have already executed in source order.
         var index = 0u64
