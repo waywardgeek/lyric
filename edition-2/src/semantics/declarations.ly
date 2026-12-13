@@ -40,6 +40,14 @@ func semantic_query(analysis: SemanticAnalysis, source: SourceFile,
 
 func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<SemanticType> {
+    if node.kind is SyntaxKind.OptionalType {
+        let base = semantic_read_type(analysis, source, scope, node.children.get_first()!)?
+        if !(base.kind is ScalarKind.Class) {
+            return Result<SemanticType>.Err(semantic_error(analysis, source,
+                node.span.start, 304u32, "Only a class handle can be nullable."))
+        }
+        return Result<SemanticType>.Ok(semantic_wrapper(base, ScalarKind.Nullable))
+    }
     if node.kind is SyntaxKind.TypeOf {
         if node.fact == null {
             let checked = semantic_query(analysis, source, scope, node.children.get_first()!)?
@@ -93,7 +101,8 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
             node.children.get_first()!)?
         if (semantic_integer_width(element.kind) != 0u64 ||
             element.kind is ScalarKind.Bool || semantic_aggregate(element.kind) ||
-            element.kind is ScalarKind.Class || element.kind is ScalarKind.Struct) {
+            element.kind is ScalarKind.Class || element.kind is ScalarKind.Nullable ||
+            element.kind is ScalarKind.Struct) {
             return Result<SemanticType>.Ok(canonical_array(element))
         }
     }

@@ -119,7 +119,7 @@ func emission_class_lifetime(var output: [u8], owner: SemanticSymbol, layout: Cl
         append_text(output, f"    (void)f{id}(value, site);\n}}\n")
         // Even [[C]] requires [C]. No array child means no leaf helpers.
         let nominal: SemanticType = owner.nominal_type.get_parent()!
-        if nominal.arrays.get_first() != null {
+        if semantic_has_array(nominal) {
             emission_managed_arrays(output, nominal)
         }
     } else {

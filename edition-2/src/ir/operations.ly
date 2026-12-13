@@ -75,9 +75,9 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected IR result type"))
             }
         } else if (selected == null || selected!.table.get_parent() != table ||
-            !(semantic_aggregate(selected!.kind) || selected!.kind is Class || selected!.kind is Bool || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
+            !(semantic_aggregate(selected!.kind) || selected!.kind is Class || selected!.kind is Nullable || selected!.kind is Bool || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR result type"))
-        } else if semantic_aggregate(selected!.kind) || selected!.kind is Class {
+        } else if semantic_aggregate(selected!.kind) || selected!.kind is Class || selected!.kind is Nullable {
             // Even an empty array needs the live policy of every nominal leaf.
             let leaf = semantic_array_leaf(selected!)
             ir_live_nominal(leaf, function)?
@@ -124,6 +124,14 @@ func ir_live_nominal(leaf: SemanticType, function: IrFunction) -> Result<unit> {
             symbol!.member_scope.get_child() == null) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR struct type"))
         }
+    }
+    if leaf.kind is Nullable {
+        let base = leaf.element.get_parent()
+        if (base == null || !(base!.kind is Class) ||
+            base!.table.get_parent() != leaf.table.get_parent()) {
+            return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid nullable base"))
+        }
+        return ir_live_nominal(base!, function)
     }
     if leaf.kind is Class {
         let owner = leaf.class_symbol.get_child()

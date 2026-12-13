@@ -4,11 +4,11 @@ alias std.relations as relations
 // Type kinds, including canonical arrays and nominal identities. Element identity lives in the
 // maintained element relationship, not in a spelling or a numeric type ID.
 enum ScalarKind {
-    Unit; Bool; I8; I16; I32; I64; U8; U16; U32; U64; F32; F64; Array; Class; Tuple; Struct
+    Unit; Bool; I8; I16; I32; I64; U8; U16; U32; U64; F32; F64; Array; Class; Tuple; Struct; Nullable
 }
 
 // Value-only lookup key, computed before allocating a permanent type. The tag
-// identifies a kind; arrays carry element identity and classes carry their own
+// identifies a kind; wrappers carry element identity and classes carry their own
 // permanent nominal identity. Equal names never imply equal nominal types.
 // This value-like temporary key cannot retain an analysis-owned symbol or syntax.
 struct TypeKey {
@@ -60,8 +60,9 @@ func canonical_nominal(table: CanonicalTypes, declaration: SyntaxNode,
 // the permanent identity and declaration association remain valid.
 relation relations.OneToOne<SemanticType:class_symbol, SemanticSymbol:nominal_type> refs
 
-// Permanent element types provide direct reverse navigation to array types.
-relation relations.LinkedList<SemanticType:arrays, SemanticType:element> refs
+// At most one array and one nullable wrapper per permanent element identity.
+func semantic_has_array(element: SemanticType) -> bool
+relation relations.LinkedList<SemanticType:wrappers, SemanticType:element> refs
 // Distinct positions can have the same target. Both relationships are permanent.
 create_only class SemanticTypeComponent {
     func SemanticTypeComponent(self, tuple_type: SemanticType, target: SemanticType)

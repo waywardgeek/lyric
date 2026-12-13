@@ -25,6 +25,7 @@ func semantic_type_tag(kind: ScalarKind) -> u64 {
         ScalarKind.Class => { return 13u64 }
         ScalarKind.Tuple => { return 14u64 }
         ScalarKind.Struct => { return 15u64 }
+        ScalarKind.Nullable => { return 16u64 }
     }
 }
 
@@ -78,7 +79,7 @@ func SemanticType.SemanticType(self, table: CanonicalTypes, kind: ScalarKind,
     }
     let element = key.element
     if element != null {
-        element!.arrays.prepend(self)
+        element!.wrappers.prepend(self)
     }
     for part in key.parts {
         SemanticTypeComponent(self, part)
@@ -90,7 +91,7 @@ func SemanticType.SemanticType(self, table: CanonicalTypes, kind: ScalarKind,
 }
 
 func canonical_type(table: CanonicalTypes, kind: ScalarKind) -> SemanticType {
-    assert(!(kind is ScalarKind.Array) && !(kind is ScalarKind.Class) &&
+    assert(!(kind is ScalarKind.Nullable) && !(kind is ScalarKind.Array) && !(kind is ScalarKind.Class) &&
         !(kind is ScalarKind.Struct) && !(kind is ScalarKind.Tuple))
     let key = semantic_type_key(kind)
     let existing = table.entries.get(key)
@@ -101,14 +102,30 @@ func canonical_type(table: CanonicalTypes, kind: ScalarKind) -> SemanticType {
 }
 
 func canonical_array(element: SemanticType) -> SemanticType {
+    return semantic_wrapper(element, ScalarKind.Array)
+}
+
+func semantic_has_array(element: SemanticType) -> bool {
+    var current = element.wrappers.get_first()
+    while current != null {
+        if current!.kind is ScalarKind.Array {
+            return true
+        }
+        current = current!.element.get_next()
+    }
+    return false
+}
+
+func semantic_wrapper(element: SemanticType, kind: ScalarKind) -> SemanticType {
+    assert(kind is ScalarKind.Array || (kind is ScalarKind.Nullable && element.kind is ScalarKind.Class))
     let table = element.table.get_parent()!
-    var key = semantic_type_key(ScalarKind.Array)
+    var key = semantic_type_key(kind)
     key.element = element
     let existing = table.entries.get(key)
     if existing != null {
         return existing!
     }
-    return SemanticType(table, ScalarKind.Array, key, null)
+    return SemanticType(table, kind, key, null)
 }
 
 func SemanticTypeComponent.SemanticTypeComponent(self, tuple_type: SemanticType,
@@ -372,6 +389,7 @@ func semantic_scalar_name(kind: ScalarKind) -> [u8] {
         Class => { "class" }
         Struct => { "struct" }
         Tuple => { "tuple" }
+        Nullable => { "nullable" }
     }
 }
 
@@ -381,7 +399,8 @@ func semantic_type_name(semantic_type: SemanticType) -> [u8] {
     if semantic_type.nominal_name != null {
         return semantic_type.nominal_name!.get_name()
     }
-    if !(semantic_type.kind is ScalarKind.Array || semantic_type.kind is ScalarKind.Tuple) {
+    if !(semantic_type.kind is ScalarKind.Array || semantic_type.kind is ScalarKind.Tuple ||
+        semantic_type.kind is ScalarKind.Nullable) {
         return semantic_scalar_name(semantic_type.kind)
     }
     var result: [u8] = []
@@ -401,7 +420,11 @@ func semantic_type_name(semantic_type: SemanticType) -> [u8] {
             current = first.target.get_parent()!
             continue
         }
-        let name = if current.nominal_name != null {
+        let name = if current.kind is ScalarKind.Nullable {
+            var spelling = current.element.get_parent()!.nominal_name!.get_name()
+            spelling.push(63u8)
+            spelling
+        } else if current.nominal_name != null {
             current.nominal_name!.get_name()
         } else {
             semantic_scalar_name(current.kind)

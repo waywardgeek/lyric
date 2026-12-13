@@ -29,6 +29,10 @@ func emission_c_type(kind: ScalarKind) -> [u8] {
             assert(false)
             ""
         }
+        Nullable => {
+            assert(false)
+            ""
+        }
     }
 }
 
@@ -38,8 +42,13 @@ func emission_storage_type(semantic_type: SemanticType) -> [u8] {
     if semantic_type.kind is Tuple || semantic_type.kind is Struct {
         return f"ly_t{semantic_type.type_output.get_index()}"
     }
-    if semantic_type.kind is ScalarKind.Class {
-        let symbol = semantic_type.class_symbol.get_child()!
+    if semantic_type.kind is ScalarKind.Class || semantic_type.kind is ScalarKind.Nullable {
+        let base = if semantic_type.kind is ScalarKind.Nullable {
+            semantic_type.element.get_parent()!
+        } else {
+            semantic_type
+        }
+        let symbol = base.class_symbol.get_child()!
         return f"ly_c{symbol.output_id}"
     }
     return emission_c_type(semantic_type.kind)

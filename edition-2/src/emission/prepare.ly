@@ -127,7 +127,7 @@ func emission_record_helpers(program: IrProgram, var output: [u8]) {
             let name = emission_storage_type(record)
             append_text(output, f"static inline {name} {name}_copy({name}, ly_site);\n")
             append_text(output, f"static inline void {name}_drop({name} *, ly_site);\n")
-            if record.arrays.get_first() != null {
+            if semantic_has_array(record) {
                 append_text(output, f"static ly_array {name}_array_copy(ly_array, unsigned, ly_site);\n")
                 append_text(output, f"static void {name}_array_resize(ly_array *, uint64_t, unsigned, bool, ly_site);\n")
             }
@@ -139,7 +139,7 @@ func emission_record_helpers(program: IrProgram, var output: [u8]) {
         let record = program.output_types.get_at(index)
         if record.output_managed {
             emission_record_operations(output, record)
-            if record.arrays.get_first() != null {
+            if semantic_has_array(record) {
                 emission_managed_arrays(output, record)
             }
         }
