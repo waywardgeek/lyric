@@ -108,6 +108,10 @@ func canonical_array(element: SemanticType) -> SemanticType {
 func semantic_has_array(element: SemanticType) -> bool {
     var current = element.wrappers.get_first()
     while current != null {
+        if current!.kind is ScalarKind.Nullable && current!.wrappers.get_first() != null {
+            // Only arrays can wrap an already nullable class.
+            return true
+        }
         if current!.kind is ScalarKind.Array {
             return true
         }
@@ -197,7 +201,7 @@ func semantic_has_default(t: SemanticType) -> bool {
 // queries follow elements, which may lead back to an earlier queue entry.
 func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticSymbol?,
     classes: [SemanticSymbol]) -> bool {
-    if !(t.kind is Class) && !semantic_aggregate(t.kind) {
+    if !(t.kind is Class || t.kind is Nullable) && !semantic_aggregate(t.kind) {
         return false
     }
     let table = t.table.get_parent()!
@@ -209,8 +213,10 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
         cursor += 1u64
         if query is MissingDefault && (current.kind is Struct || current.kind is Class) {
             found = true
-        } else if current.kind is Array {
-            if query is Owned {
+        } else if current.kind is Array || current.kind is Nullable {
+            // Both default to empty. Only arrays own backing storage;
+            // a present nullable handle follows its class ownership policy.
+            if query is Owned && current.kind is Array {
                 found = true
             } else if !(query is MissingDefault) {
                 let element = current.element.get_parent()!

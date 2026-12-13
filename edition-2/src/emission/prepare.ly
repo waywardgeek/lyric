@@ -13,11 +13,21 @@ func emission_record(program: IrProgram, selected: SemanticType) {
 // Inline children already have their answer when we define a parent.
 // An array owns its descriptor backing regardless of its leaf policy.
 func emission_managed(t: SemanticType) -> bool {
+    if t.kind is Nullable {
+        return t.element.get_parent()!.class_symbol.get_child()!.counted_class
+    }
     if t.kind is Class {
         let owner: SemanticSymbol = t.class_symbol.get_child()!
         return owner.counted_class
     }
     return t.kind is Array || t.output_managed
+}
+
+// One class helper serves both canonical leaf types, with strict non-null retention.
+func emission_copy_policy(leaf: SemanticType) -> [u8] {
+    if leaf.kind is Nullable { return "true, " }
+    if leaf.kind is Class { return "false, " }
+    return ""
 }
 
 // The input record is borrowed. Replace each owning descriptor in the
@@ -37,13 +47,17 @@ func emission_record_operations(var output: [u8], record: SemanticType) {
             }
             let scalar = emission_storage_type(leaf)
             if emission_managed(leaf) {
-                append_text(output, f"    value.f{field} = {scalar}_array_copy(value.f{field}, {depth}, site);\n")
+                let policy = emission_copy_policy(leaf)
+                append_text(output, f"    value.f{field} = {scalar}_array_copy(value.f{field}, {depth}, {policy}site);\n")
             } else {
                 append_text(output, f"    value.f{field} = ly_array_copy(value.f{field}, {depth}, sizeof({scalar}), site);\n")
             }
         } else if emission_managed(part) {
             let nested = emission_storage_type(part)
-            let action = if part.kind is Class { "retain" } else { "copy" }
+            let action = if part.kind is Class || part.kind is Nullable { "retain" } else { "copy" }
+            if part.kind is Nullable {
+                append_text(output, f"    if (value.f{field}) ")
+            }
             append_text(output, f"    value.f{field} = {nested}_{action}(value.f{field}, site);\n")
         }
         field += 1u64
@@ -70,7 +84,7 @@ func emission_record_operations(var output: [u8], record: SemanticType) {
             }
         } else if emission_managed(part) {
             let nested = emission_storage_type(part)
-            let action = if part.kind is Class { "release" } else { "drop" }
+            let action = if part.kind is Class || part.kind is Nullable { "release" } else { "drop" }
             append_text(output, f"    {nested}_{action}(&value.f{field}, site);\n")
         }
         field += 1u64

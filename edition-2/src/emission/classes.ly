@@ -142,16 +142,19 @@ func emission_managed_arrays(var output: [u8], leaf: SemanticType) {
     let acquire = if leaf.kind is Class { "retain" } else { "copy" }
     let discard = if leaf.kind is Class { "release" } else { "drop" }
     // A full drop is resize to zero. Hide the removed suffix before any hook.
-    append_text(output, f"static ly_array {name}_array_copy(ly_array source, unsigned depth, ly_site site) {{\n")
+    let policy = if leaf.kind is Class { "bool nullable, " } else { "" }
+    let forward = if leaf.kind is Class { "nullable, " } else { "" }
+    let guard = if leaf.kind is Class { "nullable && !value ? 0 : " } else { "" }
+    append_text(output, f"static ly_array {name}_array_copy(ly_array source, unsigned depth, {policy}ly_site site) {{\n")
     append_text(output, f"    size_t stride = depth > 1 ? sizeof(ly_array) : sizeof({name});\n")
     append_text(output, f"    ly_array result = ly_array_new(source.length, stride, site);\n")
     append_text(output, f"    for (uint64_t i = 0; i < source.length; ++i) {{\n")
     append_text(output, f"        if (depth > 1) {{\n")
     append_text(output, f"            ly_array child = ((ly_array *)source.data)[i];\n")
-    append_text(output, f"            ((ly_array *)result.data)[i] = {name}_array_copy(child, depth - 1, site);\n")
+    append_text(output, f"            ((ly_array *)result.data)[i] = {name}_array_copy(child, depth - 1, {forward}site);\n")
     append_text(output, f"        }} else {{\n")
     append_text(output, f"            {name} value = (({name} *)source.data)[i];\n")
-    append_text(output, f"            (({name} *)result.data)[i] = {name}_{acquire}(value, site);\n")
+    append_text(output, f"            (({name} *)result.data)[i] = {guard}{name}_{acquire}(value, site);\n")
     append_text(output, f"        }}\n")
     append_text(output, f"        ++result.length;\n")
     append_text(output, f"    }}\n")
@@ -219,13 +222,18 @@ func emission_object(var output: [u8], source: SourceFile, node: IrNode) -> Resu
         append_text(output, f"t{id} = ly_c{owner}_new(")
     } else {
         let input: IrNode = node.operands.get_first()!.definition.get_parent()!
-        let nominal = input.semantic_type.get_parent()!
+        let t = input.semantic_type.get_parent()!
+        let nominal = if t.kind is Nullable { t.element.get_parent()! } else { t }
         let owner = nominal.class_symbol.get_child()!.output_id
         let place = emission_place(source, input)
         if kind is DestroyObject {
             append_text(output, f"t{id} = ly_c{owner}_destroy({place}, ")
         } else if kind is Ref {
-            append_text(output, f"t{id} = ly_c{owner}_retain({place}, ")
+            if t.kind is Nullable {
+                append_text(output, f"t{id} = {place};\nif (t{id}) ly_c{owner}_retain(t{id}, ")
+            } else {
+                append_text(output, f"t{id} = ly_c{owner}_retain({place}, ")
+            }
         } else {
             append_text(output, f"ly_c{owner}_release(&{place}, ")
         }

@@ -528,7 +528,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             }
             if !(semantic_integer_width(element!.kind) != 0u64 ||
                 element!.kind is ScalarKind.Bool || semantic_aggregate(element!.kind) ||
-                element!.kind is ScalarKind.Class) {
+                element!.kind is ScalarKind.Class || element!.kind is ScalarKind.Nullable) {
                 return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, child!))
             }
             semantic_require_type(analysis, source, child!, element!, item.semantic_type)?

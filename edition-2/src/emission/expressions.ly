@@ -29,7 +29,8 @@ func emission_numeric(var output: [u8], source: SourceFile, node: IrNode) -> Res
     }
     if kind is Bool {
         // Never promote a negative operand to unsigned before choosing its sign group.
-        if left_kind is Bool {
+        let direct = left_kind is Bool || left_kind is Class || left_kind is Nullable
+        if direct {
             append_text(output, f"t{left}")
         } else {
             append_text(output, "ly_compare_integer(")
@@ -47,7 +48,7 @@ func emission_numeric(var output: [u8], source: SourceFile, node: IrNode) -> Res
             GreaterEqual => { append_text(output, " >= ") }
             _ => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR comparison")) }
         }
-        append_text(output, if left_kind is Bool { f"t{right}" } else { "0" })
+        append_text(output, if direct { f"t{right}" } else { "0" })
         return Result<unit>.Ok(())
     }
     if node.origin == null {

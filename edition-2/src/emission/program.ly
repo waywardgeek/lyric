@@ -226,6 +226,16 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         return Result<unit>.Ok(())
     } else if kind is NewObject || kind is DestroyObject || kind is ReclaimObject || kind is Ref || kind is Unref {
         return emission_object(output, source, node)
+    } else if kind is NullHandle {
+        append_text(output, f"t{id} = 0;\n")
+    } else if kind is WrapNullable || kind is UnwrapNullable {
+        let saved = node.operands.get_first()!.definition.get_parent()!.output_id
+        if kind is UnwrapNullable && !source.sources.get_parent()!.unsafe_mode {
+            append_text(output, f"if (!t{saved}) ly_fail(\"LYR013\", ")
+            emission_site(output, source, node.origin!)
+            append_text(output, ", \"null handle unwrap\");\n")
+        }
+        append_text(output, f"t{id} = t{saved};\n")
     } else if kind is Constant {
         append_text(output, f"t{id} = ")
         match node.literal {

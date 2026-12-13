@@ -6,6 +6,9 @@ func ir_borrowed_storage(symbol: SemanticSymbol) -> bool {
 }
 
 func ir_counted(t: SemanticType) -> bool {
+    if t.kind is Nullable {
+        return t.element.get_parent()!.class_symbol.get_child()!.counted_class
+    }
     return t.kind is Class && t.class_symbol.get_child()!.counted_class
 }
 
@@ -33,7 +36,9 @@ func ir_owner(node: IrNode) -> bool {
         return false
     }
     if ir_counted(node.semantic_type.get_parent()!) {
-        return node.kind is Ref || node.kind is NewObject || node.kind is Call || node.kind is CallInitializer || node.kind is If
+        return (node.kind is Ref || node.kind is NewObject || node.kind is Call ||
+            node.kind is CallInitializer || node.kind is If || node.kind is NullHandle ||
+            node.kind is WrapNullable || node.kind is UnwrapNullable)
     }
     let t = node.semantic_type.get_parent()!
     if t.kind is Tuple || t.kind is Struct {
@@ -298,6 +303,9 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
         return true
     }
+    if kind is NullHandle {
+        return count == 0u64 && node.result is Value && selected != null && selected!.kind is Nullable
+    }
     let mutation = kind is ArrayPush || kind is ArrayReserve || kind is ArrayResize || kind is ArrayTruncate
     let pair = mutation || kind is Store || kind is Binary || kind is SelectIndex
     if count != (if pair { 2u64 } else { 1u64 }) {
@@ -306,6 +314,16 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     let first: IrOperand = node.operands.get_first()!
     let input: IrNode = first.definition.get_parent()!
     let source = input.semantic_type.get_parent()!
+    if kind is WrapNullable || kind is UnwrapNullable {
+        if (!(node.result is Value) || selected == null || !(input.result is Value) ||
+            ir_counted(source) != (input.kind is Move)) {
+            return false
+        }
+        if kind is WrapNullable {
+            return selected!.kind is Nullable && selected!.element.get_parent() == source
+        }
+        return source.kind is Nullable && source.element.get_parent() == selected
+    }
     if kind is SelectTuple {
         if !(node.result is Address && source.kind is Tuple && (input.result is Address || input.result is Value)) {
             return false
@@ -340,6 +358,9 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
         let use: IrOperand = node.uses.get_first()!
         let sink: IrNode = use.consumer.get_parent()!
+        if sink.kind is WrapNullable || sink.kind is UnwrapNullable {
+            return ir_counted(source)
+        }
         return sink.kind is Call || sink.kind is NewTuple || sink.kind is NewStruct || sink.kind is NewArray || sink.kind is Return || sink.kind is Yield || ((sink.kind is Store || sink.kind is ArrayPush) && sink.operands.get_last() == use)
     }
     let record_source = source.kind is Tuple || source.kind is Struct
@@ -437,7 +458,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     }
     if kind is Convert {
         if tag is Widen {
-            return semantic_can_widen(source, selected!)
+            return !(selected!.kind is Nullable) && semantic_can_widen(source, selected!)
         }
         return ((tag is Cast || tag is WrapCast) && semantic_integer_width(source.kind) != 0u64 &&
             semantic_integer_width(selected!.kind) != 0u64)
@@ -559,7 +580,8 @@ func ir_valid_constant(literal: IrLiteral, kind: ScalarKind) -> bool {
 func ir_valid_binary(tag: IrOperator, left: SemanticType, right: SemanticType, result: SemanticType) -> bool {
     let integers = semantic_integer_width(left.kind) != 0u64 && semantic_integer_width(right.kind) != 0u64
     if tag is Equal || tag is NotEqual {
-        return result.kind is Bool && (integers || (left.kind is Bool && right == left))
+        return (result.kind is Bool && (integers || (left.kind is Bool && right == left) ||
+            semantic_same_class(left, right)))
     }
     if !integers {
         return false

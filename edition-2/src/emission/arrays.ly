@@ -68,7 +68,7 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
         return Result<unit>.Ok(())
     }
     if kind is Move {
-        let empty = if array.kind is Class { "0" } else { "(ly_array){0}" }
+        let empty = if array.kind is Class || array.kind is Nullable { "0" } else { "(ly_array){0}" }
         append_text(output, f"t{id} = {place};\n{place} = {empty};\n")
     } else if kind is ArrayLength || kind is ArrayCapacity {
         let field = if kind is ArrayLength { "length" } else { "capacity" }
@@ -122,7 +122,8 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
             let prefix = if managed { scalar } else { "ly" }
             let size = if managed { "" } else { f"sizeof({scalar}), " }
             if kind is Copy {
-                append_text(output, f"t{id} = {prefix}_array_copy({place}, {depth}, {size}")
+                let argument = if managed { emission_copy_policy(leaf) } else { copy size }
+                append_text(output, f"t{id} = {prefix}_array_copy({place}, {depth}, {argument}")
             } else if kind is ArrayResize || kind is ArrayTruncate || kind is FreeArray {
                 // Reject before mutation, even when spare capacity exists or checks are off.
                 if kind is ArrayResize && !semantic_has_default(element) {

@@ -245,6 +245,9 @@ func ir_write_node(var output: [u8], program: IrProgram, source: SourceFile, nod
         Unary => { append_text(output, "\"Unary\"") }
         Binary => { append_text(output, "\"Binary\"") }
         Convert => { append_text(output, "\"Convert\"") }
+        NullHandle => { append_text(output, "\"NullHandle\"") }
+        WrapNullable => { append_text(output, "\"WrapNullable\"") }
+        UnwrapNullable => { append_text(output, "\"UnwrapNullable\"") }
         Copy => { append_text(output, "\"Copy\"") }
         Move => { append_text(output, "\"Move\"") }
         Ref => { append_text(output, "\"Ref\"") }

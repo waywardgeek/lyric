@@ -231,6 +231,25 @@ func ir_pattern(region: IrNode, pattern: SyntaxNode, snapshot: IrNode, var owner
 }
 
 // A transfer, unlike its source, never has its own cleanup obligation.
+// Convert the protected snapshot before any consuming move or scope cleanup.
+func ir_wrap(region: IrNode, expected: SemanticType, var value: IrNode?,
+    var owners: [IrNode]) -> Result<unit> {
+    if !(expected.kind is Nullable) || value == null || value!.semantic_type.get_parent() == expected {
+        return Result<unit>.Ok(())
+    }
+    let input: IrNode = value!
+    let conversion = IrNode(region.function.get_parent()!, IrKind.WrapNullable,
+        IrRole.None, IrResult.Value, expected, input.origin)
+    if ir_counted(expected) {
+        ir_move(region, input, input.origin!)?
+        value = region.children.get_last()!
+    }
+    ir_operand(conversion, value!)?
+    ir_complete(region, conversion, owners)?
+    value = conversion
+    return Result<unit>.Ok(())
+}
+
 func ir_move(region: IrNode, holder: IrNode, origin: SyntaxNode) -> Result<unit> {
     let transfer = IrNode(region.function.get_parent()!, IrKind.Move, IrRole.None,
         IrResult.Value, holder.semantic_type.get_parent(), origin)
@@ -510,6 +529,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 }
                 let store = IrNode(function, IrKind.Store, IrRole.None, IrResult.None, null, node)
                 ir_operand(store, symbol.ir_users.get_first()!)?
+                ir_wrap(region, symbol.semantic_type!, value, owners)?
                 ir_value_input(region, store, value!, symbol.semantic_type!)?
                 ir_append(region, store)?
             }
@@ -537,6 +557,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 let store: IrNode = task.consumer!
                 let address: IrNode = store.operands.get_first()!.definition.get_parent()!
                 let expected = address.semantic_type.get_parent()!
+                ir_wrap(region, expected, value, owners)?
                 if semantic_owned_contents(expected) {
                     // Even self-assignment needs the incoming contents before release.
                     var incoming: IrNode = value!
@@ -565,6 +586,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 schedule_exit(work, step, region, node, task.depth)
             }
             ReturnValue => {
+                ir_wrap(region, declaration.semantic_type!, value, owners)?
                 if semantic_owned_contents(declaration.semantic_type!) {
                     if declaration.kind is Field && value!.result is Address {
                         ir_stage_copy(region, value!, node, owners)?
@@ -604,6 +626,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
             YieldValue => {
                 let parent: IrNode = region.parent.get_parent()!
                 let expected = parent.semantic_type.get_parent()!
+                ir_wrap(region, expected, value, owners)?
                 if semantic_owned_contents(expected) {
                     if value!.result is Address {
                         ir_stage_copy(region, value!, node, owners)?
@@ -823,6 +846,19 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     value = literal
                     continue
                 }
+                if expression.kind is SyntaxKind.Postfix {
+                    let unwrap = IrNode(function, IrKind.UnwrapNullable, IrRole.None,
+                        IrResult.Value, selected, expression)
+                    schedule_input(work, region, expression.children.get_first()!, unwrap, null)
+                    continue
+                }
+                if selected.kind is Nullable && expression.kind is SyntaxKind.Literal {
+                    let empty = IrNode(function, IrKind.NullHandle, IrRole.None,
+                        IrResult.Value, selected, expression)
+                    ir_complete(region, empty, owners)?
+                    value = empty
+                    continue
+                }
                 if ((selected.kind is Class && !(expression.kind is SyntaxKind.Name || expression.kind is SyntaxKind.Call)) ||
                     (selected.kind is Array && !(expression.kind is SyntaxKind.Array ||
                     expression.kind is SyntaxKind.Call || expression.kind is SyntaxKind.Unary))) {
@@ -930,6 +966,10 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
             Input => {
                 let consumer: IrNode = task.consumer!
                 var formal = task.parameter
+                if consumer.kind is UnwrapNullable && ir_counted(value!.semantic_type.get_parent()!) {
+                    ir_move(region, value!, node)?
+                    value = region.children.get_last()!
+                }
                 if consumer.kind is IrKind.Call {
                     let parameter: SemanticSymbol = formal!
                     if !(parameter.acquisition is Value) {
@@ -946,6 +986,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                             ir_operand(consumer, address)?
                         }
                     } else if parameter.semantic_type != null {
+                        ir_wrap(region, parameter.semantic_type!, value, owners)?
                         ir_value_input(region, consumer, value!, parameter.semantic_type!)?
                     } else {
                         return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar argument"))
@@ -961,6 +1002,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                         index = field.field_scope.get_index()
                     }
                     let component = semantic_part(record, index)
+                    ir_wrap(region, component, value, owners)?
                     if value!.result is Address && semantic_owned_contents(component) {
                         ir_stage_copy(region, value!, node, owners)?
                         value = region.children.get_last()!
@@ -973,6 +1015,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                         array = receiver.semantic_type.get_parent()!
                     }
                     let element = array.element.get_parent()!
+                    ir_wrap(region, element, value, owners)?
                     if value!.result is Address && semantic_owned_contents(element) {
                         ir_stage_copy(region, value!, node, owners)?
                         value = region.children.get_last()!
