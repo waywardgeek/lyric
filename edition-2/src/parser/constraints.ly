@@ -6,6 +6,10 @@ const DECL_WHERE: [u8] = "where"
 // Generic declarations name parameters; unlike type arguments these are not
 // arbitrary types. Each optional constraint is a qualified name.
 func parse_type_parameters(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+    return parse_binders(source, state, true)
+}
+
+func parse_binders(source: SourceFile, var state: ParseState, constraints: bool) -> Result<SyntaxNode> {
     let start = parse_current(source, state).span.start
     parse_expect(source, state, PARSE_LESS)?
     let parameters = parse_wrapper(source, state, SyntaxKind.TypeParameters)
@@ -13,7 +17,7 @@ func parse_type_parameters(source: SourceFile, var state: ParseState) -> Result<
         let token = parse_current(source, state)
         parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
         let parameter = parse_leaf(token, SyntaxKind.TypeParameter)
-        if parse_take(source, state, PARSE_COLON) {
+        if constraints && parse_take(source, state, PARSE_COLON) {
             let constraint = parse_qualified_name(source, state)?
             parameter.children.append(constraint)
         }

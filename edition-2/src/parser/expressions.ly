@@ -46,6 +46,9 @@ func parse_primary(source: SourceFile, var state: ParseState, header: bool) -> R
     if parse_at(source, state, ST_IF) {
         return parse_if(source, state)
     }
+    if parse_at(source, state, "matchtype") {
+        return parse_match_type(source, state)
+    }
     if parse_at(source, state, MATCH_WORD) {
         return parse_match(source, state)
     }

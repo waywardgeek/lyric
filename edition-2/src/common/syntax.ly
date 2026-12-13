@@ -62,6 +62,7 @@ enum SyntaxKind {
     LowerBound,
     ManyEndpoint,
     Match,
+    MatchType,
     MatchArm,
     Member,
     MethodBinding,

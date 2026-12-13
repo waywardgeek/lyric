@@ -70,6 +70,7 @@ func semantic_kind_name(kind: SyntaxKind) -> [u8] {
         LowerBound => { "LowerBound" }
         ManyEndpoint => { "ManyEndpoint" }
         Match => { "Match" }
+        MatchType => { "MatchType" }
         MatchArm => { "MatchArm" }
         Member => { "Member" }
         MethodBinding => { "MethodBinding" }

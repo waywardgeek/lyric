@@ -119,6 +119,40 @@ func parse_pattern_inner(source: SourceFile, var state: ParseState) -> Result<Sy
     return Result<SyntaxNode>.Ok(result)
 }
 
+// Selection is semantic. Even unselected blocks must parse completely.
+func parse_match_type(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+    let start = parse_current(source, state).span.start
+    state.index = state.index + 1u64
+    let result = parse_wrapper(source, state, SyntaxKind.MatchType)
+    if parse_at(source, state, PARSE_LESS) {
+        let binders = parse_binders(source, state, false)?
+        result.children.append(binders)
+    }
+    let subject = parse_expression_context(source, state, 1u64, true)?
+    result.children.append(subject)
+    parse_expect(source, state, ST_OPEN)?
+    parse_skip_separators(source, state)
+    while !parse_at(source, state, ST_CLOSE) {
+        let arm = parse_wrapper(source, state, SyntaxKind.MatchArm)
+        let token = parse_current(source, state)
+        if parse_take(source, state, "_") {
+            arm.children.append(parse_leaf(token, SyntaxKind.Wildcard))
+        } else {
+            let pattern = parse_type(source, state, true)?
+            arm.children.append(pattern)
+        }
+        parse_expect(source, state, MATCH_ARROW)?
+        let body = parse_block(source, state)?
+        arm.children.append(body)
+        parse_finish_span(source, state, arm, arm.span.start)
+        result.children.append(arm)
+        parse_skip_separators(source, state)
+    }
+    parse_expect(source, state, ST_CLOSE)?
+    parse_finish_span(source, state, result, start)
+    return Result<SyntaxNode>.Ok(result)
+}
+
 func parse_match(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
     let start = parse_current(source, state).span.start
     state.index = state.index + 1u64

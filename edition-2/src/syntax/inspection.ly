@@ -67,6 +67,7 @@ func syntax_kind_name(kind: SyntaxKind) -> [u8] {
         SyntaxKind.LowerBound => { return "lower-bound"; }
         SyntaxKind.ManyEndpoint => { return "many-endpoint"; }
         SyntaxKind.Match => { return "match"; }
+        SyntaxKind.MatchType => { return "match-type"; }
         SyntaxKind.MatchArm => { return "match-arm"; }
         SyntaxKind.Member => { return "member"; }
         SyntaxKind.MethodBinding => { return "method-binding"; }
