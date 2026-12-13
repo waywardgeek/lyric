@@ -428,7 +428,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             }
             let item = semantic_expression(analysis, source, scope, part, context)?
             let actual = item.semantic_type
-            if actual.kind is Array || actual.kind is Class {
+            if !semantic_tuple_part(actual) {
                 return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, part))
             }
             if context != null {

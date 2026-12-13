@@ -34,6 +34,53 @@ func emission_record(program: IrProgram, root: SemanticType) {
     }
 }
 
+// The input record is borrowed. Replace each owning descriptor in the
+// result with a deep copy; never release the borrowed bits it started with.
+func emission_tuple_helpers(output: ref [u8], record: SemanticType) {
+    let name = emission_storage_type(record)
+    append_text(ref output, f"static inline {name} {name}_copy({name} value, ly_site site) {{\n")
+    var field = 0u64
+    while field < record.components.get_length() {
+        let position = record.components.get_at(field)
+        let part = position.target.get_parent()!
+        if part.kind is Array {
+            var leaf = part
+            var depth = 0u64
+            while leaf.kind is Array {
+                leaf = leaf.element.get_parent()!
+                depth += 1u64
+            }
+            let scalar = emission_storage_type(leaf)
+            append_text(ref output, f"    value.f{field} = ly_array_copy(value.f{field}, {depth}, sizeof({scalar}), site);\n")
+        } else if semantic_owned_contents(part) {
+            let nested = emission_storage_type(part)
+            append_text(ref output, f"    value.f{field} = {nested}_copy(value.f{field}, site);\n")
+        }
+        field += 1u64
+    }
+    append_text(ref output, "    return value;\n}\n")
+    append_text(ref output, f"static inline void {name}_drop({name} *value) {{\n")
+    field = 0u64
+    while field < record.components.get_length() {
+        let position = record.components.get_at(field)
+        let part = position.target.get_parent()!
+        if part.kind is Array {
+            var leaf = part
+            var depth = 0u64
+            while leaf.kind is Array {
+                leaf = leaf.element.get_parent()!
+                depth += 1u64
+            }
+            append_text(ref output, f"    ly_array_drop(&value->f{field}, {depth});\n")
+        } else if semantic_owned_contents(part) {
+            let nested = emission_storage_type(part)
+            append_text(ref output, f"    {nested}_drop(&value->f{field});\n")
+        }
+        field += 1u64
+    }
+    append_text(ref output, f"    *value = ({name}){{0}};\n}}\n")
+}
+
 func emission_records(program: IrProgram, output: ref [u8]) {
     var index = 0u64
     while index < program.output_types.get_length() {
@@ -48,6 +95,9 @@ func emission_records(program: IrProgram, output: ref [u8]) {
         }
         append_text(ref output, "} ")
         append_text(ref output, f"ly_t{index};\n")
+        if semantic_owned_contents(record) {
+            emission_tuple_helpers(ref output, record)
+        }
         index += 1u64
     }
 }

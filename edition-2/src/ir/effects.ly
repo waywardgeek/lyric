@@ -418,13 +418,16 @@ func ir_object_inputs(function: IrFunction, node: IrNode) -> Result<unit> {
         current = input.consumer.get_next()
         let value = input.definition.get_parent()!
         let kind = value.semantic_type.get_parent()!.kind
-        if value.result is Value && !(kind is Class || kind is Array) { continue }
+        if value.result is Value && !(kind is Class || semantic_aggregate(kind)) { continue }
         var depth = 0u64
         let root = ir_storage_root(value, ref depth)
         // Empty cleanup is harmless. Whole stores initialize even through
         // aliases. An indexed store still needs its containing array.
-        if depth == 0u64 && !(root.kind is SelectField) {
-            if node.kind is FreeArray || node.kind is Unref {
+        // Inline selection does not cross an array boundary, but a
+        // proper inline component cannot have its enclosing tuple type.
+        if (depth == 0u64 && !(root.kind is SelectField) &&
+            root.semantic_type.get_parent() == value.semantic_type.get_parent()) {
+            if node.kind is DropTuple || node.kind is FreeArray || node.kind is Unref {
                 if ir_owner(root) { root.unavailable = true }
                 continue
             }
@@ -456,13 +459,13 @@ func ir_callee(node: IrNode) -> SemanticSymbol? {
     if node.kind is Call || node.kind is DestroyObject {
         return node.symbol.get_parent()
     }
-    if (node.kind is Unref || node.kind is FreeArray ||
+    if (node.kind is Unref || node.kind is DropTuple || node.kind is FreeArray ||
         node.kind is ArrayResize || node.kind is ArrayTruncate) {
         let holder = node.operands.get_first()!.definition.get_parent()!
         var depth = 0u64
         let root = ir_storage_root(holder, ref depth)
         if !root.occupied { return null }
-        if depth == 0u64 && (node.kind is FreeArray || node.kind is Unref) {
+        if depth == 0u64 && (node.kind is DropTuple || node.kind is FreeArray || node.kind is Unref) {
             root.occupied = false
         }
         return ir_leaf_class(holder)
@@ -566,7 +569,7 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
     }
     // Establish the result after applying effects to earlier values.
     if local { node.object_dead = false }
-    if (node.kind is FreeArray || node.kind is ArrayReserve || node.kind is ArrayResize ||
+    if (node.kind is DropTuple || node.kind is FreeArray || node.kind is ArrayReserve || node.kind is ArrayResize ||
         node.kind is ArrayTruncate || node.kind is ArrayPush) {
         let address = node.operands.get_first()!.definition.get_parent()!
         if local {

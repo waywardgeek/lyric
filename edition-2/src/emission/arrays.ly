@@ -50,6 +50,21 @@ func emission_array(output: ref [u8], source: SourceFile, node: IrNode) -> Resul
     let holder: IrNode = node.operands.get_first()!.definition.get_parent()!
     let array = holder.semantic_type.get_parent()!
     let place = emission_place(source, holder)
+    if array.kind is Tuple {
+        let name = emission_storage_type(array)
+        if kind is Move {
+            append_text(ref output, f"t{id} = {place};\n{place} = ({name}){{0}};\n")
+        } else if kind is DropTuple {
+            append_text(ref output, f"{name}_drop(&{place});\n")
+        } else if kind is Copy && node.origin != null {
+            append_text(ref output, f"t{id} = {name}_copy({place}, ")
+            emission_site(ref output, source, node.origin!)
+            append_text(ref output, ");\n")
+        } else {
+            return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid tuple operation or missing site"))
+        }
+        return Result<unit>.Ok(())
+    }
     if kind is Move {
         let empty = if array.kind is Class { "0" } else { "(ly_array){0}" }
         append_text(ref output, f"t{id} = {place};\n{place} = {empty};\n")

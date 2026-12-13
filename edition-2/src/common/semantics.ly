@@ -105,6 +105,8 @@ func semantic_single_assignment(symbol: SemanticSymbol) -> bool
 // Width returns zero for nonintegers. Range checks reject nonintegers.
 // Aggregate parameters borrow storage, even when no contents need cleanup.
 func semantic_aggregate(kind: ScalarKind) -> bool
+func semantic_tuple_part(t: SemanticType) -> bool
+func semantic_owned_contents(t: SemanticType) -> bool
 func semantic_tuple_index(source: SourceFile, node: SyntaxNode, arity: u64) -> u64
 func semantic_integer_width(kind: ScalarKind) -> u64
 func semantic_signed(kind: ScalarKind) -> bool

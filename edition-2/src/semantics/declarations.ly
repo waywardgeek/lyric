@@ -51,8 +51,7 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
         while child != null {
             let part: SyntaxNode = child!
             let component = semantic_read_type(analysis, source, scope, part)?
-            // Only inline scalar leaves until recursive cleanup is available.
-            if component.kind is Array || component.kind is Class {
+            if !semantic_tuple_part(component) {
                 return Result<SemanticType>.Err(semantic_error(analysis, source,
                     part.span.start, 306u32, "Unsupported tuple component."))
             }
@@ -261,7 +260,7 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
             while scalar.element.get_parent() != null {
                 scalar = scalar.element.get_parent()!
             }
-            if (!(field_type.kind is ScalarKind.Tuple) && !(scalar.kind is ScalarKind.Bool) &&
+            if ((!(field_type.kind is ScalarKind.Tuple) || semantic_owned_contents(field_type)) && !(scalar.kind is ScalarKind.Bool) &&
                 semantic_integer_width(scalar.kind) == 0u64) {
                 return Result<unit>.Err(semantic_error(analysis, source,
                     node.span.start, 306u32, "Unsupported semantic construct: Field."))

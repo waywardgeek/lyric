@@ -154,6 +154,36 @@ func SemanticFact.SemanticFact(self, semantic_type: SemanticType,
     self.object_operation = ObjectOperation.None
 }
 
+// Temporary boundary: array helpers currently copy scalar leaves only
+// inside records. Nested tuple positions are validated at construction.
+func semantic_tuple_part(t: SemanticType) -> bool {
+    var leaf = t
+    while leaf.kind is Array {
+        leaf = leaf.element.get_parent()!
+    }
+    return !(leaf.kind is Class) && (leaf == t || !(leaf.kind is Tuple))
+}
+
+// Follow inline storage only. An array owns its backing, not the
+// transitive closure of the objects reachable through its elements.
+func semantic_owned_contents(t: SemanticType) -> bool {
+    if t.kind is Class {
+        return t.class_symbol.get_child()!.counted_class
+    }
+    if !(t.kind is Tuple) {
+        return t.kind is Array
+    }
+    var index = 0u64
+    while index < t.components.get_length() {
+        let position = t.components.get_at(index)
+        if semantic_owned_contents(position.target.get_parent()!) {
+            return true
+        }
+        index += 1u64
+    }
+    return false
+}
+
 func semantic_aggregate(kind: ScalarKind) -> bool {
     return kind is ScalarKind.Array || kind is ScalarKind.Tuple
 }

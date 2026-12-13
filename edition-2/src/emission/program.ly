@@ -202,8 +202,9 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
         }
         if node.semantic_type.get_parent()!.kind is Class {
             append_text(ref output, f"t{id} = 0;\n")
-        } else if node.semantic_type.get_parent()!.kind is Array {
-            append_text(ref output, f"t{id} = (ly_array){{0}};\n")
+        } else if semantic_owned_contents(node.semantic_type.get_parent()!) {
+            let name = emission_storage_type(node.semantic_type.get_parent()!)
+            append_text(ref output, f"t{id} = ({name}){{0}};\n")
         }
     } else if kind is SelectField {
         // The receiver is already saved. Resolve the field at the use.

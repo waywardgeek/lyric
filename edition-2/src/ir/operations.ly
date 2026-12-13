@@ -9,10 +9,6 @@ func ir_counted(t: SemanticType) -> bool {
     return t.kind is Class && t.class_symbol.get_child()!.counted_class
 }
 
-func ir_transferred(t: SemanticType) -> bool {
-    return t.kind is Array || ir_counted(t)
-}
-
 // The class owns its generated destruction body. Source bodies borrow self
 // only during construction and the final hook. Inspection reports this same rule.
 func ir_borrowed_receiver(declaration: SemanticSymbol) -> bool {
@@ -22,7 +18,7 @@ func ir_borrowed_receiver(declaration: SemanticSymbol) -> bool {
 
 func ir_owning_binding(symbol: SemanticSymbol) -> bool {
     if !ir_counted(symbol.semantic_type!) {
-        return symbol.owns_aggregate && symbol.semantic_type!.kind is Array
+        return symbol.owns_aggregate && semantic_owned_contents(symbol.semantic_type!)
     }
     if !(symbol.acquisition is Value) {
         return false
@@ -45,6 +41,10 @@ func ir_owner(node: IrNode) -> bool {
     }
     if ir_counted(node.semantic_type.get_parent()!) {
         return node.kind is Ref || node.kind is NewObject || node.kind is Call || node.kind is If
+    }
+    let t = node.semantic_type.get_parent()!
+    if t.kind is Tuple {
+        return semantic_owned_contents(t) && (node.kind is NewTuple || node.kind is Copy || node.kind is Call || node.kind is If)
     }
     return ir_array_temporary(node)
 }
@@ -85,7 +85,6 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
             !(semantic_aggregate(selected!.kind) || selected!.kind is Class || selected!.kind is Bool || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR result type"))
         } else if selected!.kind is Tuple {
-            // Until managed tuple copies are available, a Load must suffice.
             // Even edited graphs must satisfy the source admission boundary.
             let program = function.program.get_parent()!
             var next = program.output_types.get_length()
@@ -99,7 +98,7 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 while index < record.components.get_length() {
                     let position = record.components.get_at(index)
                     let part = position.target.get_parent()!
-                    if part.kind is Array || part.kind is Class {
+                    if !semantic_tuple_part(part) {
                         return Result<unit>.Err(Status.error(StatusCode.Internal, "Unsupported IR tuple component"))
                     }
                     if part.kind is Tuple && part.type_output.get_parent() == null {
@@ -147,7 +146,8 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     let selected = node.semantic_type.get_parent()
     if (selected != null && selected!.kind is Array &&
         !(kind is NewArray || kind is Borrow || kind is AddressOf || kind is Local ||
-            kind is Copy || kind is Move || kind is Call || kind is If || kind is SelectIndex || kind is SelectField)) {
+            kind is Copy || kind is Move || kind is Call || kind is If ||
+            kind is SelectIndex || kind is SelectTuple || kind is SelectField)) {
         return false
     }
     let symbol = node.symbol.get_parent()
@@ -252,7 +252,8 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             let slot: IrOperand = cursor!
             let item: IrNode = slot.definition.get_parent()!
             let position = tuple.components.get_at(index)
-            if !(item.result is Value) || item.semantic_type.get_parent() != position.target.get_parent() {
+            if (!(item.result is Value) || item.semantic_type.get_parent() != position.target.get_parent() ||
+                (semantic_owned_contents(item.semantic_type.get_parent()!) && !(item.kind is Move))) {
                 return false
             }
             index += 1u64
@@ -273,7 +274,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             let slot: IrOperand = cursor!
             let item: IrNode = slot.definition.get_parent()!
             if (!(item.result is Value) || item.semantic_type.get_parent() != element ||
-                (ir_transferred(element) && !(item.kind is Move))) {
+                (semantic_owned_contents(element) && !(item.kind is Move))) {
                 return false
             }
             cursor = slot.consumer.get_next()
@@ -322,7 +323,17 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
         let use: IrOperand = node.uses.get_first()!
         let sink: IrNode = use.consumer.get_parent()!
-        return sink.kind is Call || sink.kind is NewArray || sink.kind is Return || sink.kind is Yield || ((sink.kind is Store || sink.kind is ArrayPush) && sink.operands.get_last() == use)
+        return sink.kind is Call || sink.kind is NewTuple || sink.kind is NewArray || sink.kind is Return || sink.kind is Yield || ((sink.kind is Store || sink.kind is ArrayPush) && sink.operands.get_last() == use)
+    }
+    if kind is DropTuple || (kind is Copy && source.kind is Tuple) {
+        if (!(source.kind is Tuple) || !semantic_owned_contents(source) ||
+            !(input.result is Address || input.result is Place || ir_owner(input))) {
+            return false
+        }
+        if kind is DropTuple {
+            return node.result is None && (ir_owner(input) || ir_writable(input))
+        }
+        return node.result is Value && selected == source
     }
     if kind is FreeArray || kind is Copy || kind is ArrayLength || kind is ArrayCapacity {
         if !(source.kind is Array) || !(input.result is Address || input.result is Place || ir_array_temporary(input)) {
@@ -337,7 +348,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         return node.result is Value && selected!.kind is ScalarKind.U64
     }
     if kind is Load {
-        if source.kind is Array {
+        if semantic_aggregate(source.kind) && semantic_owned_contents(source) {
             return false
         }
         return (input.result is Address || input.result is Place) && node.result is Value && selected == source
@@ -355,7 +366,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
                 return false
             }
             if kind is ArrayPush {
-                return other == source.element.get_parent() && (!ir_transferred(other) || right.kind is Move)
+                return other == source.element.get_parent() && (!semantic_owned_contents(other) || right.kind is Move)
             }
             return semantic_integer_width(other.kind) != 0u64
         }
@@ -367,7 +378,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         if kind is Store {
             return (node.result is None && (input.result is Address || input.result is Place) && source == other &&
                 (input.kind is Local || ir_writable(input)) &&
-                (!ir_transferred(source) || right.kind is Move))
+                (!semantic_owned_contents(source) || right.kind is Move))
         }
         return (node.result is Value && input.result is Value &&
             ir_valid_binary(node.operation, source, other, selected!))
@@ -380,7 +391,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return node.result is None && source.kind is Unit
         }
         return (node.result is None && source == declaration.semantic_type &&
-            (!ir_transferred(source) || input.kind is Move))
+            (!semantic_owned_contents(source) || input.kind is Move))
     }
     if kind is Yield {
         let region: IrNode = node.parent.get_parent()!
@@ -391,7 +402,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return source.kind is Bool
         }
         let choice: IrNode = region.parent.get_parent()!
-        return source == choice.semantic_type.get_parent() && (!ir_transferred(source) || input.kind is Move)
+        return source == choice.semantic_type.get_parent() && (!semantic_owned_contents(source) || input.kind is Move)
     }
     if !(node.result is Value) {
         return false
