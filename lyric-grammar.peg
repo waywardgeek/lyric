@@ -94,7 +94,8 @@ FunctionDecl <- Visibility ("final" / "ffi" / ("extern" StringLiteral))? "func" 
 FunctionName <- QualifiedName
 Parameters <- "(" (ParameterList)? ")"
 ParameterList <- Parameter ("," Parameter)* (",")?
-Parameter <- "self" (":" Type)? / Ident ":" Type
+Parameter <- AccessMode "self" ":" Type / "self" (":" Type)? / "var" Ident ":" Type / ("const")? Ident ":" Type ("=" Expr)?
+AccessMode <- "var" / "const"
 TypeParams <- "<" TypeParam ("," TypeParam)* TypeClose
 TypeParam <- Ident (":" QualifiedName)?
 WhereClause <- "where" Requirement ("," Requirement)*
@@ -121,8 +122,8 @@ TypeArgs <- "<" Type ("," Type)* TypeClose
 TypeClose <- ">"
 ArrayType <- "[" Type "]"
 ParenthesizedType <- "(" Type ("," (Type ("," Type)* (",")?)?)? ")"
-FunctionType <- "fn" "(" (TypeList)? ")" "->" Type
-TypeList <- Type ("," Type)* (",")?
+FunctionType <- "fn" "(" (FunctionInput ("," FunctionInput)* (",")?)? ")" "->" Type
+FunctionInput <- (AccessMode)? Type
 Block <- "{" SepOpt (Statement (Sep Statement)* (Sep)?)? "}"
 PrepareStmt <- "prepare" Block
 Statement <- PrepareStmt / LocalBinding / ReturnStmt / YieldStmt / BreakStmt / ContinueStmt / WhileStmt / ForStmt / Block / ExpressionStmt
@@ -151,7 +152,10 @@ PrefixExpr <- ("-" / "!-" / "!" / "copy" / ReferencePrefix) PrefixExpr / Postfix
 PostfixExpr <- Primary (PostfixPart)*
 PostfixPart <- GenericSuffix / CallSuffix / MemberSuffix / IndexSuffix / CastSuffix / VariantTest / "!" / "?"
 CallSuffix <- "(" (ArgumentList)? ")"
-ArgumentList <- Expr ("," Expr)* (",")?
+ArgumentList <- (NamedArguments / PositionalArgument ("," PositionalArgument)* ("," NamedArguments)?) (",")?
+PositionalArgument <- !(Ident ":") Expr
+NamedArguments <- NamedArgument ("," NamedArgument)*
+NamedArgument <- Ident ":" Expr
 MemberSuffix <- "." (TupleIndex / Ident)
 TupleIndex <- Digit (Digit)*
 GenericSuffix <- BindingArgs &("(" / ".")
@@ -164,7 +168,7 @@ Literal <- FString / TripleStringLiteral / StringLiteral / ByteLiteral / SymbolL
 UnitExpr <- "(" ")"
 ParenthesizedExpr <- "(" Expr ")"
 TupleExpr <- "(" Expr "," (Expr ("," Expr)* (",")?)? ")"
-ArrayExpr <- "[" (ArgumentList)? "]"
+ArrayExpr <- "[" (Expr ("," Expr)* (",")?)? "]"
 DictExpr <- "{" SepOpt (DictEntries)? "}"
 DictEntries <- DictEntry (MemberSep DictEntry)* (MemberSep)?
 DictEntry <- Expr ":" Expr
@@ -173,7 +177,7 @@ FieldValues <- FieldValue (MemberSep FieldValue)* (MemberSep)?
 FieldValue <- Ident ":" Expr
 ClosureExpr <- "(" (ClosureParams)? ")" "->" Type Block
 ClosureParams <- ClosureParam ("," ClosureParam)* (",")?
-ClosureParam <- Ident ":" Type
+ClosureParam <- (AccessMode)? Ident ":" Type
 IfExpr <- "if" Condition Block (NLs "else" (IfExpr / Block))?
 Condition <- HeaderExpr
 MatchTypeExpr <- "matchtype" (MatchTypeParams)? HeaderExpr "{" SepOpt (MatchTypeArm (Sep MatchTypeArm)* (Sep)?)? "}"
