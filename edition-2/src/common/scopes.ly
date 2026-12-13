@@ -218,6 +218,7 @@ func semantic_unwrap(node: SyntaxNode) -> SyntaxNode
 
 // User arguments omit the implicit receiver of a class function. The ordered
 // parameter relationship remains authoritative for signatures and substitutions.
+func semantic_has_receiver(function: SemanticSymbol) -> bool
 func semantic_explicit_parameters(function: SemanticSymbol) -> SemanticSymbol?
 
 // Constructor identity follows function -> member scope -> class, never spelling

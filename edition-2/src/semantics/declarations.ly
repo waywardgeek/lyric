@@ -136,6 +136,7 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode) -> Result<unit> {
     let function = declaration.declared_symbol.get_parent()!
     let class_owner = function.scope.get_parent()!.class_owner.get_parent()
+    let instance_required = class_owner != null && class_owner!.kind is SymbolKind.Class
     // Qualified members do not enter lexical lookup. Method scopes see globals.
     let scope = SemanticScope(analysis, analysis.global_scope.get_child()!, function)
     let name_node: SyntaxNode = declaration.children.get_first()!
@@ -144,7 +145,7 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
     while child != null {
         let part: SyntaxNode = child!
         if (part.kind is SyntaxKind.Parameters) {
-            if class_owner != null && part.children.get_first() == null {
+            if instance_required && part.children.get_first() == null {
                 return Result<unit>.Err(semantic_error(analysis, source,
                     part.span.start, 306u32, "Unsupported semantic construct: Parameter."))
             }
@@ -153,7 +154,9 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
                 let node: SyntaxNode = parameter_node!
                 let name = semantic_name(source, node)
                 semantic_unique(analysis, source, scope, node, name)?
-                if class_owner != null && parameter_node == part.children.get_first() {
+                let first_member_parameter = class_owner != null && parameter_node == part.children.get_first()
+                if (first_member_parameter && (instance_required ||
+                    (name == `self` && node.children.get_count() == 0))) {
                     if name != `self` || node.children.get_count() != 0 {
                         return Result<unit>.Err(semantic_error(analysis, source,
                             node.span.start, 306u32, "Unsupported semantic construct: Parameter."))
@@ -172,6 +175,11 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
                 let mode = semantic_acquisition(source, type_node)
                 let parameter_type = semantic_read_type(analysis, source, scope,
                     semantic_acquired_node(source, type_node))?
+                if (class_owner != null && name == `self` &&
+                    (!first_member_parameter || parameter_type != class_owner!.semantic_type)) {
+                    return Result<unit>.Err(semantic_error(analysis, source,
+                        node.span.start, 304u32, "Receiver must be first and match the enclosing type."))
+                }
                 let parameter = SemanticSymbol(scope, node, name, SymbolKind.Parameter,
                     parameter_type, false)
                 parameter.acquisition = mode
@@ -182,7 +190,7 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
         } else if (part.kind is SyntaxKind.ResultType) {
             function.semantic_type = semantic_read_type(analysis, source, scope,
                 part.children.get_first()!)?
-        } else if (class_owner != null && part.kind is SyntaxKind.Modifier
+        } else if (instance_required && part.kind is SyntaxKind.Modifier
             && semantic_text(source, part, "final")) {
             is_final = true
         } else if (!(part.kind is SyntaxKind.Block) && !(part.kind is SyntaxKind.Visibility)) {
@@ -208,7 +216,7 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
         }
         // Validate all refusals before attaching the role.
         owner.finalizer.insert(function)
-    } else if class_owner != null && function.name == class_owner!.name {
+    } else if instance_required && function.name == class_owner!.name {
         // Construction produces the allocated handle, not a body result.
         if !(function.semantic_type!.kind is ScalarKind.Unit) {
             return Result<unit>.Err(semantic_error(analysis, source,
@@ -462,10 +470,6 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                 while member != null {
                     let part: SyntaxNode = member!
                     if part.kind is SyntaxKind.Function {
-                        if node.kind is SyntaxKind.Struct {
-                            return Result<unit>.Err(semantic_error(analysis, file,
-                                part.span.start, 306u32, "Unsupported struct method."))
-                        }
                         semantic_signature(analysis, file, part)?
                     }
                     member = part.parent.get_next()

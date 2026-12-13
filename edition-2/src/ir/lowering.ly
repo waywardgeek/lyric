@@ -39,8 +39,10 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
             declaration = node.parent.get_next()
             if node.kind is SyntaxKind.Function {
                 ir_declare_body(program, node)?
-            } else if node.kind is SyntaxKind.Class {
-                ir_declare_body(program, node)?
+            } else if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
+                if node.kind is SyntaxKind.Class {
+                    ir_declare_body(program, node)?
+                }
                 var member: SyntaxNode? = node.children.get_first()
                 while member != null {
                     let part: SyntaxNode = member!
@@ -87,6 +89,11 @@ func schedule_input(work: ref [LowerTask], region: IrNode, argument: SyntaxNode,
         schedule(ref work, LowerStep.Expression, region, argument.children.get_first()!)
         return
     }
+    schedule_actual(ref work, region, argument, formal)
+}
+
+func schedule_actual(work: ref [LowerTask], region: IrNode, argument: SyntaxNode,
+    formal: SemanticSymbol?) {
     let address = formal != null && (!(formal!.acquisition is Value) ||
         (formal!.semantic_type != null && (formal!.semantic_type!.kind is Tuple || formal!.semantic_type!.kind is Struct) && argument.fact!.category is Place))
     let step = if address { LowerStep.Address } else { LowerStep.Expression }
@@ -818,14 +825,16 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                             continue
                         }
                         let method = callee.binding.get_child()!.symbol.get_parent()!
-                        let call = IrNode(function, IrKind.Call, IrRole.None, IrResult.Value, selected, expression)
-                        ir_select(call, method)?
-                        // Evaluate the receiver child, but advance from the callee:
-                        // its next sibling is the first explicit argument.
-                        work.push(LowerTask { step: LowerStep.Input, region: region,
-                            syntax: callee, consumer: call, parameter: method.parameters.get_first(), depth: 0u64 })
-                        schedule(ref work, LowerStep.Expression, region, callee.children.get_first()!)
-                        continue
+                        if semantic_has_receiver(method) {
+                            let call = IrNode(function, IrKind.Call, IrRole.None, IrResult.Value, selected, expression)
+                            ir_select(call, method)?
+                            // Evaluate the receiver child, but advance from the callee:
+                            // its next sibling is the first explicit argument.
+                            work.push(LowerTask { step: LowerStep.Input, region: region,
+                                syntax: callee, consumer: call, parameter: method.parameters.get_first(), depth: 0u64 })
+                            schedule_actual(ref work, region, callee.children.get_first()!, method.parameters.get_first())
+                            continue
+                        }
                     }
                     target = callee.binding.get_child()!.symbol.get_parent()!
                     argument = callee.parent.get_next()

@@ -5,7 +5,7 @@ import "common"
 
 func semantic_constructor(function: SemanticSymbol) -> SemanticSymbol? {
     let owner = function.scope.get_parent()!.class_owner.get_parent()
-    if owner != null && function.name == owner!.name {
+    if owner != null && owner!.kind is SymbolKind.Class && function.name == owner!.name {
         return owner
     }
     return null

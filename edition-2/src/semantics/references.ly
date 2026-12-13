@@ -53,6 +53,9 @@ func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
     // Permission follows the selected storage, even for a field whose receiver
     // is a computed expression rather than a named local.
     if mode is Acquisition.Ref && fact.read_only_storage {
+        if fact.semantic_type.kind is ScalarKind.Struct {
+            semantic_writable(analysis, source, plain, fact)?
+        }
         if plain.kind is SyntaxKind.Member {
             let receiver: SyntaxNode = plain.children.get_first()!
             if receiver.fact!.semantic_type.kind is Tuple || receiver.fact!.semantic_type.kind is Struct {

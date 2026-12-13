@@ -558,19 +558,37 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<SemanticFact> {
     let callee: SyntaxNode = node.children.get_first()!
     var selected_method: SemanticSymbol? = null
+    // Type selection has no runtime receiver, not even a synthetic empty value.
     if callee.kind is SyntaxKind.Member {
+        let base: SyntaxNode = callee.children.get_first()!
+        if base.kind is SyntaxKind.Name {
+            let symbol = scope_lookup_at(scope, semantic_name(source, base), base.span.start.offset)
+            if symbol != null && symbol!.kind is SymbolKind.Struct {
+                let member = symbol!.member_scope.get_child()!.symbols.get(semantic_name(source, callee))
+                if (member == null || !(member!.kind is SymbolKind.Function) ||
+                    semantic_has_receiver(member!)) {
+                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                        semantic_position(source, callee), 304u32, "Expected a static struct method."))
+                }
+                IdentifierBinding(const ref base, symbol!)
+                selected_method = member
+            }
+        }
+    }
+    if callee.kind is SyntaxKind.Member && selected_method == null {
         let receiver: SyntaxNode = callee.children.get_first()!
         let receiver_fact = semantic_expression(analysis, source, scope, receiver, null)?
         if receiver_fact.semantic_type.kind is ScalarKind.Array {
             return semantic_array_method(analysis, source, scope, node, callee, receiver_fact)
         }
-        if !(receiver_fact.semantic_type.kind is ScalarKind.Class) {
+        let record = receiver_fact.semantic_type.kind is ScalarKind.Struct
+        if !record && !(receiver_fact.semantic_type.kind is ScalarKind.Class) {
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 semantic_position(source, callee), 329u32, "Unknown class method."))
         }
         let owner = receiver_fact.semantic_type.class_symbol.get_child()!
         let member_name = semantic_name(source, callee)
-        if member_name == `destroy` {
+        if !record && member_name == `destroy` {
             if callee.parent.get_next() != null {
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,
                     semantic_position(source, callee), 303u32, "Destruction expects no arguments."))
@@ -595,12 +613,27 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         }
         let member = owner.member_scope.get_child()!.symbols.get(member_name)
         if (member == null || !(member!.kind is SymbolKind.Function) ||
-            member_name == owner.name) {
+            (!record && member_name == owner.name)) {
             let class_name = owner.name.get_name()
             let method_name = member_name.get_name()
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 semantic_position(source, callee), 329u32,
                 f"No instance method '{method_name}' exists on {class_name}."))
+        }
+        if record {
+            if !semantic_has_receiver(member!) {
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    semantic_position(source, callee), 304u32, "Static method requires a type name."))
+            }
+            let required_mode = member!.parameters.get_first()!.acquisition
+            let mode = semantic_acquisition(source, semantic_unwrap(receiver))
+            if required_mode is Acquisition.Value {
+                semantic_writable(analysis, source, receiver, receiver_fact)?
+            } else if !((required_mode is Acquisition.Ref && mode is Acquisition.Ref) ||
+                (required_mode is Acquisition.ConstRef && mode is Acquisition.ConstRef)) {
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    semantic_position(source, receiver), 325u32, "Receiver acquisition does not match."))
+            }
         }
         // Fields can be initialized individually, but a method receives the
         // whole instance. Partial constructor self must not escape this way.
@@ -645,7 +678,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     }
     let count = node.children.get_count() - 1u64
     var required = function!.parameters.get_count()
-    if function!.scope.get_parent()!.class_owner.get_parent() != null {
+    if semantic_has_receiver(function!) {
         required -= 1u32
     }
     if count != required {

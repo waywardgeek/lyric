@@ -522,6 +522,11 @@ func semantic_function_body(analysis: SemanticAnalysis, source: SourceFile,
         body = child.parent.get_next()
     }
     if body == null {
+        let owner = function.scope.get_parent()!.class_owner.get_parent()
+        if owner != null && owner!.kind is SymbolKind.Struct {
+            return Result<unit>.Err(semantic_error(analysis, source,
+                declaration.span.start, 342u32, "Missing struct method implementation."))
+        }
         return Result<unit>.Err(semantic_unsupported(analysis, source, declaration))
     }
     let constructor = semantic_constructor(function)

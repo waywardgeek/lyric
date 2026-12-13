@@ -138,9 +138,9 @@ func emission_translation_unit(compilation: Compilation, output: ref [u8]) -> Re
 }
 
 // Preserve the pointee qualifier through local aliases as well as formals.
-// C const on an array descriptor would not protect the elements it points to.
+// Aggregate permission follows IR projections, including separately stored payloads.
 func emission_const_scalar(symbol: SemanticSymbol) -> bool {
-    return (symbol.acquisition is Acquisition.ConstRef) && !(symbol.semantic_type!.kind is ScalarKind.Array)
+    return (symbol.acquisition is Acquisition.ConstRef) && !semantic_aggregate(symbol.semantic_type!.kind)
 }
 
 // The arena determines declaration scope only. Order is the structured tree;

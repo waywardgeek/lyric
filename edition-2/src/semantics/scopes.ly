@@ -172,11 +172,18 @@ func semantic_position(source: SourceFile, node: SyntaxNode) -> Position {
     return position
 }
 
+// A member scope also contains static functions, which have no hidden argument.
+func semantic_has_receiver(function: SemanticSymbol) -> bool {
+    let first = function.parameters.get_first()
+    return (first != null && first!.name == `self` &&
+        function.scope.get_parent()!.class_owner.get_parent() != null)
+}
+
 // Constructor self belongs to fresh storage, not an explicit actual argument.
 // Instance-method receiver substitution is handled separately from this suffix.
 func semantic_explicit_parameters(function: SemanticSymbol) -> SemanticSymbol? {
     let first = function.parameters.get_first()
-    if function.scope.get_parent()!.class_owner.get_parent() != null {
+    if semantic_has_receiver(function) {
         return first!.parameter_function.get_next()
     }
     return first
