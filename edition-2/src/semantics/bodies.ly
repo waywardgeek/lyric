@@ -599,12 +599,21 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
                     }
                     next_member = member.parent.get_next()
                 }
-            } else if declaration.declared_symbol.get_parent() != null {
+            } else if (declaration.declared_symbol.get_parent() != null &&
+                declaration.declared_symbol.get_parent()!.kind is SymbolKind.Function) {
                 semantic_function_body(analysis, source, declaration)?
             }
             current = declaration.parent.get_next()
         }
         current_source = source.sources.get_next()
+    }
+    // Checking the tail may append work. Advance only after the body returns.
+    var pending = analysis.instances.get_first()
+    while pending != null {
+        let instance = pending!
+        let function = instance.callable.get_child()!
+        semantic_function_body(analysis, function.declaring_source.get_parent()!, function.declaration.get_child()!)?
+        pending = instance.discovery.get_next()
     }
     ir_program(analysis)?
     let program = analysis.ir.get_child()!

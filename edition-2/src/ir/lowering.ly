@@ -37,7 +37,8 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
         while declaration != null {
             let node: SyntaxNode = declaration!
             declaration = node.parent.get_next()
-            if node.kind is SyntaxKind.Function && node.declared_symbol.get_parent() != null {
+            if (node.kind is SyntaxKind.Function && node.declared_symbol.get_parent() != null &&
+                node.declared_symbol.get_parent()!.kind is SymbolKind.Function) {
                 ir_declare_body(program, node)?
             } else if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
                 if node.kind is SyntaxKind.Class {
@@ -55,6 +56,13 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
             }
         }
         current = source.sources.get_next()
+    }
+    var pending = program.analysis.get_parent()!.instances.get_first()
+    while pending != null {
+        let instance = pending!
+        let function = instance.callable.get_child()!
+        ir_declare_body(program, function.declaration.get_child()!)?
+        pending = instance.discovery.get_next()
     }
     return Result<unit>.Ok(())
 }

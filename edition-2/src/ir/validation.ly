@@ -36,7 +36,8 @@ func ir_validate_program(program: IrProgram) -> Result<unit> {
         while selected != null {
             let symbol: SemanticSymbol = selected!
             let body = symbol.ir_body.get_child()
-            if body == null || body!.program.get_parent() != program {
+            if (!(symbol.kind is SymbolKind.Template) &&
+                (body == null || body!.program.get_parent() != program)) {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing IR function"))
             }
             selected = symbol.declaring_source.get_next()

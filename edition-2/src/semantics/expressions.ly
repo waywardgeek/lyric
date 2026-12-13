@@ -655,10 +655,14 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         }
         selected_method = member
     }
-    if !(callee.kind is SyntaxKind.Name) && selected_method == null {
+    var named = callee
+    if callee.kind is SyntaxKind.Generic {
+        named = callee.children.get_first()!
+    }
+    if !(named.kind is SyntaxKind.Name) && selected_method == null {
         return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, callee))
     }
-    let name = semantic_name(source, callee)
+    let name = semantic_name(source, named)
     var function: SemanticSymbol? = selected_method
     if function == null {
         function = scope_lookup_at(scope, name, node.span.start.offset)
@@ -667,6 +671,23 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         let spelling = name.get_name()
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
             semantic_position(source, callee), 301u32, f"Unknown name '{spelling}'."))
+    }
+    if callee.kind is SyntaxKind.Generic {
+        if !(function!.kind is SymbolKind.Template) {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                callee.span.start, 304u32, "Expected a generic function."))
+        }
+        var key = TypeKey { tag: 0u64, element: null, nominal: null, parts: [] }
+        let arguments: SyntaxNode = named.parent.get_next()!
+        var current = arguments.children.get_first()
+        while current != null {
+            let part: SyntaxNode = current!
+            let argument_type = semantic_read_type(analysis, source, scope, part)?
+            key.parts.push(argument_type)
+            current = part.parent.get_next()
+        }
+        semantic_specialize(analysis, source, scope, callee, function!, key)?
+        function = callee.binding.get_child()!.symbol.get_parent()
     }
     if function!.finalizer_owner.get_parent() != null {
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -699,7 +720,9 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             semantic_position(source, callee), 303u32,
             f"Function '{spelling}' expects {required} argument(s), got {count}."))
     }
-    IdentifierBinding(callee, function!)
+    if !(callee.kind is SyntaxKind.Generic) {
+        IdentifierBinding(callee, function!)
+    }
     if function!.builtin is BuiltinKind.Length || function!.builtin is BuiltinKind.Capacity {
         let argument: SyntaxNode = callee.parent.get_next()!
         let fact = semantic_expression(analysis, source, scope, argument, null)?

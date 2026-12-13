@@ -265,6 +265,17 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
     let instance_required = class_owner != null && class_owner!.kind is SymbolKind.Class
     // Qualified members do not enter lexical lookup. Method scopes see globals.
     let scope = SemanticScope(analysis, analysis.global_scope.get_child()!, function)
+    let instance = function.specialization.get_parent()
+    if instance != null {
+        let concrete = instance!
+        var binder = semantic_binders(concrete.template.get_parent()!).children.get_first()
+        for argument in concrete.arguments {
+            let name = semantic_name(source, binder!)
+            let bound = SemanticSymbol(scope, null, name, SymbolKind.Type, argument, false)
+            let position: SyntaxNode = binder!
+            binder = position.parent.get_next()
+        }
+    }
     let name_node: SyntaxNode = declaration.children.get_first()!
     var is_final = false
     var child: SyntaxNode? = name_node.parent.get_next()
@@ -555,7 +566,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                     semantic_position(file, node), 306u32,
                     "Unsupported top-level semantic construct."))
             }
-            let name_node = node.children.get_first()!
+            let name_node: SyntaxNode = node.children.get_first()!
             if name_node.kind is SyntaxKind.Member {
                 declaration = node.parent.get_next()
                 continue
@@ -566,7 +577,12 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
             }
             let name = semantic_name(file, name_node)
             semantic_unique(analysis, file, global, name_node, name)?
-            let function = SemanticSymbol(global, node, name, SymbolKind.Function,
+            var function_kind = SymbolKind.Function
+            let next = name_node.parent.get_next()
+            if next != null && next!.kind is SyntaxKind.TypeParameters {
+                function_kind = SymbolKind.Template
+            }
+            let function = SemanticSymbol(global, node, name, function_kind,
                 canonical_type(table, ScalarKind.Unit), false)
             file.body_owners.prepend(function)
             declaration = node.parent.get_next()
@@ -603,7 +619,11 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                     member = part.parent.get_next()
                 }
             } else if node.kind is SyntaxKind.Function && node.declared_symbol.get_parent() != null {
-                semantic_signature(analysis, file, node)?
+                if node.declared_symbol.get_parent()!.kind is SymbolKind.Template {
+                    semantic_template(analysis, file, node)?
+                } else {
+                    semantic_signature(analysis, file, node)?
+                }
             }
             declaration = node.parent.get_next()
         }
