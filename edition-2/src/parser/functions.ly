@@ -33,6 +33,12 @@ func parse_function(source: SourceFile, state: ref ParseState) -> Result<SyntaxN
     parse_expect(source, ref state, ref PARSE_OPEN_PAREN)?
     let parameters = parse_wrapper(source, ref state, SyntaxKind.Parameters)
     while !parse_at(source, ref state, ref PARSE_CLOSE_PAREN) {
+        let parameter_start = parse_position(source, ref state)
+        var access: SyntaxNode? = null
+        if parse_at(source, ref state, ref ST_VAR) {
+            access = parse_leaf(parse_current(source, ref state), SyntaxKind.Modifier)
+            state.index = state.index + 1u64
+        }
         let token = parse_current(source, ref state)
         let self_parameter = parse_at(source, ref state, ref FUN_SELF)
         if !self_parameter && !parse_identifier(source, ref state) {
@@ -40,12 +46,19 @@ func parse_function(source: SourceFile, state: ref ParseState) -> Result<SyntaxN
         }
         state.index = state.index + 1u64
         let parameter = parse_leaf(token, SyntaxKind.Parameter)
-        if !self_parameter || parse_at(source, ref state, ref PARSE_COLON) {
+        if access != null || !self_parameter || parse_at(source, ref state, ref PARSE_COLON) {
             parse_expect(source, ref state, ref PARSE_COLON)?
             let annotation = parse_type(source, ref state, true)?
-            parameter.children.append(annotation)
+            if access != null {
+                let parameter_access: SyntaxNode = access!
+                parameter_access.children.append(annotation)
+                parse_finish_span(source, ref state, parameter_access, parameter_start)
+                parameter.children.append(parameter_access)
+            } else {
+                parameter.children.append(annotation)
+            }
         }
-        parse_finish_span(source, ref state, parameter, parameter.span.start)
+        parse_finish_span(source, ref state, parameter, parameter_start)
         parameters.children.append(parameter)
         if !parse_take(source, ref state, ref PARSE_COMMA) {
             break

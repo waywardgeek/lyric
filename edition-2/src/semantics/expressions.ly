@@ -728,12 +728,29 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         result_type!, ValueCategory.Value, absent))
 }
 
+// During migration the signature distinguishes a declaration modifier from
+// an older explicit acquisition. Both select the same storage in IR.
+func semantic_parameter_modifier(target: SemanticSymbol) -> bool {
+    let declaration = target.declaration.get_child()
+    if declaration == null { return false }
+    let annotation = declaration!.children.get_first()
+    return annotation != null && annotation!.kind is SyntaxKind.Modifier
+}
+
 // A reference preserves storage identity. Only a value may widen.
 func semantic_input(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, value: SyntaxNode, target: SemanticSymbol) -> Result<SemanticFact> {
     let expected = target.semantic_type!
     let mode = semantic_acquisition(source, value)
     let required_mode = target.acquisition
+    if required_mode is Acquisition.Ref && semantic_parameter_modifier(target) {
+        let storage = semantic_reference(analysis, source, scope, value, required_mode)?
+        if storage.semantic_type != expected {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                semantic_position(source, value), 325u32, "Writable argument type must match exactly."))
+        }
+        return Result<SemanticFact>.Ok(storage)
+    }
     if (!(required_mode is Acquisition.Value)
         && !((required_mode is Acquisition.Ref && mode is Acquisition.Ref)
             || (required_mode is Acquisition.ConstRef && mode is Acquisition.ConstRef))) {

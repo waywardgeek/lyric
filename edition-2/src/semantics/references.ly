@@ -5,6 +5,9 @@ import "common"
 // types describe the selected value; permission remains on its binding/use.
 func semantic_acquisition(source: SourceFile, node: SyntaxNode) -> Acquisition {
     let plain = semantic_unwrap(node)
+    if plain.kind is SyntaxKind.Modifier && semantic_text(source, plain, "var") {
+        return Acquisition.Ref
+    }
     if plain.kind is SyntaxKind.Unary || plain.kind is SyntaxKind.TypePrefix {
         if semantic_text(source, plain, "ref") {
             return Acquisition.Ref
