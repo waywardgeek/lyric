@@ -112,7 +112,7 @@ func ir_valid_destruction(function: IrFunction, owner: SemanticSymbol) -> bool {
         }
         let place: IrNode = next!
         next = place.parent.get_next()
-        if (next == null || !(next!.kind is FreeArray || next!.kind is DropRecord) ||
+        if (next == null || !(next!.kind is FreeArray || next!.kind is DropRecord || next!.kind is Unref) ||
             next!.operands.get_first()!.definition.get_parent() != place) {
             return false
         }

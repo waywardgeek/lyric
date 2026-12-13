@@ -342,14 +342,16 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     if kind is AddressOf {
         return node.result is Address && selected == source && (input.result is Place || ir_array_temporary(input) || ((source.kind is Tuple || source.kind is Struct) && input.result is Value))
     }
+    // Resolve a deferred field slot at the operation, not across intervening calls.
+    let slot = input.result is Address || (input.kind is SelectField && input.result is Place)
     if kind is Ref {
-        return (ir_counted(source) && input.result is Address &&
+        return (ir_counted(source) && slot &&
             node.result is Value && selected == source)
     }
     if kind is Unref {
         // Release an owner or replace a writable slot, never borrowed self.
         return (ir_counted(source) && node.result is None &&
-            (ir_owner(input) || (!(input.kind is Local) && input.result is Address && ir_writable(input))))
+            (ir_owner(input) || (!(input.kind is Local) && slot && ir_writable(input))))
     }
     if kind is Move {
         if (!(node.result is Value) || source != selected || !ir_owner(input) ||
