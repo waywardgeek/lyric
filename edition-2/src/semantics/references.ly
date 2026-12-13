@@ -91,7 +91,8 @@ func semantic_fresh_aggregate(source: SourceFile, node: SyntaxNode) -> bool {
     let plain = semantic_unwrap(node)
     if (plain.kind is SyntaxKind.Array || plain.kind is SyntaxKind.String
         || plain.kind is SyntaxKind.Tuple || plain.kind is SyntaxKind.Record
-        || plain.kind is SyntaxKind.Call || plain.kind is SyntaxKind.If) {
+        || plain.kind is SyntaxKind.Call || plain.kind is SyntaxKind.If
+        || plain.kind is SyntaxKind.MatchType) {
         return true
     }
     return plain.kind is SyntaxKind.Unary && semantic_text(source, plain, "copy")

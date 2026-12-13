@@ -71,7 +71,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // before the next task consumes its value. Earlier inputs already belong to
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
-    Block, Statement, Expression, Address, Input, Choice, ResultValue, FinishCall, FinishBinding,
+    Block, Statement, Expression, Address, Input, Choice, ResultValue, FinishResult, FinishBinding,
     BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
 struct LowerTask {
@@ -361,7 +361,16 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 if node.fact != null && last != null {
                     tail = last!.kind is SyntaxKind.ExpressionStatement || last!.kind is SyntaxKind.If
                 }
-                if region == body {
+                // A selected arm is inline: no runtime region or Yield. Transfers
+                // already clean their owners; only retire bookkeeping afterward.
+                let parent = node.parent.get_parent()
+                if parent != null && parent!.kind is SyntaxKind.MatchArm {
+                    var exit = LowerStep.FinishStatement
+                    if tail && node.semantic_continues {
+                        exit = LowerStep.FinishResult
+                    }
+                    schedule_exit(work, exit, region, node, len(owners))
+                } else if region == body {
                     if node.semantic_continues {
                         schedule(work, LowerStep.Fallthrough, region, node)
                     }
@@ -607,9 +616,14 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 owners.truncate(task.depth)
                 ir_end(region, node, IrKind.Yield, value, expected)?
             }
-            FinishCall => {
-                // The result (including a constructor's allocation) is already
-                // secure. Drop only the argument suffix, not that last owner.
+            FinishResult => {
+                // A borrowed arm tail needs an independent snapshot before its
+                // backing locals disappear. Call results are already secure.
+                if node.kind is SyntaxKind.Block && value!.result is Address {
+                    ir_stage_copy(region, value!, node, owners)?
+                    value = region.children.get_last()!
+                }
+                // Drop the suffix except for the result, which remains live.
                 let owned = ir_owner(value!)
                 if owned {
                     owners.truncate(len(owners) - 1u64)
@@ -746,6 +760,11 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
             }
             Expression => {
                 let expression = semantic_acquired_node(source, node)
+                if expression.kind is SyntaxKind.MatchType {
+                    let arm: SyntaxNode = expression.children.get_at(expression.fact!.selected_arm)
+                    schedule(work, LowerStep.Block, region, arm.children.get_last()!)
+                    continue
+                }
                 if expression.kind is SyntaxKind.If || semantic_logical(source, expression) {
                     schedule(work, LowerStep.Choice, region, expression)
                     schedule(work, LowerStep.Expression, region, expression.children.get_first()!)
@@ -856,7 +875,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                         if semantic_has_receiver(method) {
                             let call = IrNode(function, IrKind.Call, IrRole.None, IrResult.Value, selected, expression)
                             ir_select(call, method)?
-                            schedule_exit(work, LowerStep.FinishCall, region, expression, len(owners))
+                            schedule_exit(work, LowerStep.FinishResult, region, expression, len(owners))
                             // Evaluate the receiver child, but advance from the callee:
                             // its next sibling is the first explicit argument.
                             work.push(LowerTask { step: LowerStep.Input, region: region,
@@ -885,7 +904,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 let operation = IrNode(function, kind, IrRole.None, IrResult.Value, result_type, expression)
                 if target != null {
                     ir_select(operation, target!)?
-                    schedule_exit(work, LowerStep.FinishCall, region, expression, len(owners))
+                    schedule_exit(work, LowerStep.FinishResult, region, expression, len(owners))
                     let owner = semantic_constructor(target!)
                     if owner != null {
                         // Reserve operand zero now, but do not execute allocation yet.

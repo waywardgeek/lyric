@@ -157,6 +157,7 @@ func SemanticFact.SemanticFact(self, semantic_type: SemanticType,
     self.read_only_storage = false
     self.array_operation = ArrayOperation.None
     self.object_operation = ObjectOperation.None
+    self.selected_arm = 0u32
 }
 
 func semantic_array_leaf(t: SemanticType) -> SemanticType {

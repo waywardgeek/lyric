@@ -339,7 +339,7 @@ func semantic_unwrap(node: SyntaxNode) -> SyntaxNode {
     return current
 }
 
-func semantic_value_if(analysis: SemanticAnalysis, source: SourceFile,
+func semantic_value_choice(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, expected: SemanticType?) -> Result<SemanticFact> {
     var current: SemanticScope? = scope
     var function: SemanticSymbol? = null
@@ -351,7 +351,12 @@ func semantic_value_if(analysis: SemanticAnalysis, source: SourceFile,
         current = current!.lexical_parent.get_parent()
     }
     assert(function != null)
-    let continues = semantic_if(analysis, source, scope, function!, node, expected, true)?
+    var continues = false
+    if node.kind is SyntaxKind.MatchType {
+        continues = semantic_match_type(analysis, source, scope, function!, node, expected, true)?
+    } else {
+        continues = semantic_if(analysis, source, scope, function!, node, expected, true)?
+    }
     if !continues {
         // Expression-wide never/transfer propagation is not part of this chapter.
         return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, node))
@@ -424,7 +429,9 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
             ExpressionStatement => {
                 let expression: SyntaxNode = statement.children.get_first()!
                 let plain = semantic_unwrap(expression)
-                if !tail && plain.kind is SyntaxKind.If {
+                if !tail && plain.kind is SyntaxKind.MatchType {
+                    continues = semantic_match_type(analysis, source, scope, function, plain, null, false)?
+                } else if !tail && plain.kind is SyntaxKind.If {
                     continues = semantic_if(analysis, source, scope, function, plain, null, false)?
                 } else {
                     let context: SemanticType? = if tail { expected } else { null }

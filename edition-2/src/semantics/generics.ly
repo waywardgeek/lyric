@@ -157,15 +157,19 @@ struct TypeComparison {
     actual: SemanticType
 }
 
-func semantic_infer_shape(source: SourceFile, scope: SemanticScope,
-    pattern: SyntaxNode, actual: SemanticType) -> bool {
+func semantic_match_shape(source: SourceFile, scope: SemanticScope,
+    pattern: SyntaxNode, actual: SemanticType, exact: bool) -> bool {
     var work = [TypeComparison { pattern: pattern, actual: actual }]
     while len(work) != 0u64 {
         let top = len(work) - 1u64
         let node: SyntaxNode = work[top].pattern
         let value = work[top].actual
         work.truncate(top)
-        if node.kind is SyntaxKind.TypeName {
+        if exact && node.fact != null {
+            if node.fact!.semantic_type != value {
+                return false
+            }
+        } else if node.kind is SyntaxKind.TypeName {
             let binder = scope.symbols.get(semantic_name(source, node))
             if binder != null && binder!.kind is SymbolKind.Type {
                 if binder!.semantic_type != null && binder!.semantic_type != value {
@@ -228,7 +232,7 @@ func semantic_infer(analysis: SemanticAnalysis, source: SourceFile, scope: Seman
         let annotation = parameter!.declaration.get_child()!.children.get_first()!
         let pattern = semantic_parameter_type(origin, annotation)
         let actual = semantic_unwrap(value).fact!.semantic_type
-        if !semantic_infer_shape(origin, variables, pattern, actual) {
+        if !semantic_match_shape(origin, variables, pattern, actual, false) {
             break
         }
         argument = value.parent.get_next()
@@ -251,4 +255,101 @@ func semantic_infer(analysis: SemanticAnalysis, source: SourceFile, scope: Seman
             304u32, "Argument conflicts with generic parameter shape."))
     }
     return semantic_specialize(analysis, source, scope, callee, template, key)
+}
+
+// Pattern syntax has parser-bounded depth. Resolve every concrete leaf,
+// including those in shapes that cannot match and arms after a wildcard.
+func semantic_pattern_types(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, variables: SemanticScope, node: SyntaxNode) -> Result<unit> {
+    if node.kind is SyntaxKind.ArrayType || node.kind is SyntaxKind.TypeGroup {
+        var child = node.children.get_first()
+        while child != null {
+            let part: SyntaxNode = child!
+            semantic_pattern_types(analysis, source, scope, variables, part)?
+            child = part.parent.get_next()
+        }
+    } else if !(node.kind is SyntaxKind.Wildcard) {
+        if node.kind is SyntaxKind.TypeName && variables.symbols.get(semantic_name(source, node)) != null {
+            return Result<unit>.Ok(())
+        }
+        let concrete = semantic_read_type(analysis, source, scope, node)?
+        let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+        node.fact = SemanticFact(concrete, ValueCategory.Value, absent)
+    }
+    return Result<unit>.Ok(())
+}
+
+func semantic_match_type(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, function: SemanticSymbol, node: SyntaxNode,
+    expected: SemanticType?, value_mode: bool) -> Result<bool> {
+    let first: SyntaxNode = node.children.get_first()!
+    var subject: SyntaxNode = first
+    var position = 1u32
+    let variables = SemanticScope(analysis, scope, null)
+    if first.kind is SyntaxKind.TypeParameters {
+        var child = first.children.get_first()
+        while child != null {
+            let declaration: SyntaxNode = child!
+            let name = semantic_name(source, declaration)
+            semantic_unique(analysis, source, variables, declaration, name)?
+            let variable = SemanticSymbol(variables, declaration, name, SymbolKind.Type, null, false)
+            child = declaration.parent.get_next()
+        }
+        subject = first.parent.get_next()!
+        position += 1u32
+    }
+    let queried = semantic_query(analysis, source, scope, subject)?
+    var current = subject.parent.get_next()
+    while current != null {
+        let arm: SyntaxNode = current!
+        if !(arm.kind is SyntaxKind.MatchArm) || arm.children.get_count() != 2u32 {
+            return Result<bool>.Err(semantic_unsupported(analysis, source, arm))
+        }
+        semantic_pattern_types(analysis, source, scope, variables, arm.children.get_first()!)?
+        current = arm.parent.get_next()
+    }
+    current = subject.parent.get_next()
+    while current != null {
+        let arm: SyntaxNode = current!
+        let pattern = arm.children.get_first()!
+        let matched = pattern.kind is SyntaxKind.Wildcard || semantic_match_shape(source,
+            variables, pattern, queried.semantic_type, true)
+        // The header is not a lexical parent. Publish just this arm's bindings
+        // and clear scratch before any selected expression can be checked.
+        var parent = scope
+        if matched && first.kind is SyntaxKind.TypeParameters {
+            parent = SemanticScope(analysis, scope, null)
+        }
+        var entry = variables.symbols.get_first()
+        while entry != null {
+            let binder = entry!
+            if matched && binder.semantic_type != null {
+                let local = SemanticSymbol(parent, null, binder.name, SymbolKind.Type, binder.semantic_type, false)
+            }
+            binder.semantic_type = null
+            entry = binder.scope.get_next()
+        }
+        if matched {
+            let block = arm.children.get_last()!
+            if !(block.kind is SyntaxKind.Block) {
+                return Result<bool>.Err(semantic_unsupported(analysis, source, arm))
+            }
+            let continues = semantic_block(analysis, source, parent, function, block, expected, value_mode)?
+            let table = analysis.compilation.get_parent()!.types.get_parent()!
+            var result = canonical_type(table, ScalarKind.Unit)
+            if value_mode && continues {
+                result = block.fact!.semantic_type
+            }
+            let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+            let fact = SemanticFact(result, ValueCategory.Value, absent)
+            fact.selected_arm = position
+            node.fact = fact
+            node.semantic_continues = continues
+            return Result<bool>.Ok(continues)
+        }
+        current = arm.parent.get_next()
+        position += 1u32
+    }
+    return Result<bool>.Err(semantic_error(analysis, source, semantic_position(source, node),
+        346u32, "No matching type arm."))
 }

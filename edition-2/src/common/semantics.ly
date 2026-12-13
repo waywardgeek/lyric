@@ -101,6 +101,8 @@ value class SemanticFact {
     array_operation: ArrayOperation
     // Resolved object intrinsic; never retains an analysis-owned symbol.
     object_operation: ObjectOperation
+    // Zero-based child position for MatchType, otherwise unused.
+    selected_arm: u32
     func SemanticFact(self, semantic_type: SemanticType,
         category: ValueCategory, integer: IntegerConstant)
 }

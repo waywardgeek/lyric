@@ -399,8 +399,8 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
         let selected = semantic_acquired_node(source, node)
         return semantic_reference(analysis, source, scope, selected, mode)
     }
-    if node.kind is SyntaxKind.If {
-        return semantic_value_if(analysis, source, scope, node, expected)
+    if node.kind is SyntaxKind.If || node.kind is SyntaxKind.MatchType {
+        return semantic_value_choice(analysis, source, scope, node, expected)
     }
     if node.kind is SyntaxKind.Integer {
         return semantic_integer(analysis, source, node, node, false, expected)

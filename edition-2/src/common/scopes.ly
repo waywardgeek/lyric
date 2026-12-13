@@ -219,7 +219,7 @@ func semantic_preview_if(source: SourceFile, scope: SemanticScope,
 
 // Check a value conditional using the containing function reached through scope
 // relationships. Assignment snapshots are balanced on every success/error path.
-func semantic_value_if(analysis: SemanticAnalysis, source: SourceFile,
+func semantic_value_choice(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, expected: SemanticType?) -> Result<SemanticFact>
 
 // Parentheses/expression wrappers do not change whether a discarded if transfers.
