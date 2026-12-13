@@ -89,6 +89,14 @@ The receiver is evaluated once. An ordinary aggregate component read borrows its
 
 Keep reads and destinations distinct in IR. A selected address identifies the component's storage; obtaining an independent value from it is a separate read or copy operation. Do not move ownership out of a borrowed component merely because the backend can address it. Aggregate construction, selection, and cleanup must exercise the same ownership rules as their scalar, array, and object ingredients.
 
+### Looking ahead: tuple slices after the book
+
+Leave [compile-time tuple slices](../../lyric-language-spec.md#compile-time-tuple-slices) for a later chapter, after we finish executing the book. Do not use them to bootstrap the compiler. Keep `SelectTuple` relative to its typed receiver. Check the logical ordinal against the visible arity before selecting the canonical component. Today that ordinal is also the physical field number. Copy and cleanup concern the visible components; record layout concerns the entire backing type.
+
+A later chapter can intern a slice by base tuple, first position and count. For `v[1:3].0` on an ordinary tuple, keep the original record pointer and select `f1`. No runtime range or cast is needed. Casting an interior address to a shorter record can misalign later fields; even a prefix's trailing padding can overlap the next live field. An owned copy can reserve the full base layout but must copy and clean up only the visible range. Never use a whole-record store through a borrowed slice.
+
+This identity lets ordinary generic specialization distinguish successive tails without a second layout key. Follow the specification's `arity` example to `unit`. In the later chapter, check nested slices, hidden counted fields, writable versus read-only views and invalidation of the backing address. Inspect generated C to verify recursion passes the same pointer rather than copying shrinking tuples. These are future design notes, not new Chapter 10 checks.
+
 ### Destructuring introduces names
 
 Creating a local symbol, making its name visible and proving it has an initialized value are three different operations. Use the same block preparation as for an ordinary local. Branch assignment frames need stable scope membership, and a branch preview may need a component's type before checking reaches the declaration.

@@ -241,9 +241,47 @@ pair.0
 let (left, right) = pair
 ```
 
-Slice endpoints are half-open: low is included, high excluded. Missing low means zero; missing high means current length. Invalid indices or ranges fail a checked bounds operation. An empty range is valid. Strings support the same byte-range forms.
+For arrays and strings, slice endpoints are half-open: low is included, high excluded. Missing low means zero; missing high means current length. Invalid indices or ranges fail a checked bounds operation. An empty range is valid. Strings support the same byte-range forms.
 
-These forms define selection. Ordinary array slices produce independent array values; `ref array[low:high]` borrows a fixed-length window, as specified in Section 5. Borrowed windows require stable backing storage throughout their usable lifetime and bounds-check accesses within their fixed length. String is [u8]; writable byte/range borrows require mutable storage and obey the same array value and stable-borrow rules.
+These forms define selection. `array[low:high]` borrows a fixed-length window by default; `copy array[low:high]` produces an independent resizable array. See Section 5. Borrowed windows require stable backing storage throughout their usable lifetime and bounds-check accesses within their fixed length. String is [u8]; writable byte/range borrows require mutable storage and obey the same array value and stable-borrow rules.
+
+#### Compile-time tuple slices
+
+**Deferred until after execution of the Edition 2 book.** This design is for a later chapter, not a bootstrap requirement. Like an ordinary array slice, a nonempty tuple slice borrows storage by default. Its range is part of its static type.
+
+For a tuple or tuple slice `v` of visible arity `n`, `v[lo:hi]` selects positions `lo` through `hi - 1` in order. Omitted bounds mean zero and `n`, respectively. Require compile-time integer constants satisfying `0 <= lo <= hi <= n`. Reject nonconstant, negative, reversed and out-of-range bounds at compile time, even in unsafe mode. Select a single component with `v.0`, not `v[0]`.
+
+Evaluate the receiver once, even for an empty range. An empty range yields `unit` with no storage borrow. A singleton range still has one position, not the component's scalar type. A full range preserves the input type. `unit` itself cannot be sliced or indexed.
+
+**Identity.** A proper nonempty slice has the canonical key `TupleSlice(B, start, count)`. `B` is the original canonical tuple type, not a value, address or intermediate slice. This notation describes identity, not a new source type spelling. For an ordinary tuple the initial start is zero. Check bounds against the current visible range first, then add `lo` to the current start and use `hi - lo` as the new count. Slicing cannot recover hidden fields. Logical position `i` denotes position `start + i` of `B` with that position's exact type.
+
+```lyric
+var base = (10, 20, 30, 40)
+let view = base[1:3]
+let saved = copy view
+view.0 = 99
+assert(base.1 == 99)
+assert(saved.0 == 20)
+```
+
+`view[1:]` and `base[2:3]` have the same type. `base[1:2]` has a different type despite exposing another `i32`. Different base types distinguish slices even if only hidden components differ. A proper slice is not the ordinary tuple of its visible components. Use explicit tuple construction to change shape. Generic inference, exact type comparison and specialization use the complete canonical identity.
+
+**Storage and ownership.** Forming a nonempty slice does not copy, retain or move any component. Bindings and parameters borrow the selected storage under ordinary aggregate rules. They inherit access restrictions and require stable live backing through the last possible use. Slicing a temporary does not extend its lifetime. A writable selection writes through. Whole-slice assignment requires the same type and replaces only exposed fields, never the binding's target. Capture the destination once and secure incoming values before releasing old contents, including on self-assignment.
+
+`copy` preserves the slice type and produces an independent owner with the base tuple's layout. Only visible fields are values of that owner. Copy owned backing recursively, retain counted handles, preserve ordinary object identity and copy contained aliases without extending their lifetimes. Hidden slots of a new owner are inert, not default-constructed values. Slice operations must not read, retain, release or overwrite hidden fields of the source or enclosing destination. Dropping a borrow drops nothing; dropping an owner cleans up only its visible contents. The original owner still owes cleanup of its own fields. Destructuring uses visible arity and the usual component-copy rules. Contained-reference and escape checks follow visible occurrences; the borrow of the enclosing storage remains a separate obligation.
+
+**Recursive specialization.** A generic can consume a heterogeneous tuple one position at a time. For example, for tuple, slice or unit arguments:
+
+```lyric
+func arity<T>(values: T) -> u64 {
+    matchtype values {
+        unit => { return 0u64 }
+        _ => { return 1u64 + arity(values[1:]) }
+    }
+}
+```
+
+Validate all `matchtype` patterns, but type-check only the selected arm body for each specialization. For a triple `B`, the type arguments are `B`, `TupleSlice(B, 1, 2)`, `TupleSlice(B, 2, 1)`, then `unit`. Each nonempty step can process `values.0` before recursing. The visible arity strictly decreases; the base case never forms `unit[1:]`. This finite sequence does not imply support for unbounded specialization. Neither a runtime range nor runtime type dispatch is required.
 
 ### PEG parsing contract
 
@@ -980,28 +1018,31 @@ Owner destruction and class-access release retain their existing invalidation ru
 
 ### Slices and borrowed ranges
 
-An ordinary array slice `array[low:high]` produces an independent array value, recursively through nested array elements. Class-reference elements copy references, not objects. Missing low means zero; missing high means the array's length when the expression is evaluated. Bounds are half-open, and the evaluated endpoints must satisfy `0 <= low <= high <= length`. An empty range is valid. Invalid ranges produce a checked bounds failure.
+An ordinary array slice `array[low:high]` borrows a fixed-length window. Strings follow the same rule: their elements are bytes, not Unicode scalars. Evaluate the array and endpoints once, left to right. Missing low means zero; missing high means the current length. Validate `0 <= low <= high <= length` before acquisition. The low endpoint is included and the high endpoint excluded. Invalid ranges produce a checked bounds failure.
 
 ```lyric
 var numbers = [10, 20, 30, 40]
-var middle = numbers[1:3]
+let middle = numbers[1:3]
+let observed = const ref numbers[1:3]
+var saved = copy numbers[1:3]
 middle[0] = 99
-assert_eq(numbers[1], 20)
-
-let window = ref numbers[1:3]
-window[0] = 99
-assert_eq(numbers[1], 99)
+assert(numbers[1] == 99)
+assert(observed[0] == 99)
+assert(saved[0] == 20)
+saved.push(50)
 ```
 
-An explicit `ref array[low:high]` borrows a fixed-length window of existing mutable storage. Evaluate the array and endpoints once, left to right, and validate the half-open bounds before acquiring the borrow. The selected storage must remain allocated, stable, and valid throughout the window's usable lifetime. Each element access is checked against the fixed window length; out-of-window access produces checked failure. Resizing or replacing the source is rejected while the window is still needed if it might invalidate the selected storage. An empty window is valid but does not waive owner-lifetime or invalidation checks.
+The ordinary window inherits the source's write permission. `ref` explicitly requires writable storage; `const ref` restricts this access path without freezing the source. Even `array[:]` selects the current elements, not the resizable descriptor. Slicing a window uses bounds relative to that window. `copy` creates an independent, resizable array containing just the selected elements. Copy nested arrays recursively and copy object references, not objects, with the usual counted ownership rules.
 
-A borrowed window permits element reads and writes but cannot resize the source through the window. Operations that change the window's length, such as push, pop, clear, or length-changing replacement, are rejected. A source mutation through another alias must preserve the still-needed window's storage; the window cannot be retargeted or extended to make an invalidating operation safe. Owner-lifetime checks, nonescape rules, and continuous class-lock requirements apply just as for other borrowed references.
+The selected storage must remain allocated, stable, and valid throughout the window's usable lifetime. Each element access is checked against the fixed window length; out-of-window access produces checked failure. Resizing or replacing the source is rejected while the window is still needed if it might invalidate the selected storage. An empty window is valid but does not waive owner-lifetime or invalidation checks.
+
+A window permits reads and, when writable, element writes. It cannot resize or reallocate the backing storage, including via `reserve`. Operations that change the window's length, such as push, pop, clear, or length-changing replacement, are rejected. A source mutation through another alias must preserve the still-needed window's storage; the window cannot be retargeted or extended to make an invalidating operation safe. Owner-lifetime checks, nonescape rules, and continuous class-lock requirements apply just as for other borrowed references.
 
 The window uses the `ref` mechanism, not a new user-visible view category. Its fixed-length permission remains enforced through helper calls using the inferred requirements below. Replacement is subject to the stable-storage requirements in this section.
 
 ### Whole-window assignment
 
-Assignment to a borrowed window copies an equal-length array value into its existing slots without resizing or retargeting the window. The copy is overlap-safe: it has `memmove`, not `memcpy`, semantics for plain elements.
+Assignment to a writable borrowed window copies an equal-length array value into its existing slots without resizing or retargeting the window. The copy is overlap-safe: it has `memmove`, not `memcpy`, semantics for plain elements.
 
 ```lyric
 var numbers = [1, 2, 3, 4]
@@ -1014,11 +1055,11 @@ Evaluate the destination array selection and endpoints once and validate its bou
 
 The result must be as if the right-hand value were preserved before destination writes, including when source and destination overlap. No temporary array allocation is required when an overlap-safe copy or another optimization preserves that behavior. Nested arrays retain independent value semantics; class-reference elements copy references rather than objects. Counted elements require correct retains/releases and their destruction effects, so raw bytewise `memmove` is not sufficient for every element type. This rule specifies overlap and pre-write bounds/length checks, not a general transaction or rollback guarantee for arbitrary finalizer effects.
 
-Ordinary slice values may be moved or have copies elided when value independence and lifetime behavior are preserved. No mutable sharing is implied by ordinary slice syntax.
+A window cannot escape as an owned result. To return an independent range, use `return copy array[low:high]`. Copy elision must preserve independence, lifetime and observable cleanup.
 
 ### Inferred resize requirements at function boundaries
 
-Whole-array references and borrowed windows use the same source spelling, `ref [T]`. The compiler infers whether a function may resize storage denoted by each reference parameter. Element reads and writes alone require no resize permission. Operations such as push, pop, clear, or whole-array replacement that may change length require it. A whole-window assignment remains equal-length under the fixed-length window contract and does not grant resize permission.
+Apply the same resize checks to implicitly borrowed `[T]` parameters and explicit `ref [T]` parameters. Passing a fixed window does not grant resize permission. The compiler infers whether a function may resize storage denoted by each borrowed parameter. Element reads and writes alone require no resize permission. Operations such as push, pop, clear, or whole-array replacement that may change length require it. A whole-window assignment remains equal-length under the fixed-length window contract and does not grant resize permission.
 
 ```lyric
 func fill(items: ref [i32], value: i32) {
