@@ -222,6 +222,20 @@ func semantic_owned_contents(t: SemanticType) -> bool {
     return false
 }
 
+// Temporary execution boundary until records support nested ownership.
+func semantic_scalar_fields(members: SemanticScope) -> bool {
+    var index = 0u64
+    while index < members.fields.get_length() {
+        let field = members.fields.get_at(index)
+        let kind = field.semantic_type!.kind
+        if !(kind is Bool) && semantic_integer_width(kind) == 0u64 {
+            return false
+        }
+        index += 1u64
+    }
+    return true
+}
+
 func semantic_aggregate(kind: ScalarKind) -> bool {
     return kind is ScalarKind.Array || kind is ScalarKind.Tuple || kind is ScalarKind.Struct
 }

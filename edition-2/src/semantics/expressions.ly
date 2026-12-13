@@ -455,7 +455,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             semantic_require_type(analysis, source, expression, field.semantic_type!, value.semantic_type)?
             current = input.parent.get_next()
         }
-        if members.fields.get_length() != 0u64 {
+        if !semantic_scalar_fields(members) {
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 node.span.start, 306u32, "Unsupported record fields."))
         }

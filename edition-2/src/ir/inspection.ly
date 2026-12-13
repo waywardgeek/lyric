@@ -220,6 +220,7 @@ func ir_write_node(output: ref [u8], program: IrProgram, source: SourceFile, nod
         Local => { append_text(ref output, "\"Local\"") }
         Borrow => { append_text(ref output, "\"Borrow\"") }
         AddressOf => { append_text(ref output, "\"AddressOf\"") }
+        SelectStruct => { append_text(ref output, "\"SelectStruct\"") }
         SelectTuple => { append_text(ref output, "\"SelectTuple\"") }
         SelectIndex => { append_text(ref output, "\"SelectIndex\"") }
         Load => { append_text(ref output, "\"Load\"") }

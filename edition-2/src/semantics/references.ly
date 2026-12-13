@@ -55,7 +55,7 @@ func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
     if mode is Acquisition.Ref && fact.read_only_storage {
         if plain.kind is SyntaxKind.Member {
             let receiver: SyntaxNode = plain.children.get_first()!
-            if receiver.fact!.semantic_type.kind is Tuple {
+            if receiver.fact!.semantic_type.kind is Tuple || receiver.fact!.semantic_type.kind is Struct {
                 semantic_writable(analysis, source, plain, fact)?
             }
         }

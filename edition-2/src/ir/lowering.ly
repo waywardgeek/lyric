@@ -61,7 +61,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
     Block, Statement, Expression, Address, Input, Choice, ResultValue, FinishBinding,
-    BeginStore, Receiver, FieldReceiver, SelectField, SelectTuple, FieldAddress, LoadSelection, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
+    BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
 struct LowerTask {
     step: LowerStep,
@@ -83,8 +83,12 @@ func schedule_input(work: ref [LowerTask], region: IrNode, argument: SyntaxNode,
     consumer: IrNode, formal: SemanticSymbol?) {
     work.push(LowerTask { step: LowerStep.Input, region: region,
         syntax: argument, consumer: consumer, parameter: formal, depth: 0u64 })
+    if consumer.kind is NewStruct {
+        schedule(ref work, LowerStep.Expression, region, argument.children.get_first()!)
+        return
+    }
     let address = formal != null && (!(formal!.acquisition is Value) ||
-        (formal!.semantic_type != null && formal!.semantic_type!.kind is Tuple && argument.fact!.category is Place))
+        (formal!.semantic_type != null && (formal!.semantic_type!.kind is Tuple || formal!.semantic_type!.kind is Struct) && argument.fact!.category is Place))
     let step = if address { LowerStep.Address } else { LowerStep.Expression }
     schedule(ref work, step, region, argument)
 }
@@ -632,8 +636,18 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 ir_load(region, node, symbol.ir_users.get_first()!)?
                 value = region.children.get_last()!
             }
-            SelectTuple => {
+            SelectInline => {
                 let tuple = value!.semantic_type.get_parent()!
+                if tuple.kind is Struct {
+                    let field = node.binding.get_child()!.symbol.get_parent()!
+                    let selection = IrNode(function, IrKind.SelectStruct, IrRole.None,
+                        IrResult.Address, field.semantic_type, node)
+                    ir_select(selection, field)?
+                    ir_operand(selection, value!)?
+                    ir_append(region, selection)?
+                    value = selection
+                    continue
+                }
                 let index = semantic_tuple_index(source, node, tuple.components.get_length())
                 ir_select_tuple(region, node, value!, index)?
                 value = region.children.get_last()!
@@ -660,8 +674,8 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 let place = semantic_acquired_node(source, target)
                 if place.kind is SyntaxKind.Member {
                     let receiver: SyntaxNode = place.children.get_first()!
-                    if receiver.fact!.semantic_type.kind is Tuple {
-                        schedule(ref work, LowerStep.SelectTuple, region, place)
+                    if receiver.fact!.semantic_type.kind is Tuple || receiver.fact!.semantic_type.kind is Struct {
+                        schedule(ref work, LowerStep.SelectInline, region, place)
                         let step = if receiver.fact!.category is Place { LowerStep.Address } else { LowerStep.Expression }
                         schedule(ref work, step, region, receiver)
                         continue
@@ -737,7 +751,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     continue
                 }
                 // A value read already snapshots every inline scalar component.
-                if (selected.kind is Tuple && !semantic_owned_contents(selected) && expression.kind is SyntaxKind.Unary &&
+                if (semantic_aggregate(selected.kind) && !semantic_owned_contents(selected) && expression.kind is SyntaxKind.Unary &&
                     semantic_text(source, expression, "copy")) {
                     schedule(ref work, LowerStep.Expression, region, expression.children.get_first()!)
                     continue
@@ -881,6 +895,9 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                     let input: IrOperand = consumer.operands.get_last()!
                     if input.definition.get_parent()!.result is Address { input.origin = node }
                     formal = parameter.parameter_function.get_next()
+                } else if consumer.kind is NewStruct {
+                    let field = node.binding.get_child()!.symbol.get_parent()!
+                    ir_value_input(region, consumer, value!, field.semantic_type!)?
                 } else if consumer.kind is NewTuple {
                     let tuple = consumer.semantic_type.get_parent()!
                     let position = tuple.components.get_at(consumer.operands.get_count())
@@ -915,6 +932,9 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 if next != null && !(consumer.kind is IrKind.Convert) {
                     schedule_input(ref work, region, next!, consumer, formal)
                 } else {
+                    if consumer.kind is NewStruct {
+                        ir_arrange_fields(consumer)?
+                    }
                     // Until the last input completes, an early exit must still
                     // clean every evaluated holder in the caller.
                     if (consumer.kind is Call || consumer.kind is NewTuple || (consumer.kind is NewArray &&
@@ -925,6 +945,50 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
                 }
             }
         }
+    }
+    return Result<unit>.Ok(())
+}
+
+// The evaluations and conversions already ran in written order. Only now
+// associate fields with saved definitions: nested constructions are finished.
+func ir_arrange_fields(record: IrNode) -> Result<unit> {
+    let syntax: SyntaxNode = record.origin!
+    let name: SyntaxNode = syntax.children.get_first()!
+    var current = name.parent.get_next()
+    var cursor = record.operands.get_first()
+    while current != null {
+        let input: SyntaxNode = current!
+        let field = input.binding.get_child()!.symbol.get_parent()!
+        let slot: IrOperand = cursor!
+        let saved: IrNode = slot.definition.get_parent()!
+        saved.supplied_fields.prepend(field)
+        current = input.parent.get_next()
+        cursor = slot.consumer.get_next()
+    }
+    let owner = record.semantic_type.get_parent()!.class_symbol.get_child()!
+    let members = owner.member_scope.get_child()!
+    let result = ir_order_fields(record, members)
+    var index = 0u64
+    while index < members.fields.get_length() {
+        let field = members.fields.get_at(index)
+        let saved: IrNode = field.saved_input.get_parent()!
+        saved.supplied_fields.remove(field)
+        index += 1u64
+    }
+    return result
+}
+
+// Redirecting a slot can overwrite a later source. Read from the saved
+// definitions, never from an operand position that we already changed.
+func ir_order_fields(record: IrNode, members: SemanticScope) -> Result<unit> {
+    var index = 0u64
+    var cursor = record.operands.get_first()
+    while cursor != null {
+        let slot: IrOperand = cursor!
+        let field = members.fields.get_at(index)
+        ir_redirect(slot, field.saved_input.get_parent()!)?
+        cursor = slot.consumer.get_next()
+        index += 1u64
     }
     return Result<unit>.Ok(())
 }

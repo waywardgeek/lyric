@@ -31,7 +31,7 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
     return semantic_resolve_type(analysis, source, scope, node, false)
 }
 
-// Nonempty records still require field lowering before use as values.
+// Resolve all dependencies for layout, but only executable records elsewhere.
 func semantic_resolve_type(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, allow_struct: bool) -> Result<SemanticType> {
     if (node.kind is SyntaxKind.TypeName) {
@@ -40,7 +40,7 @@ func semantic_resolve_type(analysis: SemanticAnalysis, source: SourceFile,
         if symbol != null {
             if (symbol!.kind is SymbolKind.Type || symbol!.kind is SymbolKind.Class ||
                 (symbol!.kind is SymbolKind.Struct && (allow_struct ||
-                    symbol!.member_scope.get_child()!.symbols.get_length() == 0u64))) {
+                    semantic_scalar_fields(symbol!.member_scope.get_child()!)))) {
                 return Result<SemanticType>.Ok(symbol!.semantic_type!)
             }
         }

@@ -101,8 +101,19 @@ func emission_records(program: IrProgram, output: ref [u8]) {
         let record = program.output_types.get_at(index)
         append_text(ref output, "typedef struct {\n")
         if record.kind is Struct {
-            // C11 has no empty record. This byte has no source-level field.
-            append_text(ref output, "    uint8_t unused;\n")
+            let owner = record.class_symbol.get_child()!
+            let members = owner.member_scope.get_child()!
+            if members.fields.get_length() == 0u64 {
+                // C11 has no empty record. This byte has no source-level field.
+                append_text(ref output, "    uint8_t unused;\n")
+            }
+            var ordinal = 0u64
+            while ordinal < members.fields.get_length() {
+                let member = members.fields.get_at(ordinal)
+                let spelling = emission_storage_type(member.semantic_type!)
+                append_text(ref output, f"    {spelling} f{ordinal};\n")
+                ordinal += 1u64
+            }
         }
         var field = 0u64
         while field < record.components.get_length() {

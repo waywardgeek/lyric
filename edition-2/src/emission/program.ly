@@ -238,6 +238,12 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
             Bytes(spelling) => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid constant")) }
         }
         append_text(ref output, ";\n")
+    } else if kind is SelectStruct {
+        let receiver: IrNode = node.operands.get_first()!.definition.get_parent()!
+        let place = emission_place(source, receiver)
+        let field = node.symbol.get_parent()!
+        let index = field.field_scope.get_index()
+        append_text(ref output, f"t{id} = &({place}).f{index};\n")
     } else if kind is SelectTuple {
         let receiver: IrNode = node.operands.get_first()!.definition.get_parent()!
         let place = emission_place(source, receiver)
@@ -247,9 +253,10 @@ func emission_instruction(output: ref [u8], source: SourceFile, node: IrNode) ->
             }
             default => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing tuple position")) }
         }
-    } else if kind is NewStruct {
-        append_text(ref output, f"t{id}.unused = 0;\n")
-    } else if kind is NewTuple {
+    } else if kind is NewStruct || kind is NewTuple {
+        if node.operands.get_first() == null {
+            append_text(ref output, f"t{id}.unused = 0;\n")
+        }
         // All component expressions have already executed in source order.
         var index = 0u64
         var input = node.operands.get_first()

@@ -4,7 +4,7 @@ alias std.relations as relations
 // Structured execution. A field Place resolves its storage at use, unlike an Address. Yield completes a region, not a function.
 enum IrKind {
     Region, If, While, Break, Continue, Return, Yield,
-    Constant, Local, Borrow, AddressOf, SelectIndex, SelectTuple, SelectField, Load, Store, Call, NewObject, DestroyObject, ReclaimObject,
+    Constant, Local, Borrow, AddressOf, SelectIndex, SelectTuple, SelectStruct, SelectField, Load, Store, Call, NewObject, DestroyObject, ReclaimObject,
     Unary, Binary, Convert, Copy, Move, Ref, Unref, NewTuple, NewStruct, DropTuple, NewArray, FreeArray,
     ArrayLength, ArrayCapacity, ArrayReserve, ArrayResize, ArrayTruncate, ArrayPush
 }
@@ -105,6 +105,10 @@ relation relations.DoublyLinkedList<IrNode:selections, IrNode:storage_root> refs
 relation relations.LinkedList<IrFunction:captures, IrNode:tracking_function> refs
 relation relations.DoublyLinkedList<SemanticType:ir_nodes, IrNode:semantic_type> refs
 relation relations.DoublyLinkedList<SemanticSymbol:ir_users, IrNode:symbol> refs
+
+// Temporary lowering extension, only while arranging one completed record.
+// A definition may supply more than one field. Neither end owns the other.
+relation relations.LinkedList<IrNode:supplied_fields, SemanticSymbol:saved_input> refs
 
 // Destroying a consumer removes its inputs. Destroying a producer leaves each
 // ordered slot unresolved, never silently changing the consumer's arity.

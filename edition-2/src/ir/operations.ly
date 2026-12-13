@@ -129,7 +129,7 @@ func ir_live_nominal(leaf: SemanticType, function: IrFunction) -> Result<unit> {
         if (symbol == null || !(symbol!.kind is Struct) || symbol!.semantic_type != leaf ||
             symbol!.scope.get_parent() != analysis.global_scope.get_child() ||
             symbol!.member_scope.get_child() == null ||
-            symbol!.member_scope.get_child()!.symbols.get_length() != 0u64) {
+            !semantic_scalar_fields(symbol!.member_scope.get_child()!)) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR struct type"))
         }
     }
@@ -196,14 +196,20 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             count == 1u64 && node.operands.get_first()!.definition.get_parent() ==
                 node.function.get_parent()!.body.get_child()!.children.get_first())
     }
-    if kind is SelectField {
+    if kind is SelectField || kind is SelectStruct {
         if (symbol == null || !(symbol!.kind is Field) || selected != symbol!.semantic_type ||
-            count != 1u64 || !(node.result is Place)) {
+            count != 1u64) {
             return false
         }
         let receiver: IrNode = node.operands.get_first()!.definition.get_parent()!
         let owner = symbol!.scope.get_parent()!.class_owner.get_parent()
-        return (receiver.result is Value && owner != null &&
+        if kind is SelectStruct {
+            return (owner != null && owner!.kind is Struct && node.result is Address &&
+                symbol!.field_scope.get_parent() == owner!.member_scope.get_child() &&
+                (receiver.result is Value || receiver.result is Address) &&
+                receiver.semantic_type.get_parent() == owner!.nominal_type.get_parent())
+        }
+        return (node.result is Place && receiver.result is Value && owner != null && owner!.kind is Class &&
             receiver.semantic_type.get_parent() == owner!.nominal_type.get_parent())
     }
     if kind is Borrow && symbol == null {
@@ -244,7 +250,27 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         return count == 0u64 && node.result is Value && ir_valid_constant(node.literal, selected!.kind)
     }
     if kind is NewStruct {
-        return node.result is Value && selected!.kind is Struct && count == 0u64
+        if !(node.result is Value && selected!.kind is Struct) {
+            return false
+        }
+        let owner = selected!.class_symbol.get_child()!
+        let members = owner.member_scope.get_child()!
+        if count != members.fields.get_length() {
+            return false
+        }
+        var index = 0u64
+        var cursor = node.operands.get_first()
+        while cursor != null {
+            let slot: IrOperand = cursor!
+            let item: IrNode = slot.definition.get_parent()!
+            let field = members.fields.get_at(index)
+            if !(item.result is Value) || item.semantic_type.get_parent() != field.semantic_type {
+                return false
+            }
+            index += 1u64
+            cursor = slot.consumer.get_next()
+        }
+        return true
     }
     if kind is NewTuple {
         if !(node.result is Value && selected!.kind is Tuple) {
@@ -446,7 +472,7 @@ func ir_writable(address: IrNode) -> bool {
         if current.kind is Local || current.kind is Borrow && symbol != null {
             return symbol != null && !symbol!.read_only_storage && !semantic_single_assignment(symbol!)
         }
-        if !(current.kind is Borrow || current.kind is SelectIndex || current.kind is SelectTuple) {
+        if !(current.kind is Borrow || current.kind is SelectIndex || current.kind is SelectTuple || current.kind is SelectStruct) {
             return current.kind is SelectField || current.kind is AddressOf || ir_array_temporary(current)
         }
         let first = current.operands.get_first()

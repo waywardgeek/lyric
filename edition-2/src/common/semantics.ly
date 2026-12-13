@@ -113,6 +113,7 @@ func semantic_array_leaf(t: SemanticType) -> SemanticType
 func semantic_has_default(t: SemanticType) -> bool
 func semantic_ordinary_handle(t: SemanticType, affected: SemanticSymbol?) -> bool
 func semantic_owned_contents(t: SemanticType) -> bool
+func semantic_scalar_fields(members: SemanticScope) -> bool
 func semantic_tuple_index(source: SourceFile, node: SyntaxNode, arity: u64) -> u64
 func semantic_integer_width(kind: ScalarKind) -> u64
 func semantic_signed(kind: ScalarKind) -> bool
