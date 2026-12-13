@@ -269,6 +269,9 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
                     node.span.start, 306u32, "Unsupported semantic construct: Field."))
             }
             let field = SemanticSymbol(members, node, name, SymbolKind.Field, field_type, true)
+            if record {
+                members.fields.append(field)
+            }
         } else if (!(node.kind is SyntaxKind.DiscardResult) &&
             !(node.kind is SyntaxKind.Modifier && symbol.counted_class)) {
             return Result<unit>.Err(semantic_error(analysis, source,

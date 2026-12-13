@@ -136,6 +136,8 @@ relation relations.OneToOne<SemanticAnalysis:diagnostic_source, SourceFile:diagn
 relation relations.TailLinked<SemanticSymbol:parameters, SemanticSymbol:parameter_function> refs
 relation relations.LinkedList<SemanticScope:nested, SemanticScope:lexical_parent> refs
 relation relations.HashIndex<SemanticScope:symbols, SemanticSymbol:scope, Sym> owns
+// Only struct fields have inline positions. The scope index still owns them.
+relation relations.ArrayList<SemanticScope:fields, SemanticSymbol:field_scope> refs
 relation relations.OneToOne<SemanticSymbol:function_scope, SemanticScope:function> owns
 // A class owns its qualified member namespace. Method parameter scopes instead
 // link lexically to globals, so bare field names never enter lexical lookup.
