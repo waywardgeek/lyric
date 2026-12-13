@@ -20,15 +20,8 @@ func ir_owning_binding(symbol: SemanticSymbol) -> bool {
     if !ir_counted(symbol.semantic_type!) {
         return symbol.owns_aggregate && semantic_owned_contents(symbol.semantic_type!)
     }
-    if !(symbol.acquisition is Value) {
-        return false
-    }
-    let function = symbol.parameter_function.get_parent()
-    if function == null || function!.parameters.get_first() != symbol {
-        return true
-    }
-    // Only constructor and final-hook self borrow a counted value parameter.
-    return !ir_borrowed_receiver(function!)
+    // Caller-held handle snapshots are values, not writable slot aliases.
+    return symbol.acquisition is Value && symbol.parameter_function.get_parent() == null
 }
 
 func ir_owner(node: IrNode) -> bool {
@@ -515,9 +508,15 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
         if argument.semantic_type.get_parent() != formal.semantic_type {
             return false
         }
-        // Counted value parameters consume a transfer, except borrowed self.
-        if (argument.kind is Move) != ir_owning_binding(formal) {
+        // A call observes protected handles without taking their ownership.
+        if argument.kind is Move {
             return false
+        }
+        if ir_counted(formal.semantic_type!) && !ir_borrowed_storage(formal) && !ir_owner(argument) {
+            // Generated teardown loads self under the runtime destruction hold.
+            if target.finalizer_owner.get_parent() == null || !(argument.kind is Load) {
+                return false
+            }
         }
         // A Place resolves at use. A borrowed argument must already be fixed.
         if ir_borrowed_storage(formal) {

@@ -282,9 +282,9 @@ reference and discards it directly. Recursive destruction and explicit counted
 destruction are invalid. Ordinary slots have no count.
 `Ref` is not a storage borrow; `Borrow` remains the non-owning address operation.
 
-Counted scalar value parameters consume transferred holders; ordinary aggregate
-parameters borrow. Constructor and final-hook `self`
-are borrowed handles; ordinary methods consume receiver holders. Named field
+Counted value arguments and ordinary method receivers are caller-held snapshots.
+After securing the result, release temporary inputs in reverse acquisition order.
+Aggregate parameters borrow. Constructor and final-hook `self` are borrowed handles. Named field
 receivers snapshot a handle without retaining, while computed receivers keep
 their ordinary temporary ownership. This prevents field access in a final hook
 from resurrecting its object. Array elements use the leaf ownership rules below.
@@ -314,7 +314,7 @@ class's value handle and returns unit. ReclaimObject receives receiver storage a
 is permitted only inside the matching generated destruction function.
 
 Constructor calls return unit. Ref and Unref require counted scalars. Extend
-Move and its single consuming use to counted scalar holders, including value
+Move and its single consuming use to counted scalar transfers, not call
 arguments. Constructor and finalizer self and generated destruction parameters
 are borrowed. Ordinary aggregate arguments still borrow descriptors. Include
 implicit releases and generated destruction in lifetime/effect analysis before

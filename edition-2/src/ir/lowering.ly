@@ -63,7 +63,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // before the next task consumes its value. Earlier inputs already belong to
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
-    Block, Statement, Expression, Address, Input, Choice, ResultValue, FinishBinding,
+    Block, Statement, Expression, Address, Input, Choice, ResultValue, FinishCall, FinishBinding,
     BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
 struct LowerTask {
@@ -599,6 +599,19 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 owners.truncate(task.depth)
                 ir_end(region, node, IrKind.Yield, value, expected)?
             }
+            FinishCall => {
+                // The result (including a constructor's allocation) is already
+                // secure. Drop only the argument suffix, not that last owner.
+                let owned = ir_owner(value!)
+                if owned {
+                    owners.truncate(len(owners) - 1u64)
+                }
+                ir_cleanup(region, owners, task.depth)?
+                owners.truncate(task.depth)
+                if owned {
+                    owners.push(value!)
+                }
+            }
             ResultValue => {
                 // An exit inside an arm must not clean a not-yet-produced result.
                 value = task.consumer!
@@ -835,6 +848,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                         if semantic_has_receiver(method) {
                             let call = IrNode(function, IrKind.Call, IrRole.None, IrResult.Value, selected, expression)
                             ir_select(call, method)?
+                            schedule_exit(work, LowerStep.FinishCall, region, expression, len(owners))
                             // Evaluate the receiver child, but advance from the callee:
                             // its next sibling is the first explicit argument.
                             work.push(LowerTask { step: LowerStep.Input, region: region,
@@ -863,6 +877,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 let operation = IrNode(function, kind, IrRole.None, IrResult.Value, result_type, expression)
                 if target != null {
                     ir_select(operation, target!)?
+                    schedule_exit(work, LowerStep.FinishCall, region, expression, len(owners))
                     let owner = semantic_constructor(target!)
                     if owner != null {
                         // Reserve operand zero now, but do not execute allocation yet.
@@ -951,7 +966,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 } else {
                     // Until the last input completes, an early exit must still
                     // clean every evaluated holder in the caller.
-                    if (consumer.kind is Call || consumer.kind is NewTuple || (consumer.kind is NewArray &&
+                    if (consumer.kind is NewTuple || (consumer.kind is NewArray &&
                         semantic_owned_contents(consumer.semantic_type.get_parent()!.element.get_parent()!))) {
                         ir_transfer_inputs(region, consumer)?
                     }
@@ -1025,24 +1040,12 @@ func ir_order_fields(region: IrNode, record: IrNode, members: SemanticScope,
     return Result<unit>.Ok(())
 }
 
-// Aggregate literals take each managed holder. Calls take only owning formals;
-// in particular, the constructor's detached allocation is borrowed self.
+// Only aggregate construction consumes the saved inputs. Calls observe them.
 func ir_transfer_inputs(region: IrNode, consumer: IrNode) -> Result<unit> {
-    var formal: SemanticSymbol? = null
-    if consumer.kind is Call {
-        formal = consumer.symbol.get_parent()!.parameters.get_first()
-    }
     var cursor = consumer.operands.get_first()
     while cursor != null {
         let slot: IrOperand = cursor!
         cursor = slot.consumer.get_next()
-        if formal != null {
-            let parameter: SemanticSymbol = formal!
-            formal = parameter.parameter_function.get_next()
-            if !ir_owning_binding(parameter) {
-                continue
-            }
-        }
         let holder: IrNode = slot.definition.get_parent()!
         if !semantic_owned_contents(holder.semantic_type.get_parent()!) {
             continue

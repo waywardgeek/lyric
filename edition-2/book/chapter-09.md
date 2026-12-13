@@ -225,9 +225,15 @@ zero again and start destruction a second time. Establish the hold in both safe
 and unsafe code, not just in debug builds. Only the last release pays for the
 extra write. Chapter 13 uses the same rule during relationship teardown.
 
-Use Chapter 8’s lowering stack for arrays and counted holders together. Release in reverse acquisition order, not in groups by type. Emission translates these operations; it keeps no scope owner list. Counted scalar value parameters own transferred holders. Aggregate parameters borrow; fresh aggregate arguments remain caller-owned through the call, and the result is registered before their cleanup. Ordinary method `self` owns the counted receiver supplied by the caller. Constructor and final-hook `self` are borrowed; neither creates another owner merely to execute that body.
+Use Chapter 8’s lowering stack for arrays and counted holders together. Release in reverse acquisition order, not in groups by type. Emission translates these operations; it keeps no scope owner list. The caller owns counted snapshots, including ordinary method receivers, and any computed aggregate owners. Aggregate parameters borrow. Constructor and final-hook `self` are borrowed; neither creates another owner merely to execute that body.
 
-Use `Ref` for a counted value read and `Unref` for release. Stage the incoming retained value before releasing the outgoing holder, even on self-assignment. Delay consuming `Move` arguments until all arguments have evaluated: a return from a later argument must still clean earlier temporaries. Check moves against actual parameter roles in both directions, including the receiver. A field Place can hold an owner for replacement without becoming a movable temporary.
+Use `Ref` for a counted value read and `Unref` for release. Stage the incoming retained value before releasing the outgoing holder, even on self-assignment. A call observes a counted handle, never a `Move`. This includes ordinary method receivers. The caller holds the evaluated value, not the variable that supplied it.
+
+Save the owner stack depth before evaluating the receiver or first argument. Retain each counted read immediately; reuse a fresh result's owner. In `use(box, replace(box))`, replacing the slot must not finalize the old object before `use` sees it. If a later argument returns early, ordinary exit cleanup still sees all the earlier owners.
+
+After the call, set aside the secured result if it owns contents. For construction that owner is the new allocation, not the unit result of the constructor body. Release the remaining suffix in reverse acquisition order, including computed aggregate arguments, then restore the result owner. Check later uses against any destruction caused by those releases. Do not release value parameters in the callee. The generated final hook receives a load protected by the destruction hold, not a new owning argument.
+
+A field Place can hold an owner for replacement without becoming a movable temporary.
 
 For a named field receiver, borrow the handle to read the field; do not retain solely for that selection. A computed receiver is an owned temporary and must be cleaned at its actual scope boundary. Assignment uses the same rule for computed receivers as reading does.
 
@@ -255,7 +261,7 @@ backward from the saved length to the new length, recursing into removed
 children or releasing leaf holders. Free the saved backing only on full drop,
 even if the saved length was already zero.
 
-Reading a counted element must retain that selected handle before the temporary parent array is cleaned up. Moving elements into a literal, binding, argument, return, or conditional result empties the moved source. Array replacement computes the independent RHS before releasing the old contents. Keep builtin lowering honest: calls borrow aggregate arguments, and inline `len` likewise leaves its evaluated array temporary owned by the caller. `capacity` observes selected storage without copying; a computed argument still has normal temporary ownership.
+Reading a counted element must retain that selected handle before the temporary parent array is cleaned up. Moving elements into a literal, binding, return, or conditional result empties the moved source. Array replacement computes the independent RHS before releasing the old contents. Keep builtin lowering honest: calls borrow aggregate arguments, and inline `len` likewise leaves its evaluated array temporary owned by the caller. `capacity` observes selected storage without copying; a computed argument still has normal temporary ownership.
 
 Non-nullable object handles have no default value. `reserve` allocates capacity without creating live elements; `push` supplies a valid handle. `resize` may shrink such an array but must fail before increasing its length, with `LYR011: array element has no default value`. This initialization guard remains in unsafe mode. An outer array whose elements are themselves arrays may grow, because those elements default to empty arrays rather than invented objects.
 
@@ -330,7 +336,7 @@ public pass.
 
 ## Cleanup effects require possible occupancy
 
-A declared counted type alone does not mean a holder currently owns anything. Use the IR analysis to track possible occupancy separately from definite initialization. Register owned parameters as occupied, borrowed constructor/final receivers as nonowners, and uninitialized locals as empty. Each executed declaration resets its holder state, including on loop iterations.
+A declared counted type alone does not mean a holder currently owns anything. Use the IR analysis to track possible occupancy separately from definite initialization. Counted value parameters and constructor/final receivers have no callee cleanup obligation. Register uninitialized locals as empty. Each executed declaration resets its holder state, including on loop iterations.
 
 A conditional value needs one result identity shared by its continuing branches. Transfer the selected tail into that identity before branch cleanup, then check its validity after cleanup and after any enclosing `else if` condition-scope cleanup. Do not acquire a fresh result identity at expression completion: that would revive an ordinary reference invalidated by a final hook. Apply this to class-leaf arrays as well as scalar object results, just as an explicit return preserves and checks its result across cleanup.
 
@@ -414,15 +420,15 @@ holder. Here is the ownership path, omitting the scalar instructions:
 ```text
 Ticket() → caller owns temporary
     stop → Unref temporary → return
-    else → yield 1 → Move temporary → take owns parameter
-                                    → print call; → Unref parameter
-                                    → caller cleans empty temporary
+    else → yield 1 → take observes temporary → print call;
+                   → return to caller → Unref temporary
 ```
 
-The first `drop;` comes from the caller. The second comes from `take`.
-Moving as soon as the first argument finished would leave a transfer without
-a consumer on early return. Delaying construction instead would skip its
-side effects. Evaluate now, transfer only when every argument is ready.
+Both `drop;` events come from the caller. Delaying construction would skip
+its side effects on early return. Transferring ownership would complicate
+both paths. Evaluate now and leave the temporary on the caller's cleanup
+stack until the call finishes or control leaves early. Check the IR: the
+output alone cannot tell us which function released the ticket.
 
 ### Sources for the virtual-memory discussion
 
