@@ -40,7 +40,7 @@ func semantic_resolve_type(analysis: SemanticAnalysis, source: SourceFile,
         if symbol != null {
             if (symbol!.kind is SymbolKind.Type || symbol!.kind is SymbolKind.Class ||
                 (symbol!.kind is SymbolKind.Struct && (allow_struct ||
-                    semantic_scalar_fields(symbol!.member_scope.get_child()!)))) {
+                    semantic_plain_record(analysis, symbol!.semantic_type!)))) {
                 return Result<SemanticType>.Ok(symbol!.semantic_type!)
             }
         }

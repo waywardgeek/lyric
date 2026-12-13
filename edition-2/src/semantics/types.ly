@@ -241,18 +241,33 @@ func semantic_part(record: SemanticType, index: u64) -> SemanticType {
     return part.target.get_parent()!
 }
 
-// Temporary execution boundary until records support nested ownership.
-func semantic_scalar_fields(members: SemanticScope) -> bool {
-    var index = 0u64
-    while index < members.fields.get_length() {
-        let field = members.fields.get_at(index)
-        let kind = field.semantic_type!.kind
-        if !(kind is Bool) && semantic_integer_width(kind) == 0u64 {
-            return false
+// Temporary execution boundary until structs support nested ownership.
+// No other layout walk is active during signature or expression checking.
+func semantic_plain_record(analysis: SemanticAnalysis, root: SemanticType) -> bool {
+    var work: [SemanticType] = [root]
+    var plain = true
+    while len(work) != 0u64 && plain {
+        let top = len(work) - 1u64
+        let record: SemanticType = work[top]
+        work.truncate(top)
+        if record.layout_analysis.get_parent() != null {
+            continue
         }
-        index += 1u64
+        analysis.layout_types.prepend(record)
+        var index = 0u64
+        while index < semantic_part_count(record) {
+            let part = semantic_part(record, index)
+            if part.kind is Tuple || part.kind is Struct {
+                work.push(part)
+            } else if !(part.kind is Bool) && semantic_integer_width(part.kind) == 0u64 {
+                plain = false
+                break
+            }
+            index += 1u64
+        }
     }
-    return true
+    semantic_clear_layout(analysis)
+    return plain
 }
 
 func semantic_aggregate(kind: ScalarKind) -> bool {

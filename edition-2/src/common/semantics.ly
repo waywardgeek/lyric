@@ -117,7 +117,7 @@ func semantic_owned_contents(t: SemanticType) -> bool
 func semantic_part_count(record: SemanticType) -> u64
 func semantic_part(record: SemanticType, index: u64) -> SemanticType
 func semantic_definition_order(program: IrProgram, order: [SemanticType])
-func semantic_scalar_fields(members: SemanticScope) -> bool
+func semantic_plain_record(analysis: SemanticAnalysis, root: SemanticType) -> bool
 func semantic_tuple_index(source: SourceFile, node: SyntaxNode, arity: u64) -> u64
 func semantic_integer_width(kind: ScalarKind) -> u64
 func semantic_signed(kind: ScalarKind) -> bool

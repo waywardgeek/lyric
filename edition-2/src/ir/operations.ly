@@ -98,7 +98,11 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 next += 1u64
                 var index = 0u64
                 while index < semantic_part_count(record) {
-                    let part = semantic_array_leaf(semantic_part(record, index))
+                    let component = semantic_part(record, index)
+                    if record.kind is Struct && !ir_plain_component(component) {
+                        return Result<unit>.Err(Status.error(StatusCode.Internal, "Unsupported IR field type"))
+                    }
+                    let part = semantic_array_leaf(component)
                     ir_live_nominal(part, function)?
                     if (part.kind is Tuple || part.kind is Struct) && part.type_output.get_parent() == null {
                         program.output_types.append(part)
@@ -120,6 +124,21 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
     return Result<unit>.Ok(())
 }
 
+// A nested nominal is checked by the worklist, not dereferenced here.
+func ir_plain_component(part: SemanticType) -> bool {
+    if !(part.kind is Tuple) {
+        return part.kind is Struct || part.kind is Bool || semantic_integer_width(part.kind) != 0u64
+    }
+    var index = 0u64
+    while index < part.components.get_length() {
+        if !ir_plain_component(semantic_part(part, index)) {
+            return false
+        }
+        index += 1u64
+    }
+    return true
+}
+
 func ir_live_nominal(leaf: SemanticType, function: IrFunction) -> Result<unit> {
     if leaf.kind is Struct {
         let symbol = leaf.class_symbol.get_child()
@@ -127,8 +146,7 @@ func ir_live_nominal(leaf: SemanticType, function: IrFunction) -> Result<unit> {
         let analysis = program.analysis.get_parent()!
         if (symbol == null || !(symbol!.kind is Struct) || symbol!.semantic_type != leaf ||
             symbol!.scope.get_parent() != analysis.global_scope.get_child() ||
-            symbol!.member_scope.get_child() == null ||
-            !semantic_scalar_fields(symbol!.member_scope.get_child()!)) {
+            symbol!.member_scope.get_child() == null) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR struct type"))
         }
     }
