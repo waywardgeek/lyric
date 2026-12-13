@@ -220,6 +220,10 @@ Use this classification to select the existing recursive copy and cleanup operat
 
 `HasDefaultValue` is deliberately stricter than cleanup-safe initialization. Scalars have their typed zero or unit defaults. An array has an empty descriptor default without constructing any elements. A tuple defaults if and only if all its components default. Nominal structs and class handles do not implicitly default.
 
+In `src/semantics/types.ly`, ask `semantic_contents` for a counterexample with `MissingDefault`. Reuse the table's `query_types` work queue. Enqueue a component only if its `query_table` link is absent. Keep processed entries linked until the search ends, then remove every entry, even on an early match. A class or struct fails immediately. Stop at an array without visiting its element.
+
+Why keep the processed entries? Start with `a = (1, 2)` and repeatedly form pairs `b = (a, a)`, `c = (b, b)` and so on. Each level adds just one canonical tuple type but doubles the number of paths to `a`. The default query needs one answer per distinct type, while copying an actual value must still handle both positions.
+
 Thus `([Point], i32)` can default: its first component is an empty array, not a constructed `Point`. `(Point, i32)` cannot. A struct remains nondefaultable for growth even when all its fields have declaration defaults. Array resizing must not silently become a loop of arbitrary struct initializer calls.
 
 For a nondefaultable element type, reserving capacity, appending explicitly supplied values, and shrinking remain legal. Growth that would expose unspecified new values fails with `LYR011` before mutation. Unsafe mode does not waive this initialization rule. For defaultable elements, initialize every newly live slot, including previously used slots exposed again after shrinkage; stale bytes are not a default value.

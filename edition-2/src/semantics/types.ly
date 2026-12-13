@@ -166,27 +166,16 @@ func semantic_array_leaf(t: SemanticType) -> SemanticType {
     return leaf
 }
 
-// A descriptor defaults to empty without constructing any elements.
-// Inline components must each supply an observable default value.
+enum ContentQuery { Owned; Ordinary; Counted; Releases; MissingDefault }
+
+// A tuple lacks a default if any inline component lacks one. Walk distinct
+// canonical types, not every path through repeated pairs like (a, a).
 func semantic_has_default(t: SemanticType) -> bool {
-    if t.kind is Class || t.kind is Struct {
-        return false
-    }
-    var index = 0u64
-    while index < t.components.get_length() {
-        let position = t.components.get_at(index)
-        if !semantic_has_default(position.target.get_parent()!) {
-            return false
-        }
-        index += 1u64
-    }
-    return true
+    return !semantic_contents(t, ContentQuery.MissingDefault, null, [])
 }
 
-enum ContentQuery { Owned; Ordinary; Counted; Releases }
-
-// A descriptor answers ownership immediately. Other questions follow its
-// elements, so a recursive record can lead back to an earlier queue entry.
+// A descriptor owns its backing but defaults to empty. Only the handle
+// queries follow elements, which may lead back to an earlier queue entry.
 func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticSymbol?,
     classes: [SemanticSymbol]) -> bool {
     if !(t.kind is Class) && !semantic_aggregate(t.kind) {
@@ -199,10 +188,12 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
     while cursor < table.query_types.get_length() && !found {
         let current = table.query_types.get_at(cursor)
         cursor += 1u64
-        if current.kind is Array {
+        if query is MissingDefault && (current.kind is Struct || current.kind is Class) {
+            found = true
+        } else if current.kind is Array {
             if query is Owned {
                 found = true
-            } else {
+            } else if !(query is MissingDefault) {
                 let element = current.element.get_parent()!
                 if element.query_table.get_parent() == null {
                     table.query_types.append(element)
