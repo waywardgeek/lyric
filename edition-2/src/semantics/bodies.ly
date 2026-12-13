@@ -513,14 +513,7 @@ func semantic_while_body(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_function_body(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode) -> Result<unit> {
     let function = declaration.declared_symbol.get_parent()!
-    var body: SyntaxNode? = declaration.children.get_first()
-    while body != null {
-        let child: SyntaxNode = body!
-        if child.kind is SyntaxKind.Block {
-            break
-        }
-        body = child.parent.get_next()
-    }
+    let body = semantic_body(function)
     if body == null {
         let owner = function.scope.get_parent()!.class_owner.get_parent()
         if owner != null && owner!.kind is SymbolKind.Struct {
@@ -598,7 +591,7 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
                     }
                     next_member = member.parent.get_next()
                 }
-            } else {
+            } else if declaration.declared_symbol.get_parent() != null {
                 semantic_function_body(analysis, source, declaration)?
             }
             current = declaration.parent.get_next()

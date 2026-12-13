@@ -132,6 +132,97 @@ func semantic_builtins(analysis: SemanticAnalysis) {
 // All function names are collected before this pass: even a later function name
 // is visible when rejecting a shadowing parameter. Parameters are indexed by name
 // in their scope and linked in call order on their function, without duplication.
+func semantic_body(function: SemanticSymbol) -> SyntaxNode? {
+    var syntax: SyntaxNode? = function.implementation.get_child()
+    if syntax == null {
+        syntax = function.declaration.get_child()
+    }
+    var part: SyntaxNode? = syntax!.children.get_first()
+    while part != null && !(part!.kind is SyntaxKind.Block) {
+        part = part!.parent.get_next()
+    }
+    return part
+}
+
+func semantic_matching_mode(left: Acquisition, right: Acquisition) -> bool {
+    return ((left is Acquisition.Value && right is Acquisition.Value) ||
+        (left is Acquisition.Ref && right is Acquisition.Ref) ||
+        (left is Acquisition.ConstRef && right is Acquisition.ConstRef))
+}
+
+// Resolve types outside the parameter scope. Exact name agreement lets the
+// implementation use the already checked declaration's parameter symbols.
+func semantic_implementation(analysis: SemanticAnalysis, source: SourceFile,
+    syntax: SyntaxNode) -> Result<bool> {
+    let global = analysis.global_scope.get_child()!
+    let name: SyntaxNode = syntax.children.get_first()!
+    let qualifier: SyntaxNode = name.children.get_first()!
+    if !(qualifier.kind is SyntaxKind.Name) {
+        return Result<bool>.Ok(false)
+    }
+    let owner = global.symbols.get(semantic_name(source, qualifier))
+    if owner == null || !(owner!.kind is SymbolKind.Struct) {
+        return Result<bool>.Ok(false)
+    }
+    let member = owner!.member_scope.get_child()!.symbols.get(semantic_name(source, name))
+    if member == null || !(member!.kind is SymbolKind.Function) {
+        return Result<bool>.Ok(false)
+    }
+    let function = member!
+    if semantic_body(function) != null {
+        return Result<bool>.Ok(false)
+    }
+    var formal: SemanticSymbol? = function.parameters.get_first()
+    var unit_result = true
+    var next: SyntaxNode? = name.parent.get_next()
+    while next != null {
+        let part: SyntaxNode = next!
+        next = part.parent.get_next()
+        if part.kind is SyntaxKind.Parameters {
+            var input: SyntaxNode? = part.children.get_first()
+            while input != null {
+                let node: SyntaxNode = input!
+                if formal == null || formal!.name != semantic_name(source, node) {
+                    return Result<bool>.Ok(false)
+                }
+                let parameter = formal!
+                if node.children.get_count() == 0 {
+                    if parameter.name != `self` || !(parameter.acquisition is Acquisition.Value) {
+                        return Result<bool>.Ok(false)
+                    }
+                } else if node.children.get_count() == 1 {
+                    let annotation: SyntaxNode = node.children.get_first()!
+                    let mode = semantic_acquisition(source, annotation)
+                    let actual = semantic_read_type(analysis, source, global,
+                        semantic_acquired_node(source, annotation))?
+                    if actual != parameter.semantic_type || !semantic_matching_mode(mode, parameter.acquisition) {
+                        return Result<bool>.Ok(false)
+                    }
+                } else {
+                    return Result<bool>.Ok(false)
+                }
+                formal = parameter.parameter_function.get_next()
+                input = node.parent.get_next()
+            }
+        } else if part.kind is SyntaxKind.ResultType {
+            let result = semantic_read_type(analysis, source, global, part.children.get_first()!)?
+            if result != function.semantic_type {
+                return Result<bool>.Ok(false)
+            }
+            unit_result = false
+        } else if part.kind is SyntaxKind.Block {
+            if formal != null || (unit_result && !(function.semantic_type!.kind is ScalarKind.Unit)) {
+                return Result<bool>.Ok(false)
+            }
+            function.implementation.insert(syntax)
+            return Result<bool>.Ok(true)
+        } else if !(part.kind is SyntaxKind.Visibility) {
+            return Result<bool>.Ok(false)
+        }
+    }
+    return Result<bool>.Ok(false)
+}
+
 func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode) -> Result<unit> {
     let function = declaration.declared_symbol.get_parent()!
@@ -432,6 +523,10 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                     "Unsupported top-level semantic construct."))
             }
             let name_node = node.children.get_first()!
+            if name_node.kind is SyntaxKind.Member {
+                declaration = node.parent.get_next()
+                continue
+            }
             if !(name_node.kind is SyntaxKind.Name) {
                 return Result<unit>.Err(semantic_error(analysis, file,
                     name_node.span.start, 306u32, "Unsupported function name."))
@@ -474,10 +569,28 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                     }
                     member = part.parent.get_next()
                 }
-            } else if !(node.kind is SyntaxKind.DiscardResult) {
+            } else if node.kind is SyntaxKind.Function && node.declared_symbol.get_parent() != null {
                 semantic_signature(analysis, file, node)?
             }
             declaration = node.parent.get_next()
+        }
+        source = file.sources.get_next()
+    }
+    // A qualified definition can precede its declaration in source order.
+    source = compilation.source_files.get_first()
+    while source != null {
+        let file = source!
+        var item: SyntaxNode? = file.syntax_root!.children.get_first()
+        while item != null {
+            let node: SyntaxNode = item!
+            if node.kind is SyntaxKind.Function && node.declared_symbol.get_parent() == null {
+                let matched = semantic_implementation(analysis, file, node)?
+                if !matched {
+                    return Result<unit>.Err(semantic_error(analysis, file,
+                        node.span.start, 342u32, "Expected one matching struct method implementation."))
+                }
+            }
+            item = node.parent.get_next()
         }
         source = file.sources.get_next()
     }

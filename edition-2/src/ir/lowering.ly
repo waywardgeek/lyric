@@ -37,7 +37,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
         while declaration != null {
             let node: SyntaxNode = declaration!
             declaration = node.parent.get_next()
-            if node.kind is SyntaxKind.Function {
+            if node.kind is SyntaxKind.Function && node.declared_symbol.get_parent() != null {
                 ir_declare_body(program, node)?
             } else if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
                 if node.kind is SyntaxKind.Class {
@@ -324,10 +324,7 @@ func ir_lower_function(function: IrFunction, owners: ref [IrNode]) -> Result<uni
         ir_define_storage(body, formal, ref owners)?
         entry_parameter = formal.parameter_function.get_next()
     }
-    var block: SyntaxNode? = declaration.declaration.get_child()!.children.get_first()
-    while block != null && !(block!.kind is SyntaxKind.Block) {
-        block = block!.parent.get_next()
-    }
+    let block = semantic_body(declaration)
     var work: [LowerTask] = []
     schedule(ref work, LowerStep.Block, body, block!)
     var loop_depth = 0u64

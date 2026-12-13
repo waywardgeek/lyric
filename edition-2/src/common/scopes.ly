@@ -149,6 +149,9 @@ relation relations.OneToOne<SemanticSymbol:finalizer, SemanticSymbol:finalizer_o
 // structural block-to-scope backlink does not retain the ordinary scope.
 relation relations.OneToOne<SemanticScope:block, SyntaxNode:block_scope> refs
 relation relations.OneToOne<SemanticSymbol:declaration, SyntaxNode:declared_symbol> refs
+// A qualified implementation supplies syntax, never a second callable.
+relation relations.OneToOne<SemanticSymbol:implementation, SyntaxNode:implemented_symbol> refs
+func semantic_body(function: SemanticSymbol) -> SyntaxNode?
 relation relations.OneToOne<SyntaxNode:binding, IdentifierBinding:identifier> owns
 relation relations.LinkedList<SemanticSymbol:uses, IdentifierBinding:symbol> owns
 
