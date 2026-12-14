@@ -676,10 +676,14 @@ That `relation` declaration does a lot:
 - The `owns` keyword means the Group is responsible for destroying its Items.
 - Generated teardown handles detachment and destruction automatically.
 
-**You don't write destructors for the object graph.** Generated teardown removes
-memberships, destroys owned children, and cleans up fields. Reserve `final`
-blocks for genuine external cleanup like closing file handles — `final` runs
-*before* generated teardown.
+**Let relationships manage object lifetimes.** Generated teardown removes
+memberships, destroys owned children, and cleans up fields. A `final` function
+runs *before* teardown. Use it for external cleanup, like closing a file.
+
+Avoid calling `destroy()` in a `final` function. If you feel the need, revisit
+who owns the object. That’s an idiom, not a blanket ban. The compiler must
+prove that the function cannot destroy any object of its own class, even
+indirectly through a helper or the release of a counted reference.
 
 ### Thinking in Relationships
 
