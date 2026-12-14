@@ -4,5 +4,6 @@ node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=17, marg
 edge [fontname="Helvetica", fontsize=13, arrowsize=1.05];
 "ParticipantBinding" [label="ParticipantBinding", fillcolor="#edf4fb"];
 "SemanticSymbol" [label="SemanticSymbol\n(existing)", fillcolor="#ffffff"];
-"ParticipantBinding" -> "SemanticSymbol" [id="participant-members", color="#a74b00", penwidth=1.2, style=dashed, arrowhead=normal, label="contributor\nrole", tooltip="ParticipantBinding.Members -> SemanticSymbol; reverse SemanticSymbol.ContributingParticipant"];
+"ParticipantBinding" -> "SemanticSymbol" [id="role-alias", color="#a74b00", penwidth=1.2, style=dashed, arrowhead=normal, label="alias_symbol", tooltip="alias_symbol / bound_role"];
+"ParticipantBinding" -> "SemanticSymbol" [id="participant-members", color="#a74b00", penwidth=1.2, style=dashed, arrowhead=normal, label="contributed", tooltip="contributed / contributor"];
 }

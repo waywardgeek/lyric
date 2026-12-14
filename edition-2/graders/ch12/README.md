@@ -1,83 +1,33 @@
 # Chapter 12 public checks
 
-Status: participant syntax, explicit method instantiation, scalar/array storage,
-scalar object fields, nullable participant views, same-class handle equality, and
-explicit doubly linked list append/remove are implemented and exercised. Chapter 12
-construction teaching is drafted; the reference cumulative Debug/Release suite and
-walkthrough pass. The sole code review is incorporated with focused Debug/Release
-checks. The sole text review is incorporated. Independent reconstruction and human
-acceptance remain pending.
-
-Chapter 12 intentionally does not provide complete memory safety for regular-object
-links. Ordinary code may write these fields while implementing relationships;
-examples remove links explicitly before endpoint destruction. Automatic detachment
-and restrictions on ordinary link mutation arrive with relation statements. Existing
-initialization, nullable access, counted ownership, and earlier borrow rules remain.
-No automatic nulling of arbitrary fields is claimed.
-
-From the repository root, with Node 22+ and the already-installed pinned Peggy dependency, and an existing Release compiler for lexing:
+Run from `edition-2` after building the native compilers. All cases are retained. The public runners accept the compiler command, not a build directory.
 
 ```sh
-DOTNET=/path/to/dotnet node tools/peg/test.mjs graders/ch12/multi-class-syntax.json
+set -eu
+for compiler in build/O0/lyric build/O2/lyric; do
+    python3 graders/ch03/recognition.py --fixtures graders/ch12/multi-class-syntax.json -- "$compiler"
+    for suite in nullable_handles object_fields multi_class list_refusals; do
+        python3 "graders/ch12/$suite.py" "$compiler"
+    done
+done
+LYRIC_CANDIDATE_ROOT="$(cd .. && pwd)" LYRIC_LEXER_COMMAND='["build/O0/lyric"]' \
+NODE_PATH="$(cd ../tools/peg/node_modules && pwd)" \
+node tools/peg/test.mjs graders/ch12/multi-class-syntax.json
 ```
 
-All 16 cases are retained syntax checks, identified by their JSON ids. The shared harness requires acceptance for positive cases and a located syntax rejection for negatives; setup errors and arbitrary crashes do not pass. It also runs four malformed-grammar controls. There are no permitted output normalizations or implementation-specific expected answers. Do not change fixtures to fit a candidate.
-
-The PEG uses real lexer tokens but not the handwritten parser. Run the same independent expectations against a supplied compiler with:
-
-```sh
-python3 graders/ch03/recognition.py --fixtures graders/ch12/multi-class-syntax.json -- /path/to/dotnet /path/to/Lyric.dll
-```
-
-The recognition harness checks the public JSON tree schema for accepted inputs and exact syntax diagnostic kind, exit status, and source location for rejected inputs. Parser shape and behavioral checks will supplement recognition; syntax acceptance is not semantic success. The handwritten-parser checks run in the cumulative Make target; PEG checks remain a separate command. Unknown participant names, duplicate contributions, role collisions, and lifetime safety require semantic checks, not grammar rejection.
-
-No downloads are required by this command. The dependency setup command in tools/peg/README.md is separate and is not authorized by this instruction.
+Use the installed Node and Peggy setup. The same 18 syntax cases exercise handwritten recognition and PEG separately. PEG uses real lexer tokens, not the handwritten parser. Recognition checks the public tree schema and located syntax refusals. Neither proves semantic admission.
 
 ## Binding and storage execution contracts
 
-From the repository root, supply an independently built compiler:
+The multi-class runner checks 18 executions and 16 semantic refusals. Exercise flat and labeled placement, same-class roles, independent bindings, counted receivers, nullable participant results, constructor completion and collisions. A concrete annotation discards the inferred view. Labels select namespaces, not runtime wrapper objects.
 
-```sh
-python3 graders/ch12/multi_class.py /path/to/dotnet /path/to/Lyric.dll
-```
-
-All eighteen execution cases and eleven semantic rejection cases are retained, identified
-by their names in the readable runner. The shared Chapter 10 harness emits C,
-compiles and runs it at both `-O0` and `-O2`, and requires exact expected stdout,
-empty stderr, and exit zero. Rejections require exit one, empty stdout, and the
-specified located diagnostic; a crash or unsupported-feature error is not a pass.
-
-Coverage includes all label combinations, same-class roles, independent bindings,
-counted named/temporary receivers, inferred versus explicit local views, grouped
-receivers, declared result views and chained calls, concrete-class lookup, and
-scope/member collisions. Nullable stored participant links preserve their role through
-checked unwrap and inferred/participant-annotated locals; an explicit concrete
-annotation discards that view. Same-class traversal tests leave detached ordinary
-objects alive until process exit and do not certify reclamation. Storage checks cover flat/labeled fields, independent
-objects and same-class roles, array mutation, finalizer access, missing initialization,
-read-before-initialization, and attempted partial-self escape through a label.
-Finalizer output is not a complete payload-leak proof. These checks do not certify
-relationship-aware teardown, composite-contained views, or complete Chapter 12. All four Chapter 12 executable runners run in the cumulative Make target.
+Positive programs compile and run at C `-O0` and `-O2` with exact stdout, empty stderr and exit zero. Semantic refusals require exit one, empty stdout and the specified located diagnostic. Crashes and unrelated diagnostics fail.
 
 ## Object-field contracts
 
-```sh
-python3 graders/ch12/object_fields.py /path/to/dotnet /path/to/Lyric.dll
-```
-
-Ten retained executions and nine intended rejections cover scalar ordinary and
-counted fields, nullable replacement, explicit detachment through aliases/calls,
-counted copies, constructor initialization, and rejection of explicit counted
-destruction. They use the same exact emitted-C contract above. They do not certify
-persistent-link lifetime safety or automatic relationship teardown. Provisional
-attachment-safety experiments were removed from this chapter's acceptance contract
-following Bill's scope correction; unsafe examples are not executed.
+Ten executions and 19 refusals cover counted storage, alias-visible clearing, last-owner release, initialization and explicit destruction restrictions. Unmanaged ordinary object fields are rejected, even when a program would later clear them manually. The list refusal runner also checks four such compile-time refusals.
 
 ## Nullable-handle contracts
-
-```sh
-python3 graders/ch12/nullable_handles.py /path/to/dotnet /path/to/Lyric.dll
-```
 
 Eleven retained execution contracts and ten intended compile-time rejections cover
 nullable wrapping, checked unwrap, scalar/nested counted copies, typed empty array
@@ -105,27 +55,6 @@ then clears all three child links. Both assertion guards precede every write.
 These methods assume links have been maintained consistently; they do not repair
 arbitrary field corruption by other user code.
 
-The transition fixture checks empty, singleton, three-node adjacency, middle
-removal, head removal, tail removal, and reattachment of a detached node. A separate
-fixture places one child in two labeled memberships and proves removing one does
-not change the other; it explicitly destroys both endpoints after both removals.
-The transition fixture leaves detached ordinary nodes allocated until process exit because separate destruction
-of multiple same-class objects encounters the existing conservative lifetime rule.
-The counted fixture removes its child explicitly, checks all five empty slots, and
-observes one finalizer per endpoint. Ordinary counted fields retain their targets;
-attachment can form cycles, and no cycle collector or automatic removal is claimed.
+The counted lists exercise empty and singleton states, middle/head/tail removal, reattachment and two independent memberships. The lifecycle case checks all five empty slots and one finalizer per endpoint. These ordinary counted fields can form cycles. Removal breaks the links; there is no automatic detachment. Historical unmanaged sources remain available to later chapters, but are refusals here.
 
-Run the separate retained refusal contracts as well:
-
-```sh
-python3 graders/ch12/list_refusals.py /path/to/dotnet /path/to/Lyric.dll
-```
-
-All four named cases are retained: duplicate append, append to another parent,
-remove from the wrong parent, and remove a detached child. Each must compile and
-then exit one, produce empty stdout, and emit exactly the located `LYR010`
-assertion diagnostic and method/main stack at both optimization levels. The public
-Chapter 5 harness accepts explicit line/column locations for these multiline
-fixtures; existing single-line contracts are unchanged. A terminating failure
-cannot expose the post-failure heap: guard-before-write ordering is a separate
-source property, not a claim inferred merely from exit status.
+Four runtime refusals cover duplicate append, append to another parent, wrong-parent removal and detached removal. Each requires exit one, empty stdout and the exact located `LYR010` diagnostic and method/main stack at both C optimization levels. A fatal diagnostic cannot show the post-failure heap. Verify guard-before-write ordering separately.

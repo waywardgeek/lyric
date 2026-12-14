@@ -6,7 +6,7 @@ edge [fontname="Helvetica", fontsize=13, arrowsize=1.05];
 "SyntaxNode" [label="SyntaxNode\n(existing)", fillcolor="#ffffff"];
 "SemanticSymbol" [label="SemanticSymbol\n(existing)", fillcolor="#ffffff"];
 "SemanticScope" [label="SemanticScope\n(existing)", fillcolor="#ffffff"];
-"MultiClassInstantiation" -> "SyntaxNode" [id="multiclass-syntax", color="#164f86", penwidth=2, style=solid, arrowhead=normal, label="copied\nsyntax", tooltip="MultiClassInstantiation.Nodes -> SyntaxNode; reverse SyntaxNode.MultiClass"];
-"MultiClassInstantiation" -> "SemanticSymbol" [id="multiclass-contributions", color="#164f86", penwidth=2, style=solid, arrowhead=normal, label="contributed\nmembers", tooltip="MultiClassInstantiation.Contributions -> SemanticSymbol; reverse SemanticSymbol.MultiClass"];
-"MultiClassInstantiation" -> "SemanticScope" [id="multiclass-scopes", color="#164f86", penwidth=2, style=solid, arrowhead=normal, label="private\nscopes", tooltip="MultiClassInstantiation.Scopes -> SemanticScope; reverse SemanticScope.MultiClass"];
+"MultiClassInstantiation" -> "SyntaxNode" [id="multiclass-syntax", color="#164f86", penwidth=2, style=dotted, arrowhead=normal, label="retains one root", tooltip="syntax / application"];
+"MultiClassInstantiation" -> "SemanticSymbol" [id="multiclass-contributions", color="#164f86", penwidth=2, style=solid, arrowhead=normal, label="contributions", tooltip="contributions / application"];
+"MultiClassInstantiation" -> "SemanticScope" [id="multiclass-scopes", color="#164f86", penwidth=2, style=solid, arrowhead=normal, label="owns alias scope", tooltip="aliases / application"];
 }

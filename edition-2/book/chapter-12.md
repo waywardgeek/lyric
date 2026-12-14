@@ -10,31 +10,31 @@ and analysis ownership remains in force; the companion links to those figures.
 ![Application ownership.](figures/ch12-instances.svg)
 
 - **SemanticAnalysis:** Owns scopes, generic specializations, multi-class instantiations and IR. The compilation supplies permanent canonical types. Replace a completed analysis as a unit.
-- **MultiClassInstantiation:** One compile-time interface application, keyed by its template and ordered class/label occurrences. Analysis and template co-own it; it owns contributions, private scopes, copied syntax and participant occurrences.
+- **MultiClassInstantiation:** One compile-time interface application, keyed by its template and ordered class/label occurrences. Analysis and template co-own it; it owns the private alias scope, contributions and ordered endpoints, and retains one copied syntax root.
 - **SemanticSymbol:** A declaration identity: interface template, concrete class, contributed member, or lookup-only member namespace. Scope owns each symbol; an instantiation also owns its contributions. A namespace adds no runtime object.
 
 **Generated material.**
 
 ![Generated material.](figures/ch12-material.svg)
 
-- **MultiClassInstantiation:** One compile-time interface application, keyed by its template and ordered class/label occurrences. Analysis and template co-own it; it owns contributions, private scopes, copied syntax and participant occurrences.
-- **SyntaxNode:** Source-owned syntax with original byte offsets. A generic specialization or multi-class instantiation co-owns its copied nodes, never both; copied nodes are not parsed roots.
+- **MultiClassInstantiation:** One compile-time interface application, keyed by its template and ordered class/label occurrences. Analysis and template co-own it; it owns the private alias scope, contributions and ordered endpoints, and retains one copied syntax root.
+- **SyntaxNode:** The application retains one copied root. Child links retain descendants. Original byte spans still locate diagnostics.
 - **SemanticSymbol:** A declaration identity: interface template, concrete class, contributed member, or lookup-only member namespace. Scope owns each symbol; an instantiation also owns its contributions. A namespace adds no runtime object.
-- **SemanticScope:** An analysis-owned environment. An instantiation additionally owns its private annotation and method scopes; lexical ancestry remains non-owning.
+- **SemanticScope:** The analysis owns scopes. The application also owns its private alias scope; lexical parents provide navigation without ownership.
 
 **Participant occurrences and class dependencies.**
 
 ![Participant occurrences and class dependencies.](figures/ch12-endpoints.svg)
 
-- **MultiClassInstantiation:** One compile-time interface application, keyed by its template and ordered class/label occurrences. Analysis and template co-own it; it owns contributions, private scopes, copied syntax and participant occurrences.
-- **ParticipantBinding:** One ordered participant occurrence, owned by its instantiation and dependent on a concrete class. It keeps contributor and lookup-view relationships separate; position and label are value data.
+- **MultiClassInstantiation:** One compile-time interface application, keyed by its template and ordered class/label occurrences. Analysis and template co-own it; it owns the private alias scope, contributions and ordered endpoints, and retains one copied syntax root.
+- **ParticipantBinding:** One ordered participant occurrence, owned by its instantiation and dependent on a concrete class. It keeps contributor and lookup-view relationships separate; order records position and each occurrence carries its label.
 - **SemanticSymbol:** A declaration identity: interface template, concrete class, contributed member, or lookup-only member namespace. Scope owns each symbol; an instantiation also owns its contributions. A namespace adds no runtime object.
 
 **Declared and expression value views.**
 
 ![Declared and expression value views.](figures/ch12-views.svg)
 
-- **ParticipantBinding:** One ordered participant occurrence, owned by its instantiation and dependent on a concrete class. It keeps contributor and lookup-view relationships separate; position and label are value data.
+- **ParticipantBinding:** One ordered participant occurrence, owned by its instantiation and dependent on a concrete class. It keeps contributor and lookup-view relationships separate; order records position and each occurrence carries its label.
 - **SemanticSymbol:** A declaration identity: interface template, concrete class, contributed member, or lookup-only member namespace. Scope owns each symbol; an instantiation also owns its contributions. A namespace adds no runtime object.
 - **SemanticFact:** An analysis-owned checked expression. Its canonical type and optional participant view describe runtime representation and compile-time lookup separately.
 
@@ -42,7 +42,7 @@ and analysis ownership remains in force; the companion links to those figures.
 
 ![Member contribution role.](figures/ch12-contributor.svg)
 
-- **ParticipantBinding:** One ordered participant occurrence, owned by its instantiation and dependent on a concrete class. It keeps contributor and lookup-view relationships separate; position and label are value data.
+- **ParticipantBinding:** One ordered participant occurrence, owned by its instantiation and dependent on a concrete class. It keeps contributor and lookup-view relationships separate; order records position and each occurrence carries its label.
 - **SemanticSymbol:** A declaration identity: interface template, concrete class, contributed member, or lookup-only member namespace. Scope owns each symbol; an instantiation also owns its contributions. A namespace adds no runtime object.
 
 **Nullable type dependencies.**
@@ -161,7 +161,7 @@ This increment accepts field declarations and supplied method bodies through bod
 
 ## 2. Make endpoint occurrences authoritative
 
-Declare `MultiClassInstantiation` and `ParticipantBinding` in Common and implement their operations in the semantic module. The analysis and interface template strongly own an instantiation. It owns its ordered endpoint occurrences, introduced symbols, copied syntax, and checking scopes. Existing source and scope owners remain real co-owners; do not replace them with an artificial ownership tree.
+Declare both types in Common. The analysis owns applications in registration order; each interface symbol also owns its applications by key. Use the first path to check every body and the second to detect a repeated request. The application owns ordered endpoints and contributed symbols. Each lookup scope also owns its symbols.
 
 An endpoint’s concrete-class link is a reciprocal dependency, not ownership of that class. All declarations remain present for the lifetime of the checked program. Removing a class from source requires a new analysis, not surgery on an existing one.
 
@@ -171,9 +171,9 @@ Validate arity, live parents, analysis identity, labels, duplicate complete bind
 
 ### Derived syntax is owned, not borrowed source
 
-Give each instantiation copied syntax and independent checked facts. Preserve original source offsets for diagnostics. Source and instance jointly own copied nodes, but those nodes never become parsed roots. An ordinary source edit invalidates analysis; the controlled derived-node path must not destroy the analysis that is constructing it.
+Copy the template in lockstep with the original, walking first child, next sibling and parent links as in Chapter 11. Preserve original byte spans but omit the outer binders. Retain the copied root through `syntax`. The child links already retain descendants. No second traversal is needed to give each node an application owner.
 
-A copied node may belong to a generic specialization or a multi-class instantiation, never both. Reject adoption of existing parsed nodes. Complete structural copying and seal it before checking bodies. Semantic facts may then be attached, but the copied tree is not a general mutable escape hatch.
+A copied node may belong to a generic specialization or a multi-class instantiation, never both. Reject adoption of existing parsed nodes. Finish copying before checking bodies, then leave the syntax structure unchanged. Semantic facts may then be attached, but the copied tree is not a general mutable escape hatch.
 
 Reject collisions before publication. During construction, roll back a failed candidate without disturbing earlier applications. After publication, retire only the complete analysis, once no reader can observe partial teardown. Generated relationships remove memberships and release owned material. No class finalizer needs to find and destroy applications, and no application needs a recursive retirement guard.
 
@@ -191,9 +191,9 @@ Constructor completion must inventory every physical field, including fields ins
 
 Extend the existing registration pass rather than checking an interface in a second compiler. Register templates and concrete classes, then ordinary class members. Only then process explicit multi-class implementations. This order makes collisions with ordinary fields and methods visible before contributions are admitted. Validate an unused template's participant names and duplicate declarations, but defer its participant-dependent bodies until an explicit binding supplies concrete classes.
 
-For each implementation, resolve its ordered endpoint arguments and preflight the complete name inventory. Keep a temporary set of reserved names per concrete class: same-class participant occurrences must share this collision check even though their role identities remain distinct. A labeled occurrence reserves the label itself; a flat occurrence reserves each contributed name. Refuse duplicate complete instances before constructing a second owner.
+For each request, check its complete key first. Then ask which names each role would add to its class. A label claims one name even if its role is empty. A flat role claims every contributed name. Look each up in the concrete member index and compare against earlier roles on that same class. Check both directions: a label can collide with a flat method and a flat method with a label. This trades a short scan of prior roles for a second name index. The scan can be quadratic in the number of roles in one request, not the number of applications already registered.
 
-After preflight, construct the instance inside a failure-cleanup boundary. Create its private annotation aliases, then copy the template with an explicit traversal stack, preserving each node's source and byte span. For each endpoint, choose its concrete member scope or create its lookup-only namespace scope. Register copied fields and methods there, attach their contributing role, and attach a separately resolved value view where applicable. Create each method's private role-alias scope and enqueue that actual method symbol in the existing function list. Seal the copied syntax after registration. If any step fails, destroy the candidate instance so its newly introduced symbols, scopes, and nodes cannot survive a failed compilation.
+After preflight, create the application and its private aliases. Match copied participant blocks by name, not block order. Register each member in the selected scope. Append fields to the concrete class’s physical field list even when lookup goes through a label. If registration fails, destroy the application. Test this with a successful first application and a second that contributes one field before an unknown type. Reacquire the class through the global scope. Only the first namespace and its field should remain. A correct diagnostic alone cannot establish rollback.
 
 Complete signatures and check bodies through the ordinary function machinery after declarations exist. The implicit receiver is the physical concrete class; its participant view controls role-relative lookup. Use the existing initialization, borrow, ownership, and effect machinery for those bodies. Do not independently check the original template body as though it were another executable function.
 
@@ -209,9 +209,11 @@ A symbol has two different relationships. `ContributingParticipant` identifies t
 
 For example, a method contributed to `P` can return `C`. Its contributing role remains `P`, while its result view is `C`. Collapsing them makes same-class role bindings silently select the wrong methods.
 
-Centralize view compatibility in `ParticipantBinding.AcceptsViewType`. Accept only the endpoint's canonical nominal class type or its canonical nullable wrapper. Reject wrong classes and containers. Use this rule when attaching symbol/fact views and when changing symbol types. Validate the new type before changing the old relationship; preserve a still-compatible view, and detach an incompatible view only after the type change is admitted.
+Use `semantic_role_type` before attaching a view. Only the endpoint’s canonical class and its nullable wrapper qualify. Neither a different class nor an array of the right class qualifies.
 
-Propagate views through participant annotations, grouping, inferred scalar locals, declared participant parameters/results, field facts, and checked unwrap. The hint pass must preserve the same role information for chained resolution without evaluating expressions, acquiring borrows, or deciding bindings through effects. Attaching views only in the generic expression-completion path is insufficient when field checking creates and returns its fact directly.
+Try both `self.first == null` and `null == self.first`. In the second expression the compiler needs a type before checking the left operand. Looking up `first` on the class alone misses a labeled contribution. In `semantic_discover`, carry the declaration of the just-completed receiver up the iterative walk. Visit the callee of a method call without evaluating arguments. A field or method supplies its own declared **result** view. Grouping and unwrap preserve the view; indexing and unrelated expressions clear it. This takes one local cursor, not a new link on every syntax node.
+
+Use `semantic_role_member` for inferred lookup in preview and checking. An explicit namespace instead searches only its own scope, even through parentheses. In checked lookup, keep the ungrouped syntax node in a named counted local while following its binding. Borrowing the binding does not keep its owner alive.
 
 An inferred `let x=child` preserves its participant view. An explicit participant annotation selects that role when canonically assignment-compatible. An explicit concrete `Graph?` annotation discards the view. This is compile-time selection, not a runtime conversion and not proof that the class supplies every required operation.
 
@@ -223,7 +225,7 @@ Nullable types in this increment wrap nominal class handles only. `Box?` is a di
 
 Use the existing canonical element dependency. On the base class type, distinguish array and nullable uses by kind. Both identities are permanent; navigation to the live declaration symbol ends with the analysis. Nullable wrapping adds neither array depth nor inline recursive storage.
 
-A nullable class value defaults to null. A nonnullable class value has no language default. Its local or field storage may contain a cleanup-safe empty sentinel before initialization, but that is not a readable object and does not satisfy constructor completion. Neither source `0` nor source `null` initializes a nonnullable handle. Keep that semantic distinction independent of representation. With the Chapter 8 production layouts, AoS class values are record pointers and use a null pointer for empty storage; SoA class values are `u32` indices with zero reserved. The later debug identity representation has its own empty sentinel. Cleanup-safe empty storage is still not an initialized nonnullable value in any layout.
+A nullable class value defaults to null. A nonnullable class value has no language default. Its local or field storage may contain a cleanup-safe empty sentinel before initialization, but that is not a readable object and does not satisfy constructor completion. Neither source `0` nor source `null` initializes a nonnullable handle. Keep that semantic distinction independent of representation. With the Chapter 9 production layouts, AoS class values are record pointers and use a null pointer for empty storage; SoA class values are `u32` indices with zero reserved. The later debug identity representation has its own empty sentinel. Cleanup-safe empty storage is still not an initialized nonnullable value in any layout.
 
 Context supplies the type of `null`. A nonnullable handle may widen to its nullable wrapper; the reverse requires explicit postfix `!`. Reject member access and destruction through a nullable handle until it is unwrapped. In safe mode, unwrap checks the sentinel and reports `LYR013` before producing the nonnullable result. Unsafe mode omits the check without changing evaluation or ownership transfer. Do not use a source program with a dangling handle to test this check: null is a valid nullable value, whereas an invalidated object is a different safety problem.
 
@@ -255,7 +257,7 @@ Counted fields use normal retain-on-copy and release-on-replacement behavior. Co
 
 Generated destruction calls the finalizer while the object's fields are live. After that call, load the stable object handle again and reselect each owned field, since the call may have grown class storage. Emit explicit `Unref` for scalar counted fields and the existing array release for owned arrays, then reclaim the object. Do not hide a new field-release operation in the C emitter where IR validation and safety effects cannot see it.
 
-Destruction effects must include finalizers reached by releasing owned fields. Close each destruction event over counted field classes and known finalizer effects, using a visited set to terminate cycles in the class graph. The existing outer summary fixed point carries effects between functions. This is a conservative type-level effect closure, not traversal of runtime object relationships. In particular, copying a holder does not release its fields; destroying it may.
+Let `ir_release_effects` import the released class’s destruction summary. If a summary grows, reschedule its callers, including implicit releases. This closes the chain from outer holder to inner holder to final hook without a separate walk of the class graph. Effects only grow, so cycles settle. Before checking local stale uses, reject any hook that can destroy its own class, even transitively through counted cleanup, in both safe and unsafe modes. A cross-class destroy without a path back is legal, but reconsider the ownership design before putting one in a hook.
 
 ## 7. Maintain the list in ordinary source
 
@@ -267,13 +269,13 @@ Remove first asserts that the child's parent equals this parent. If previous exi
 
 The terminating assertion grader checks the intended `LYR010`, source location, method/main stack, empty stdout, and exit status. It cannot inspect the heap after termination. The guarantee that refusal performs no partial mutation also requires reading the method and verifying that its guard precedes every write. Do not report a fatal diagnostic alone as proof of rollback.
 
-Keep endpoints alive while operating on a counted list. Its ordinary counted parent and neighbor fields can form cycles. Explicit removal clears the cycle before local holders are released. The lifecycle fixture checks `liveNGdone`, with one finalizer per endpoint, after all five membership slots become null. This is not the later policy in which only an owning membership retains the child and structural backlinks are nonowning.
+Keep endpoints alive while operating on a counted list. Its ordinary counted parent and neighbor fields can form cycles. Explicit removal clears the cycle before local holders are released. The lifecycle fixture checks `liveNGdone`, with one finalizer per endpoint, after all five membership slots become null. This is not the later policy in which a counted `refs` membership retains the child once and structural backlinks are nonowning.
 
 Test empty, singleton, three-node middle/head/tail removal, detached state, and reattachment. Then bind another independently labeled list to the same classes. One child can belong to both lists; removing it from one must preserve the other. Test same-class participant roles separately as well. Run the list under both default and SoA layouts: the semantic namespace must not depend on a particular field-storage representation.
 
 ## Exercises and completion
 
-The requirements below carry forward the existing chapter obligations. The C#/.NET commands are historical Edition 1 invocations, not an executable Edition 2 recipe. At chapter entry, align the public graders and their invocation with the accepted Lyric predecessor, including the accepted `relation` spelling; preserve their purposes and comparison contracts rather than adding gates.
+Use the Chapter 11 build procedure and the [Chapter 12 grader guide](../graders/ch12/README.md). Keep all earlier retained checks and corruption controls. Run the native compiler at both optimization levels, and run the independent grammar comparisons separately.
 
 Start from the accepted Chapter 11 implementation. Keep the public graders outside your solution and read-only. You may read the specification, grammar, earlier teaching, grader code, fixtures, and comparison rules; do not inspect another Chapter 12 solution or private repair history. The implementation language is Lyric; public behavioral graders remain Python and the independent grammar checks use JavaScript, not C# or Lyric.
 
@@ -285,51 +287,91 @@ Start from the accepted Chapter 11 implementation. Keep the public graders outsi
 6. Integrate scalar counted-field release with generated IR and transitive destruction effects. Then implement the explicit list as ordinary Lyric source. Check all transitions, independent memberships, counted removal, and guard-before-write refusal. Do not substitute automatic relationship teardown for the manual contract taught here.
 7. Run the cumulative public suite, separate grammar checks, structural self-review, and walkthrough below. Explain any setup failure or unperformed check; do not weaken a fixture or count an arbitrary crash as an intended rejection.
 
-From the solution repository root, use an installed .NET 10 SDK, Python 3, a C11 compiler, Node 22 or newer, and the already-installed pinned Peggy dependency. Replace the SDK placeholder and, if needed, the grader directory:
+Exercise the compiler on its own sources with `tools/self_source.py` at both levels. Report the per-file parse inventory separately from checking `src/main.ly`. Parsing every file does not establish package support or self-hosting.
 
-```sh
-DOTNET=/path/to/dotnet
-GRADERS=/absolute/path/to/graders
-make DOTNET="$DOTNET" GRADERS="$GRADERS" test
-DOTNET="$DOTNET" node tools/peg/test.mjs
-DOTNET="$DOTNET" node tools/peg/test.mjs "$GRADERS/ch03/cases.json"
-DOTNET="$DOTNET" node tools/peg/test.mjs "$GRADERS/ch11/type-syntax.json"
-DOTNET="$DOTNET" node tools/peg/test.mjs "$GRADERS/ch11/matchtype-syntax.json"
-DOTNET="$DOTNET" node tools/peg/test.mjs "$GRADERS/ch12/multi-class-syntax.json"
-make DOTNET="$DOTNET" spin12
-```
-
-For the author repository, `GRADERS="$PWD/graders"` selects its public suite. The Make target builds Debug and Release and runs all 33 public runners in each configuration, plus its comparison selfcheck. It includes Chapter 12 handwritten syntax recognition and all four behavioral runners. PEG remains separate and uses the Release compiler for lexer tokens; run the build/cumulative target first. Earlier retained checks and their corruption controls remain required, not just the newest cases.
-
-Use `CC` for an alternate installed C compiler and `PYTHON` for the Python executable. Chapter 11's isolated macOS setup explains direct Command Line Tools paths, `SDKROOT`, local writable SDK/cache directories, and `DOTNET_GENERATE_ASPNET_CERTIFICATE=false`; retain those settings when applicable. Missing tools or dependencies are setup failures, not authorization to install or download them. In an isolated macOS workspace, test Node script startup, not only `node --version`: dynamic libraries and OpenSSL configuration may live outside the allowed runtime path. Ask the orchestrator to supply a bounded, verified runtime dependency bundle if necessary. The Chapter 12 student used local byte-identical libraries through a process-local `DYLD_LIBRARY_PATH` and an empty local `OPENSSL_CONF` for offline grammar checks. This did not change system configuration, permit network access, or disable TLS verification.
-
-All Chapter 12 cases are **retained**; none is chapter-only. Stable identifiers are the syntax fixture IDs and named runner cases. The [public grader guide](../graders/ch12/README.md) provides focused commands and comparison contracts. Successful emitted programs require exit zero, exact stdout, and empty stderr at both C optimization levels. Compile-time negatives require their intended located diagnostic and exit one. Checked runtime failures require empty stdout and exit one. List refusals compare the exact assertion line and column, diagnostic, and method/main stack. Nullable unwrap failures compare the exact diagnostic text, source path, and main stack, but accept any positive line and column; their graders do not establish the exact unwrap position. The three invalid unsafe nullable cases are emitted for check-omission inspection only, never executed. The eight valid nullable programs also execute under unsafe mode; the three null-failure programs execute only in safe mode.
-
-Passing behavior does not establish reciprocal model ownership, atomic admission, or guard-before-write ordering. Perform the structural review described above. Source-linked model and IR probes used during development are supplementary author evidence, not hidden student graders or a replacement for these public contracts. The author also exercised list layout variants explicitly; the cumulative target's receipt does not imply every fixture runs under every layout.
-
-Historical Edition 1 receipt, not verification or acceptance of this Edition 2 draft: Completion requires these applicable retained checks and structural obligations, followed by independent reconstruction and human use under the book's workflow. The author reference passed its full cumulative suite and walkthrough before the narrow nominal-only participant-admission correction; clean Debug/Release builds and focused multi-class and nullable checks passed afterward. The single code and text reviews are incorporated. Independent Chapter 12 reconstruction passed all required automated checks and the walkthrough with runtime setup assistance. Bill has accepted the Chapter 12 text and `spin12` walkthrough. Do not interpret this intermediate chapter as a full ordinary-link memory-safety guarantee.
+For the structural review, redirect a counted wrap or unwrap around its `Move` using the operand API. Require validation to fail, restore the edge and require validation to succeed. The reciprocal links were intact throughout: that is why this tests transfer rules, not just graph integrity. Run the manual lists with `--soa` as well as the default layout.
 
 ## Take it for a Spin
 
-This is the historical Edition 1 walkthrough and receipt. Its commands and reported results do not establish execution or human acceptance of this Edition 2 draft; adapt the invocation at chapter entry.
-
-From the repository root, with the existing .NET 10 SDK, Python 3, and C11 compiler:
+Run this from `edition-2` with the freshly built O2 compiler. Before removing the head, predict which links must change. The remaining node becomes both first and last. Its previous link must be empty, and the old head must no longer point into the list.
 
 ```sh
-make spin12 DOTNET=/path/to/dotnet
+(
+set -eu
+d=$(mktemp -d build/spin12.XXXXXX)
+cat > "$d/list.ly" <<'LYRIC'
+interface DoublyLinkedList<P,C> {
+    class P {
+        first:C?
+        last:C?
+        pub func append(self, child:C) {
+            assert(child.parent==null)
+            child.previous=self.last
+            child.next=null
+            child.parent=self
+            if self.last!=null { self.last!.next=child }
+            else { self.first=child }
+            self.last=child
+        }
+        pub func remove(self, child:C) {
+            assert(child.parent==self)
+            if child.previous!=null { child.previous!.next=child.next }
+            else { self.first=child.next }
+            if child.next!=null { child.next!.previous=child.previous }
+            else { self.last=child.previous }
+            child.parent=null
+            child.previous=null
+            child.next=null
+        }
+    }
+    class C { parent:P?; previous:C?; next:C? }
+}
+value class Graph {
+    func Graph(self) { self.nodes.first=null; self.nodes.last=null }
+}
+value class Node {
+    func Node(self) {
+        self.graph.parent=null
+        self.graph.previous=null
+        self.graph.next=null
+    }
+}
+relation DoublyLinkedList<Graph:nodes,Node:graph>
+func main() {
+    let owner=Graph()
+    let first=Node()
+    let second=Node()
+    owner.nodes.append(first)
+    owner.nodes.append(second)
+    assert(owner.nodes.first==first)
+    assert(owner.nodes.last==second)
+    assert(first.graph.next==second)
+    assert(second.graph.previous==first)
+    println("two nodes linked")
+
+    owner.nodes.remove(first)
+    assert(owner.nodes.first==second)
+    assert(second.graph.previous==null)
+    assert(first.graph.parent==null)
+    assert(first.graph.next==null)
+    println("head removed; second remains")
+
+    owner.nodes.remove(second)
+    assert(owner.nodes.first==null)
+    assert(owner.nodes.last==null)
+    assert(second.graph.parent==null)
+    assert(second.graph.previous==null)
+    assert(second.graph.next==null)
+    println("all links detached; list empty")
+}
+LYRIC
+build/O2/lyric --emit-c "$d/list.ly" > "$d/list.c"
+"${CC:-cc}" -std=c11 -O2 "$d/list.c" -o "$d/list"
+"$d/list"
+)
 ```
 
-Replace `/path/to/dotnet` with your installed SDK executable. Set `PYTHON` or `CC`
-if those tools are not available through their usual names. The target builds
-Release first so it cannot silently demonstrate a stale compiler. It installs
-nothing and needs no credentials or network service.
-
-The script prints the complete Lyric program before compiling and running its
-emitted C. Its counted `Graph` and `Node` participants use ordinary counted link
-fields, not automatic relationship ownership. The program appends two nodes,
-removes the head, and removes the remaining node before local holders clean up.
-Assertions check both directions and empty endpoints. The execution section must
-print exactly:
+Expect exit zero, empty standard error and exactly:
 
 ```text
 two nodes linked
@@ -337,11 +379,4 @@ head removed; second remains
 all links detached; list empty
 ```
 
-The script checks exit 0, exact stdout, and empty stderr. It removes its temporary
-source, generated C, and executable even on failure; the normal Release build
-products remain. Read `tools/spin12.py` to change the example deliberately. Do not
-remove the detach operations and interpret surviving counted cycles as automatic
-relationship cleanup.
-
-The author ran this target successfully with a clean Release build. Your human
-walkthrough and acceptance remain separate from that result.
+The program leaves its source, C and executable in the new `build/spin12.*` directory for inspection. The second removal matters even though the program is about to end: these are counted fields in both directions. Letting the local holders go out of scope cannot break a retaining cycle.

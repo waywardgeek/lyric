@@ -5,6 +5,6 @@ edge [fontname="Helvetica", fontsize=13, arrowsize=1.05];
 "SemanticAnalysis" [label="SemanticAnalysis\n(existing)", fillcolor="#ffffff"];
 "MultiClassInstantiation" [label="MultiClassInstantiation", fillcolor="#edf4fb"];
 "SemanticSymbol" [label="SemanticSymbol\n(existing)", fillcolor="#ffffff"];
-"SemanticAnalysis" -> "MultiClassInstantiation" [id="analysis-multiclass", color="#164f86", penwidth=2, style=solid, arrowhead=normal, label="interface\napplications", tooltip="SemanticAnalysis.MultiClassInstantiations -> MultiClassInstantiation; reverse MultiClassInstantiation.Analysis"];
-"SemanticSymbol" -> "MultiClassInstantiation" [id="template-multiclass", color="#164f86", penwidth=2, style=solid, arrowhead=normal, label="template\napplications", tooltip="SemanticSymbol.MultiClassInstantiations -> MultiClassInstantiation; reverse MultiClassInstantiation.Template"];
+"SemanticAnalysis" -> "MultiClassInstantiation" [id="analysis-multiclass", color="#164f86", penwidth=2, style=solid, arrowhead=normal, label="applications", tooltip="applications / analysis"];
+"SemanticSymbol" -> "MultiClassInstantiation" [id="template-multiclass", color="#164f86", penwidth=2, style=solid, arrowhead=normal, label="applications", tooltip="applications / template"];
 }
