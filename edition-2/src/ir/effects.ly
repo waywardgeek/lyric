@@ -561,6 +561,45 @@ func ir_release_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
     return Result<unit>.Ok(())
 }
 
+func ir_link_destination(address: IrNode) -> bool {
+    var depth = 0u64
+    let root = ir_storage_root(address, depth)
+    return root.kind is SelectField && semantic_managed_link(root.symbol.get_parent()!)
+}
+
+// Once forwarded, the callee sees a formal, not the protected field. Check
+// permission where both the actual storage and the formal mode are known.
+func ir_grants_link_write(node: IrNode) -> bool {
+    if node.kind is Borrow && node.operands.get_first() != null {
+        let alias = node.symbol.get_parent()
+        if alias != null && !alias!.read_only_storage {
+            return ir_link_destination(node.operands.get_first()!.definition.get_parent()!)
+        }
+    } else if node.kind is Call {
+        let target = node.symbol.get_parent()!
+        if !(target.builtin is None) {
+            return false
+        }
+        var input = node.operands.get_first()
+        var parameter = target.parameters.get_first()
+        while input != null && parameter != null {
+            let slot: IrOperand = input!
+            let argument = slot.definition.get_parent()!
+            let formal: SemanticSymbol = parameter!
+            if (argument.result is Address && !formal.read_only_storage &&
+                ir_link_destination(argument)) {
+                return true
+            }
+            input = slot.consumer.get_next()
+            parameter = formal.parameter_function.get_next()
+        }
+    } else if (node.kind is Store || node.kind is ArrayReserve || node.kind is ArrayResize ||
+        node.kind is ArrayTruncate || node.kind is ArrayPush) {
+        return ir_link_destination(node.operands.get_first()!.definition.get_parent()!)
+    }
+    return false
+}
+
 func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect?, local: bool) -> Result<unit> {
     if focus != null || local {
         var cursor = node.operands.get_first()
@@ -597,13 +636,8 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
         }
     }
     ir_occupancy(node)
-    if (node.kind is Store || node.kind is ArrayReserve || node.kind is ArrayResize ||
-        node.kind is ArrayTruncate || node.kind is ArrayPush) {
-        var depth = 0u64
-        let root = ir_storage_root(node.operands.get_first()!.definition.get_parent()!, depth)
-        if root.kind is SelectField && semantic_managed_link(root.symbol.get_parent()!) {
-            ir_link_write(function, node, local)?
-        }
+    if focus == null && (local || !function.writes_links) && ir_grants_link_write(node) {
+        ir_link_write(function, node, local)?
     }
     if node.kind is Call || node.kind is CallInitializer || node.kind is DestroyObject {
         ir_import_effects(function, node, focus, local, node.symbol.get_parent())?
