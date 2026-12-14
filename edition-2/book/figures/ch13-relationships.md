@@ -10,6 +10,8 @@
   the next pass. Early exit drains memberships without destroying nodes.
 
 The strong function-to-node ownership relationship is drawn only in Chapter 9.
-This figure adds Bill's approved deletion-safe traversal design, not a claim about
-stored relationships in the original C# implementation. Its implementation and
-chapter-entry grader migration remain unperformed in this prose-only phase.
+`IrFunction.in_flight` in `src/common/ir.ly` is a second relationship,
+not a second owner. Its three links cost space on every node even outside
+optimization. In `src/ir/operations.ly`, dequeue before simplifying, then
+fetch the first remaining node again: deleting the matching `Unref` may
+have removed the instruction you would otherwise visit next.

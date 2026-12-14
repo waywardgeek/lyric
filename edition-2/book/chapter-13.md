@@ -280,14 +280,11 @@ attachment and teardown algorithms. No runtime tracking is added by this check.
 
 The public rejection controls cover scalar, nullable, tuple and nested-array
 ordinary handles, policy-free contributions, and unrelated relationship fields.
-The current compiler rejects struct-valued class fields earlier as unsupported;
-that control is not evidence of executed struct-field traversal. Counted-field
-and maintained-list execution controls must continue to pass. Chapter 12's
-historical fixtures remain intact. Explicit Chapter 13 successors preserve lookup,
-initialization, counted ownership, alias removal and refusal checks under the new
-storage rule; see the public grader guide. The author cumulative Make target has
-passed in both configurations; review, independent reconstruction and human
-walkthrough acceptance remain separate completion evidence.
+Finish resolving members before checking persistent storage. A later struct
+can hide an ordinary handle. Follow its fields and the element types of nested
+arrays and tuples; reject the unmanaged handle with LYC304. Keep the original
+Chapter 12 sources for regression inputs and run their Chapter 13 successors:
+these separate forbidden storage from legal aliasing and counted cleanup.
 
 ## Initialize nullable links and require nonnullable construction
 
@@ -414,11 +411,9 @@ borrowing or complete single-threaded memory safety.
 
 ### Simplify ownership without depending on the optimization
 
-Run structural, operation and execution validation before `SimplifyOwnership`,
-then run all three again before publishing IR. The transformation changes real
-operand/use relationships through `ReplaceChild`, `SetDefinition`, and
-`InsertAfter`; each graph edit must preserve reciprocal links and reserve capacity
-before detaching the old relationship. Do not rewrite only the emitted C.
+Validate the graph after lowering. Run `ir_simplify` once during construction,
+then `ir_check` to validate the changed graph and check lifetimes. Inspection
+can check the result again but must not mutate the published graph.
 
 The ownership simplification pass uses a nonowning, doubly linked `in_flight`
 relationship between a function and its pending IR nodes. The function still
@@ -433,14 +428,17 @@ one active pass; on early exit, detach the remaining memberships without
 destroying their nodes. No liveness registry or snapshot of destructible handles
 is needed.
 
-This traversal preserves the original optimization proof. Replace an eligible
-`Ref` and its matching cleanup uses with `Load` only when the remaining uses are
-proven observations in the same region. Reject intervening effectful operations;
-an observation after a call or cleanup cannot justify erasing the owner that kept
-the value alive. Include the matching cleanup in the proof window, not just the
-last ordinary use. Even unused ownership can delay finalization. A field-loaded
-holder is not automatically the same as the borrowed receiver. Finish one pass
-and populate a fresh worklist for the next, preserving the existing phase order.
+Start at a storage-backed `Ref` and walk forward through execution siblings.
+Count operand occurrences, not instructions: `x == x` uses `x` twice. Subtract
+observations in binary comparisons and require one remaining use at the matching
+`Unref`. Allow plain loads and constants (including null) in between. Stop at
+any possible effect, even after the last comparison. A call can remove the last
+other owner; the seemingly unused temporary then determines when `final` runs.
+
+With that proof, change the opcode in place to `Load` and destroy the cleanup.
+No operand needs redirecting. Its deletion cancels a pending visit if there is
+one. A promoted observation with a value input is not a storage load: leave it
+alone. The queue decides which candidates to visit, never execution order.
 
 Do not infer a second calling convention from the method body. The caller
 protects the evaluated counted receiver across later arguments and the call.
@@ -479,14 +477,9 @@ aggregate. Application-side containers remain ordinary owners too. The public
 controls remove the child's attachment while keeping an ordinary aggregate owner,
 and require finalization only when that owner leaves scope.
 
-These are the owning-container rules established by the later Chapter 14 work,
-taught here at the first participant-container boundary. The historical temporary
-participant-aggregate refusals must be migrated at chapter entry; they are not
-the current language contract. Preserve their ownership and cleanup purposes
-with the existing ordinary-container controls. Chapter 8 already introduces the
-production AoS pointer and SoA index representations. Chapter 14 retains its
-focused lifetime, ownership, teardown, and access-boundary audit before the
-broader safety milestone. This relocation is not a new memory-safety proof.
+A contributed array field is a different problem. Here its declaration still
+fails with LYC306. Chapter 30 introduces managed buffers whose slots borrow;
+only then can we reach the check against replacing one with an owning array.
 
 ## Safe, unsafe, and debug execution
 
@@ -553,8 +546,11 @@ In debug output, give each class an append-only table mapping allocation identit
 to physical slot indices. A handle is an identity, still represented as a `uint64_t`;
 the allocator's free list contains slots, never identities. Allocate or reuse a
 slot, initialize its storage, append its slot index to the identity table, and
-return the new identity. Never recycle that identity. Reserve `UINT64_MAX` as the
-existing null sentinel and fail on identity exhaustion instead of wrapping.
+return the new identity. Never recycle that identity. Use one-based identities and slot numbers.
+Zero denotes a null handle or a tombstone in the table. Check exhaustion
+before incrementing. In debug AoS, recover the chunk and offset from the
+validated slot minus one; in SoA, use the checked column index. Production
+keeps its AoS pointers and SoA `u32` indices without this history table.
 
 A resolver checks the handle against the identity count before reading the table.
 It rejects a tombstone, an out-of-range slot, or a free slot. It permits the
@@ -608,14 +604,10 @@ open question without enlarging the historical probes’ coverage.
 
 ## Exercises and completion checks
 
-Start from your accepted Chapter 12 Lyric compiler, not the author's target
-solution. The commands below record the original C# edition's .NET 10, Python,
-Node/Peggy, and C11 toolchain. They are historical invocation examples, not a
-ready-to-run Edition 2 recipe. Immediately before chapter execution, align these
-commands and the existing public checks with the accepted Lyric predecessor.
-Do not install dependencies as a test side effect. Public graders remain
-independent of the implementation languages: neither C# nor Lyric is a grader
-language here. No compiler or grader execution is claimed for this prose pass.
+Start from the Chapter 12 compiler. Use the compatible bootstrap and its
+matching library described above, Python 3, the installed Node/Peggy tools
+and a C11 compiler. Run the native candidates, not the bootstrap, as the
+subjects of the graders.
 
 1. Extend parsing and specialization for endpoint roles, binding policy, designated
    add/remove methods, preparation blocks and policy-selected teardown fragments.
@@ -636,40 +628,16 @@ language here. No compiler or grader execution is claimed for this prose pass.
    stale access after slot reuse. Keep production output free of that machinery.
    Document the accepted raw-address detection limit.
 
-Historical suite invocation (adapt at chapter entry before execution):
-
-```sh
-export DOTNET=/path/to/installed/dotnet
-export CC=clang
-make test DOTNET="$DOTNET" PYTHON=python3
-```
-
-If graders are supplied outside your solution, use their read-only root instead:
-
-```sh
-make test DOTNET="$DOTNET" PYTHON=python3 GRADERS=/absolute/path/to/public/graders
-```
-
-This command must exit zero after both Debug and Release builds and every listed
-runner. The exhaustive Unicode sweep is required, even though it is slower than
+Use the [native commands](../graders/ch13/README.md) for both O0 and O2,
+including the six syntax comparisons against the independent grammar.
+The exhaustive Unicode sweep is required, even though it is slower than
 focused checks. The target includes both runtime modes for the relationship
 suite, debug identity controls, participant IR inspection, aggregate-boundary
 controls, and the explicit Chapter 12 migration. A successful build or newest
 runner alone does not complete the exercise. Keep grader source and expectations
 read-only; diagnostic experiments in your own workspace do not replace them.
 
-Historical independent grammar commands (migrate the accepted syntax before execution):
-
-```sh
-node tools/peg/test.mjs
-node tools/peg/test.mjs graders/ch11/type-syntax.json
-node tools/peg/test.mjs graders/ch11/matchtype-syntax.json
-node tools/peg/test.mjs graders/ch12/multi-class-syntax.json
-node tools/peg/test.mjs graders/ch13/relationship-syntax.json
-```
-
-Use the actual external grader path in these commands when applicable. These
-commands check syntax, not ownership or executable safety. Required fixtures and
+The grammar commands check syntax, not ownership or executable safety. Required fixtures and
 exact stream/exit contracts are documented in
 [the Chapter 13 grader guide](../graders/ch13/README.md). Successful execution
 requires exit zero and exact expected stdout with the stated stderr conditions;
@@ -690,14 +658,13 @@ acceptance. This chapter does not certify completed single-threaded memory safet
 
 ## Take it for a Spin
 
-Historical Edition 1 walkthrough command; its Lyric invocation remains to be
-aligned at chapter entry. The intended observations below remain useful:
+From `edition-2` with the O2 compiler built, run:
 
 ```sh
-make spin13 DOTNET="$DOTNET" PYTHON=python3
+python3 tools/spin13.py build/O2/lyric
 ```
 
-The target builds Release, prints the complete Lyric example from
+The script prints the complete Lyric example from
 `tools/spin13.py`, emits C with runtime debug enabled, and compiles/runs it at
 O2 in both AoS and SoA layouts. It uses local temporary files only: no credentials,
 network calls, installation, or external services. Override `CC` if your compiler
@@ -728,6 +695,25 @@ to run known-invalid memory accesses. This example demonstrates the counted
 reference policy; the retained suite separately covers ordinary owning cascades.
 
 The author running this walkthrough does not replace your human acceptance.
-Chapter14 audits the participant-container ownership taught here and the
-layout-specific pointer/u32 representation introduced in Chapter8. Its audit is
+Chapter 14 audits the participant-container ownership taught here and the
+layout-specific pointer/u32 representation introduced in Chapter 8. Its audit is
 not a hidden requirement of this walkthrough.
+
+## What did the implementation cost?
+
+Compare the compiler changes from `663b7f8` to `01302d0` with the original
+C# chapter (`94cb532` to `14dd2fe`). The Lyric changes touch more files
+because Common declarations and implementations are separate. They reuse the
+call cleanup stack: save its depth before the receiver, secure the result,
+then release the suffix in reverse. There is no search through surrounding
+regions for owners. The simplifier trades resident worklist links for safe
+cancellation without taking a snapshot of instructions that might be deleted.
+
+One local comparison repeated the walkthrough with distinct bindings and
+verified the four lines per binding from both compilers’ emitted C. Alternate
+compiler order and exclude a warmup. At 128 bindings the median of five fresh
+processes was 52 ms to check and 74 ms to emit C for native O2, versus 715 ms
+and 2,134 ms for Release C# with `--fast`. These include startup: even the
+empty control took C# 434 and 555 ms respectively. They measure neither the
+isolated optimizer nor the speed of generated programs. `--fast` skips a
+bootstrap lifetime pass; never use those timings as a correctness run.

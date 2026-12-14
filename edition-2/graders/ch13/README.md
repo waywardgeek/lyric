@@ -3,21 +3,18 @@
 All named cases in `relationships.py` are retained. Positive execution contracts require real execution; compiler rejection does
 not count as safe relationship support. Negative cases are compile-only and
 require the named diagnostic, nonzero exit, and a positive source position;
-a crash or unrelated diagnostic is not a passing rejection. The current cumulative
-entry point is `make test`, supplemented by the five PEG suites documented in the
-chapter. Independent reconstruction and human acceptance remain separate from
-author verification. See the [chapter exercises](../../book/chapter-13.md)
-for the complete cumulative and supplementary verification commands.
+a crash or unrelated diagnostic is not a passing rejection.
 
-From repository root, after building the selected configuration:
+From `edition-2`, use each native build in turn. For example:
 
 ```sh
-DOTNET=/Users/bill/.local/share/ensemble-dotnet10/dotnet
-python3 graders/ch13/relationships.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+compiler=build/O2/lyric
+python3 graders/ch13/relationships.py "$compiler"
+python3 graders/ch13/relationships.py --runtime-debug "$compiler"
 ```
 
-Prerequisites: installed .NET 10 SDK, Python 3, and C compiler (`CC`, default
-clang). No downloads. The external harness in `graders/ch10/tuples.py` requires
+Use Python 3 and the installed C compiler (`CC`, default clang).
+The external harness in `graders/ch10/tuples.py` requires
 compiler exit 0 with empty stderr, C builds at O0/O2, and exact program stdout,
 exit 0, empty stderr. Temporary artifacts are removed by the harness. Tests
 operate on an independently supplied compiler command; no reference-tree imports.
@@ -39,7 +36,10 @@ the membership-release timing.
 Syntax contracts (also retained):
 
 ```sh
-python3 graders/ch03/recognition.py --fixtures graders/ch13/relationship-syntax.json -- "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch03/recognition.py --fixtures graders/ch13/relationship-syntax.json -- "$compiler"
+export LYRIC_CANDIDATE_ROOT="$(cd .. && pwd)"
+export NODE_PATH="$LYRIC_CANDIDATE_ROOT/tools/peg/node_modules"
+export LYRIC_LEXER_COMMAND="$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$PWD/$compiler")"
 node tools/peg/test.mjs graders/ch13/relationship-syntax.json
 ```
 
@@ -61,13 +61,15 @@ boundaries. Direct and helper-mediated counted-parent teardown are covered in bo
 runtime modes. These results do not cover aggregate managed links or all
 multi-membership/cascade cases.
 
-Operation signatures require LYC304 for missing/extra arguments, nullable child,
-wrong endpoint view even for equal concrete classes, or non-unit result.
+Operation signatures require LYC304 for a missing, misplaced or nullable child,
+wrong endpoint view even for equal concrete classes, or non-unit result. The
+receiver and designated child must be values, not slots. Additional placement
+parameters may follow the child.
 
 Run the same relationships with allocator invariant assertions enabled:
 
 ```sh
-python3 graders/ch13/relationships.py --runtime-debug "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch13/relationships.py --runtime-debug "$compiler"
 ```
 
 The required positive counted-parent cases exercise destruction through direct
@@ -79,11 +81,11 @@ of IR ownership simplification; no production destruction-state tag is required.
 Debug-only allocator invariants (retained):
 
 ```sh
-python3 graders/ch13/debug_mode.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch13/debug_mode.py "$compiler"
 ```
 
 `--emit-c --debug FILE` enables allocator state metadata and invariant assertions.
-Default output omits that metadata and its checks; .NET Debug/Release builds do
+Default output omits that metadata and its checks; native O0/O2 builds do
 not select generated-runtime debug mode. The four contracts inspect both layouts
 and execute valid counted code at O0/O2. Required null-unwrap checking is retained
 in both modes. Count-overflow checks are not removed: representational exhaustion
@@ -121,13 +123,13 @@ scalar participant borrowing is used inside relationship implementations.
 
 ### Borrowed scalar participant IR (retained)
 
-From the repository root, run:
+From `edition-2`, run:
 
 ```sh
-python3 graders/ch13/participant_ir.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch13/participant_ir.py "$compiler"
 ```
 
-Supply the installed SDK path in `DOTNET`; substitute Release to check that build.
+Repeat with the other native compiler build.
 The runner uses the public list fixture and `--inspect-ir`, requires successful
 inspection with empty stderr, then checks that `remove` has exactly one attachment
 release and no owning transfer/release of its borrowed child parameter. Success is
@@ -147,11 +149,10 @@ uninitialized-then-assigned nullable local, and its writable alias.
 
 ### Persistent ordinary-field admission
 
-Six additional compile-only controls cover unmanaged ordinary fields, tuple and
+Six compile-only controls cover unmanaged ordinary fields, tuple and
 nested-array hiding, policy-free contributions, unrelated classes inside a
-relationship, and the existing unsupported struct-valued class-field boundary.
-The first five require LYC304; the struct admission control requires LYC306 and
-is not proof of recursive struct-field inspection. Never execute these negatives.
+relationship and a handle nested in a struct. Require LYC304, not an earlier
+syntax or field-type error. Never execute these negatives.
 The current relationship runner contains 21 executions and 32 rejections. The
 original Chapter 12 ordinary-link examples intentionally no longer all compile;
 the successor suites below retain their applicable behavior and explicitly test
@@ -161,15 +162,15 @@ these admission controls.
 ### Chapter 12 migration
 
 Original Chapter 12 fixtures remain unchanged for that chapter's endpoint.
-At Chapter 13, the cumulative Make target uses these explicit successors:
+At Chapter 13, use these explicit successors:
 
 ```sh
-python3 graders/ch13/multi_class_migration.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch13/object_fields_migration.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch13/list_refusals.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch13/multi_class_migration.py "$compiler"
+python3 graders/ch13/object_fields_migration.py "$compiler"
+python3 graders/ch13/list_refusals.py "$compiler"
 ```
 
-Repeat with `Release` for that configuration. All are retained checks using the
+Repeat with `compiler=build/O0/lyric`. All are retained checks using the
 same external compiler and exact-output harnesses as their predecessors.
 
 - Multi-class: 18 execution behaviors and 15 rejections. Four ordinary-link
@@ -199,15 +200,15 @@ than replaces, the unrelated local-reference-slot control.
 
 ## Debug allocation identity (retained)
 
-From repository root, with Python 3 and a C11 compiler (`CC`, default clang):
+From `edition-2`, with Python 3 and a C11 compiler (`CC`, default clang):
 
 ```sh
-python3 graders/ch13/debug_identity.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch13/debug_identity.py "$compiler"
 ```
 
-Repeat with the Release assembly. This accepts an independent compiler command,
+Repeat with the other native build. This accepts an independent compiler command,
 uses only temporary artifacts, requires no credentials or downloads, and is now
-included in the cumulative Make target alongside `debug_mode.py`. The 64 checks
+run in the cumulative suite alongside `debug_mode.py`. The 64 checks
 cover ordinary and counted handle access, both
 layouts and C O0/O2: valid access, freed/reused handles, live access after table
 growth, null/out-of-range handles, stale destruction, and counted stale retain
@@ -222,22 +223,20 @@ to slot before examining metadata. Raw borrowed-address dereferences after addre
 acquisition remain outside this detector. Identity tombstones consume debug
 memory until exit; no production representation change is made.
 
-## Scalar participant boundary (retained until Chapter14's explicit upgrade)
+## Owning containers
 
 ```sh
-python3 graders/ch13/participant_aggregates.py --runtime-debug "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch13/participant_aggregates.py "$compiler"
+python3 graders/ch13/participant_aggregates.py --soa "$compiler"
 ```
 
-Repeat with Release. The public tuple harness requires exact stdout, empty stderr,
-exit0 and C O0/O2 for four owning-container controls. Eleven compile-only negatives
-require `LYC304`: direct participant literals, nested values, annotations including
-parameters/results/fields, array push and tuple/array element stores. These reject
-unsupported borrowed-element behavior; ordinary explicit concrete owners and
-application containers remain valid. The original baseline passed4/4 controls
-only after expansion (initial baseline2/2) but accepted all initial8 negatives;
-the implemented boundary passes4/4 and11/11 in focused Debug verification.
-Chapter14 must intentionally replace the restriction and its tests together,
-not silently weaken a retained check. This is not full memory-safety certification.
+Use the owning-container contract here rather than eleven obsolete scalar-only
+refusals. Each layout has 19 executions and two refusals. Check both role and
+concrete destinations: an ordinary element keeps its own reference across
+removal. A contributed participant array field is not a local container. Its
+declaration still fails with LYC306. Chapter 30 admits managed buffers and
+instead rejects replacing the buffer with an owning array (LYC308).
+
 
 ## Chapter 30 signature migration
 
