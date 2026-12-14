@@ -1306,8 +1306,9 @@ internal sealed partial class SourceFile
                 // semantics. Preserve the same function tree in either body.
                 SyntaxNode? function = Attempt(() =>
                 {
-                    int visibility = At("pub") ? Take() : -1;
-                    SyntaxNode member = participant && At("partial")
+                    bool privateMethod = At("private");
+                    int visibility = At("pub") || privateMethod ? Take() : -1;
+                    SyntaxNode member = participant && !privateMethod && At("partial")
                         ? DestructorFragment() : Function(relationship: participant);
                     if (visibility >= 0)
                     {

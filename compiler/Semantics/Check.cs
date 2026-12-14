@@ -412,12 +412,42 @@ internal sealed partial class Compilation
             }
         }
 
+        bool IsPrivateMethod(SemanticSymbol method)
+        {
+            if (method.Declaration is not SyntaxNode syntax || syntax.ChildCount() == 0)
+            {
+                return false;
+            }
+            SyntaxNode last = syntax.ChildAt(syntax.ChildCount() - 1);
+            return last.Kind == SyntaxKind.Visibility && Text(last) == "private";
+        }
+
+        // Contributions share a binding, not the authority of the class they extend.
+        bool AllowsCaller(SemanticSymbol method)
+        {
+            if (!IsPrivateMethod(method))
+            {
+                return true;
+            }
+            if (method.ContributingParticipant?.Instantiation is MultiClassInstantiation binding)
+            {
+                return checkingFunction?.ContributingParticipant?.Instantiation == binding;
+            }
+            return method.Scope?.MemberOwner is SemanticSymbol owner
+                && checkingFunction?.ContributingParticipant is null
+                && checkingFunction?.Scope?.MemberOwner == owner;
+        }
+
         bool MethodAccessible(
             SemanticSymbol method,
             SourceFile? source,
             SemanticScope scope,
             SemanticType receiverType)
         {
+            if (!AllowsCaller(method))
+            {
+                return false;
+            }
             if (method.IsDeclarationAccessible(source))
             {
                 return true;
@@ -576,6 +606,7 @@ internal sealed partial class Compilation
                     var members = concrete.Declaration?.MemberScope ?? concrete.MemberScope;
                     SemanticSymbol? actual = members?.LookupMember(Text(member.ChildAt(0)));
                     if (actual?.Kind != SymbolKind.Function
+                        || !AllowsCaller(actual)
                         || (!actual.IsDeclarationAccessible(accessOrigin.Source)
                             && !(explicitlyBoundType && actual.IsPublicDeclaration())))
                     {
@@ -742,6 +773,15 @@ internal sealed partial class Compilation
                             ? function.ContributingParticipant
                             : TypeView(parameter.ChildAt(0), scope);
                         parameterView?.AddViewSymbol(parameterSymbol);
+                        if (signature.Reference && !signature.ReadOnly
+                            && parameterView?.Instantiation is MultiClassInstantiation binding
+                            && binding.Policy != RelationshipPolicy.None
+                            && function.ContributingParticipant?.Instantiation == binding
+                            && parameterView.AcceptsViewType(parameterSymbol.Type)
+                            && !IsPrivateMethod(function))
+                        {
+                            Fail(parameter, "LYC308", "A writable participant slot requires a private method.");
+                        }
                     }
                 }
                 else if (child.Kind == SyntaxKind.ResultType)
@@ -6206,7 +6246,7 @@ internal sealed partial class Compilation
                         // discover the type of calls such as Status.ok().is_ok().
                         SemanticSymbol? method = staticMembers.LookupMember(Text(member));
                         if (method?.Kind == SymbolKind.Function
-                            && method.IsDeclarationAccessible(member.Source)
+                            && AllowsCaller(method) && method.IsDeclarationAccessible(member.Source)
                             && (method.FunctionScope is null
                                 || method.FunctionScope.ParameterCount() == 0
                                 || method.FunctionScope.ParameterAt(0).Name != "self"))
@@ -6224,7 +6264,7 @@ internal sealed partial class Compilation
                             : views[receiverNode]?.FindMember(Text(member))
                                 ?? owner.Declaration?.MemberScope?.LookupMember(Text(member));
                         if (method?.Kind == SymbolKind.Function &&
-                            method.IsDeclarationAccessible(member.Source))
+                            AllowsCaller(method) && method.IsDeclarationAccessible(member.Source))
                         {
                             hint = method.Type;
                             view = method.ParticipantView;
@@ -7917,7 +7957,7 @@ internal sealed partial class Compilation
                             {
                                 Fail(callee, "LYC329", $"No static method '{Text(callee)}' exists on {namespaceOwner!.Name}.");
                             }
-                            if (!method!.IsDeclarationAccessible(callee.Source))
+                            if (!method!.IsDeclarationAccessible(callee.Source) || !AllowsCaller(method))
                             {
                                 Fail(callee, "LYC301", $"Unknown or inaccessible method: {Text(callee)}");
                             }
@@ -8105,7 +8145,7 @@ internal sealed partial class Compilation
                         }
                         // Resolve access before specialization can inspect
                         // arguments; the declaration, not its body, grants it.
-                        if (!target!.IsDeclarationAccessible(callee.Source))
+                        if (!target!.IsDeclarationAccessible(callee.Source) || !AllowsCaller(target))
                         {
                             Fail(callee, "LYC301", $"Unknown or inaccessible constructor '{target.Name}'.");
                         }

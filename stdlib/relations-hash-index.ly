@@ -13,7 +13,7 @@ pub interface HashIndex<parent P, child C, K> {
         controls: [u8]
         length: u64
 
-        func mix(self, hash: u64) -> u64 {
+        private func mix(self, hash: u64) -> u64 {
             let rotated = (hash << 27u64) | (hash >> 37u64)
             let product = (hash ^ rotated) !* 11400714819323198485u64
             return product ^ (product >> 33u64)
@@ -28,7 +28,7 @@ pub interface HashIndex<parent P, child C, K> {
         pub func get_first(self) -> C? {
             return self.find_from(0u64)
         }
-        func find_from(self, index: u64) -> C? {
+        private func find_from(self, index: u64) -> C? {
             var cursor = index
             while cursor < len(self.controls) {
                 if self.controls[cursor] >= 128u8 {
@@ -41,7 +41,7 @@ pub interface HashIndex<parent P, child C, K> {
 
         // Fingerprints are only a filter: equal hashes never establish identity.
         // Control bytes: zero is empty, one is deleted, high-bit tags occupied.
-        func place(self, child: C) {
+        private func place(self, child: C) {
             let hash = self.mix(child.get_hash())
             let slot_count = len(self.controls)
             let group_count = slot_count / 8
@@ -68,7 +68,7 @@ pub interface HashIndex<parent P, child C, K> {
         }
         // Scratch holds borrowed handles, never additional memberships.
         // Clear every slot before shrinking; rehash preserves child identity.
-        func grow(self) {
+        private func grow(self) {
             let old_length = len(self.controls)
             self.scratch.resize(old_length)
             var index: u64 = 0
@@ -152,7 +152,7 @@ pub interface HashIndex<parent P, child C, K> {
             self.attach(child)
             return true
         }
-        add func attach(self, child: C) {
+        private add func attach(self, child: C) {
             prepare {
                 assert(child.parent == null)
             }
