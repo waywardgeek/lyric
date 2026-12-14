@@ -716,3 +716,59 @@ func ir_valid_binary(tag: IrOperator, left: SemanticType, right: SemanticType, r
     }
     return false
 }
+
+// Only storage can supply a Load. Count comparison operands, not consumers:
+// the same holder can occur twice. Stop at the first possible effect, even
+// after the last observation: the holder could delay a finalizer until cleanup.
+func ir_simplify_ref(holder: IrNode) {
+    let source = holder.operands.get_first()!.definition.get_parent()!
+    if source.result is Value {
+        return
+    }
+    var remaining = holder.uses.get_count()
+    var cursor = holder.parent.get_next()
+    while cursor != null {
+        let step: IrNode = cursor!
+        if step.kind is Unref {
+            if remaining == 1u32 && step.operands.get_first()!.definition.get_parent() == holder {
+                // Preserve the definition and all observation links in place.
+                holder.kind = IrKind.Load
+                step.destroy()
+            }
+            return
+        }
+        if step.kind is Binary {
+            if step.operands.get_first()!.definition.get_parent() == holder {
+                remaining -= 1u32
+            }
+            if step.operands.get_last()!.definition.get_parent() == holder {
+                remaining -= 1u32
+            }
+        } else if !(step.kind is Load || step.kind is Constant || step.kind is NullHandle) {
+            return
+        }
+        cursor = step.parent.get_next()
+    }
+}
+
+func ir_simplify(program: IrProgram) {
+    var current = program.functions.get_first()
+    while current != null {
+        let function: IrFunction = current!
+        var cursor = function.nodes.get_first()
+        while cursor != null {
+            let node: IrNode = cursor!
+            function.in_flight.append(node)
+            cursor = node.function.get_next()
+        }
+        // Never carry a successor across a rewrite that may delete it.
+        while function.in_flight.get_first() != null {
+            let pending = function.in_flight.get_first()!
+            function.in_flight.remove(pending)
+            if pending.kind is Ref {
+                ir_simplify_ref(pending)
+            }
+        }
+        current = function.program.get_next()
+    }
+}

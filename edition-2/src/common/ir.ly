@@ -96,6 +96,8 @@ relation relations.DoublyLinkedList<IrProgram:functions, IrFunction:program> own
 relation relations.ArrayList<IrProgram:output_types, SemanticType:type_output> refs
 relation relations.OneToOne<SemanticSymbol:ir_body, IrFunction:declaration> owns
 relation relations.DoublyLinkedList<IrFunction:nodes, IrNode:function> owns
+// Temporary ownership pass: destruction cancels a pending visit.
+relation relations.DoublyLinkedList<IrFunction:in_flight, IrNode:pending_pass> refs
 relation relations.OneToOne<IrFunction:body, IrNode:body_owner> refs
 relation relations.DoublyLinkedList<IrNode:children, IrNode:parent> refs
 relation relations.DoublyLinkedList<IrNode:transfers, IrNode:target> refs
@@ -140,6 +142,8 @@ func ir_lower(program: IrProgram) -> Result<unit>
 // Validate the current fixed graph, not a cached lowering result. Does not
 // replace alias-sensitive lifetime analysis. Refusal preserves the candidate.
 func ir_validate(program: IrProgram) -> Result<unit>
+// One nonoverlapping pass on a validated, unpublished graph. Revalidate afterward.
+func ir_simplify(program: IrProgram)
 // Check structure, operation contracts, execution and storage on the fixed graph.
 func ir_check(program: IrProgram) -> Result<unit>
 // Label a fixed program for one nonoverlapping output pass. Clear on every exit.

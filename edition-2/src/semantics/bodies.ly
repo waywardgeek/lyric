@@ -675,5 +675,7 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
     ir_program(analysis)?
     let program = analysis.ir.get_child()!
     ir_lower(program)?
+    ir_validate(program)?
+    ir_simplify(program)
     return ir_check(program)
 }
