@@ -685,6 +685,30 @@ who owns the object. That’s an idiom, not a blanket ban. The compiler must
 prove that the function cannot destroy any object of its own class, even
 indirectly through a helper or the release of a counted reference.
 
+### How Lyric protects memory
+
+Lyric checks that borrowed storage stays alive and stable through its last use.
+It generates cleanup for owned values, counts shared references, and detaches
+objects from their relationships before reclaiming them. Safe mode also checks
+array bounds and explicit nullable unwraps at runtime.
+
+**Safe Lyric trusts the compiler, runtime and relationship implementations to
+be bug-free.** Only a relationship’s own code can rewrite its managed links.
+The compiler enforces that boundary, but it cannot prove that a list author
+remembered to reconnect both neighbors. Debug checks help find such mistakes.
+
+### Private functions
+
+`func` is package-visible by default. `pub func` exports a function.
+`private func` limits a method to its declaring class or struct. In a multi-class
+interface, both sides of the same binding can call a private helper. Another
+binding cannot, even if it uses the same classes in the same package.
+
+For example, `HashIndex.try_insert` checks for duplicate keys and makes room
+before calling `attach`. Declaring the helper `private add func attach(self,
+child: C)` keeps callers from skipping those checks. `private` controls who
+can call it; `add` tells the compiler when to account for a new membership.
+
 ### Thinking in Relationships
 
 The key design question is: **who should own whom?** The rule of thumb: if
