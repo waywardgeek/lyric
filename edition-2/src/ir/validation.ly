@@ -133,7 +133,7 @@ func ir_valid_destruction(function: IrFunction, owner: SemanticSymbol) -> bool {
     while index != 0u64 {
         index -= 1u64
         let field = members.fields.get_at(index)
-        if !semantic_owned_contents(field.semantic_type!) {
+        if semantic_managed_handle(field) || !semantic_owned_contents(field.semantic_type!) {
             continue
         }
         if (next == null || !(next!.kind is SelectField) || next!.symbol.get_parent() != field ||

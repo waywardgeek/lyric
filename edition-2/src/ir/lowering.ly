@@ -357,7 +357,8 @@ func ir_destruction(body: IrNode, owner: SemanticSymbol, unit_type: SemanticType
     while index != 0u64 {
         index -= 1u64
         let field = members.fields.get_at(index)
-        if semantic_owned_contents(field.semantic_type!) {
+        // The attachment owns one reference, not one per structural link.
+        if !semantic_managed_handle(field) && semantic_owned_contents(field.semantic_type!) {
             let node = field.declaration.get_child()!
             let place = IrNode(function, IrKind.SelectField, IrRole.None, IrResult.Place,
                 field.semantic_type, node)
