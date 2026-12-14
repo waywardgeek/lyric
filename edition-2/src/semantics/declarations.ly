@@ -109,6 +109,9 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
             return Result<SemanticType>.Ok(canonical_array(element))
         }
     }
+    if node.kind is SyntaxKind.FunctionType {
+        return Result<SemanticType>.Err(semantic_unsupported(analysis, source, node))
+    }
     return Result<SemanticType>.Err(semantic_error(analysis, source,
         node.span.start, 306u32, "Unsupported semantic type."))
 }

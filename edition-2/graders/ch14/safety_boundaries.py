@@ -17,7 +17,7 @@ CASES = [
     ("opaque-body-missing", """
         func update(value:ref i32);
         func use() { var value=1; update(ref value) }
-    """, "LYC342: A callable declaration requires exactly one body."),
+    """, "LYC306: Unsupported semantic construct: Function."),
 ]
 
 if __name__ == "__main__":

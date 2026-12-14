@@ -11,7 +11,7 @@ PREFIX = """interface Data<P,C> {
 }
 class Child { func Child(self) {} }
 """
-SUFFIX = "impl Data<Parent:data,Child:owner>"
+SUFFIX = "relation Data<Parent:data,Child:owner>"
 ERROR = "LYC328: Field 'x' is not definitely initialized."
 
 # Placement is a namespace, not a separate object with independent readiness.
@@ -56,7 +56,7 @@ CASES.append((
 # a required physical field uninitialized. Neither program is executed.
 for name, body, expected in [
     ("mandatory-parent-direct-write", "self.owner.parent=parent",
-     "LYC308: Managed links are writable only inside their relationship implementation."),
+     "LYC308: Cannot modify a protected relationship link."),
     ("mandatory-parent-omitted", "",
      "LYC328: Field 'parent' is not definitely initialized."),
 ]:
@@ -66,7 +66,7 @@ for name, body, expected in [
     }
     class Parent { func Parent(self) {} }
     class Child { func Child(self,parent:Parent) { BODY } }
-    impl RequiredParent<Parent:children,Child:owner> refs
+    relation RequiredParent<Parent:children,Child:owner> refs
     """.replace("BODY", body)
     CASES.append((name, source, expected))
 

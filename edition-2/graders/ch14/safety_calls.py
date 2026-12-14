@@ -48,19 +48,26 @@ CASES = [
 ]
 
 
-# A nested value copy must preserve the lifetime of the address it contains.
-BORROWED = "struct Borrowed { target:ref i32 }; "
+# Edition 2 forbids stored references. Borrow a nested field through two
+# aggregate bindings instead; neither binding copies the owner's storage.
+NESTED = """
+    struct Cell { target:i32 }
+    class Node {
+        data:(Cell,)
+        func Node(self) { self.data=(Cell { target:0 },) }
+    }
+"""
 for before in (True, False):
     operations = "node.destroy(); holder.0.target=7" if before else "holder.0.target=7; node.destroy()"
     CASES.append((
         "nested-alias-" + ("destroy-before-use" if before else "use-before-destroy"),
-        OBJECT + BORROWED + """
-            func update(holder:(Borrowed,),node:Node) { OPERATIONS }
+        NESTED + """
+            func update(holder:(Cell,),node:Node) { OPERATIONS }
             func use() {
                 let node=Node()
-                let holder=(Borrowed { target:ref node.count },)
-                let copied=holder
-                update(copied,node)
+                let holder=node.data
+                let alias_slot=holder
+                update(alias_slot,node)
             }
         """.replace("OPERATIONS", operations),
         INVALID if before else None,
