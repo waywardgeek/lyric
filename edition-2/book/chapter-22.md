@@ -1,5 +1,10 @@
 # Chapter 22 — Typed byte-string formatting
 
+> **Formatting goal for debugging.** We want to format every object as a
+> string, not just basic values. Show field names alongside values for structs
+> and classes. Decide in this chapter how to display object references in
+> both AoS and SoA without following cycles forever.
+
 ![A call fact selects a library formatter through a semantic dependency.](figures/ch22-formatter.svg)
 
 This view shows one relationship in both reading directions, not two independent
