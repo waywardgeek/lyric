@@ -1,6 +1,59 @@
 package compiler
 import "common"
 
+const ROLE_PARENT: [u8] = "parent"
+const POLICY_OWNS: [u8] = "owns"
+const OP_ADD: [u8] = "add"
+const OP_REMOVE: [u8] = "remove"
+
+// Check the operation even when no concrete application requests its body.
+// Follow the tree links back up instead of pushing every nested statement.
+func semantic_operation_shape(analysis: SemanticAnalysis, source: SourceFile,
+    modifier: SyntaxNode) -> Result<unit> {
+    var body = modifier.parent.get_next()
+    var initial: SyntaxNode? = null
+    while body != null {
+        let part: SyntaxNode = body!
+        if part.kind is SyntaxKind.Block {
+            initial = part.children.get_first()
+            break
+        }
+        body = part.parent.get_next()
+    }
+    if initial == null || !(initial!.kind is SyntaxKind.Prepare) {
+        return Result<unit>.Err(semantic_error(analysis, source, modifier.span.start,
+            303u32, "A relationship operation must begin with prepare."))
+    }
+    let preparation: SyntaxNode = initial!
+    var node = preparation
+    var structural = false
+    while true {
+        if node.kind is SyntaxKind.Prepare && node != preparation {
+            return Result<unit>.Err(semantic_error(analysis, source, node.span.start,
+                303u32, "Only the initial prepare block is permitted."))
+        }
+        if structural && node.kind is SyntaxKind.Return {
+            return Result<unit>.Err(semantic_error(analysis, source, node.span.start,
+                303u32, "A structural relationship body cannot return early."))
+        }
+        let first = node.children.get_first()
+        if first != null {
+            node = first!
+            continue
+        }
+        while node.parent.get_next() == null {
+            node = node.parent.get_parent()!
+            if node == body {
+                return Result<unit>.Ok(())
+            }
+        }
+        if node == preparation {
+            structural = true
+        }
+        node = node.parent.get_next()!
+    }
+}
+
 // An interface declares roles, not nominal classes. Check the names once,
 // even without a binding. Only the copies will have executable signatures.
 func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
@@ -12,17 +65,30 @@ func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_unsupported(analysis, source, declaration))
     }
     let parameters: SyntaxNode = first!
+    var parents = 0u64
+    var children = 0u64
     var cursor = parameters.children.get_first()
     while cursor != null {
         let node: SyntaxNode = cursor!
-        if node.children.get_count() != 0 {
-            return Result<unit>.Err(semantic_unsupported(analysis, source, node))
+        let marker = node.children.get_first()
+        if marker != null {
+            if semantic_text(source, marker!, ROLE_PARENT) {
+                parents += 1u64
+            } else {
+                children += 1u64
+            }
         }
         let name = semantic_name(source, node)
         semantic_unique(analysis, source, roles, node, name)?
         let role = SemanticSymbol(roles, node, name, SymbolKind.Participant, null, false)
         template.parameters.append(role)
         cursor = node.parent.get_next()
+    }
+    let maintained = parents != 0u64 || children != 0u64
+    if (maintained && (parents != 1u64 || children != 1u64 ||
+        parameters.children.get_count() != 2u64)) {
+        return Result<unit>.Err(semantic_error(analysis, source, parameters.span.start,
+            303u32, "A relationship requires exactly one parent and one child."))
     }
     cursor = parameters.parent.get_next()
     while cursor != null {
@@ -40,6 +106,8 @@ func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
                 302u32, "Duplicate participant block."))
         }
         let members = SemanticScope(analysis, null, role!)
+        var has_owns = false
+        var has_refs = false
         var item = block.children.get_first()
         while item != null {
             let member: SyntaxNode = item!
@@ -48,6 +116,33 @@ func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
             if member.kind is SyntaxKind.Function {
                 identifier = member.children.get_first()!
                 kind = SymbolKind.Function
+                let part: SyntaxNode = identifier.parent.get_next()!
+                if part.kind is SyntaxKind.RelationKind {
+                    if !maintained {
+                        return Result<unit>.Err(semantic_error(analysis, source, part.span.start,
+                            303u32, "Destructor fragments require parent and child roles."))
+                    }
+                    // Fragments compete by policy, never by the name destroy.
+                    let owning = semantic_text(source, part, POLICY_OWNS)
+                    if (owning && has_owns) || (!owning && has_refs) {
+                        return Result<unit>.Err(semantic_error(analysis, source, part.span.start,
+                            302u32, "Duplicate destructor fragment for this policy."))
+                    }
+                    has_owns = has_owns || owning
+                    has_refs = has_refs || !owning
+                    item = member.parent.get_next()
+                    continue
+                }
+                if part.kind is SyntaxKind.Modifier {
+                    if (semantic_text(source, part, OP_ADD) ||
+                        semantic_text(source, part, OP_REMOVE)) {
+                        if !maintained {
+                            return Result<unit>.Err(semantic_error(analysis, source, part.span.start,
+                                303u32, "Relationship operations require parent and child roles."))
+                        }
+                        semantic_operation_shape(analysis, source, part)?
+                    }
+                }
             } else if !(member.kind is SyntaxKind.Field) {
                 return Result<unit>.Err(semantic_unsupported(analysis, source, member))
             }
@@ -107,6 +202,11 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
     }
     let template = target!
     let arguments: SyntaxNode = name.parent.get_next()!
+    let first_role = template.parameters.get_first()
+    if first_role != null && first_role!.declaration.get_child()!.children.get_first() != null {
+        return Result<unit>.Err(semantic_error(analysis, source, name.span.start,
+            304u32, "Relationship roles require an owns or refs binding."))
+    }
     if arguments.children.get_count() != template.parameters.get_count() {
         return Result<unit>.Err(semantic_error(analysis, source, name.span.start,
             303u32, "Wrong number of interface participants."))

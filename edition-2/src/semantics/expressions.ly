@@ -22,7 +22,7 @@ func semantic_literal_token(source: SourceFile, node: SyntaxNode) -> Token {
     return token
 }
 
-func semantic_text(source: SourceFile, node: SyntaxNode, text: [u8]) -> bool {
+func semantic_text(source: SourceFile, node: SyntaxNode, const text: [u8]) -> bool {
     if !node.has_text || node.text_length != len(text) {
         return false
     }

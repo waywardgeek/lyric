@@ -179,7 +179,7 @@ func semantic_require_type(analysis: SemanticAnalysis, source: SourceFile,
 // Compare a source anchor without copying its spelling.
 func semantic_literal_token(source: SourceFile, node: SyntaxNode) -> Token
 
-func semantic_text(source: SourceFile, node: SyntaxNode, text: [u8]) -> bool
+func semantic_text(source: SourceFile, node: SyntaxNode, const text: [u8]) -> bool
 // Suffix-only discovery; unsuffixed integers return no hint and are not checked.
 func semantic_integer_hint(table: CanonicalTypes, source: SourceFile,
     node: SyntaxNode) -> SemanticType?
