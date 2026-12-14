@@ -611,7 +611,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
         var declaration: SyntaxNode? = file.syntax_root!.children.get_first()
         while declaration != null {
             let node: SyntaxNode = declaration!
-            if node.kind is SyntaxKind.DiscardResult {
+            if node.kind is SyntaxKind.DiscardResult || node.kind is SyntaxKind.Impl {
                 declaration = node.parent.get_next()
                 continue
             }
@@ -633,6 +633,14 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                 // The isolated qualified namespace is also owned by analysis;
                 // destruction of either prerequisite detaches the other owner.
                 let members = SemanticScope(analysis, null, symbol)
+                declaration = node.parent.get_next()
+                continue
+            }
+            if node.kind is SyntaxKind.Interface {
+                let name = semantic_name(file, node)
+                semantic_unique(analysis, file, global, node, name)?
+                let template = SemanticSymbol(global, node, name, SymbolKind.Interface, null, false)
+                file.body_owners.prepend(template)
                 declaration = node.parent.get_next()
                 continue
             }
@@ -672,8 +680,24 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
             let node: SyntaxNode = declaration!
             if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
                 semantic_members(analysis, file, node)?
+            } else if node.kind is SyntaxKind.Interface {
+                semantic_interface(analysis, file, node)?
             }
             declaration = node.parent.get_next()
+        }
+        source = file.sources.get_next()
+    }
+    // Bind only after all ordinary member scopes and role inventories exist.
+    source = compilation.source_files.get_first()
+    while source != null {
+        let file = source!
+        var binding = file.syntax_root!.children.get_first()
+        while binding != null {
+            let node: SyntaxNode = binding!
+            if node.kind is SyntaxKind.Impl {
+                semantic_bind_interface(analysis, file, node)?
+            }
+            binding = node.parent.get_next()
         }
         source = file.sources.get_next()
     }
