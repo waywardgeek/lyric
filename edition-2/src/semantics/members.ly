@@ -131,8 +131,14 @@ func semantic_member(receiver: SyntaxNode, owner: SemanticSymbol, name: Sym) -> 
             return selected.member_scope.get_child()!.symbols.get(name)
         }
     }
+    return semantic_role_member(owner, receiver.fact!.participant_view.get_parent(), name)
+}
+
+// An inferred role may use ordinary class members. An explicit namespace
+// has already selected its one scope and never falls back here.
+func semantic_role_member(owner: SemanticSymbol, endpoint: ParticipantBinding?,
+    name: Sym) -> SemanticSymbol? {
     let members = owner.member_scope.get_child()!
-    let endpoint = receiver.fact!.participant_view.get_parent()
     if endpoint != null && endpoint!.label != null {
         let namespace = members.symbols.get(endpoint!.label!)!
         let member = namespace.member_scope.get_child()!.symbols.get(name)

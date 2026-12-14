@@ -81,6 +81,9 @@ func semantic_group(source: SourceFile, node: SyntaxNode) -> bool {
 // Names are looked up but not read or bound; calls supply only their result type.
 func semantic_discover(source: SourceFile, scope: SemanticScope,
     table: CanonicalTypes, root: SyntaxNode) {
+    // Only unary receiver paths carry a view. The just-completed child’s
+    // declaration suffices; no hint links are needed on syntax nodes.
+    var declaration: SemanticSymbol? = null
     var node: SyntaxNode = root
     while true {
         let binary = semantic_binary(source, node) || node.kind is SyntaxKind.Index
@@ -90,7 +93,8 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
         // operands use the ordinary iterative two-child traversal below.
         let selection = (node.kind is SyntaxKind.Array &&
             node.children.get_first() != null)
-        if node.semantic_phase == SEMANTIC_CLEAR && (binary || group || selection) {
+        let method = node.kind is SyntaxKind.Call && node.children.get_first()!.kind is SyntaxKind.Member
+        if node.semantic_phase == SEMANTIC_CLEAR && (binary || group || selection || method) {
             node.semantic_phase = SEMANTIC_HINT_LEFT_PENDING
             node = node.children.get_first()!
             continue
@@ -100,6 +104,8 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
             node = node.children.get_last()!
             continue
         }
+        let child_declaration = declaration
+        declaration = null
         if node.kind is SyntaxKind.Index {
             let receiver = node.children.get_first()!
             if receiver.semantic_hint != null {
@@ -142,9 +148,22 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
             if receiver.semantic_hint != null {
                 let owner = receiver.semantic_hint!.class_symbol.get_child()
                 if owner != null {
-                    let member = owner!.member_scope.get_child()!.symbols.get(semantic_name(source, node))
-                    if member != null && member!.kind is SymbolKind.Field {
-                        node.semantic_hint = member!.semantic_type
+                    let name = semantic_name(source, node)
+                    if child_declaration != null && child_declaration!.kind is SymbolKind.Namespace {
+                        declaration = child_declaration!.member_scope.get_child()!.symbols.get(name)
+                    } else {
+                        var endpoint: ParticipantBinding? = null
+                        if child_declaration != null {
+                            endpoint = child_declaration!.participant_view.get_parent()
+                        }
+                        declaration = semantic_role_member(owner!, endpoint, name)
+                    }
+                    if declaration != null {
+                        if declaration!.kind is SymbolKind.Field {
+                            node.semantic_hint = declaration!.semantic_type
+                        } else if declaration!.kind is SymbolKind.Namespace {
+                            node.semantic_hint = receiver.semantic_hint
+                        }
                     }
                 }
             }
@@ -152,11 +171,13 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
             let child: SyntaxNode = node.children.get_first()!
             if node.kind is SyntaxKind.Postfix {
                 if child.semantic_hint != null && child.semantic_hint!.kind is ScalarKind.Nullable {
+                    declaration = child_declaration
                     node.semantic_hint = child.semantic_hint!.element.get_parent()
                 }
             } else if semantic_text(source, node, "!") {
                 node.semantic_hint = canonical_type(table, ScalarKind.Bool)
             } else {
+                declaration = child_declaration
                 node.semantic_hint = child.semantic_hint
             }
         } else if node.kind is SyntaxKind.Integer {
@@ -181,6 +202,7 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
             let symbol = scope_lookup_at(scope, semantic_name(source, node), node.span.start.offset)
             if symbol != null {
                 if (symbol!.kind is SymbolKind.Local) || (symbol!.kind is SymbolKind.Parameter) {
+                    declaration = symbol
                     node.semantic_hint = symbol!.semantic_type
                 }
             }
@@ -190,18 +212,14 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
                 let symbol = scope_lookup_at(scope, semantic_name(source, callee), callee.span.start.offset)
                 if symbol != null {
                     if (symbol!.kind is SymbolKind.Function || symbol!.kind is SymbolKind.Class) {
+                        declaration = symbol
                         node.semantic_hint = symbol!.semantic_type
                     }
                 }
-            } else if callee.kind is SyntaxKind.Member {
-                let receiver: SyntaxNode = callee.children.get_first()!
-                let hint = semantic_preview_type(source, scope, table, receiver)
-                if hint != null && hint!.kind is ScalarKind.Class {
-                    let owner = hint!.class_symbol.get_child()!
-                    let member = owner.member_scope.get_child()!.symbols.get(semantic_name(source, callee))
-                    if member != null && member!.kind is SymbolKind.Function {
-                        node.semantic_hint = member!.semantic_type
-                    }
+            } else if method && child_declaration != null {
+                if child_declaration!.kind is SymbolKind.Function {
+                    declaration = child_declaration
+                    node.semantic_hint = declaration!.semantic_type
                 }
             }
         }
@@ -213,8 +231,8 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
     }
 }
 
-// Discovery marks only this invocation's arithmetic/group traversal. Calls are
-// leaves; their arguments run and clear separate invocations. Prune zero-phase
+// Discovery visits method callees but not arguments. Arguments run and
+// clear separate invocations. Prune zero-phase
 // subtrees so nested calls do not repeatedly walk already-cleared descendants.
 // Cleanup never destroys nodes or accepted facts.
 func semantic_clear_scratch(root: SyntaxNode) {
