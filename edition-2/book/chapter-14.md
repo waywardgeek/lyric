@@ -13,7 +13,7 @@ not a prerequisite for that guarantee.
 
 > **Edition 2 integration audit.** This chapter adds no stored compiler-model
 > relationships. It audits the participant-container ownership introduced in
-> Chapter13 and the production layouts introduced in Chapter8, together with
+> Chapter 13 and the production layouts introduced in Chapter 9, together with
 > the lifetime and initialization rules built through the earlier chapters.
 
 Until now, to my knowledge, Rust has been the only practical memory-safe
@@ -22,18 +22,18 @@ Unfortunately, it comes with a straitjacket. You organize your program around
 its ownership rules, or you pay for a way around them—often with reference
 counting.
 
-The original Chapter14 established container ownership and revised the production
-layouts after Chapter13. Edition2 teaches those construction lessons earlier so
+The original Chapter 14 established container ownership and revised the production
+layouts after Chapter 13. Edition 2 teaches those construction lessons earlier so
 there is no temporary borrowed-container ban or universal-index backend to undo.
 Here, bring the completed paths together and audit their single-threaded safety.
-The original development and reconstruction receipts are Edition1 evidence, not
+The original development and reconstruction receipts are Edition 1 evidence, not
 verification of this Lyric implementation.
 
 In short, Rust is a pain. Lyric is the solution.
 
 The original chapter changed the physical class representation: production AoS
 uses stable object pointers, while production SoA uses compact 32-bit indices and
-separate metadata arrays. Debug mode keeps fresh allocation identities. Chapter8
+separate metadata arrays. Debug mode keeps fresh allocation identities. Chapter 9
 now constructs the production layouts; this audit checks their integration.
 The original performance goal was to win representative benchmarks, not merely
 match them. Representation and allocator checks do not establish that performance
@@ -43,11 +43,11 @@ We are not stopping at a demonstration. We'll self-host within a week. I want
 to use Lyric to build Lyric, with the same explicit relationships and readable
 architecture that brought us this far.
 
-1. Audit the owning-container rule from Chapter13 without introducing a second
+1. Audit the owning-container rule from Chapter 13 without introducing a second
    borrowed-container representation.
 2. Audit ordinary-object invalidation, counted ownership, references through calls,
    and initialized storage as one safety contract.
-3. Check the production AoS pointer and SoA index layouts introduced in Chapter8,
+3. Check the production AoS pointer and SoA index layouts introduced in Chapter 9,
    without weakening the debug identity checks.
 
 ## TL;DR
@@ -87,7 +87,7 @@ an eligible whole-local return transfers the existing owner before cleanup.
 Check the resulting element retains and releases at the actual ownership boundary,
 not merely from the presence or absence of a `ref` annotation.
 
-Chapter13 now teaches this owning-container rule directly. Audit that its
+Chapter 13 now teaches this owning-container rule directly. Audit that its
 implementation uses the ordinary recursive ownership operations for counted class
 leaves. Do not introduce per-element borrow flags or exemptions from cleanup.
 Borrowed aggregate parameters do not acquire a second cleanup owner; actual
@@ -112,28 +112,24 @@ different lookup views.
 
 ## 2. Reuse the existing ownership transfer
 
-The original checker used `RequireAggregateElementView` to reject participant
-aggregates in annotations, literals, element assignment and array push. This edition
-already admits owning participant containers in Chapter 13. Audit these paths for
-any remaining obsolete scalar-only gate; retain type compatibility, writable-root
-protection and lifetime checks.
+Try an array whose first element reads a counted child from a link. Evaluating
+its second element might remove that child's last membership. If we wait for
+both elements before retaining the first, we may retain a dead object.
 
-`IR/Lowering.cs` already has the required owning-boundary operation in `Transfer`:
+Follow the operand loop in `src/ir/lowering.ly`. For each array or tuple input:
 
-1. Values with no owned contents need no ownership transfer.
-2. A borrowed counted scalar observation first acquires a holder through `Ref`.
-3. `Move` transfers that holder to its installing consumer and empties the source.
-4. Cleanup can safely visit the emptied temporary without releasing another count.
+1. Evaluate it once and apply the destination’s nullable conversion.
+2. Call `ir_protect` **before scheduling the next input**. A borrowed counted
+   observation needs a `Ref` now. Use `ir_stage_copy` for owned contents read
+   through an aggregate address. Keep these holders on the cleanup stack
+   in case a later input exits early.
+3. Once all inputs are ready, `ir_transfer_inputs` moves the owners into the
+   construction. A `Move` empties its source; cleanup must not release it again.
 
-`NewArray` and `NewTuple` already transfer their operands through this path. A
-container therefore owns each counted element without changing the canonical
-class type or teaching the emitter a separate ownership rule. Existing recursive
-copy/drop handles nested storage and retained class handles normally. Ordinary
-aggregate helper parameters borrow the caller’s storage; they do not acquire
-cleanup ownership of its elements. Fresh argument owners remain with the caller
-through result capture. Explicit copies and returned aggregate owners use the
-ordinary ownership rules, including eligible whole-local return transfer.
-Borrowing an aggregate does not change the ownership of elements stored inside it.
+For `push`, secure a selected element before growing its containing array.
+For an ordinary aggregate argument, borrow the storage instead. The caller
+keeps fresh owners through result capture. None of these decisions requires
+another kind of array or a runtime tag on each element.
 
 This increment adds no stored compiler relationships and needs no new model
 diagram. Existing semantic endpoint identity still governs scalar maintenance
@@ -226,12 +222,12 @@ and ordered obligations together to a fixed point before final diagnostics. The
 public direct and mutually recursive controls distinguish those two orders.
 
 
-Aggregate copies containing borrowed storage references (`ref` values) preserve
-their targets, not extend their
-lifetimes. Track their occurrence paths through copies and helper arguments. The
-public cross-call cases test nested aliases, generic specialization, forwarding,
-and finalizer-induced mutation as well as direct calls. Safe-order controls are
-essential: rejecting every overlapping call would conceal an inadequate analysis.
+Edition 2 rejects stored references, including fields of local records. To
+exercise nested aliases, put a tuple of records on an owner, bind a local
+alias to an existing record and pass a field through a writable parameter.
+Write before destroying the owner, then reverse the order. The first must
+pass and the second must reach LYC326. A stored-reference example that
+stops at LYC343 never tests the ordering proof.
 
 A saved field receiver illustrates why storage identities matter. A saved object
 handle may survive relocation of its class table, while a saved pointer into that
@@ -262,7 +258,7 @@ multiplying. Check a push or class-slot increment before adding one, and bound
 geometric capacity growth before addition. Otherwise a wrapped allocation size
 could produce a small buffer followed by a large write. Keep the old pointer until
 `realloc` succeeds; report allocation failure rather than publishing a null
-replacement. The retained Chapter7 oversized-reserve case checks the intended
+replacement. The retained Chapter 7 oversized-reserve case checks the intended
 size-overflow diagnostic without trying to exhaust the machine's memory. That
 case is not an allocator-failure injection test.
 
@@ -299,18 +295,16 @@ before body analysis and lowering. Do not interpret either as an opaque call wit
 no effects. Future callbacks or foreign functions must supply a conservative effect
 contract or remain rejected wherever safety depends on unknown effects.
 
-Reference-containing local structs and tuples carry their alias targets through
-copies and calls; they do not own those targets. The current endpoint rejects
-borrow-containing function results and array elements at type admission, including
-empty arrays and generic specializations. For permitted initializers, preserve the
-result graph through cleanup: a field address obtained from a temporary counted
-owner expires when that owner is cleaned up. Returning an ordinary object result
-also requires checking its validity after local finalizers run, not only when the
-return expression is evaluated.
+A local alias to a field of a temporary counted owner cannot outlive that
+owner’s cleanup. A saved ordinary result must likewise survive all local
+finalizers. In `src/ir/effects.ly`, check `ir_object_inputs` at `Return`,
+not just at the expression that produced the result. The class-level check
+can reject even a finalizer that destroys a different instance. That is
+conservative rejection, not evidence that this particular result died.
 
 ## 8. Make the physical layout match its purpose
 
-Audit the Chapter8 physical representation against the ownership-neutral IR.
+Audit the Chapter 9 physical representation against the ownership-neutral IR.
 The historical backend used a universal 64-bit index and AoS allocator metadata;
 that was an intermediate design, not a step this edition asks you to recreate.
 Physical layout determines where a handle points, not who owns a reference.
@@ -353,7 +347,7 @@ for AoS and zero for SoA; cleanup-safe bits still do not initialize a source
 nonnullable value. Typed field initialization and dirty-slot regrowth remain required.
 
 Debug mode deliberately retains monotonically fresh 64-bit allocation identities,
-its identity-to-slot map, and the old empty sentinel. Its metadata is diagnostic
+its identity-to-slot map, and zero for an empty handle. Its metadata is diagnostic
 storage, not the production format or a benchmark configuration. Preserve the
 identity checks after reuse and allocation growth. The Chapter 14 successor to the
 debug-mode grader changes only how its injected C probe reaches metadata: it still
@@ -415,16 +409,16 @@ Run the complete retained suite in both compiler configurations after the focuse
 checks. In your audit record, map at least these enforcement paths to evidence:
 
 - Physical-field initialization and persistent-field admission in the checker:
-  Chapter8 initialization/lifetime cases, Chapter 13 persistent-field refusals, and
+  Chapter 9 initialization/lifetime cases, Chapter 13 persistent-field refusals, and
   Chapter 14 `safety_initialization.py`.
 - Ordered effects, recursive summaries and contained aliases in the checker:
-  Chapter8 lifetime cases, Chapter10 `borrowed_structs.py`, and Chapter 14
+  Chapter 9 lifetime cases, Chapter 10 `borrowed_structs.py`, and Chapter 14
   `safety_calls.py`. Include valid last-use controls, not only refusals.
 - Ownership transfers, cleanup exits, membership accounting and destruction order
-  in typed IR: Chapter9 ownership checks and Chapter 13 participant/relationship
+  in typed IR: Chapter 9 ownership checks and Chapter 13 participant/relationship
   tests, plus Chapter 14 ordinary-container executions.
-- Runtime initialized-length and nullable checks in emission: Chapter7 array
-  failures, Chapter12 nullable cases, and Chapter 14 `safety_access.py`.
+- Runtime initialized-length and nullable checks in emission: Chapter 7 array
+  failures, Chapter 12 nullable cases, and Chapter 14 `safety_access.py`.
 - Unsupported opaque/indirect calls at admission: Chapter 14
   `safety_boundaries.py`. Do not report rejected syntax as supported functionality.
 
@@ -435,10 +429,10 @@ it is not a formal proof or a substitute for the other chapter checks.
 
 ## Exercises — demonstrated increments
 
-Starting from accepted Chapter13, audit and complete the integration of the
+Starting from accepted Chapter 13, audit and complete the integration of the
 owning-container rule and layout-specific production handles already taught.
-Preserve the required safety audit and the existing Chapter14 cases. All named
-cases in the Chapter14 guide are retained. Before chapter entry, reconcile its
+Preserve the required safety audit and the existing Chapter 14 cases. All named
+cases in the Chapter 14 guide are retained. Before chapter entry, reconcile its
 public invocation and affected earlier fixtures with the accepted Lyric
 predecessor. Preserve scalar relationship, participant-IR, debug, and container
 behavior checks; do not require obsolete aggregate refusals or old metadata
@@ -447,26 +441,11 @@ permission to weaken their behavioral purpose.
 
 ### Run the required checks
 
-The following commands are the historical C# edition recipe. They are not
-verified commands for the Edition2 Lyric implementation. At chapter entry, supply
-the actual candidate invocation and public grader adapters before implementation
-work begins; do not invent a replacement launcher here. Preserve the existing
-compiler-configuration, C11, comparison, and retained-regression obligations.
-The original recipe used installed Python3, .NET10, a C11 compiler, and the
-already-installed grammar tooling, with no download or installation:
-
-```sh
-DOTNET=/path/to/dotnet
-make DOTNET="$DOTNET" PYTHON=python3 test
-```
-
-In that historical recipe, external graders were supplied with
-`GRADERS=/absolute/path/to/graders`, and the target built Debug and Release.
-The candidate for this edition is your Lyric implementation, not an existing
-chapter solution. Preserve the public guide’s focused comparison rules and
-retained inventories during invocation migration. An intended rejection needs
-its specified nonzero exit and diagnostic; a crash or timeout is not a passing
-rejection. Do not run known-invalid unsafe programs.
+From `edition-2`, build the fully checked O0 and O2 native compilers as in
+Chapter 13. Run the [public commands](../graders/ch14/README.md) and retained
+checks through Chapter 13 with the substitutions listed there. Keep the C11
+O0/O2 executions, comparison checks and grammar fixtures. An intended refusal
+requires its specified exit and diagnostic. Do not execute invalid unsafe code.
 
 Submit your implementation, the required source-audit enforcement map above,
 actual test results, and explicit unresolved limits. Required work includes the
@@ -479,22 +458,13 @@ Human acceptance remains separate from automated success.
 
 ## Take it for a Spin
 
-The following is the original walkthrough command and expected behavior.
-Adapt its invocation at chapter entry to the actual Lyric candidate; the historical
-receipt does not establish that it runs against this edition:
+From `edition-2`, with the native O2 compiler built, run:
 
 ```sh
-make DOTNET=/path/to/dotnet PYTHON=python3 spin14
+python3 tools/spin14.py build/O2/lyric
 ```
 
-The original local SDK invocation was:
-
-```sh
-make DOTNET=/Users/bill/.local/share/ensemble-dotnet10/dotnet spin14
-```
-
-The original script builds Release and prints the complete example from
-`tools/spin14.py`. Preserve its demonstration when adapting the invocation:
+The script prints the complete example. Follow the owners:
 attach a counted child, let its original local owner leave scope, and enter a
 relationship method that copies the child into an ordinary array. Removing
 membership releases its reference, but the array still owns its element.
@@ -523,7 +493,6 @@ temporary source path. No C executable is generated or run for that candidate.
 The script verifies exact successful output and empty stderr, plus the intended
 compile-time rejection, and exits nonzero if either differs. All source, C, and
 executables created for the demonstration live in a temporary directory and are
-removed on exit. The ordinary Release build products remain in the compiler build
-directory. There are no credentials, network services, paid calls, installations,
+removed on exit. The native compiler stays in its build directory. There are no credentials, network services, paid calls, installations,
 or persistent application data. The walkthrough is not a performance benchmark,
 formal proof, or exhaustive test of trusted relationship algorithms.

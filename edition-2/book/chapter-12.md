@@ -231,6 +231,15 @@ Context supplies the type of `null`. A nonnullable handle may widen to its nulla
 
 ### Represent conversions in execution IR
 
+A saved `Node?` is still a handle when present. Suppose `saved` contains an
+ordinary `n` and `change(n)` destroys it. In `observe(saved, change(n))`,
+the first argument is already evaluated when destruction happens. Track its
+class through the nullable wrapper and check the saved operand again at the
+call. In `ir_object_inputs`, do not skip nullable values with plain numbers.
+Require LYC330 in both modes. Test with `--check` only; use a non-destructive
+second argument as the positive control. A nonzero handle would pass a null
+check even after destruction.
+
 Add `NullHandle`, `WrapNullable`, and `UnwrapNullable`. Null creation has no operands; wrapping and unwrapping each have one operand with the exact canonical base/wrapper relationship. Validate node arity, types, result modes, and ownership transfers independently of source checking.
 
 For counted classes, wrapping and unwrapping consume a `Move` transfer and produce a new cleanup holder. They preserve the count, rather than retaining a second reference or treating the handle as a numeric conversion. Sequence the operand once, transfer it, perform the checked conversion, and register the result for cleanup. Null owns no reference. Preserve the existing rule that moved-from storage is empty and cleanup-safe.
