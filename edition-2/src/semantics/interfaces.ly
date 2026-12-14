@@ -196,11 +196,13 @@ func semantic_operation_child(function: SemanticSymbol) -> SemanticSymbol? {
         return null
     }
     let receiver = function.parameters.get_first()
-    if receiver == null || receiver!.participant_view.get_parent() != parent {
+    // Accounting names the original participants, never replaceable caller slots.
+    if (receiver == null || !(receiver!.acquisition is Acquisition.Value) ||
+        receiver!.participant_view.get_parent() != parent) {
         return null
     }
     let child = receiver!.parameter_function.get_next()
-    if child == null {
+    if child == null || !(child!.acquisition is Acquisition.Value) {
         return null
     }
     // A placement argument can also name C. Never search past this position.
