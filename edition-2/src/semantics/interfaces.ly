@@ -61,6 +61,38 @@ func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
     return Result<unit>.Ok(())
 }
 
+// Only a scalar handle carries a role. Never descend into array or tuple
+// components when checking the declaration's outermost type.
+func semantic_role_type(endpoint: ParticipantBinding, t: SemanticType) -> bool {
+    let concrete = endpoint.concrete.get_parent()!.semantic_type!
+    return t == concrete || (t.kind is ScalarKind.Nullable && t.element.get_parent() == concrete)
+}
+
+func semantic_declare_view(symbol: SemanticSymbol, endpoint: ParticipantBinding?) {
+    if endpoint != null && semantic_role_type(endpoint!, symbol.semantic_type!) {
+        endpoint!.declarations.prepend(symbol)
+    }
+}
+
+func semantic_observe_view(fact: SemanticFact, endpoint: ParticipantBinding?) {
+    if endpoint != null && semantic_role_type(endpoint!, fact.semantic_type) {
+        endpoint!.observations.prepend(fact)
+    }
+}
+
+func semantic_annotation_view(annotation: SyntaxNode) -> ParticipantBinding? {
+    var node = annotation
+    while node.kind is SyntaxKind.OptionalType || (node.kind is SyntaxKind.TypeGroup &&
+        !node.has_text && node.children.get_count() == 1) {
+        node = node.children.get_first()!
+    }
+    let binding = node.binding.get_child()
+    if binding == null {
+        return null
+    }
+    return binding!.symbol.get_parent()!.bound_role.get_parent()
+}
+
 func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
     binding: SyntaxNode) -> Result<unit> {
     let name: SyntaxNode = binding.children.get_first()!
@@ -103,14 +135,12 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
     }
     var role = template.parameters.get_first()
     var position = 0u64
-    var has_members = false
     for part in key.parts {
         let members = role!.member_scope.get_child()
         if part.label != null {
             semantic_claim(analysis, source, name, template, key, position, part.label!)?
         }
         if members != null && members!.symbols.get_length() != 0u64 {
-            has_members = true
             if part.label == null {
                 var item = members!.symbols.get_first()
                 while item != null {
@@ -123,15 +153,33 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
         role = role!.parameter_function.get_next()
         position += 1u64
     }
-    if has_members {
-        return Result<unit>.Err(semantic_unsupported(analysis, source, binding))
-    }
     let application = MultiClassInstantiation(analysis, template, key)
+    let result = semantic_contribute(analysis, template.declaring_source.get_parent()!, application)
+    match result {
+        Ok(_) => { return Result<unit>.Ok(()) }
+        Err(status) => {
+            application.destroy()
+            return Result<unit>.Err(status)
+        }
+    }
+}
+
+// Install every type alias before resolving any member. Block order need
+// not match parameter order, and a method can mention a later role.
+func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
+    application: MultiClassInstantiation) -> Result<unit> {
+    let template = application.template.get_parent()!
+    let aliases = SemanticScope(analysis, template.scope.get_parent()!, null)
+    application.aliases.insert(aliases)
+    var role = template.parameters.get_first()
     var current = application.endpoints.get_first()
     while current != null {
         let endpoint = current!
+        let owner = endpoint.concrete.get_parent()!
+        let bound = SemanticSymbol(aliases, null, role!.name, SymbolKind.Type, owner.semantic_type, false)
+        endpoint.alias_symbol.insert(bound)
+        role = role!.parameter_function.get_next()
         if endpoint.label != null {
-            let owner = endpoint.concrete.get_parent()!
             let members = owner.member_scope.get_child()!
             let symbol = SemanticSymbol(members, null, endpoint.label!, SymbolKind.Namespace,
                 owner.semantic_type, false)
@@ -140,6 +188,56 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
             let placement = SemanticScope(analysis, null, symbol)
         }
         current = endpoint.application.get_next()
+    }
+    // As in function specialization the private aliases replace the binders.
+    let root = semantic_copy_template(template.declaration.get_child()!)
+    application.syntax.insert(root)
+    let table = analysis.compilation.get_parent()!.types.get_parent()!
+    var cursor = root.children.get_first()
+    while cursor != null {
+        let block: SyntaxNode = cursor!
+        let bound = aliases.symbols.get(semantic_name(source, block))!
+        let endpoint = bound.bound_role.get_parent()!
+        let owner = endpoint.concrete.get_parent()!
+        var members = owner.member_scope.get_child()!
+        if endpoint.label != null {
+            members = members.symbols.get(endpoint.label!)!.member_scope.get_child()!
+        }
+        var item = block.children.get_first()
+        while item != null {
+            let node: SyntaxNode = item!
+            if node.kind is SyntaxKind.Field {
+                // Annotations see the private aliases. Lookup follows the label,
+                // but layout and definite initialization belong to the class.
+                let annotation: SyntaxNode = node.children.get_first()!
+                let field_type = semantic_read_type(analysis, source, aliases, annotation)?
+                let field = SemanticSymbol(members, node, semantic_name(source, node),
+                    SymbolKind.Field, field_type, true)
+                application.contributions.append(field)
+                endpoint.contributed.prepend(field)
+                if semantic_body(field) != null {
+                    return Result<unit>.Err(semantic_unsupported(analysis, source, node))
+                }
+                semantic_declare_view(field, semantic_annotation_view(annotation))
+                owner.member_scope.get_child()!.fields.append(field)
+                item = node.parent.get_next()
+                continue
+            }
+            if !(node.kind is SyntaxKind.Function) {
+                return Result<unit>.Err(semantic_unsupported(analysis, source, node))
+            }
+            let name = semantic_name(source, node.children.get_first()!)
+            let method = SemanticSymbol(members, node, name, SymbolKind.Function,
+                canonical_type(table, ScalarKind.Unit), false)
+            application.contributions.append(method)
+            endpoint.contributed.prepend(method)
+            source.body_owners.prepend(method)
+            if semantic_body(method) == null || name == owner.name {
+                return Result<unit>.Err(semantic_unsupported(analysis, source, node))
+            }
+            item = node.parent.get_next()
+        }
+        cursor = block.parent.get_next()
     }
     return Result<unit>.Ok(())
 }

@@ -48,8 +48,21 @@ func semantic_complete_constructor(analysis: SemanticAnalysis, source: SourceFil
     return Result<unit>.Ok(())
 }
 
+func semantic_receiver(node: SyntaxNode) -> SyntaxNode {
+    var plain = semantic_unwrap(node)
+    // A real field can hold another object of exactly the same class.
+    while plain.kind is SyntaxKind.Member {
+        let label = plain.binding.get_child()
+        if label == null || !(label!.symbol.get_parent()!.kind is SymbolKind.Namespace) {
+            break
+        }
+        plain = semantic_unwrap(plain.children.get_first()!)
+    }
+    return plain
+}
+
 func semantic_self_constructor(node: SyntaxNode) -> SemanticSymbol? {
-    let plain = semantic_unwrap(node)
+    let plain = semantic_receiver(node)
     if plain.kind is SyntaxKind.Name {
         let binding = plain.binding.get_child()
         if binding != null {
@@ -106,6 +119,28 @@ func semantic_tuple_index(source: SourceFile, node: SyntaxNode, arity: u64) -> u
     return index
 }
 
+// A label changes lookup, not storage. Its checked binding is the authority
+// even when the receiver is a computed handle rather than a local name.
+func semantic_member(receiver: SyntaxNode, owner: SemanticSymbol, name: Sym) -> SemanticSymbol? {
+    let binding = semantic_unwrap(receiver).binding.get_child()
+    if binding != null {
+        let selected = binding!.symbol.get_parent()!
+        if selected.kind is SymbolKind.Namespace {
+            return selected.member_scope.get_child()!.symbols.get(name)
+        }
+    }
+    let members = owner.member_scope.get_child()!
+    let endpoint = receiver.fact!.participant_view.get_parent()
+    if endpoint != null && endpoint!.label != null {
+        let namespace = members.symbols.get(endpoint!.label!)!
+        let member = namespace.member_scope.get_child()!.symbols.get(name)
+        if member != null {
+            return member
+        }
+    }
+    return members.symbols.get(name)
+}
+
 func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode, read_value: bool) -> Result<SemanticFact> {
     let receiver: SyntaxNode = node.children.get_first()!
@@ -133,7 +168,7 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
     let name = semantic_name(source, node)
     var field: SemanticSymbol? = null
     if owner != null {
-        field = owner!.member_scope.get_child()!.symbols.get(name)
+        field = semantic_member(receiver, owner!, name)
     }
     if field == null {
         let spelling = name.get_name()
@@ -141,6 +176,16 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
             semantic_position(source, node), 329u32,
             f"No field '{spelling}' exists on {class_name}."))
+    }
+    if field!.kind is SymbolKind.Namespace {
+        let label = IdentifierBinding(node, field!)
+        semantic_self_use(analysis, source, node)?
+        let view = SemanticFact(receiver_fact.semantic_type, ValueCategory.Value,
+            IntegerConstant { present: false, negative: false, magnitude: 0u64 })
+        view.read_only_storage = receiver_fact.read_only_storage
+        semantic_observe_view(view, field!.contributor.get_parent())
+        node.fact = view
+        return Result<SemanticFact>.Ok(view)
     }
     if !(field!.kind is SymbolKind.Field) {
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -157,6 +202,7 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
     let binding = IdentifierBinding(node, field!)
     let fact = SemanticFact(field!.semantic_type!, ValueCategory.Place,
         IntegerConstant { present: false, negative: false, magnitude: 0u64 })
+    semantic_observe_view(fact, field!.participant_view.get_parent())
     fact.read_only_storage = receiver_fact.read_only_storage
     node.fact = fact
     return Result<SemanticFact>.Ok(fact)

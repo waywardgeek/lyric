@@ -218,7 +218,7 @@ func ir_call_overlaps(call: IrNode) -> bool {
             if changed.kind is Class {
                 if origin.kind is SelectField && (selected == 0u64 || effect.cause is Destruction) {
                     let member = origin.symbol.get_parent()!
-                    if member.scope.get_parent()!.class_owner.get_parent() == changed { return true }
+                    if member.field_scope.get_parent()!.class_owner.get_parent() == changed { return true }
                 }
             } else if selected > depth && (origin == root || (field != null && origin.symbol.get_parent() == field)) {
                 return true
@@ -384,7 +384,7 @@ func ir_class_effect(function: IrFunction, affected: SemanticSymbol, cause: Life
         let holder: IrNode = current!
         current = holder.tracking_function.get_next()
         if holder.kind is SelectField {
-            let owner = holder.symbol.get_parent()!.scope.get_parent()!.class_owner.get_parent()
+            let owner = holder.symbol.get_parent()!.field_scope.get_parent()!.class_owner.get_parent()
             if owner != affected { continue }
             if ends_instance { holder.object_dead = true }
             // Growth can move a descriptor, not its separately allocated

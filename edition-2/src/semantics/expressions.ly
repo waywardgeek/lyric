@@ -378,6 +378,7 @@ func semantic_evaluate(analysis: SemanticAnalysis, source: SourceFile,
                 }
                 let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
                 node.fact = SemanticFact(wrapper.element.get_parent()!, ValueCategory.Value, absent)
+                semantic_observe_view(node.fact!, child.fact!.participant_view.get_parent())
             } else if semantic_text(source, node, "!") {
                 let boolean = canonical_type(table, ScalarKind.Bool)
                 semantic_require_type(analysis, source, child, boolean, child.fact!.semantic_type)?
@@ -580,6 +581,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             let binding = IdentifierBinding(node, symbol!)
             semantic_self_use(analysis, source, node)?
             let fact = SemanticFact(symbol!.semantic_type!, ValueCategory.Place, absent)
+            semantic_observe_view(fact, symbol!.participant_view.get_parent())
             fact.read_only_storage = symbol!.read_only_storage
             return Result<SemanticFact>.Ok(fact)
         }
@@ -655,7 +657,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             fact.object_operation = ObjectOperation.Destroy
             return Result<SemanticFact>.Ok(fact)
         }
-        let member = owner.member_scope.get_child()!.symbols.get(member_name)
+        let member = semantic_member(receiver, owner, member_name)
         if (member == null || !(member!.kind is SymbolKind.Function) ||
             (!record && member_name == owner.name)) {
             let class_name = owner.name.get_name()
@@ -796,8 +798,9 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         parameter = parameter!.parameter_function.get_next()
     }
     let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
-    return Result<SemanticFact>.Ok(SemanticFact(
-        result_type!, ValueCategory.Value, absent))
+    let result = SemanticFact(result_type!, ValueCategory.Value, absent)
+    semantic_observe_view(result, function!.participant_view.get_parent())
+    return Result<SemanticFact>.Ok(result)
 }
 
 // During migration the signature distinguishes a declaration modifier from

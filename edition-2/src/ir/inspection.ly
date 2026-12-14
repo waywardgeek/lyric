@@ -1,6 +1,14 @@
 package compiler
 import "common"
 
+func ir_member_owner(symbol: SemanticSymbol) -> SemanticSymbol? {
+    let role = symbol.contributor.get_parent()
+    if role != null {
+        return role!.concrete.get_parent()
+    }
+    return symbol.scope.get_parent()!.class_owner.get_parent()
+}
+
 // Only validation is fallible. Keep every label within this non-destructive
 // pass, including the identities of builtins which have no source body.
 func ir_inspect(program: IrProgram, var output: [u8]) -> Result<unit> {
@@ -25,7 +33,7 @@ func ir_write_checked(program: IrProgram, var output: [u8]) {
         let declaration = function.declaration.get_parent()!
         let source = declaration.declaring_source.get_parent()!
         let root: IrNode = function.body.get_child()!
-        var owner = declaration.scope.get_parent()!.class_owner.get_parent()
+        var owner = ir_member_owner(declaration)
         if declaration.kind is Class {
             owner = declaration
             append_text(output, "{\"kind\":\"Destruction\",\"name\":")
@@ -332,7 +340,7 @@ func ir_write_node(var output: [u8], program: IrProgram, source: SourceFile, nod
     // The selected member's owner and the result's leaf class are independent.
     var owner: SemanticSymbol? = null
     if symbol != null {
-        owner = symbol!.scope.get_parent()!.class_owner.get_parent()
+        owner = ir_member_owner(symbol!)
     }
     append_text(output, ",\"ownerClass\":")
     ir_write_class(output, owner)

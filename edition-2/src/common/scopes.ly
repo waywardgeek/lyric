@@ -227,6 +227,8 @@ func semantic_value_choice(analysis: SemanticAnalysis, source: SourceFile,
 
 // Parentheses/expression wrappers do not change whether a discarded if transfers.
 func semantic_unwrap(node: SyntaxNode) -> SyntaxNode
+// Strip groups and checked namespace labels, never a physical field.
+func semantic_receiver(node: SyntaxNode) -> SyntaxNode
 
 // User arguments omit the implicit receiver of a class function. The ordered
 // parameter relationship remains authoritative for signatures and substitutions.

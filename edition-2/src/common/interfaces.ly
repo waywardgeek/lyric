@@ -36,3 +36,12 @@ relation relations.LinkedList<SemanticSymbol:roles, ParticipantBinding:concrete>
 // Namespace and flat member symbols also belong to their lookup scopes.
 relation relations.DoublyLinkedList<MultiClassInstantiation:contributions, SemanticSymbol:application> owns
 relation relations.LinkedList<ParticipantBinding:contributed, SemanticSymbol:contributor> refs
+// Keep the copied root and the private annotation environment with their
+// application. The alias denotes a role, not a new nominal class.
+relation relations.OneToOne<MultiClassInstantiation:syntax, SyntaxNode:application> refs
+relation relations.OneToOne<MultiClassInstantiation:aliases, SemanticScope:application> owns
+relation relations.OneToOne<ParticipantBinding:alias_symbol, SemanticSymbol:bound_role> refs
+// The contributor owns neither lookup view. A parent method can return a
+// child view even when both roles have the same physical class.
+relation relations.LinkedList<ParticipantBinding:declarations, SemanticSymbol:participant_view> refs
+relation relations.LinkedList<ParticipantBinding:observations, SemanticFact:participant_view> refs

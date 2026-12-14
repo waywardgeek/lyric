@@ -57,6 +57,19 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
         }
         current = source.sources.get_next()
     }
+    var active = program.analysis.get_parent()!.applications.get_first()
+    while active != null {
+        let application = active!
+        var entry = application.contributions.get_first()
+        while entry != null {
+            let method = entry!
+            if method.kind is SymbolKind.Function {
+                ir_declare_body(program, method.declaration.get_child()!)?
+            }
+            entry = method.application.get_next()
+        }
+        active = application.analysis.get_next()
+    }
     var pending = program.analysis.get_parent()!.instances.get_first()
     while pending != null {
         let instance = pending!
@@ -113,7 +126,8 @@ func schedule_actual(var work: [LowerTask], region: IrNode, argument: SyntaxNode
 // the RHS; a borrow resolves it immediately, before later effects can move it.
 func schedule_field(var work: [LowerTask], region: IrNode, member: SyntaxNode) {
     schedule(work, LowerStep.SelectField, region, member)
-    let receiver = semantic_unwrap(member.children.get_first()!)
+    // A label must not turn a borrowed field receiver into a counted copy.
+    let receiver = semantic_receiver(member.children.get_first()!)
     let step = if receiver.kind is SyntaxKind.Name { LowerStep.FieldReceiver } else { LowerStep.Expression }
     schedule(work, step, region, receiver)
 }
@@ -812,6 +826,12 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 if expression.kind is SyntaxKind.Member || expression.kind is SyntaxKind.Index {
                     let receiver: SyntaxNode = expression.children.get_first()!
                     if expression.kind is SyntaxKind.Member && receiver.fact!.semantic_type.kind is Class {
+                        // The label has no field and acquires no extra counted holder.
+                        let member = expression.binding.get_child()!.symbol.get_parent()!
+                        if member.kind is SymbolKind.Namespace {
+                            schedule(work, LowerStep.Expression, region, receiver)
+                            continue
+                        }
                         let step = if selected.kind is Array { LowerStep.FieldAddress } else { LowerStep.LoadSelection }
                         schedule(work, step, region, expression)
                         schedule_field(work, region, expression)

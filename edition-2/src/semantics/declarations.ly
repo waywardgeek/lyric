@@ -69,6 +69,9 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
         if symbol != null {
             if (symbol!.kind is SymbolKind.Type || symbol!.kind is SymbolKind.Class ||
                 symbol!.kind is SymbolKind.Struct) {
+                if symbol!.bound_role.get_parent() != null && node.binding.get_child() == null {
+                    IdentifierBinding(node, symbol!)
+                }
                 return Result<SemanticType>.Ok(symbol!.semantic_type!)
             }
         }
@@ -323,7 +326,11 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
 
 func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode, function: SemanticSymbol) -> Result<unit> {
-    let class_owner = function.scope.get_parent()!.class_owner.get_parent()
+    var class_owner = function.scope.get_parent()!.class_owner.get_parent()
+    let contributor = function.contributor.get_parent()
+    if contributor != null {
+        class_owner = contributor!.concrete.get_parent()
+    }
     let instance_required = class_owner != null && class_owner!.kind is SymbolKind.Class
     // Qualified members do not enter lexical lookup. Method scopes see globals.
     let global = analysis.global_scope.get_child()!
@@ -333,6 +340,9 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
     }
     // Input annotations see type binders, never earlier value parameters.
     var inputs = global
+    if contributor != null {
+        inputs = function.application.get_parent()!.aliases.get_child()!
+    }
     let instance = function.specialization.get_parent()
     if instance != null {
         let concrete = instance!
@@ -371,6 +381,7 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                     }
                     let receiver = SemanticSymbol(scope, node, name, SymbolKind.Parameter,
                         class_owner!.semantic_type, false)
+                    semantic_declare_view(receiver, contributor)
                     function.parameters.append(receiver)
                     parameter_node = node.parent.get_next()
                     continue
@@ -392,6 +403,8 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                 let parameter = SemanticSymbol(scope, node, name, SymbolKind.Parameter,
                     parameter_type, false)
                 parameter.acquisition = mode
+                let annotation = semantic_parameter_type(source, type_node)
+                semantic_declare_view(parameter, semantic_annotation_view(annotation))
                 parameter.read_only_storage = semantic_read_only_parameter(source, type_node, mode)
                 function.parameters.append(parameter)
                 parameter_node = node.parent.get_next()
@@ -399,8 +412,12 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
         } else if (part.kind is SyntaxKind.ResultType) {
             function.semantic_type = semantic_read_type(analysis, source, scope,
                 part.children.get_first()!)?
+            semantic_declare_view(function, semantic_annotation_view(part.children.get_first()!))
         } else if (instance_required && part.kind is SyntaxKind.Modifier
             && semantic_text(source, part, "final")) {
+            if contributor != null {
+                return Result<unit>.Err(semantic_unsupported(analysis, source, part))
+            }
             is_final = true
         } else if (!(part.kind is SyntaxKind.Block) && !(part.kind is SyntaxKind.Visibility)) {
             return Result<unit>.Err(semantic_error(analysis, source,
@@ -727,6 +744,19 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
             declaration = node.parent.get_next()
         }
         source = file.sources.get_next()
+    }
+    var active = analysis.applications.get_first()
+    while active != null {
+        let application = active!
+        var entry = application.contributions.get_first()
+        while entry != null {
+            let method = entry!
+            if method.kind is SymbolKind.Function {
+                semantic_signature(analysis, method.declaring_source.get_parent()!, method.declaration.get_child()!)?
+            }
+            entry = method.application.get_next()
+        }
+        active = application.analysis.get_next()
     }
     // A qualified definition can precede its declaration in source order.
     source = compilation.source_files.get_first()

@@ -22,13 +22,15 @@ func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
     var next: SyntaxNode? = pattern.parent.get_next()
     var declared: SemanticType? = null
     var mode = Acquisition.Value
+    var view: ParticipantBinding? = null
     if next != null {
         let annotation: SyntaxNode = next!
         if annotation.kind is SyntaxKind.Annotation {
             let type_node: SyntaxNode = annotation.children.get_first()!
             mode = semantic_acquisition(source, type_node)
-            declared = semantic_read_type(analysis, source, scope,
-                semantic_acquired_node(source, type_node))?
+            let annotation_type = semantic_acquired_node(source, type_node)
+            declared = semantic_read_type(analysis, source, scope, annotation_type)?
+            view = semantic_annotation_view(annotation_type)
             next = annotation.parent.get_next()
         }
     }
@@ -62,6 +64,7 @@ func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
             }
         } else {
             declared = fact.semantic_type
+            view = fact.participant_view.get_parent()
         }
     }
     if next == null && !(mode is Acquisition.Value) {
@@ -79,6 +82,7 @@ func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
     // Preparation established identity; checking alone publishes its type/state.
     let symbol = node.declared_symbol.get_parent()!
     symbol.semantic_type = declared!
+    semantic_declare_view(symbol, view)
     symbol.acquisition = mode
     symbol.read_only_storage = mode is Acquisition.ConstRef
     if next != null && semantic_aggregate(declared!.kind) {
@@ -625,6 +629,19 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
             current = declaration.parent.get_next()
         }
         current_source = source.sources.get_next()
+    }
+    var active = analysis.applications.get_first()
+    while active != null {
+        let application = active!
+        var entry = application.contributions.get_first()
+        while entry != null {
+            let method = entry!
+            if method.kind is SymbolKind.Function {
+                semantic_function_body(analysis, method.declaring_source.get_parent()!, method.declaration.get_child()!)?
+            }
+            entry = method.application.get_next()
+        }
+        active = application.analysis.get_next()
     }
     // Checking the tail may append work. Advance only after the body returns.
     var pending = analysis.instances.get_first()

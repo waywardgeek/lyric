@@ -207,7 +207,9 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return false
         }
         let receiver: IrNode = node.operands.get_first()!.definition.get_parent()!
-        let owner = symbol!.scope.get_parent()!.class_owner.get_parent()
+        let physical = symbol!.field_scope.get_parent()
+        if physical == null { return false }
+        let owner = physical!.class_owner.get_parent()
         if kind is SelectStruct {
             return (owner != null && owner!.kind is Struct && node.result is Address &&
                 symbol!.field_scope.get_parent() == owner!.member_scope.get_child() &&
