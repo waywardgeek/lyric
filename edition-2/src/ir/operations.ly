@@ -12,13 +12,6 @@ func ir_counted(t: SemanticType) -> bool {
     return t.kind is Class && t.class_symbol.get_child()!.counted_class
 }
 
-// The class owns its generated destruction body. Source bodies borrow self
-// only during construction and the final hook. Inspection reports this same rule.
-func ir_borrowed_receiver(declaration: SemanticSymbol) -> bool {
-    return (declaration.kind is Class || declaration.finalizer_owner.get_parent() != null ||
-        semantic_constructor(declaration) != null)
-}
-
 func ir_owning_binding(symbol: SemanticSymbol) -> bool {
     if !ir_counted(symbol.semantic_type!) {
         return symbol.owns_aggregate && semantic_owned_contents(symbol.semantic_type!)

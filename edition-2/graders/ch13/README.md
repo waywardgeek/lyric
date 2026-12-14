@@ -87,9 +87,9 @@ Default output omits that metadata and its checks; .NET Debug/Release builds do
 not select generated-runtime debug mode. The four contracts inspect both layouts
 and execute valid counted code at O0/O2. Required null-unwrap checking is retained
 in both modes. Count-overflow checks are not removed: representational exhaustion
-is distinct from an invariant violation. The debug-mode grader also inspects that
-an observing method borrows its receiver while a method returning self preserves
-its owning convention.
+is distinct from an invariant violation. The debug-mode grader checks that both `show` and `keep` borrow `self`.
+`show` needs no ownership operations. `keep` must acquire a new holder from
+`self` and move that holder into the return, never consume the receiver.
 
 Cross-membership cascade coverage: Graph owns A and B; A independently owns B.
 Destroying Graph finalizes G,A,B once in that order. A's cascade removes B from

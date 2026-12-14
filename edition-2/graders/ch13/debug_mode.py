@@ -38,6 +38,47 @@ def run(command):
     return subprocess.run(command, capture_output=True, timeout=30)
 
 
+def check_receivers(functions):
+    show, = (f for f in functions if f["name"] == "show")
+    keep, = (f for f in functions if f["name"] == "keep")
+    # The caller holds the evaluated snapshot through the call, not a Move.
+    main, = (f for f in functions if f["name"] == "main")
+    nodes = main["nodes"]
+    call, = (n for n in nodes if n["kind"] == "Call" and n["symbol"] == "show")
+    box, = (n for n in nodes if n["kind"] == "Local" and n["symbol"] == "box")
+    snapshot, = (n for n in nodes if n["kind"] == "Ref" and n["operands"] == [box["id"]])
+    assert call["operands"] == [snapshot["id"]]
+    release, = (n for n in nodes if n["kind"] == "Unref" and n["operands"] == call["operands"])
+    order, = (n["children"] for n in nodes if n["kind"] == "Region" and call["id"] in n["children"])
+    assert order.index(snapshot["id"]) < order.index(call["id"]) < order.index(release["id"])
+
+    for method in (show, keep):
+        assert method["borrowedReceiver"] is True
+        nodes = method["nodes"]
+        receiver, = (n for n in nodes if n["kind"] == "Local" and n["symbol"] == "self")
+        # Both fixture methods are straight-line. Arena order is not execution order.
+        region, = (n for n in nodes if n["kind"] == "Region")
+        order = region["children"]
+        ownership = [n for n in nodes if n["kind"] in ("Ref", "Move", "Unref")]
+        if method is show:
+            assert not ownership
+            continue
+
+        # Only the new holder may be moved. Its cleanup sees an empty slot.
+        retain, = (n for n in ownership if n["kind"] == "Ref")
+        move, = (n for n in ownership if n["kind"] == "Move")
+        result, = (n for n in nodes if n["kind"] == "Return")
+        assert retain["operands"] == [receiver["id"]]
+        assert move["operands"] == [retain["id"]]
+        assert result["operands"] == [move["id"]]
+        assert (order.index(receiver["id"]) < order.index(retain["id"]) <
+                order.index(move["id"]) < order.index(result["id"]))
+        for cleanup in ownership:
+            if cleanup["kind"] == "Unref":
+                assert cleanup["operands"] == [retain["id"]]
+                assert order.index(move["id"]) < order.index(cleanup["id"]) < order.index(result["id"])
+
+
 def main():
     compiler = sys.argv[1:]
     if not compiler:
@@ -49,20 +90,12 @@ def main():
         source.write_text(SOURCE)
         null_source = root / "null.ly"
         null_source.write_text(NULL_SOURCE)
-        # Ownership convention must be explicit in the published IR, not inferred
-        # again by C emission. Returning self is deliberately not observation-only.
+        # Check the input convention separately from ownership of the result.
         inspected = run(compiler + ["--inspect-ir", str(source)])
         assert inspected.returncode == 0 and not inspected.stderr, inspected.stderr
         functions = json.loads(inspected.stdout)["functions"]
-        show = next(function for function in functions if function["name"] == "show")
-        keep = next(function for function in functions if function["name"] == "keep")
-        assert show["borrowedReceiver"] is True
-        assert keep["borrowedReceiver"] is False
-        receiver = next(node for node in show["nodes"]
-                        if node["kind"] == "Local" and node["symbol"] == "self")
-        assert not any(node["kind"] in ("Ref", "Unref", "Move")
-                       and receiver["id"] in node["operands"] for node in show["nodes"])
-        print("PASS observing-versus-escaping receiver IR")
+        check_receivers(functions)
+        print("PASS borrowed receivers and owned self result")
         for layout in ([], ["--soa"]):
             for debug in (False, True):
                 options = layout + (["--debug"] if debug else [])

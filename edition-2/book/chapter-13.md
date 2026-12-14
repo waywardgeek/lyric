@@ -28,8 +28,8 @@ objects continue to carry the language relationships and operations:
   links, participant parameters/locals, designated operations, and hidden teardown
   fragments. Do not copy those answers into independent mutable flags.
 - **`IrFunction`, `IrNode`, and `IrOperand`** remain the executable graph.
-  Membership accounting is explicit in this graph. The scalar `ObservesReceiver`
-  calling contract records proven receiver borrowing; it is not a new object link.
+  Membership accounting is explicit in this graph. `borrowedReceiver` reports
+  the input convention, not whether the method returns an owned handle.
 - **`ParticipantRole`, `RelationshipPolicy`, and `RelationshipOperation`** are
   value-like enum designations, not allocated relationship objects. Runtime debug
   allocation identities belong to emitted C storage, not the compiler's semantic
@@ -418,14 +418,18 @@ last ordinary use. Even unused ownership can delay finalization. A field-loaded
 holder is not automatically the same as the borrowed receiver. Finish one pass
 and populate a fresh worklist for the next, preserving the existing phase order.
 
-Infer the scalar `ObservesReceiver` contract only for counted instance methods
-whose actual self uses are nonescaping observations. A method returning self must
-remain owning. Propagate known borrowed helper calls to a fixed point; unknown or
-recursive dependencies without a proof remain conservative. When a newly borrowed
-callee no longer consumes a receiver `Move`, pass the original holder, remove the
-transfer, and insert its release immediately after the call. Keeping that holder
-through argument evaluation and the call preserves both lifetime and finalization
-timing. Leaving it until the enclosing block ends would change observable behavior.
+Do not infer a second calling convention from the method body. The caller
+protects the evaluated counted receiver across later arguments and the call.
+The callee borrows `self`. A method that only prints needs no retain or release
+of its own. A method that returns `self` still borrows its input: emit `Ref` on
+`self`, then `Move` from that new holder into the result. Cleanup of the emptied
+holder is harmless; releasing the receiver would take the caller’s reference.
+
+Trace both methods in `graders/ch13/debug_mode.py`. Follow operands to establish
+which holder moved, and region children to establish when. The caller secures
+the result before releasing its argument temporaries. Returning the same object
+therefore neither depends on a borrowed result nor requires rewriting calls
+after discovering which methods let their receivers escape.
 
 Correct teardown must not depend on eliminating every temporary self reference.
 At last counted release, clear the releasing holder first, decrement the count,

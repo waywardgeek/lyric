@@ -47,7 +47,11 @@ func ir_write_checked(program: IrProgram, var output: [u8]) {
         append_number(output, declaration.output_id)
         append_text(output, ",\"ownerClass\":")
         ir_write_class(output, owner)
-        if ir_borrowed_receiver(declaration) {
+        // A label changes the lookup scope, not the receiver's physical owner.
+        // Generated destruction borrows even without a source parameter list.
+        let first = declaration.parameters.get_first()
+        let instance = owner != null && first != null && first!.name == `self`
+        if declaration.kind is Class || instance {
             append_text(output, ",\"borrowedReceiver\":true,\"body\":")
         } else {
             append_text(output, ",\"borrowedReceiver\":false,\"body\":")
