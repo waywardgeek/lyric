@@ -4,6 +4,8 @@ alias std.relations as relations
 // One semantic run belongs to the compilation, sharing a global namespace across
 // its sources. Scopes and symbols expire with the run; counted expression facts
 // contain no handles into this graph.
+// A completed analysis is frozen. Replace it as a unit; generated ownership
+// retires its program and semantic declarations without a user hook.
 class SemanticAnalysis {
     // First located failure of this run. The source link below supplies its path;
     // propagated Result statuses do not duplicate this message.
@@ -15,13 +17,6 @@ class SemanticAnalysis {
     // Requires no attached analysis. Attaches this fresh run, then clears
     // accepted facts on surviving syntax; the caller destroys the old run first.
     func SemanticAnalysis(self, compilation: Compilation)
-
-    // IR spans all scopes. Retire it before generated teardown can dismantle any.
-    final func finish(self) {
-        if self.ir.get_child() != null {
-            self.ir.get_child()!.destroy()
-        }
-    }
 }
 
 // Analysis owns every scope; the lexical relation is navigation, not a second

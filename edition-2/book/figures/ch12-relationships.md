@@ -22,7 +22,7 @@ A lookup namespace is a symbol with a member scope, not a runtime wrapper. Parti
 - **multiclass-syntax**: `MultiClassInstantiation.Nodes` → `SyntaxNode`; strong.
   Reverse: `SyntaxNode.MultiClass`. Copied syntax is also source-owned under the earlier source relationship; teardown clears facts before endpoint identities.
 - **multiclass-contributions**: `MultiClassInstantiation.Contributions` → `SemanticSymbol`; strong.
-  Reverse: `SemanticSymbol.MultiClass`. Physical members and lookup namespaces are also scope-owned; destroying a live contribution retires the entire application.
+  Reverse: `SemanticSymbol.MultiClass`. Physical members and lookup namespaces are also scope-owned. Published contributions are never removed individually.
 - **multiclass-scopes**: `MultiClassInstantiation.Scopes` → `SemanticScope`; strong.
   Reverse: `SemanticScope.MultiClass`. Analysis remains a strong co-owner. Template lexical ancestry is the existing non-owning scope relationship.
 
@@ -31,7 +31,7 @@ A lookup namespace is a symbol with a member scope, not a runtime wrapper. Parti
 - **multiclass-participants**: `MultiClassInstantiation.Participants` → `ParticipantBinding`; strong.
   Reverse: `ParticipantBinding.Instantiation`. Each endpoint occurrence has its own identity even when concrete classes repeat.
 - **participant-classes**: `SemanticSymbol.ParticipantBindings` → `ParticipantBinding`; dependency.
-  Reverse: `ParticipantBinding.ConcreteClass`. Retiring a concrete class retires dependent applications; retiring an application never destroys shared concrete classes.
+  Reverse: `ParticipantBinding.ConcreteClass`. Endpoints navigate to concrete classes without owning them. Both live within one frozen analysis.
 
 ## Declared and expression value views
 
@@ -48,16 +48,10 @@ A lookup namespace is a symbol with a member scope, not a runtime wrapper. Parti
 ## Nullable type dependencies
 
 - **nullable-dependents**: `SemanticType.NullableUses` → `SemanticType`; dependency.
-  Reverse: `SemanticType.Element`. A class nominal type retains reverse wrapper dependencies. Base retirement cascades to wrappers; wrapper retirement only detaches from its base. Element is shared with the earlier array-key representation, not an extra base-type owner.
+  Reverse: `SemanticType.Element`. The permanent class type links to its wrappers. Check the wrapper kind to distinguish an array from a nullable handle.
 
-## Retirement order
+## Retirement
 
-Clear derived IR, mark the still-live application as retiring, then destroy contributions, private scopes, copied syntax and participant occurrences.
-Finally detach the application from its template and analysis. Destroying a live owned part redirects to the application first;
-the retiring guard prevents recursive re-entry during live teardown. Reread surviving owner collections after cascading removal; do not inspect destroyed handles. Endpoint retirement clears contributor and value-view links without destroying their users.
-Concrete classes are dependencies, not owned children. Removing the application preserves them.
-
-Nullable wrappers depend on their canonical class type. Base retirement retires wrappers and their users;
-wrapper retirement removes its Element/NullableUses pair without destroying the base.
+A completed analysis has no individual declaration deletion operation. Stop its readers and retire the whole analysis. Generated teardown detaches reciprocal links and destroys owned children. Neither the permanent canonical identities nor the source text belongs to an application.
 
 These are compiler-model lifetimes. They do not supply runtime relationship-aware teardown to Chapter 12 programs.

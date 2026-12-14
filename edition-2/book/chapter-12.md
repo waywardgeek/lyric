@@ -9,7 +9,7 @@ and analysis ownership remains in force; the companion links to those figures.
 
 ![Application ownership.](figures/ch12-instances.svg)
 
-- **SemanticAnalysis:** Owns canonical types, scopes, facts, generic specializations and multi-class instantiations. Retires derived IR before semantic teardown.
+- **SemanticAnalysis:** Owns scopes, generic specializations, multi-class instantiations and IR. The compilation supplies permanent canonical types. Replace a completed analysis as a unit.
 - **MultiClassInstantiation:** One compile-time interface application, keyed by its template and ordered class/label occurrences. Analysis and template co-own it; it owns contributions, private scopes, copied syntax and participant occurrences.
 - **SemanticSymbol:** A declaration identity: interface template, concrete class, contributed member, or lookup-only member namespace. Scope owns each symbol; an instantiation also owns its contributions. A namespace adds no runtime object.
 
@@ -49,7 +49,7 @@ and analysis ownership remains in force; the companion links to those figures.
 
 ![Nullable type dependencies.](figures/ch12-nullable.svg)
 
-- **SemanticType:** One analysis-owned canonical identity. Immutable keys depend on element, nominal declaration, or ordered tuple components; retirement invalidates users, never shared ingredients.
+- **SemanticType:** Permanent canonical identity. A nullable wrapper and an array can have the same element but carry different kind tags.
 
 [Exact fields, reverse links, co-owners, and retirement](figures/ch12-relationships.md).
 
@@ -163,7 +163,7 @@ This increment accepts field declarations and supplied method bodies through bod
 
 Declare `MultiClassInstantiation` and `ParticipantBinding` in Common and implement their operations in the semantic module. The analysis and interface template strongly own an instantiation. It owns its ordered endpoint occurrences, introduced symbols, copied syntax, and checking scopes. Existing source and scope owners remain real co-owners; do not replace them with an artificial ownership tree.
 
-An endpoint's concrete-class link is a reciprocal dependency, not ownership of that class. Retiring the class invalidates its dependent instance. Retiring the instance removes its contributions but does not destroy the other participating classes.
+An endpoint’s concrete-class link is a reciprocal dependency, not ownership of that class. All declarations remain present for the lifetime of the checked program. Removing a class from source requires a new analysis, not surgery on an existing one.
 
 Compare keys using the actual template and each ordered class-and-label pair. Do not key by the receiver alone, by generated names, or by an unordered set of types. A class may occupy both participant positions. The bindings `Graph:nodes, Node:graph` and `Graph:selected, Node:selection` must have separate fields and operations even though their canonical class types are identical.
 
@@ -175,7 +175,7 @@ Give each instantiation copied syntax and independent checked facts. Preserve or
 
 A copied node may belong to a generic specialization or a multi-class instantiation, never both. Reject adoption of existing parsed nodes. Complete structural copying and seal it before checking bodies. Semantic facts may then be attached, but the copied tree is not a general mutable escape hatch.
 
-Retirement follows dependency order: clear IR, mark the still-live instance as retiring, destroy contributions, checking scopes, copied nodes, and endpoint occurrences, then detach from template and analysis. The guard prevents owned-part callbacks from restarting the same live cascade; it does not permit inspecting an instance after destruction. Reread surviving owner collections after each cascading removal rather than retaining a traversal of handles that cleanup may destroy. Endpoint cleanup removes both ends of contributor and view relationships. It does not destroy the view's concrete class.
+Reject collisions before publication. During construction, roll back a failed candidate without disturbing earlier applications. After publication, retire only the complete analysis, once no reader can observe partial teardown. Generated relationships remove memberships and release owned material. No class finalizer needs to find and destroy applications, and no application needs a recursive retirement guard.
 
 ## 3. Resolve participant annotations in a private environment
 
@@ -221,7 +221,7 @@ An inferred `let x=child` preserves its participant view. An explicit participan
 
 Nullable types in this increment wrap nominal class handles only. `Box?` is a different canonical type from `Box`; `[Box?]` is an array whose element is that wrapper. Do not admit optional integers, tuples, or structs merely because the parser recognizes optional-type syntax.
 
-Use the existing canonical element dependency for the wrapper and maintain its reverse nullable-use collection. Destroying the base type retires dependent wrappers and their users; destroying a wrapper does not destroy the base class. Nullable wrapping does not add array depth or create inline recursive storage.
+Use the existing canonical element dependency. On the base class type, distinguish array and nullable uses by kind. Both identities are permanent; navigation to the live declaration symbol ends with the analysis. Nullable wrapping adds neither array depth nor inline recursive storage.
 
 A nullable class value defaults to null. A nonnullable class value has no language default. Its local or field storage may contain a cleanup-safe empty sentinel before initialization, but that is not a readable object and does not satisfy constructor completion. Neither source `0` nor source `null` initializes a nonnullable handle. Keep that semantic distinction independent of representation. With the Chapter 8 production layouts, AoS class values are record pointers and use a null pointer for empty storage; SoA class values are `u32` indices with zero reserved. The later debug identity representation has its own empty sentinel. Cleanup-safe empty storage is still not an initialized nonnullable value in any layout.
 
@@ -278,7 +278,7 @@ The requirements below carry forward the existing chapter obligations. The C#/.N
 Start from the accepted Chapter 11 implementation. Keep the public graders outside your solution and read-only. You may read the specification, grammar, earlier teaching, grader code, fixtures, and comparison rules; do not inspect another Chapter 12 solution or private repair history. The implementation language is Lyric; public behavioral graders remain Python and the independent grammar checks use JavaScript, not C# or Lyric.
 
 1. Extend participant-block and endpoint-label parsing in the handwritten parser and PEG. Run the same public syntax fixtures against both. Do not confuse syntactically valid binding syntax with a semantically valid contribution.
-2. Implement instantiation and endpoint declarations, reciprocal ownership/dependencies, preflight, copied syntax, and retirement. Check same-class roles, duplicate admissions, refusal without partial contributions, and retirement through each strong owner. Review the opening relationship inventory against your actual declarations and cleanup operations.
+2. Implement instantiation and endpoint declarations, reciprocal ownership and navigation, preflight and syntax copying. Check same-class roles, duplicate admissions, refusal without partial contributions, and whole-analysis retirement. Review the opening relationship inventory against the actual declarations and cleanup operations.
 3. Integrate private annotation/method environments, physical contributed fields, signatures, member lookup, constructor initialization, and ordinary lowering. Demonstrate flat and labeled placement without introducing runtime wrappers or evaluating a receiver twice.
 4. Add scalar participant views independently of contributor identity. Test nullable fields, unwrap, inferred locals, declared participant results, concrete annotations that discard views, same-class roles, and independent labels. Keep arrays and tuples outside view propagation.
 5. Implement canonical nullable handles, explicit IR conversions, checked unwrap, typed empty container growth, counted copy/drop, and same-class identity equality. Preserve nonnullable initialization and growth rejection. Validate malformed IR independently; do not execute dangling-handle experiments.

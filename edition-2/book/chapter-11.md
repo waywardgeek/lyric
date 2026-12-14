@@ -41,7 +41,7 @@ The difficult part is not substituting the spelling `i32` for `T`. It is preserv
 
 Keep the generic template as the one declaration found by name lookup. Identify each specialization by that actual declaration and its complete ordered list of canonical type bindings. Reuse an existing specialization before allocating anything. New concrete callables receive signatures before their bodies enter a growing work queue.
 
-Give each specialization its own copied syntax and semantic facts, retaining original source offsets. Do not check one mutable syntax tree repeatedly under different bindings. Explicitly own every derived node and scope, and retire IR before destroying the semantic objects it uses.
+Give each specialization its own copied syntax and semantic facts, retaining original source offsets. Do not check one mutable syntax tree repeatedly under different bindings. Freeze the completed analysis and replace it as a unit.
 
 Infer types by matching declared parameter shapes against once-checked argument types. This is bounded structural matching, not a search for a common type. Repeated variables require exact canonical identity; explicit arguments retain ordinary contextual conversions.
 
@@ -97,9 +97,9 @@ The copied root is retained by the private function’s declaration link. Counte
 
 A lexical parent lets lookup reach outer names; it does not destroy nested scopes. Add the private declaration and binder scopes to `owned_scopes`. Propagate their instance owner to the function scope, nested blocks and selected arms through scope construction. The analysis remains a co-owner.
 
-An IR program spans functions. Deleting just one IR function would leave a partial program. In the analysis and instance finalizers destroy a present program **before** generated teardown starts. Let generated code detach memberships and destroy owned scopes and symbols. A retained counted root can survive its declaration link; never assume that retaining syntax also keeps its symbols or source bytes alive. Do not edit individual copied nodes or remove scopes from an accepted analysis. Recheck before republishing.
+An IR program spans functions. Removing one specialization would leave a partial program. We do not support that edit. Finish all readers before retiring the analysis, then let generated teardown detach memberships and destroy owned scopes, symbols and IR. No specialization needs a finalizer that reaches up to destroy the program. A retained syntax root keeps neither its symbols nor its source bytes alive. A source change requires a fresh check before publication.
 
-Probe this directly on an isolated build. Request `(i32,i32)`, `(i32,bool)` and the first key again. Check for two instances and distinct parsed and copied roots. Retire the first instance and reacquire the analysis through the compilation. Expect no IR, one remaining key, a detached copied declaration and a loss of exactly the instance’s scope count. Destroy the remaining template through a fresh link; verify the analysis list is empty. Retire the analysis and verify its compilation link cleared. This tests specific relationships, not leak freedom.
+Probe this directly on an isolated build. Request `(i32,i32)`, `(i32,bool)` and the first key again. Check for two instances and distinct parsed and copied roots. Keep a counted handle to a copied declaration, retire the analysis, then check the surviving compilation’s empty analysis link and the retained syntax’s empty declaration backlink. Never inspect a saved ordinary handle after teardown. This checks specific links, not leak freedom.
 
 ## 3. Discover signatures before bodies
 

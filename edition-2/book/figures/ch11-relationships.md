@@ -20,4 +20,4 @@ The analysis owns every scope through `scopes / analysis`. An instance additiona
 
 ## Retirement order
 
-The analysis and specialization finalizers remove a present IR program before generated teardown. Retiring a template retires its instances. Generated code detaches the co-owners, destroys owned scopes and symbols, and releases counted declarations. Reacquire through surviving parents; never dereference a saved ordinary handle after such a cascade. Do not dismantle an individual scope or mutate a published copy as an editing API. Recheck a fresh analysis before publishing a replacement.
+Replace the entire analysis, including its IR. Do not retire individual instances, symbols or scopes from a published program. Once readers have finished, generated teardown removes co-owner links, destroys owned objects and releases counted declarations. Reacquire through surviving owners. Check a fresh analysis before publishing a replacement.
