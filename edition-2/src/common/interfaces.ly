@@ -26,6 +26,11 @@ class MultiClassInstantiation {
     pub func key_equals(self, key: ApplicationKey) -> bool
 }
 
+// Write protection covers all contributed handle storage. Only scalar
+// participant links borrow their targets instead of owning them.
+func semantic_managed_link(field: SemanticSymbol) -> bool
+func semantic_managed_handle(field: SemanticSymbol) -> bool
+
 // The selected fragment is private to the endpoint's alias scope.
 func semantic_fragment(endpoint: ParticipantBinding) -> SemanticSymbol?
 func semantic_fragment_owner(function: SemanticSymbol) -> SemanticSymbol?

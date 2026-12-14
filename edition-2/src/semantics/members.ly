@@ -11,14 +11,17 @@ func semantic_constructor(function: SemanticSymbol) -> SemanticSymbol? {
     return null
 }
 
-func semantic_reset_fields(owner: SemanticSymbol) {
+func semantic_reset_fields(owner: SemanticSymbol, entering: bool) {
     let members = owner.member_scope.get_child()!
     var index = 0u64
     while index < members.fields.get_length() {
         let field = members.fields.get_at(index)
         index += 1u64
-        field.definitely_assigned = false
-        field.possibly_assigned = false
+        // Allocation clears detached links even in reused slots. Only nullable
+        // protected fields have a source value before constructor statements.
+        let detached = entering && field.semantic_type!.kind is Nullable && semantic_managed_link(field)
+        field.definitely_assigned = detached
+        field.possibly_assigned = detached
         field.assignment_frames.truncate(0u64)
         field.loop_frames.truncate(0u64)
     }
@@ -150,7 +153,7 @@ func semantic_role_member(owner: SemanticSymbol, endpoint: ParticipantBinding?,
 }
 
 func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
-    node: SyntaxNode, read_value: bool) -> Result<SemanticFact> {
+    scope: SemanticScope, node: SyntaxNode, read_value: bool) -> Result<SemanticFact> {
     let receiver: SyntaxNode = node.children.get_first()!
     let receiver_fact = receiver.fact!
     let tuple = receiver_fact.semantic_type
@@ -212,6 +215,12 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
         IntegerConstant { present: false, negative: false, magnitude: 0u64 })
     semantic_observe_view(fact, field!.participant_view.get_parent())
     fact.read_only_storage = receiver_fact.read_only_storage
+    if semantic_managed_link(field!) {
+        let function = semantic_enclosing_function(scope)
+        if function == null || function!.application.get_parent() != field!.application.get_parent() {
+            fact.read_only_storage = true
+        }
+    }
     node.fact = fact
     return Result<SemanticFact>.Ok(fact)
 }

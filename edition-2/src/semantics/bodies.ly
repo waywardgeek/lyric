@@ -153,7 +153,7 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
         }
         let receiver: SyntaxNode = target.children.get_first()!
         let receiver_fact = semantic_expression(analysis, source, scope, receiver, null)?
-        let selected = semantic_field(analysis, source, target, false)?
+        let selected = semantic_field(analysis, source, scope, target, false)?
         semantic_writable(analysis, source, target, selected)?
         let expression: SyntaxNode = node.children.get_last()!
         let value = semantic_expression(analysis, source, scope, expression, selected.semantic_type)?
@@ -343,8 +343,7 @@ func semantic_unwrap(node: SyntaxNode) -> SyntaxNode {
     return current
 }
 
-func semantic_value_choice(analysis: SemanticAnalysis, source: SourceFile,
-    scope: SemanticScope, node: SyntaxNode, expected: SemanticType?) -> Result<SemanticFact> {
+func semantic_enclosing_function(scope: SemanticScope) -> SemanticSymbol? {
     var current: SemanticScope? = scope
     var function: SemanticSymbol? = null
     while current != null {
@@ -354,6 +353,12 @@ func semantic_value_choice(analysis: SemanticAnalysis, source: SourceFile,
         }
         current = current!.lexical_parent.get_parent()
     }
+    return function
+}
+
+func semantic_value_choice(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, node: SyntaxNode, expected: SemanticType?) -> Result<SemanticFact> {
+    let function = semantic_enclosing_function(scope)
     // Input annotations and field types can query a block outside a function.
     // They need normal lexical checking, not a fabricated return target.
     var continues = false
@@ -547,7 +552,7 @@ func semantic_function_body(analysis: SemanticAnalysis, source: SourceFile,
     }
     let constructor = semantic_constructor(function)
     if constructor != null {
-        semantic_reset_fields(constructor!)
+        semantic_reset_fields(constructor!, true)
     }
     let checked = semantic_block(analysis, source,
         function.function_scope.get_child()!, function, body!, null, false)
@@ -562,7 +567,7 @@ func semantic_function_body(analysis: SemanticAnalysis, source: SourceFile,
         Err(error) => {}
     }
     if constructor != null {
-        semantic_reset_fields(constructor!)
+        semantic_reset_fields(constructor!, false)
     }
     let continues = checked?
     completion?

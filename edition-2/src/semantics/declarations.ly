@@ -568,7 +568,7 @@ func semantic_layouts(analysis: SemanticAnalysis) -> Result<unit> {
                     let field = member.declaration.get_child()!
                     let leaf = semantic_array_leaf(member.semantic_type!)
                     let record = leaf.kind is Tuple || leaf.kind is Struct
-                    if semantic_ordinary_handle(leaf, null) {
+                    if semantic_ordinary_handle(leaf, null) && !semantic_managed_handle(member) {
                         semantic_clear_layout(analysis)
                         return Result<unit>.Err(semantic_error(analysis, file,
                             field.span.start, 304u32, "Unmanaged ordinary handles cannot be stored in fields."))

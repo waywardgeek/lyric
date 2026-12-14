@@ -385,7 +385,7 @@ func semantic_evaluate(analysis: SemanticAnalysis, source: SourceFile,
                 node.fact = semantic_binary_fact(analysis, source, node, left.fact!, right.fact!)?
             }
         } else if node.kind is SyntaxKind.Member {
-            node.fact = semantic_field(analysis, source, node, true)?
+            node.fact = semantic_field(analysis, source, scope, node, true)?
         } else if group {
             let child: SyntaxNode = node.children.get_first()!
             if node.kind is SyntaxKind.Postfix {

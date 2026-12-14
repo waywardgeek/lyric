@@ -156,6 +156,33 @@ func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
     return Result<unit>.Ok(())
 }
 
+func semantic_managed_link(field: SemanticSymbol) -> bool {
+    if !(field.kind is SymbolKind.Field) {
+        return false
+    }
+    let application = field.application.get_parent()
+    if application == null || application!.policy is RelationshipPolicy.None {
+        return false
+    }
+    let t = field.semantic_type!
+    if t.kind is Class || t.kind is Nullable {
+        return true
+    }
+    return semantic_ordinary_handle(t, null) || semantic_has_counted(t)
+}
+
+func semantic_managed_handle(field: SemanticSymbol) -> bool {
+    if !(field.kind is SymbolKind.Field) {
+        return false
+    }
+    let view = field.participant_view.get_parent()
+    if view == null || !semantic_role_type(view!, field.semantic_type!) {
+        return false
+    }
+    let application = view!.application.get_parent()!
+    return field.application.get_parent() == application && !(application.policy is RelationshipPolicy.None)
+}
+
 // Only a scalar handle carries a role. Never descend into array or tuple
 // components when checking the declaration's outermost type.
 func semantic_role_type(endpoint: ParticipantBinding, t: SemanticType) -> bool {

@@ -60,6 +60,10 @@ func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
             semantic_writable(analysis, source, plain, fact)?
         }
         if plain.kind is SyntaxKind.Member {
+            let binding = plain.binding.get_child()
+            if binding != null && semantic_managed_link(binding!.symbol.get_parent()!) {
+                semantic_writable(analysis, source, plain, fact)?
+            }
             let receiver: SyntaxNode = plain.children.get_first()!
             if receiver.fact!.semantic_type.kind is Tuple || receiver.fact!.semantic_type.kind is Struct {
                 semantic_writable(analysis, source, plain, fact)?
@@ -104,6 +108,13 @@ func semantic_writable(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode, fact: SemanticFact) -> Result<unit> {
     if !fact.read_only_storage {
         return Result<unit>.Ok(())
+    }
+    if node.kind is SyntaxKind.Member {
+        let binding = node.binding.get_child()
+        if binding != null && semantic_managed_link(binding!.symbol.get_parent()!) {
+            return Result<unit>.Err(semantic_error(analysis, source,
+                semantic_position(source, node), 308u32, "Cannot modify a protected relationship link."))
+        }
     }
     var root = semantic_acquired_node(source, semantic_unwrap(node))
     while root.kind is SyntaxKind.Index || root.kind is SyntaxKind.Member {

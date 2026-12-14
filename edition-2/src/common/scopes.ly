@@ -239,7 +239,7 @@ func semantic_explicit_parameters(function: SemanticSymbol) -> SemanticSymbol?
 // lookup in another namespace. Null denotes an ordinary function or method.
 func semantic_constructor(function: SemanticSymbol) -> SemanticSymbol?
 // Reset temporary field assignment facts and frames before/after constructor checking.
-func semantic_reset_fields(owner: SemanticSymbol)
+func semantic_reset_fields(owner: SemanticSymbol, entering: bool)
 // Check constructor completion in declaration order; ordinary functions are no-ops.
 func semantic_complete_constructor(analysis: SemanticAnalysis, source: SourceFile,
     function: SemanticSymbol, site: SyntaxNode) -> Result<unit>
@@ -248,7 +248,7 @@ func semantic_complete_constructor(analysis: SemanticAnalysis, source: SourceFil
 func semantic_self_constructor(node: SyntaxNode) -> SemanticSymbol?
 // Resolve an already evaluated receiver. Read mode additionally checks self-field initialization.
 func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
-    node: SyntaxNode, read_value: bool) -> Result<SemanticFact>
+    scope: SemanticScope, node: SyntaxNode, read_value: bool) -> Result<SemanticFact>
 // Whole-self uses require completion; direct field selections check individual fields instead.
 func semantic_self_use(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode) -> Result<unit>
