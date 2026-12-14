@@ -59,16 +59,16 @@ class Node {
     n:i32
     func Node(self) { self.n=7 }
 }
-impl Link<Graph:links,Node:back> refs
+relation Link<Graph:links,Node:back> refs
 """
 SAME_CLASS_LINK = LINK + """class Graph { func Graph(self) {} }
-impl Link<Graph:left,Graph:right> refs
+relation Link<Graph:left,Graph:right> refs
 """
 MAINTAINED_LIST = LIST + """class Graph { func Graph(self) {} }
 class Node { func Node(self) {} }
-impl DoublyLinkedList<Graph:nodes,Node:graph> refs
+relation DoublyLinkedList<Graph:nodes,Node:graph> refs
 """
-TWO_LISTS = MAINTAINED_LIST + "impl DoublyLinkedList<Graph:selected,Node:selection> refs\n"
+TWO_LISTS = MAINTAINED_LIST + "relation DoublyLinkedList<Graph:selected,Node:selection> refs\n"
 
 REPLACEMENTS = {
     "multi-class-participant-link-fields": DISTINCT_LINK,
@@ -81,6 +81,8 @@ CASES = []
 NEGATIVE_CASES = []
 seen = set()
 for name, source, expected in previous.CASES:
+    # Use the original unmanaged fixtures, with the current binding keyword.
+    source = source.replace("impl ", "relation ")
     if name not in REPLACEMENTS:
         CASES.append((name, source, expected))
         continue
@@ -101,9 +103,9 @@ for name, source, expected in previous.CASES:
             "LYC329"))
 assert seen == set(REPLACEMENTS), "Every migration must match an existing fixture"
 
-for case in previous.NEGATIVE_CASES:
-    if case[0] != "multi-class-nullable-concrete-view":
-        NEGATIVE_CASES.append(case)
+for name, source, expected in previous.NEGATIVE_CASES:
+    if name != "multi-class-nullable-concrete-view":
+        NEGATIVE_CASES.append((name, source.replace("impl ", "relation "), expected))
 
 if __name__ == "__main__":
     raise SystemExit(main(CASES, NEGATIVE_CASES, "multi-class-migration"))
