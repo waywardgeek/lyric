@@ -234,7 +234,10 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
                 return false
             }
             let target: SemanticSymbol = symbol!
-            let hook_owner = target.finalizer_owner.get_parent()
+            var hook_owner = target.finalizer_owner.get_parent()
+            if hook_owner == null {
+                hook_owner = semantic_fragment_owner(target)
+            }
             if hook_owner != null {
                 return hook_owner == declaration
             }
@@ -540,7 +543,8 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
         }
         if ir_counted(formal.semantic_type!) && !ir_borrowed_storage(formal) && !ir_owner(argument) {
             // Generated teardown loads self under the runtime destruction hold.
-            if target.finalizer_owner.get_parent() == null || !(argument.kind is Load) {
+            if (!(argument.kind is Load) || (target.finalizer_owner.get_parent() == null &&
+                semantic_fragment_owner(target) == null)) {
                 return false
             }
         }

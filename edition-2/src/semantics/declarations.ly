@@ -419,6 +419,8 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                 return Result<unit>.Err(semantic_unsupported(analysis, source, part))
             }
             is_final = true
+        } else if part.kind is SyntaxKind.RelationKind && semantic_fragment_owner(function) != null {
+            // Policy selected this private body during contribution.
         } else if (!(part.kind is SyntaxKind.Block) && !(part.kind is SyntaxKind.Visibility)) {
             return Result<unit>.Err(semantic_error(analysis, source,
                 part.span.start, 306u32, "Unsupported function signature."))

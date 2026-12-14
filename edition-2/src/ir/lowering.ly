@@ -308,6 +308,14 @@ func ir_destination(region: IrNode, consumer: IrNode, address: IrNode, site: Syn
 
 // The wrapper marks the slot destroying. Only the handle survives a hook:
 // the hook can relocate every field buffer, even for its own class.
+func ir_cleanup_call(body: IrNode, receiver: IrNode, method: SemanticSymbol,
+    unit_type: SemanticType, origin: SyntaxNode) -> Result<unit> {
+    let call = IrNode(body.function.get_parent()!, IrKind.Call, IrRole.None, IrResult.Value, unit_type, origin)
+    ir_select(call, method)?
+    ir_operand(call, receiver)?
+    return ir_append(body, call)
+}
+
 func ir_destruction(body: IrNode, owner: SemanticSymbol, unit_type: SemanticType) -> Result<unit> {
     let function = body.function.get_parent()!
     let origin = owner.declaration.get_child()!
@@ -318,10 +326,27 @@ func ir_destruction(body: IrNode, owner: SemanticSymbol, unit_type: SemanticType
     ir_append(body, receiver)?
     let hook = owner.finalizer.get_child()
     if hook != null {
-        let call = IrNode(function, IrKind.Call, IrRole.None, IrResult.Value, unit_type, origin)
-        ir_select(call, hook!)?
-        ir_operand(call, receiver)?
-        ir_append(body, call)?
+        ir_cleanup_call(body, receiver, hook!, unit_type, origin)?
+    }
+    // Detach from all parents before draining any children, even when
+    // both endpoints of a binding use this same concrete class.
+    var detach = true
+    while true {
+        var current = owner.roles.get_first()
+        while current != null {
+            let endpoint = current!
+            if (endpoint.role is ParticipantRole.Child) == detach {
+                let fragment = semantic_fragment(endpoint)
+                if fragment != null {
+                    ir_cleanup_call(body, receiver, fragment!, unit_type, origin)?
+                }
+            }
+            current = endpoint.concrete.get_next()
+        }
+        if !detach {
+            break
+        }
+        detach = false
     }
     let members = owner.member_scope.get_child()!
     var index = members.fields.get_length()

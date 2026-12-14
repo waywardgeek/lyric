@@ -652,7 +652,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         }
         let owner = receiver_fact.semantic_type.class_symbol.get_child()!
         let member_name = semantic_name(source, callee)
-        if !record && member_name == `destroy` {
+        if !record && member_name == `destroy` && semantic_receiver(receiver) == semantic_unwrap(receiver) {
             if callee.parent.get_next() != null {
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,
                     semantic_position(source, callee), 303u32, "Destruction expects no arguments."))

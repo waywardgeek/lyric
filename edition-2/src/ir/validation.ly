@@ -81,6 +81,11 @@ func ir_validate_program(program: IrProgram) -> Result<unit> {
 
 // Operation checks establish arity and types, but a missing release has no
 // operation to check. Match this straight-line body against the declaration.
+func ir_cleanup_matches(next: IrNode?, method: SemanticSymbol, receiver: IrNode) -> bool {
+    return (next != null && next!.kind is Call && next!.symbol.get_parent() == method &&
+        next!.operands.get_count() == 1u64 && next!.operands.get_first()!.definition.get_parent() == receiver)
+}
+
 func ir_valid_destruction(function: IrFunction, owner: SemanticSymbol) -> bool {
     let first = function.body.get_child()!.children.get_first()
     if first == null || !(first!.kind is Local) || first!.symbol.get_parent() != null {
@@ -95,12 +100,33 @@ func ir_valid_destruction(function: IrFunction, owner: SemanticSymbol) -> bool {
     var next = receiver.parent.get_next()
     let hook = owner.finalizer.get_child()
     if hook != null {
-        if (next == null || !(next!.kind is Call) || next!.symbol.get_parent() != hook ||
-            next!.operands.get_count() != 1u64 || next!.operands.get_first()!.definition.get_parent() != receiver) {
+        if !ir_cleanup_matches(next, hook!, receiver) {
             return false
         }
         let call: IrNode = next!
         next = call.parent.get_next()
+    }
+    var detach = true
+    while true {
+        var current = owner.roles.get_first()
+        while current != null {
+            let endpoint = current!
+            if (endpoint.role is ParticipantRole.Child) == detach {
+                let fragment = semantic_fragment(endpoint)
+                if fragment != null {
+                    if !ir_cleanup_matches(next, fragment!, receiver) {
+                        return false
+                    }
+                    let call: IrNode = next!
+                    next = call.parent.get_next()
+                }
+            }
+            current = endpoint.concrete.get_next()
+        }
+        if !detach {
+            break
+        }
+        detach = false
     }
     let members = owner.member_scope.get_child()!
     var index = members.fields.get_length()
