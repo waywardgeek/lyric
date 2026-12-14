@@ -74,13 +74,12 @@ func main() {
 }
 func main() {
     for number in numbers() {
-        if number == 1u32 { continue }
-        print("C")
+        if number != 1u32 { print("C") }
     }
     print("E")
 }
 ''', b'CPPCPE'),
-    # Break leaves the entire expansion, not just the substituted consumer block.
+    # Returning from consume leaves the expansion without resuming the producer.
     ('generator-consumer-break', '''func numbers() -> gen u32 {
     var index = 0u32
     while index < 3u32 {
@@ -89,11 +88,15 @@ func main() {
         index += 1u32
     }
 }
-func main() {
+func consume() {
     for number in numbers() {
-        if number == 1u32 { break }
+        if number == 1u32 { return }
         print("C")
     }
+    print("unexpected exhaustion")
+}
+func main() {
+    consume()
     print("E")
 }
 ''', b'CPE'),
@@ -174,8 +177,8 @@ func main() {
 ]
 
 
-# These cases exercise nested lexical targets rather than assuming every
-# break/continue belongs to the producer's loop.
+# Filtering a visit still resumes the producer. Completing a nested loop
+# must also leave the rest of the consumer reachable.
 CASES.extend([
     ('generator-nested-expansion', '''func inner() -> gen u32 {
     var index = 0u32
@@ -187,8 +190,7 @@ func outer() -> gen u32 {
 }
 func main() {
     for number in outer() {
-        if number == 0u32 { continue }
-        print("C")
+        if number != 0u32 { print("C") }
     }
 }
 ''', b'OCOD'),
@@ -196,11 +198,10 @@ func main() {
 func main() {
     for number in values() {
         var index = 0u32
-        while index < 3u32 {
+        do {
             index += 1u32
-            if index == 1u32 { continue }
-            print("C")
-            break
+        } while index < 3u32 {
+            if index == 2u32 { print("C") }
         }
         print("B")
     }
@@ -223,16 +224,25 @@ func values() -> gen u32 {
     print("B")
 }
 '''
+# Historical case names identify the transfer being replaced. Only the
+# early-stop helper returns to a caller that still prints E.
+def traversal(kind, header, body):
+    loop = f"for {header} {{ {body} }}"
+    if kind == 'break':
+        return f'func consume() {{ {loop}; print("unexpected exhaustion") }}\nfunc main() {{ consume(); print("E") }}\n'
+    return f'func main() {{ {loop}; print("E") }}\n'
+
+
 for exit_kind, statement, expected in (
     ('exhaustion', '', b'CBPE'),
-    ('continue', 'continue', b'CBPE'),
-    ('break', 'break', b'CPE'),
+    ('continue', 'if number != 1u32 { print("unexpected") }', b'CBPE'),
+    ('break', 'return', b'CPE'),
     ('return', 'return', b'CP'),
 ):
     CASES.append((
         'generator-cleanup-' + exit_kind,
-        TOKENS + 'func main() { for number in values() { '
-        'let consumer = ConsumerToken(); ' + statement + ' }; print("E") }',
+        TOKENS + traversal(exit_kind, 'number in values()',
+                           'let consumer = ConsumerToken(); ' + statement),
         expected,
     ))
 
@@ -243,14 +253,14 @@ NEGATIVE_CASES = [
     ('generator-unused-generic-two-yields', 'func values<T>(value:T) -> gen T { yield value; yield value }\nfunc main() {}', 'LYC306'),
     ('generator-copied-binding-immutable', 'func values() -> gen u32 { yield 1u32 }\nfunc main() { for item in values() { item=2u32 } }', 'LYC308'),
     ('generator-reference-consumption', 'func values() -> gen u32 { yield 1u32 }\nfunc main() { for ref item in values() {} }', 'LYC306'),
-    ('generator-enclosing-loop-immutable-write', 'func values() -> gen u32 { yield 1u32 }\nfunc main() { let result:u32; var index=0u32; while index<2u32 { for item in values() { result=item; break }; index+=1u32 } }', 'LYC314'),
+    ('generator-enclosing-loop-immutable-write', 'func values() -> gen u32 { yield 1u32 }\nfunc first() -> u32 { for item in values() { return item }; return 0u32 }\nfunc main() { let result:u32; var index=0u32; while index<2u32 { result=first(); index+=1u32 } }', 'LYC314'),
     ('generator-no-yield', 'func values() -> gen u32 {}\nfunc main() {}', 'LYC306'),
     ('generator-two-yields', 'func values() -> gen u32 { yield 1u32; yield 2u32 }\nfunc main() {}', 'LYC306'),
     ('generator-recursive', 'func values() -> gen u32 { for item in values() { yield item } }\nfunc main() { for item in values() {} }', 'LYC306'),
     ('generator-mutual-recursion', 'func first() -> gen u32 { for item in second() { yield item } }\nfunc second() -> gen u32 { for item in first() { yield item } }\nfunc main() { for item in first() {} }', 'LYC306'),
     ('generator-valued-return', 'func values() -> gen u32 { if true { return 1u32 }; yield 2u32 }\nfunc main() { for item in values() {} }', 'LYC304'),
     ('generator-yield-type', 'func values() -> gen u32 { yield true }\nfunc main() { for item in values() {} }', 'LYC304'),
-    ('generator-uninitialized-after-zero-yields', 'func values() -> gen u32 { if true { return }; yield 1u32 }\nfunc main() { let result:u32; for item in values() { result=item; break }; if result == 1u32 {} }', 'LYC307'),
+    ('generator-uninitialized-after-zero-yields', 'func values() -> gen u32 { if true { return }; yield 1u32 }\nfunc main() { var result:u32; for item in values() { result=item }; if result == 1u32 {} }', 'LYC307'),
     ('generator-repeated-immutable-write', 'func values() -> gen u32 { var index=0u32; while index<2u32 { yield index; index+=1u32 } }\nfunc main() { let result:u32; for item in values() { result=item } }', 'LYC314'),
 ]
 
@@ -285,12 +295,12 @@ func values(value:Token) -> gen Token {
     print("P")
 }
 """
-for name, consumer, tail, expected in (
-    ('exhaustion', 'print("C")', 'print("E")', b'CPFE'),
-    ('break', 'print("C"); break', 'print("E")', b'CFE'),
-    ('return', 'print("C"); return', 'print("E")', b'CF'),
+for name, consumer, expected in (
+    ('exhaustion', 'print("C")', b'CPFE'),
+    ('break', 'print("C"); return', b'CFE'),
+    ('return', 'print("C"); return', b'CF'),
 ):
-    source = COUNTED_VALUE + 'func main() { for item in values(Token()) { ' + consumer + ' }; ' + tail + ' }\n'
+    source = COUNTED_VALUE + traversal(name, 'item in values(Token())', consumer)
     CASES.append(('generator-counted-' + name, source, expected))
 
 # A copied ordinary handle never acquires ownership. Consumer effects must
@@ -322,7 +332,7 @@ func values(value:Token) -> gen Token {
     }
 }
 func main() {
-    for item in values(Token()) { print("C"); continue }
+    for item in values(Token()) { print("C") }
     print("E")
 }
 """, b'CPCPFE'))
@@ -453,8 +463,14 @@ func once<T>(value:T) -> gen T {
     yield value
     print("P")
 }
+func consume() {
+    for item in once(Token()) {
+        print("C")
+        return
+    }
+}
 func main() {
-    for item in once(Token()) { print("C"); break }
+    consume()
     print("E")
 }
 """, b'CFE'))
@@ -488,10 +504,10 @@ func maybe(value:Token?) -> gen Token? {
 for name, argument, consumer, expected in (
     ('null', 'null', 'if item==null { print("N") }', b'NPE'),
     ('present', 'Token()', 'if item!=null { print("C") }', b'CPFE'),
-    ('break', 'Token()', 'if item!=null { print("C") }; break', b'CFE'),
+    ('break', 'Token()', 'if item!=null { print("C") }; return', b'CFE'),
     ('return', 'Token()', 'if item!=null { print("C") }; return', b'CF'),
 ):
-    source = NULLABLE_VALUE + 'func main() { for item in maybe(' + argument + ') { ' + consumer + ' }; print("E") }\n'
+    source = NULLABLE_VALUE + traversal(name, 'item in maybe(' + argument + ')', consumer)
     CASES.append(('generator-nullable-' + name, source, expected))
 
 CASES.append(('generator-nullable-generic', """value class Token {
@@ -507,7 +523,7 @@ func main() {
 CASES.append(('generator-nullable-continue', NULLABLE_VALUE.replace(
     '    yield value\n    print("P")',
     '    var index:u32=0\n    while index<2 { yield value; print("P"); index=index+1 }'
-) + 'func main() { for item in maybe(Token()) { if item!=null { print("C") }; continue }; print("E") }\n', b'CPCPFE'))
+) + 'func main() { for item in maybe(Token()) { if item!=null { print("C") } }; print("E") }\n', b'CPCPFE'))
 CASES.append(('generator-nullable-ordinary', OBJECT + """
 func nodes(node:Node?) -> gen Node? { yield node }
 func main() {
@@ -566,12 +582,15 @@ func main() {
     yield items
     print("X")
 }
-func main() {
-    var saved = [0]
+func save_first(saved: ref [i32]) {
     for items in once([4]) {
         saved = items
-        break
+        return
     }
+}
+func main() {
+    var saved = [0]
+    save_first(ref saved)
     if saved[0] == 4 { print("S") }
 }
 ''', b'S'),
@@ -605,16 +624,16 @@ func arrays(items:[Token]) -> gen [Token] {
 """
 for name, consumer, expected in (
     ('exhaustion', 'print("C")', b'CPFE'),
-    ('break', 'print("C"); break', b'CFE'),
+    ('break', 'print("C"); return', b'CFE'),
     ('return', 'print("C"); return', b'CF'),
 ):
-    source = COUNTED_ARRAY + 'func main() { for items in arrays([Token()]) { ' + consumer + ' }; print("E") }\n'
+    source = COUNTED_ARRAY + traversal(name, 'items in arrays([Token()])', consumer)
     CASES.append(('generator-counted-array-' + name, source, expected))
 
 CASES.append(('generator-counted-array-continue', COUNTED_ARRAY.replace(
     '    yield items\n    print("P")',
     '    var index:u32=0\n    while index<2 { yield items; print("P"); index=index+1 }'
-) + 'func main() { for items in arrays([Token()]) { print("C"); continue }; print("E") }\n', b'CPCPFE'))
+) + 'func main() { for items in arrays([Token()]) { print("C") }; print("E") }\n', b'CPCPFE'))
 
 CASES.append(('generator-generic-counted-array', COUNTED_ARRAY.replace(
     'func arrays(items:[Token]) -> gen [Token]',
@@ -665,8 +684,14 @@ func main() {
     yield value
     print("P")
 }
+func consume() {
+    for pair in pairs((Token(),true)) {
+        print("C")
+        return
+    }
+}
 func main() {
-    for pair in pairs((Token(),true)) { print("C"); break }
+    consume()
     print("E")
 }
 """, b'CFE'),

@@ -76,15 +76,14 @@ internal sealed partial class IrProgram
                 {
                     Require(node.ChildCount() == 0, "children on an operation");
                 }
-                if (node.Kind is IrKind.Break or IrKind.Continue or IrKind.Leave)
+                if (node.Kind == IrKind.Leave)
                 {
                     IrNode? ancestor = node.Parent;
                     while (ancestor is not null && ancestor != node.Target)
                     {
                         ancestor = ancestor.Parent;
                     }
-                    IrKind required = node.Kind == IrKind.Leave ? IrKind.Scope : IrKind.While;
-                    Require(ancestor is not null && ancestor.Kind == required,
+                    Require(ancestor?.Kind == IrKind.Scope,
                         "transfer must target an enclosing compatible boundary");
                 }
                 else

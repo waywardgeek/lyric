@@ -110,7 +110,7 @@ internal sealed partial class IrProgram
                 }
                 int required = node.Kind switch
                 {
-                    IrKind.Region or IrKind.While or IrKind.Scope or IrKind.Leave or IrKind.Break or IrKind.Continue
+                    IrKind.Region or IrKind.While or IrKind.Scope or IrKind.Leave
                         or IrKind.Constant or IrKind.NullHandle or IrKind.NullPointer or IrKind.Local or IrKind.Global or IrKind.StaticConstant or IrKind.NewObject
                         or IrKind.CallInitializer => 0,
                     IrKind.EnumValue => payloadCount,
@@ -177,7 +177,7 @@ internal sealed partial class IrProgram
                 }
                 IrResult expected = node.Kind switch
                 {
-                    IrKind.Region or IrKind.While or IrKind.Scope or IrKind.Leave or IrKind.Break or IrKind.Continue
+                    IrKind.Region or IrKind.While or IrKind.Scope or IrKind.Leave
                         or IrKind.Return or IrKind.Yield or IrKind.Store or IrKind.Unref
                         or IrKind.MembershipRetain or IrKind.MembershipRelease
                         or IrKind.FreeArray or IrKind.DropTuple or IrKind.DropStruct or IrKind.DropEnum or IrKind.DropUnion

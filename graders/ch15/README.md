@@ -351,8 +351,8 @@ matrix or chapter acceptance.
 
 ### Let-else loop-exit cleanup — verified
 
-Two public execution controls exercise failed owning subjects through `continue`
-and `break`, and successful counted copies through source replacement and
+Two public execution controls exercise cleanup of failed owning subjects on
+helper return, and successful counted copies through source replacement and
 iteration exit. Finalizer markers prove cleanup before the next iteration or
 post-loop statement. No compiler changes were required.
 

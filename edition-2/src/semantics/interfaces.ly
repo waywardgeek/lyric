@@ -10,15 +10,13 @@ const OP_REMOVE: [u8] = "remove"
 // Follow the tree links back up instead of pushing every nested statement.
 func semantic_operation_shape(analysis: SemanticAnalysis, source: SourceFile,
     modifier: SyntaxNode) -> Result<unit> {
-    var body = modifier.parent.get_next()
+    var body: SyntaxNode? = modifier.parent.get_next()
+    while body != null && !(body!.kind is SyntaxKind.Block) {
+        body = body!.parent.get_next()
+    }
     var initial: SyntaxNode? = null
-    while body != null {
-        let part: SyntaxNode = body!
-        if part.kind is SyntaxKind.Block {
-            initial = part.children.get_first()
-            break
-        }
-        body = part.parent.get_next()
+    if body != null {
+        initial = body!.children.get_first()
     }
     if initial == null || !(initial!.kind is SyntaxKind.Prepare) {
         return Result<unit>.Err(semantic_error(analysis, source, modifier.span.start,
@@ -27,7 +25,7 @@ func semantic_operation_shape(analysis: SemanticAnalysis, source: SourceFile,
     let preparation: SyntaxNode = initial!
     var node = preparation
     var structural = false
-    while true {
+    while node != body {
         if node.kind is SyntaxKind.Prepare && node != preparation {
             return Result<unit>.Err(semantic_error(analysis, source, node.span.start,
                 303u32, "Only the initial prepare block is permitted."))
@@ -39,19 +37,19 @@ func semantic_operation_shape(analysis: SemanticAnalysis, source: SourceFile,
         let first = node.children.get_first()
         if first != null {
             node = first!
-            continue
-        }
-        while node.parent.get_next() == null {
-            node = node.parent.get_parent()!
-            if node == body {
-                return Result<unit>.Ok(())
+        } else {
+            while node != body && node.parent.get_next() == null {
+                node = node.parent.get_parent()!
+            }
+            if node == preparation {
+                structural = true
+            }
+            if node != body {
+                node = node.parent.get_next()!
             }
         }
-        if node == preparation {
-            structural = true
-        }
-        node = node.parent.get_next()!
     }
+    return Result<unit>.Ok(())
 }
 
 // An interface declares roles, not nominal classes. Check the names once,
@@ -113,6 +111,7 @@ func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
             let member: SyntaxNode = item!
             var identifier = member
             var kind = SymbolKind.Field
+            var fragment = false
             if member.kind is SyntaxKind.Function {
                 identifier = member.children.get_first()!
                 kind = SymbolKind.Function
@@ -130,8 +129,7 @@ func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
                     }
                     has_owns = has_owns || owning
                     has_refs = has_refs || !owning
-                    item = member.parent.get_next()
-                    continue
+                    fragment = true
                 }
                 if part.kind is SyntaxKind.Modifier {
                     if (semantic_text(source, part, OP_ADD) ||
@@ -146,9 +144,11 @@ func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
             } else if !(member.kind is SyntaxKind.Field) {
                 return Result<unit>.Err(semantic_unsupported(analysis, source, member))
             }
-            let name = semantic_name(source, identifier)
-            semantic_unique(analysis, source, members, identifier, name)?
-            let symbol = SemanticSymbol(members, member, name, kind, null, false)
+            if !fragment {
+                let name = semantic_name(source, identifier)
+                semantic_unique(analysis, source, members, identifier, name)?
+                let symbol = SemanticSymbol(members, member, name, kind, null, false)
+            }
             item = member.parent.get_next()
         }
         cursor = block.parent.get_next()
@@ -458,33 +458,33 @@ func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
                 }
                 semantic_declare_view(field, semantic_annotation_view(annotation))
                 owner.member_scope.get_child()!.fields.append(field)
-                item = node.parent.get_next()
-                continue
-            }
-            if !(node.kind is SyntaxKind.Function) {
-                return Result<unit>.Err(semantic_unsupported(analysis, source, node))
-            }
-            let identifier: SyntaxNode = node.children.get_first()!
-            let name = semantic_name(source, identifier)
-            let part: SyntaxNode = identifier.parent.get_next()!
-            var placement = members
-            if part.kind is SyntaxKind.RelationKind {
-                let owning = semantic_text(source, part, POLICY_OWNS)
-                if owning != (application.policy is RelationshipPolicy.Owns) {
-                    item = node.parent.get_next()
-                    continue
+            } else if node.kind is SyntaxKind.Function {
+                let identifier: SyntaxNode = node.children.get_first()!
+                let name = semantic_name(source, identifier)
+                let part: SyntaxNode = identifier.parent.get_next()!
+                var placement: SemanticScope? = members
+                if part.kind is SyntaxKind.RelationKind {
+                    let owning = semantic_text(source, part, POLICY_OWNS)
+                    if owning == (application.policy is RelationshipPolicy.Owns) {
+                        // Only the private role alias sees this executable. Neither the
+                        // class nor its label exports a method named destroy.
+                        placement = SemanticScope(analysis, null, null)
+                        bound.member_scope.insert(placement!)
+                    } else {
+                        placement = null
+                    }
                 }
-                // Only the private role alias sees this executable. Neither the
-                // class nor its label exports a method named destroy.
-                placement = SemanticScope(analysis, null, null)
-                bound.member_scope.insert(placement)
-            }
-            let method = SemanticSymbol(placement, node, name, SymbolKind.Function,
-                canonical_type(table, ScalarKind.Unit), false)
-            application.contributions.append(method)
-            endpoint.contributed.prepend(method)
-            source.body_owners.prepend(method)
-            if semantic_body(method) == null || name == owner.name {
+                if placement != null {
+                    let method = SemanticSymbol(placement!, node, name, SymbolKind.Function,
+                        canonical_type(table, ScalarKind.Unit), false)
+                    application.contributions.append(method)
+                    endpoint.contributed.prepend(method)
+                    source.body_owners.prepend(method)
+                    if semantic_body(method) == null || name == owner.name {
+                        return Result<unit>.Err(semantic_unsupported(analysis, source, node))
+                    }
+                }
+            } else {
                 return Result<unit>.Err(semantic_unsupported(analysis, source, node))
             }
             item = node.parent.get_next()

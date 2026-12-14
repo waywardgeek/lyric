@@ -12,6 +12,15 @@ Authoring collaboration follows the [recorded agreements](https://github.com/way
 
 ## Current Edition 2 execution order
 
+Chapters 1–15 lead to [structured loops](chapter-16.md), then
+[generators and iteration](chapter-17.md) and [modules](chapter-18.md).
+The remaining sequence ends at [permanent names](chapter-34.md).
+From Chapter 17 onward, use the grader and figure identifiers printed in
+that chapter: they retain the original numbering. Historical results below
+refer to the original sequence, not completion of these chapters.
+
+### Earlier checkpoints
+
 Chapters 1–7 are complete. [Chapter 8 — Make Execution Explicit](chapter-08.md)
 now teaches structured IR, lifetime analysis and C emission for that language.
 [Chapter 9 — Classes, Ownership, and Finalization on IR](chapter-09.md)
@@ -43,7 +52,7 @@ The status sections below retain original implementation and acceptance records.
 
 ### Accepted Chapter 25 boundary
 
-[Chapter 25 — Transferring Local Ownership](chapter-25.md) adds deterministic
+[Chapter 25 — Transferring Local Ownership](chapter-26.md) adds deterministic
 transfer of a whole named local aggregate owner into an owning return or a
 whole-global replacement. Later use requires whole-local reinitialization;
 `copy` preserves the source. Borrowed aliases, parameters, projections and global
@@ -58,7 +67,7 @@ authorized or claimed. See the [grader contract](../graders/ch25/README.md) and
 
 ## Accepted Chapter 24 boundary (historical)
 
-[Chapter 24 — Explicit Copies and Default Borrowing](chapter-24.md) introduces
+[Chapter 24 — Explicit Copies and Default Borrowing](chapter-25.md) introduces
 bounded, fixed-target borrowing for existing aggregate storage in ordinary local
 bindings and parameters. Independent aggregate copying requires `copy`; fresh
 aggregate owners remain owned and writable. Named aggregate returns and
@@ -76,20 +85,20 @@ In Edition 2, the borrowing and explicit-copy lessons from Chapters 24–25 have
 
 ## Current drafts
 
-- [Chapter 30 — Structural Relationship Library](chapter-30.md): five maintained relationship structures, dense ArrayList swap removal, and distinct buffer-allocation and membership ownership.
-- [Chapter 29 — Generic Classes and Structs](chapter-29.md): canonical nominal specialization, merged class contributions, concrete member discovery, and unchanged ownership semantics.
+- [Chapter 30 — Structural Relationship Library](chapter-31.md): five maintained relationship structures, dense ArrayList swap removal, and distinct buffer-allocation and membership ownership.
+- [Chapter 29 — Generic Classes and Structs](chapter-30.md): canonical nominal specialization, merged class contributions, concrete member discovery, and unchanged ownership semantics.
 
-- [Chapter 27 — Optimization, execution contracts, and exact numerical primitives](chapter-27.md): accepted by Bill and committed as `3a9fd4a`; the measured Ryu follow-up is committed as `a7d0e56`. No new independent reviews or reconstruction trial were run.
+- [Chapter 27 — Optimization, execution contracts, and exact numerical primitives](chapter-28.md): accepted by Bill and committed as `3a9fd4a`; the measured Ryu follow-up is committed as `a7d0e56`. No new independent reviews or reconstruction trial were run.
 
-- [Chapter 25 — Transferring Local Ownership](chapter-25.md): reference checks and both reviews complete; chapter and walkthrough human-accepted; scoped local commit authorized. No reconstruction trial authorized or claimed.
-- [Chapter 26 — Making the Semantic Checker Navigable](chapter-26.md): expanded checker, IR, and emission simplification and final regression verification complete. The completed walkthrough and one code and one text review cover only the earlier checker slice. Bill accepted the expanded chapter text and walkthrough and authorized a local commit; no additional reviews or reconstruction trial authorized or claimed.
+- [Chapter 25 — Transferring Local Ownership](chapter-26.md): reference checks and both reviews complete; chapter and walkthrough human-accepted; scoped local commit authorized. No reconstruction trial authorized or claimed.
+- [Chapter 26 — Making the Semantic Checker Navigable](chapter-27.md): expanded checker, IR, and emission simplification and final regression verification complete. The completed walkthrough and one code and one text review cover only the earlier checker slice. Bill accepted the expanded chapter text and walkthrough and authorized a local commit; no additional reviews or reconstruction trial authorized or claimed.
 
-- [Chapter 24 — Explicit Copies and Default Borrowing](chapter-24.md): reference implementation and both reviews complete; isolated student trial stopped at Bill's direction. Chapter and walkthrough accepted by Bill; scoped local commit authorized.
+- [Chapter 24 — Explicit Copies and Default Borrowing](chapter-25.md): reference implementation and both reviews complete; isolated student trial stopped at Bill's direction. Chapter and walkthrough accepted by Bill; scoped local commit authorized.
 
-- [Chapter 21 — Real floating-point values](chapter-21.md): accepted by Bill, including the walkthrough, and committed locally as `76165cc78b9c0f332965a1316d6ad9511a1b1b`. See the [development record](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch21-development.md) for reconstruction and later refinement evidence.
-- [Chapter 22 — Typed byte-string formatting](chapter-22.md): reference focused and retained checks, one code review, one text review, and one clarification- and setup-assisted student reconstruction are complete. The student is stopped; its candidate has not replaced the reference. Agent-run walkthroughs and final print checks passed. Bill approved Chapter 22 and its walkthrough and authorized the scoped completion commit. Chapter 23 supplies static constant data and float-bit prerequisites; float formatting remains deferred to a separate integration chapter. See the [development record](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch22-development.md) for corrections and verification limits.
+- [Chapter 21 — Real floating-point values](chapter-22.md): accepted by Bill, including the walkthrough, and committed locally as `76165cc78b9c0f332965a1316d6ad9511a1b1b`. See the [development record](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch21-development.md) for reconstruction and later refinement evidence.
+- [Chapter 22 — Typed byte-string formatting](chapter-23.md): reference focused and retained checks, one code review, one text review, and one clarification- and setup-assisted student reconstruction are complete. The student is stopped; its candidate has not replaced the reference. Agent-run walkthroughs and final print checks passed. Bill approved Chapter 22 and its walkthrough and authorized the scoped completion commit. Chapter 23 supplies static constant data and float-bit prerequisites; float formatting remains deferred to a separate integration chapter. See the [development record](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch22-development.md) for corrections and verification limits.
 
-- [Chapter 23 — Static constant data and float bits](chapter-23.md): reference and retained checks, both reviews, and setup-assisted independent reconstruction are complete. Bill approved the chapter and walkthrough. See the [development record](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch23-development.md) for evidence and limits.
+- [Chapter 23 — Static constant data and float bits](chapter-24.md): reference and retained checks, both reviews, and setup-assisted independent reconstruction are complete. Bill approved the chapter and walkthrough. See the [development record](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch23-development.md) for evidence and limits.
 
 - [Preface](preface.md): Bill's author-voice draft on agentic codebooks, the two-edition/self-hosting plan, and the prospective connection to LLM training.
 - [Chapter 0 — The Compiler We Will Build](chapter-00.md): student-facing orientation and exercises, accepted by Bill. No executable compiler work belongs to Chapter 0.
@@ -112,7 +121,7 @@ and capacity contracts. Their construction requirements are integrated into
 Chapters 4–7 and their retained graders; successful frozen students have not
 been rerun. Current verification is recorded in the development notes.
 
-- [Chapter 16 — Loops without an iterator object](chapter-16.md): direct generator expansion and fixed-range copied/reference array iteration. Reviews, clarification-assisted reconstruction, the verified reference follow-up, and human approval of the prose and walkthrough are complete. See the [reconstruction record](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch16-reconstruction.md) for evidence and limits.
+- [Chapter 16 — Loops without an iterator object](chapter-17.md): direct generator expansion and fixed-range copied/reference array iteration. Reviews, clarification-assisted reconstruction, the verified reference follow-up, and human approval of the prose and walkthrough are complete. See the [reconstruction record](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch16-reconstruction.md) for evidence and limits.
 
 ## Reference implementation in development
 
@@ -210,7 +219,7 @@ link removal; automatic relationship-aware destruction is not implemented.
 
 ## Chapter 31 accepted
 
-[Chapter 31 — Static capabilities](chapter-31.md) teaches the implemented
+[Chapter 31 — Static capabilities](chapter-32.md) teaches the implemented
 single-participant structural slice and standard primitive contracts. Its short
 focused graders and author walkthrough pass. Single code/text reviews are complete,
 and Bill accepted the chapter and walkthrough. Student reconstruction and broader
@@ -220,7 +229,7 @@ accepted; Chapter 30 includes Bill's walkthrough acceptance.
 
 ## Chapter 32 ready for human walkthrough
 
-[Chapter 32](chapter-32.md) teaches unordered HashIndex and genuine Dict, including
+[Chapter 32](chapter-33.md) teaches unordered HashIndex and genuine Dict, including
 model diagrams and an automatically executed Take it for a Spin. One consolidated
 code review and one text review are complete, with justified corrections applied.
 The current short Chapter 32 checks pass: 24 execution cases at native O0/O2,
@@ -233,7 +242,7 @@ was performed. See [the development record](https://github.com/waywardgeek/lyric
 
 ## Chapter 33 draft: create-only classes and Sym
 
-[Chapter 33](chapter-33.md) teaches the third lifetime policy and exact-byte
+[Chapter 33](chapter-34.md) teaches the third lifetime policy and exact-byte
 interning through the ordinary HashIndex library. Its
 [public graders](../graders/ch33/README.md) cover policy, literals, effects and
 representations. The published walkthrough has been executed by Cadence, not yet
@@ -336,4 +345,4 @@ for the selected paper and final page count.
 separately when Common declarations change. Building a PDF does not compile the
 Lyric compiler, certify its behavior, publish the book, or commit generated files.
 
-- [Chapter 28 — Standard-library floating-point formatting](chapter-28.md): accepted by Bill after chapter review and walkthrough; focused checks passed. Broader regression and renewed performance verification continue in the background and are not yet certified. See [development notes](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch28-development.md).
+- [Chapter 28 — Standard-library floating-point formatting](chapter-29.md): accepted by Bill after chapter review and walkthrough; focused checks passed. Broader regression and renewed performance verification continue in the background and are not yet certified. See [development notes](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch28-development.md).

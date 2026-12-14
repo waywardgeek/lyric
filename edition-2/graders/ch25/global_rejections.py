@@ -73,9 +73,13 @@ func probe(again: bool) {
 """, "LYC307", "transferred"),
     ("loop-exit-may-be-consumed", """
 var saved: [u8]
-func probe(again: bool) -> u64 {
-    let path = [1u8]
-    while again { saved = path; break }
+func probe(again: bool, take: bool) -> u64 {
+    var path = [1u8]
+    do {
+        if take { saved = path }
+    } while again {
+        path = [1u8]
+    }
     return len(path)
 }
 """, "LYC307", "transferred"),
@@ -113,7 +117,9 @@ func probe() {
 var saved:[u8]
 func probe(again:bool) {
     let path = [1u8]
-    while again { saved = path; continue }
+    do {
+        saved = path
+    } while again
 }
 """, "LYC307", "transferred"),
 

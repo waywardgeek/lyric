@@ -63,6 +63,25 @@ func ir_guard_pair(control: IrNode, miss: IrNode) -> bool {
         exit.operands.get_first()!.definition.get_parent() == control.operands.get_first()!.definition.get_parent())
 }
 
+// A condition may release iteration owners on failure. Separate the paths
+// only when the condition immediately yields a branch that forwards its
+// own test on both arms. No source-level assumption about other joins.
+func ir_condition_gate(condition: IrNode, branch: IrNode) -> bool {
+    let result = condition.children.get_last()!
+    if !(branch.kind is If) || !(result.kind is Yield) || branch.parent.get_next() != result {
+        return false
+    }
+    if result.operands.get_first()!.definition.get_parent() != branch {
+        return false
+    }
+    let test = branch.operands.get_first()!.definition.get_parent()
+    let yes = branch.children.get_first()!.children.get_last()
+    let no = branch.children.get_last()!.children.get_last()
+    return (yes != null && no != null && yes!.kind is Yield && no!.kind is Yield &&
+        yes!.operands.get_first()!.definition.get_parent() == test &&
+        no!.operands.get_first()!.definition.get_parent() == test)
+}
+
 enum IrStorageStep { Enter, Guard, ElseArm, Join, Backedge, Repeat, Leave, Mutate, Clear }
 
 // A focused walk tracks whether this one cause has occurred since each
@@ -220,40 +239,45 @@ func ir_export_mutation(function: IrFunction, parameter: SemanticSymbol, depth: 
     ir_storage_step(function, IrStorageStep.Mutate, 0u64)
 }
 
+func ir_effect_overlaps(call: IrNode, effect: LifetimeEffect) -> bool {
+    var pending = effect.requirements.get_first()
+    if pending == null { return false }
+    var depth = effect.depth
+    let changed = effect.storage_root.get_parent()!
+    var root: IrNode? = null
+    var field: SemanticSymbol? = null
+    if changed.kind is Field {
+        field = changed
+    } else if !(changed.kind is Class) {
+        root = ir_storage_root(ir_actual(call, changed), depth)
+        if root!.kind is SelectField { field = root!.symbol.get_parent() }
+    }
+    while pending != null {
+        let requirement: LifetimeRequirement = pending!
+        let used = ir_actual(call, requirement.parameter.get_parent()!)
+        var selected = requirement.depth
+        let origin = ir_storage_root(used, selected)
+        if changed.kind is Class {
+            if origin.kind is SelectField && (selected == 0u64 || effect.cause is Destruction) {
+                let member = origin.symbol.get_parent()!
+                if member.field_scope.get_parent()!.class_owner.get_parent() == changed { return true }
+            }
+        } else if selected > depth && (origin == root || (field != null && origin.symbol.get_parent() == field)) {
+            return true
+        }
+        pending = requirement.effect.get_next()
+    }
+    return false
+}
+
 // Requirements compare the paths at the call boundary, before any outgoing
 // mutation is applied. A descriptor survives changes to its own payload.
 func ir_call_overlaps(call: IrNode) -> bool {
     var cursor = call.symbol.get_parent()!.storage_effects.get_first()
     while cursor != null {
         let effect: LifetimeEffect = cursor!
+        if ir_effect_overlaps(call, effect) { return true }
         cursor = effect.function.get_next()
-        var pending = effect.requirements.get_first()
-        if pending == null { continue }
-        var depth = effect.depth
-        let changed = effect.storage_root.get_parent()!
-        var root: IrNode? = null
-        var field: SemanticSymbol? = null
-        if changed.kind is Field {
-            field = changed
-        } else if !(changed.kind is Class) {
-            root = ir_storage_root(ir_actual(call, changed), depth)
-            if root!.kind is SelectField { field = root!.symbol.get_parent() }
-        }
-        while pending != null {
-            let requirement: LifetimeRequirement = pending!
-            let used = ir_actual(call, requirement.parameter.get_parent()!)
-            var selected = requirement.depth
-            let origin = ir_storage_root(used, selected)
-            if changed.kind is Class {
-                if origin.kind is SelectField && (selected == 0u64 || effect.cause is Destruction) {
-                    let member = origin.symbol.get_parent()!
-                    if member.field_scope.get_parent()!.class_owner.get_parent() == changed { return true }
-                }
-            } else if selected > depth && (origin == root || (field != null && origin.symbol.get_parent() == field)) {
-                return true
-            }
-            pending = requirement.effect.get_next()
-        }
     }
     return false
 }
@@ -321,20 +345,24 @@ func ir_invalidate_field(function: IrFunction, field: SemanticSymbol, depth: u64
     return true
 }
 
+func ir_below_depth(root: IrNode, selected: IrNode, depth: u64) -> bool {
+    if depth == 0u64 && !(root.kind is SelectField) { return true }
+    var level = 0u64
+    ir_storage_root(selected, level)
+    return level > depth
+}
+
 func ir_invalidate_children(root: IrNode, depth: u64) -> bool {
     var cursor = root.selections.get_first()
     while cursor != null {
         let selected: IrNode = cursor!
         // Removal detaches without destruction in this fixed arena.
         cursor = selected.storage_root.get_next()
-        if depth != 0u64 || root.kind is SelectField {
-            var level = 0u64
-            ir_storage_root(selected, level)
-            if level <= depth { continue }
+        if ir_below_depth(root, selected, depth) {
+            if selected.storage_active { return false }
+            root.selections.remove(selected)
+            selected.storage_invalid = true
         }
-        if selected.storage_active { return false }
-        root.selections.remove(selected)
-        selected.storage_invalid = true
     }
     return true
 }
@@ -385,12 +413,9 @@ func ir_occupancy(node: IrNode) {
     } else if node.kind is NewArray || node.kind is NewTuple || node.kind is NewStruct || node.kind is EnumValue || node.kind is UnionValue {
         node.occupied = false
         var current = node.operands.get_first()
-        while current != null {
+        while current != null && !node.occupied {
             let input: IrOperand = current!
-            if ir_occupied(input.definition.get_parent()!) {
-                node.occupied = true
-                break
-            }
+            node.occupied = ir_occupied(input.definition.get_parent()!)
             current = input.consumer.get_next()
         }
     } else if node.kind is NullHandle {
@@ -433,18 +458,19 @@ func ir_class_effect(function: IrFunction, affected: SemanticSymbol, cause: Life
         current = holder.tracking_function.get_next()
         if holder.kind is SelectField {
             let owner = holder.symbol.get_parent()!.field_scope.get_parent()!.class_owner.get_parent()
-            if owner != affected { continue }
-            if ends_instance { holder.object_dead = true }
-            // Growth can move a descriptor, not its separately allocated
-            // payload. Only follow selections made on an executed path.
-            var selected = holder.selections.get_first()
-            while selected != null {
-                let address: IrNode = selected!
-                selected = address.storage_root.get_next()
-                var depth = 0u64
-                ir_storage_root(address, depth)
-                if destroys || depth == 0u64 {
-                    ir_restore_selection(address, true)
+            if owner == affected {
+                if ends_instance { holder.object_dead = true }
+                // Growth can move a descriptor, not its separately allocated
+                // payload. Only follow selections made on an executed path.
+                var selected = holder.selections.get_first()
+                while selected != null {
+                    let address: IrNode = selected!
+                    selected = address.storage_root.get_next()
+                    var depth = 0u64
+                    ir_storage_root(address, depth)
+                    if destroys || depth == 0u64 {
+                        ir_restore_selection(address, true)
+                    }
                 }
             }
         } else if (ends_instance && !ir_active_receiver(receiver, holder) &&
@@ -465,44 +491,49 @@ func ir_object_error(function: IrFunction, node: IrNode) -> Result<unit> {
         "Object reference may have been invalidated."))
 }
 
+func ir_object_input(function: IrFunction, node: IrNode, input: IrOperand) -> Result<unit> {
+    let value = input.definition.get_parent()!
+    let kind = value.semantic_type.get_parent()!.kind
+    // A later argument can destroy a captured object even if its handle is optional.
+    if value.result is Value && !(kind is Class || kind is Nullable || kind is Enum || kind is Union || semantic_aggregate(kind)) {
+        return Result<unit>.Ok(())
+    }
+    var depth = 0u64
+    let root = ir_storage_root(value, depth)
+    // Empty cleanup is harmless. Whole stores initialize even through
+    // aliases. An indexed store still needs its containing array.
+    if !(root.kind is SelectField) && ir_whole_slot(root, value, depth) {
+        if node.kind is DropRecord || node.kind is DropEnum || node.kind is DropUnion || node.kind is FreeArray || node.kind is Unref {
+            if ir_owner(root) { root.unavailable = true }
+            return Result<unit>.Ok(())
+        }
+        if node.kind is Store && input == node.operands.get_first() {
+            root.unavailable = false
+            root.object_dead = false
+            return Result<unit>.Ok(())
+        }
+    }
+    if root.unavailable {
+        return Result<unit>.Err(Status.error(StatusCode.Internal, "Unavailable IR holder"))
+    }
+    if node.kind is DestroyObject && ir_active_receiver(ir_teardown_slot(function), value) {
+        let source = function.declaration.get_parent()!.declaring_source.get_parent()!
+        let analysis = function.program.get_parent()!.analysis.get_parent()!
+        let position = semantic_position(source, node.origin!)
+        return Result<unit>.Err(semantic_error(analysis, source, position, 334u32,
+            "A teardown fragment may not destroy its active receiver."))
+    }
+    if root.object_dead { return ir_object_error(function, node) }
+    if node.kind is Move { root.unavailable = true }
+    return Result<unit>.Ok(())
+}
+
 func ir_object_inputs(function: IrFunction, node: IrNode) -> Result<unit> {
     var current = node.operands.get_first()
     while current != null {
         let input: IrOperand = current!
+        ir_object_input(function, node, input)?
         current = input.consumer.get_next()
-        let value = input.definition.get_parent()!
-        let kind = value.semantic_type.get_parent()!.kind
-        // A later argument can destroy a captured object even if its handle is optional.
-        if value.result is Value && !(kind is Class || kind is Nullable || kind is Enum || kind is Union || semantic_aggregate(kind)) {
-            continue
-        }
-        var depth = 0u64
-        let root = ir_storage_root(value, depth)
-        // Empty cleanup is harmless. Whole stores initialize even through
-        // aliases. An indexed store still needs its containing array.
-        if !(root.kind is SelectField) && ir_whole_slot(root, value, depth) {
-            if node.kind is DropRecord || node.kind is DropEnum || node.kind is DropUnion || node.kind is FreeArray || node.kind is Unref {
-                if ir_owner(root) { root.unavailable = true }
-                continue
-            }
-            if node.kind is Store && input == node.operands.get_first() {
-                root.unavailable = false
-                root.object_dead = false
-                continue
-            }
-        }
-        if root.unavailable {
-            return Result<unit>.Err(Status.error(StatusCode.Internal, "Unavailable IR holder"))
-        }
-        if node.kind is DestroyObject && ir_active_receiver(ir_teardown_slot(function), value) {
-            let source = function.declaration.get_parent()!.declaring_source.get_parent()!
-            let analysis = function.program.get_parent()!.analysis.get_parent()!
-            let position = semantic_position(source, node.origin!)
-            return Result<unit>.Err(semantic_error(analysis, source, position, 334u32,
-                "A teardown fragment may not destroy its active receiver."))
-        }
-        if root.object_dead { return ir_object_error(function, node) }
-        if node.kind is Move { root.unavailable = true }
     }
     if node.kind is Return {
         let declaration = function.declaration.get_parent()!
@@ -572,10 +603,7 @@ func ir_import_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect
                 } else {
                     ir_export_mutation(function, changed, 0u64, effect.cause, focus, node, effect)
                 }
-                current = effect.function.get_next()
-                continue
-            }
-            if changed.kind is Field {
+            } else if changed.kind is Field {
                 if local {
                     if !ir_invalidate_field(function, changed, effect.depth) {
                         return ir_storage_error(function, node, null, true)
@@ -583,21 +611,20 @@ func ir_import_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect
                 } else {
                     ir_export_mutation(function, changed, effect.depth, effect.cause, focus, node, effect)
                 }
-                current = effect.function.get_next()
-                continue
-            }
-            let actual = ir_actual(node, changed)
-            if semantic_has_counted(actual.semantic_type.get_parent()!) {
-                var depth = 0u64
-                let root = ir_storage_root(actual, depth)
-                root.occupied = true
-            }
-            if local {
-                if !ir_invalidate(actual, effect.depth) {
-                    return ir_storage_error(function, node, null, true)
-                }
             } else {
-                ir_mutation(function, actual, effect.depth, focus, node, effect)
+                let actual = ir_actual(node, changed)
+                if semantic_has_counted(actual.semantic_type.get_parent()!) {
+                    var depth = 0u64
+                    let root = ir_storage_root(actual, depth)
+                    root.occupied = true
+                }
+                if local {
+                    if !ir_invalidate(actual, effect.depth) {
+                        return ir_storage_error(function, node, null, true)
+                    }
+                } else {
+                    ir_mutation(function, actual, effect.depth, focus, node, effect)
+                }
             }
             current = effect.function.get_next()
         }
@@ -740,6 +767,68 @@ struct IrLifetimeFrame {
     continues: bool,
 }
 
+// A null successor finishes the current region, not necessarily the walk.
+// Keep the frame while switching children or repeating a loop. Pop it only
+// after merging every path that reaches the parent.
+func ir_finish_region(function: IrFunction, tracking: bool, var frames: [IrLifetimeFrame],
+    var region: IrNode, var continuing: bool) -> IrNode? {
+    let top = len(frames) - 1u64
+    let control: IrNode = frames[top].control
+    if (tracking && continuing && frames[top].continues && region.role is Else &&
+        ir_guard_pair(control, region)) {
+        ir_storage_step(function, IrStorageStep.Guard, top)
+        let branch = control.parent.get_next()!
+        frames[top] = IrLifetimeFrame { control: branch, continues: false }
+        region = branch.children.get_first()!
+        return region.children.get_first()
+    }
+    if tracking && continuing {
+        if control.kind is While && !(region.role is Condition) {
+            ir_storage_step(function, IrStorageStep.Backedge, top)
+        } else if (region.role is Else && top > 0u64 && frames[top - 1u64].control.kind is While &&
+            ir_condition_gate(frames[top - 1u64].control.children.get_first()!, control)) {
+            // Save failure directly at loop exit. Leave restores only success.
+            ir_storage_step(function, IrStorageStep.Join, top - 1u64)
+        } else if region.role is Condition {
+            let gate = region.children.get_last()!.operands.get_first()!.definition.get_parent()
+            if gate == null || !ir_condition_gate(region, gate!) {
+                ir_storage_step(function, IrStorageStep.Join, top)
+            }
+        } else {
+            ir_storage_step(function, IrStorageStep.Join, top)
+        }
+    }
+    if region.role is Then || (region.role is Condition && continuing) {
+        if region.role is Then && tracking {
+            ir_storage_step(function, IrStorageStep.ElseArm, top)
+        }
+        frames[top].continues = continuing
+        region = control.children.get_last()!
+        continuing = true
+        return region.children.get_first()
+    }
+    if tracking {
+        if control.kind is While && ir_storage_step(function, IrStorageStep.Repeat, top) {
+            region = control.children.get_first()!
+            continuing = true
+            return region.children.get_first()
+        }
+        ir_storage_step(function, IrStorageStep.Leave, top)
+    }
+    if control.kind is If {
+        control.object_dead = false
+        control.unavailable = false
+        ir_occupancy(control)
+    }
+    continuing = frames[top].continues || (control.kind is If && continuing)
+    frames.truncate(top)
+    region = control.parent.get_parent()!
+    if continuing {
+        return control.parent.get_next()
+    }
+    return null
+}
+
 // Only reachable operations contribute. Both alternatives are possible; a
 // yielding condition can be false. No constant-condition reasoning here.
 func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) -> Result<unit> {
@@ -767,90 +856,40 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) 
     var region = function.body.get_child()!
     var cursor = region.children.get_first()
     var continuing = true
-    while true {
+    while cursor != null || len(frames) != 0u64 {
         if cursor == null {
-            if len(frames) == 0u64 {
-                break
-            }
-            let top = len(frames) - 1u64
-            let control: IrNode = frames[top].control
-            if (tracking && continuing && frames[top].continues && region.role is Else &&
-                ir_guard_pair(control, region)) {
-                ir_storage_step(function, IrStorageStep.Guard, top)
-                let branch = control.parent.get_next()!
-                frames[top] = IrLifetimeFrame { control: branch, continues: false }
-                region = branch.children.get_first()!
-                cursor = region.children.get_first()
-                continue
-            }
-            if tracking && continuing {
-                if control.kind is While && !(region.role is Condition) {
-                    ir_storage_step(function, IrStorageStep.Backedge, top)
-                } else {
-                    ir_storage_step(function, IrStorageStep.Join, top)
-                }
-            }
-            if region.role is Then || (region.role is Condition && continuing) {
-                if region.role is Then && tracking {
-                    ir_storage_step(function, IrStorageStep.ElseArm, top)
-                }
-                frames[top].continues = continuing
-                region = control.children.get_last()!
-                cursor = region.children.get_first()
-                continuing = true
-                continue
-            }
-            if tracking {
-                if control.kind is While && ir_storage_step(function, IrStorageStep.Repeat, top) {
-                    region = control.children.get_first()!
-                    cursor = region.children.get_first()
-                    continuing = true
-                    continue
-                }
-                ir_storage_step(function, IrStorageStep.Leave, top)
-            }
-            if control.kind is If {
-                control.object_dead = false
-                control.unavailable = false
-                ir_occupancy(control)
-            }
-            continuing = frames[top].continues || (control.kind is If && continuing)
-            frames.truncate(top)
-            region = control.parent.get_parent()!
-            if continuing {
-                cursor = control.parent.get_next()
-            }
-            continue
-        }
-        let node: IrNode = cursor!
-        if node.kind is If || node.kind is While {
-            if tracking { ir_storage_step(function, IrStorageStep.Enter, len(frames)) }
-            frames.push(IrLifetimeFrame { control: node, continues: false })
-            region = node.children.get_first()!
-            cursor = region.children.get_first()
-        } else if node.kind is Break || node.kind is Continue || node.kind is Return || node.kind is Yield {
-            if node.kind is Break || node.kind is Continue {
-                var index = len(frames) - 1u64
-                while frames[index].control != node.target.get_parent()! {
-                    index -= 1u64
-                }
-                if node.kind is Break {
-                    frames[index].continues = true
-                    if tracking { ir_storage_step(function, IrStorageStep.Join, index) }
-                } else if tracking {
-                    ir_storage_step(function, IrStorageStep.Backedge, index)
-                }
-            }
-            // Transfers consume saved operands after cleanup, including addresses.
-            ir_storage_effects(function, node, focus, local)?
-            continuing = node.kind is Yield
-            cursor = null
+            cursor = ir_finish_region(function, tracking, frames, region, continuing)
         } else {
-            ir_storage_effects(function, node, focus, local)?
-            cursor = node.parent.get_next()
+            let node: IrNode = cursor!
+            if node.kind is If || node.kind is While {
+                if tracking { ir_storage_step(function, IrStorageStep.Enter, len(frames)) }
+                frames.push(IrLifetimeFrame { control: node, continues: false })
+                region = node.children.get_first()!
+                cursor = region.children.get_first()
+            } else if node.kind is Return || node.kind is Yield {
+                // Transfers consume saved operands after cleanup, including addresses.
+                ir_storage_effects(function, node, focus, local)?
+                continuing = node.kind is Yield
+                cursor = null
+            } else {
+                ir_storage_effects(function, node, focus, local)?
+                cursor = node.parent.get_next()
+            }
         }
     }
     return Result<unit>.Ok(())
+}
+
+// Only a borrowed formal can supply the used path in ir_require_path.
+// Without one, keep the discovered effects but skip per-effect walks.
+func ir_has_borrowed_formal(declaration: SemanticSymbol) -> bool {
+    var parameter = declaration.parameters.get_first()
+    while parameter != null {
+        let formal: SemanticSymbol = parameter!
+        if ir_borrowed_storage(formal) { return true }
+        parameter = formal.parameter_function.get_next()
+    }
+    return false
 }
 
 // Requires validated execution and fresh summaries. Removing before the walk
@@ -871,23 +910,14 @@ func ir_discover_storage(program: IrProgram) -> Result<unit> {
         ir_storage_step(body, IrStorageStep.Clear, 0u64)
         discovery?
         var current = declaration.storage_effects.get_first()
-        if current == null { continue }
-
-        // Only a borrowed formal can supply the used path in ir_require_path.
-        // Without one, keep the discovered effects but skip per-effect walks.
-        var parameter = declaration.parameters.get_first()
-        while parameter != null {
-            let formal: SemanticSymbol = parameter!
-            if ir_borrowed_storage(formal) { break }
-            parameter = formal.parameter_function.get_next()
-        }
-        if parameter == null { continue }
-        while current != null {
-            let effect: LifetimeEffect = current!
-            let result = ir_walk_storage(body, effect, false)
-            ir_storage_step(body, IrStorageStep.Clear, 0u64)
-            result?
-            current = effect.function.get_next()
+        if current != null && ir_has_borrowed_formal(declaration) {
+            while current != null {
+                let effect: LifetimeEffect = current!
+                let result = ir_walk_storage(body, effect, false)
+                ir_storage_step(body, IrStorageStep.Clear, 0u64)
+                result?
+                current = effect.function.get_next()
+            }
         }
     }
     return Result<unit>.Ok(())

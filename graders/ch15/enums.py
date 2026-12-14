@@ -2067,18 +2067,24 @@ CASES += [
     final func finish(self) { print("B") }
 }
 enum Choice { Item(value:Box); Other(value:Box) }
+func extract(last:bool) {
+    let saved = match Other(Box()) {
+        Item(savedSelected) => { savedSelected }
+        _ => {
+            if last { print("stop") } else { print("skip") }
+            return
+        }
+    }
+    print("wrong")
+}
 func main() {
     var i=0
     while i<2 {
         i=i+1
         print("start")
-        let saved = match Other(Box()) { Item(savedSelected) => { savedSelected }; _ => { print("skip"); continue } }
-        print("wrong")
+        extract(false)
     }
-    while true {
-        let saved = match Other(Box()) { Item(savedSelected) => { savedSelected }; _ => { print("stop"); break } }
-        print("wrong")
-    }
+    do { extract(true) } while false
     print("done")
 }
 """, b'startskipBstartskipBstopBdone'),
@@ -2092,10 +2098,9 @@ func main() {
     while i<2 {
         i=i+1
         var original:Choice=Item(Box())
-        let saved = match original { Item(savedSelected) => { savedSelected }; _ => { break } }
+        let saved = match original { Item(savedSelected) => { savedSelected }; _ => { return } }
         original=Empty
         print("held")
-        continue
     }
     print("done")
 }

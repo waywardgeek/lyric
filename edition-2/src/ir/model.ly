@@ -101,18 +101,6 @@ func ir_select(node: IrNode, symbol: SemanticSymbol) -> Result<unit> {
     return Result<unit>.Ok(())
 }
 
-// The final tree, not a partially assembled draft, determines enclosure.
-func ir_target(transfer: IrNode, loop: IrNode) -> Result<unit> {
-    if !(loop.kind is While) || !(transfer.kind is Break || transfer.kind is Continue) {
-        return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "Invalid IR loop transfer"))
-    }
-    if transfer.target.get_parent() != null || loop.function.get_parent() != transfer.function.get_parent() {
-        return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "Invalid IR target"))
-    }
-    loop.transfers.append(transfer)
-    return Result<unit>.Ok(())
-}
-
 func ir_input_allowed(consumer: IrNode, definition: IrNode) -> bool {
     return !(definition.result is None) && consumer.function.get_parent() == definition.function.get_parent()
 }

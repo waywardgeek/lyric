@@ -243,8 +243,6 @@ func ir_write_node(var output: [u8], program: IrProgram, source: SourceFile, nod
         Region => { append_text(output, "\"Region\"") }
         If => { append_text(output, "\"If\"") }
         While => { append_text(output, "\"While\"") }
-        Break => { append_text(output, "\"Break\"") }
-        Continue => { append_text(output, "\"Continue\"") }
         Return => { append_text(output, "\"Return\"") }
         Yield => { append_text(output, "\"Yield\"") }
         Constant => { append_text(output, "\"Constant\"") }
@@ -387,12 +385,8 @@ func ir_write_node(var output: [u8], program: IrProgram, source: SourceFile, nod
         append_number(output, position.offset)
     }
     append_text(output, ",\"target\":")
-    let loop = node.target.get_parent()
-    if loop == null {
-        append_text(output, "null")
-    } else {
-        append_number(output, loop!.output_id)
-    }
+    // Keep the Chapter 8 inspection field without storing a loop target.
+    append_text(output, "null")
     append_text(output, ",\"literal\":")
     var payload: [u8] = []
     match node.literal {

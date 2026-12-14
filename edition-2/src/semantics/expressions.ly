@@ -158,6 +158,169 @@ func semantic_variant_hint(source: SourceFile, scope: SemanticScope,
     return null
 }
 
+// Return the child to visit, or null when this node's hint is ready.
+func semantic_hint_step(source: SourceFile, scope: SemanticScope,
+    table: CanonicalTypes, node: SyntaxNode, var declaration: SemanticSymbol?) -> SyntaxNode? {
+    // A qualified constructor has a type qualifier, not a runtime receiver.
+    // Complete its hint here without reading names or installing bindings.
+    if node.semantic_phase == SEMANTIC_CLEAR {
+        var variant: SemanticSymbol? = null
+        if node.kind is SyntaxKind.Name || node.kind is SyntaxKind.Member {
+            variant = semantic_variant_hint(source, scope, node)
+        } else if node.kind is SyntaxKind.Call {
+            let callee: SyntaxNode = node.children.get_first()!
+            if callee.kind is SyntaxKind.Name || callee.kind is SyntaxKind.Member {
+                variant = semantic_variant_hint(source, scope, callee)
+            }
+        }
+        if variant != null {
+            node.semantic_hint = variant!.semantic_type
+            node.semantic_phase = SEMANTIC_READY
+            declaration = variant
+            return null
+        }
+    }
+    let binary = semantic_binary(source, node) || node.kind is SyntaxKind.Index
+    let group = (semantic_group(source, node)
+        || !(semantic_acquisition(source, node) is Acquisition.Value))
+    // Only the first array element supplies an intrinsic hint. Index
+    // operands use the ordinary iterative two-child traversal below.
+    let selection = (node.kind is SyntaxKind.Array &&
+        node.children.get_first() != null)
+    let method = node.kind is SyntaxKind.Call && node.children.get_first()!.kind is SyntaxKind.Member
+    if node.semantic_phase == SEMANTIC_CLEAR && (binary || group || selection || method) {
+        node.semantic_phase = SEMANTIC_HINT_LEFT_PENDING
+        return node.children.get_first()!
+    }
+    if binary && node.semantic_phase == SEMANTIC_HINT_LEFT_PENDING {
+        node.semantic_phase = SEMANTIC_HINT_RIGHT_PENDING
+        return node.children.get_last()!
+    }
+    let child_declaration = declaration
+    declaration = null
+    if node.kind is SyntaxKind.Index {
+        let receiver = node.children.get_first()!
+        if receiver.semantic_hint != null {
+            if receiver.semantic_hint!.kind is ScalarKind.Array {
+                node.semantic_hint = receiver.semantic_hint!.element.get_parent()
+            }
+        }
+    } else if binary {
+        let left: SyntaxNode = node.children.get_first()!
+        let right: SyntaxNode = node.children.get_last()!
+        if semantic_comparison(source, node) || semantic_logical(source, node) {
+            node.semantic_hint = canonical_type(table, ScalarKind.Bool)
+        } else if semantic_shift(source, node) {
+            node.semantic_hint = left.semantic_hint
+        } else if left.semantic_hint == null {
+            node.semantic_hint = right.semantic_hint
+        } else if right.semantic_hint == null {
+            node.semantic_hint = left.semantic_hint
+        } else {
+            node.semantic_hint = semantic_arithmetic_type(
+                left.semantic_hint!, right.semantic_hint!)
+        }
+    } else if node.kind is SyntaxKind.Array {
+        let first = node.children.get_first()
+        if first != null && first!.semantic_hint != null {
+            node.semantic_hint = canonical_array(first!.semantic_hint!)
+        }
+    } else if node.kind is SyntaxKind.VariantTest {
+        node.semantic_hint = canonical_type(table, ScalarKind.Bool)
+    } else if node.kind is SyntaxKind.Cast {
+        let target = node.children.get_last()!
+        if target.kind is SyntaxKind.TypeName {
+            let symbol = scope_lookup_at(scope, semantic_name(source, target), target.span.start.offset)
+            if symbol != null {
+                if symbol!.kind is SymbolKind.Type {
+                    node.semantic_hint = symbol!.semantic_type
+                }
+            }
+        }
+    } else if node.kind is SyntaxKind.Member {
+        let receiver: SyntaxNode = node.children.get_first()!
+        if receiver.semantic_hint != null {
+            let owner = receiver.semantic_hint!.class_symbol.get_child()
+            if owner != null {
+                let name = semantic_name(source, node)
+                if child_declaration != null && child_declaration!.kind is SymbolKind.Namespace {
+                    declaration = child_declaration!.member_scope.get_child()!.symbols.get(name)
+                } else {
+                    var endpoint: ParticipantBinding? = null
+                    if child_declaration != null {
+                        endpoint = child_declaration!.participant_view.get_parent()
+                    }
+                    declaration = semantic_role_member(owner!, endpoint, name)
+                }
+                if declaration != null {
+                    if declaration!.kind is SymbolKind.Field {
+                        node.semantic_hint = declaration!.semantic_type
+                    } else if declaration!.kind is SymbolKind.Namespace {
+                        node.semantic_hint = receiver.semantic_hint
+                    }
+                }
+            }
+        }
+    } else if group {
+        let child: SyntaxNode = node.children.get_first()!
+        if node.kind is SyntaxKind.Postfix {
+            if child.semantic_hint != null && child.semantic_hint!.kind is ScalarKind.Nullable {
+                declaration = child_declaration
+                node.semantic_hint = child.semantic_hint!.element.get_parent()
+            }
+        } else if semantic_text(source, node, "!") {
+            node.semantic_hint = canonical_type(table, ScalarKind.Bool)
+        } else {
+            declaration = child_declaration
+            node.semantic_hint = child.semantic_hint
+        }
+    } else if node.kind is SyntaxKind.Integer {
+        node.semantic_hint = semantic_integer_hint(table, source, node)
+    } else if (node.kind is SyntaxKind.Unary) && semantic_text(source, node, "-") {
+        let child: SyntaxNode = node.children.get_first()!
+        if child.kind is SyntaxKind.Integer {
+            node.semantic_hint = semantic_integer_hint(table, source, child)
+        }
+    } else if node.kind is SyntaxKind.If {
+        let preview = semantic_preview_if(source, scope, table, node)
+        node.semantic_hint = preview.semantic_type
+    } else if node.kind is SyntaxKind.String {
+        node.semantic_hint = canonical_array(canonical_type(table, ScalarKind.U8))
+    } else if node.kind is SyntaxKind.Unit {
+        node.semantic_hint = canonical_type(table, ScalarKind.Unit)
+    } else if node.kind is SyntaxKind.Literal {
+        if semantic_text(source, node, "true") || semantic_text(source, node, "false") {
+            node.semantic_hint = canonical_type(table, ScalarKind.Bool)
+        }
+    } else if node.kind is SyntaxKind.Name {
+        let symbol = scope_lookup_at(scope, semantic_name(source, node), node.span.start.offset)
+        if symbol != null {
+            if (symbol!.kind is SymbolKind.Local) || (symbol!.kind is SymbolKind.Parameter) {
+                declaration = symbol
+                node.semantic_hint = symbol!.semantic_type
+            }
+        }
+    } else if node.kind is SyntaxKind.Call {
+        let callee: SyntaxNode = node.children.get_first()!
+        if callee.kind is SyntaxKind.Name {
+            let symbol = scope_lookup_at(scope, semantic_name(source, callee), callee.span.start.offset)
+            if symbol != null {
+                if (symbol!.kind is SymbolKind.Function || symbol!.kind is SymbolKind.Class) {
+                    declaration = symbol
+                    node.semantic_hint = symbol!.semantic_type
+                }
+            }
+        } else if method && child_declaration != null {
+            if child_declaration!.kind is SymbolKind.Function {
+                declaration = child_declaration
+                node.semantic_hint = declaration!.semantic_type
+            }
+        }
+    }
+    node.semantic_phase = SEMANTIC_READY
+    return null
+}
+
 // A read-only, bottom-up hint walk. Pending states resume after their child;
 // READY marks a completed hint, including the absence of an intrinsic type.
 // Names are looked up but not read or bound; calls supply only their result type.
@@ -166,175 +329,13 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
     // Only unary receiver paths carry a view. The just-completed child’s
     // declaration suffices; no hint links are needed on syntax nodes.
     var declaration: SemanticSymbol? = null
-    var node: SyntaxNode = root
-    while true {
-        // A qualified constructor has a type qualifier, not a runtime receiver.
-        // Complete its hint here without reading names or installing bindings.
-        if node.semantic_phase == SEMANTIC_CLEAR {
-            var variant: SemanticSymbol? = null
-            if node.kind is SyntaxKind.Name || node.kind is SyntaxKind.Member {
-                variant = semantic_variant_hint(source, scope, node)
-            } else if node.kind is SyntaxKind.Call {
-                let callee: SyntaxNode = node.children.get_first()!
-                if callee.kind is SyntaxKind.Name || callee.kind is SyntaxKind.Member {
-                    variant = semantic_variant_hint(source, scope, callee)
-                }
-            }
-            if variant != null {
-                node.semantic_hint = variant!.semantic_type
-                node.semantic_phase = SEMANTIC_READY
-                declaration = variant
-                if node == root {
-                    break
-                }
-                node = node.parent.get_parent()!
-                continue
-            }
+    var cursor: SyntaxNode? = root
+    while cursor != null {
+        let node = cursor!
+        cursor = semantic_hint_step(source, scope, table, node, declaration)
+        if cursor == null && node != root {
+            cursor = node.parent.get_parent()!
         }
-        let binary = semantic_binary(source, node) || node.kind is SyntaxKind.Index
-        let group = (semantic_group(source, node)
-            || !(semantic_acquisition(source, node) is Acquisition.Value))
-        // Only the first array element supplies an intrinsic hint. Index
-        // operands use the ordinary iterative two-child traversal below.
-        let selection = (node.kind is SyntaxKind.Array &&
-            node.children.get_first() != null)
-        let method = node.kind is SyntaxKind.Call && node.children.get_first()!.kind is SyntaxKind.Member
-        if node.semantic_phase == SEMANTIC_CLEAR && (binary || group || selection || method) {
-            node.semantic_phase = SEMANTIC_HINT_LEFT_PENDING
-            node = node.children.get_first()!
-            continue
-        }
-        if binary && node.semantic_phase == SEMANTIC_HINT_LEFT_PENDING {
-            node.semantic_phase = SEMANTIC_HINT_RIGHT_PENDING
-            node = node.children.get_last()!
-            continue
-        }
-        let child_declaration = declaration
-        declaration = null
-        if node.kind is SyntaxKind.Index {
-            let receiver = node.children.get_first()!
-            if receiver.semantic_hint != null {
-                if receiver.semantic_hint!.kind is ScalarKind.Array {
-                    node.semantic_hint = receiver.semantic_hint!.element.get_parent()
-                }
-            }
-        } else if binary {
-            let left: SyntaxNode = node.children.get_first()!
-            let right: SyntaxNode = node.children.get_last()!
-            if semantic_comparison(source, node) || semantic_logical(source, node) {
-                node.semantic_hint = canonical_type(table, ScalarKind.Bool)
-            } else if semantic_shift(source, node) {
-                node.semantic_hint = left.semantic_hint
-            } else if left.semantic_hint == null {
-                node.semantic_hint = right.semantic_hint
-            } else if right.semantic_hint == null {
-                node.semantic_hint = left.semantic_hint
-            } else {
-                node.semantic_hint = semantic_arithmetic_type(
-                    left.semantic_hint!, right.semantic_hint!)
-            }
-        } else if node.kind is SyntaxKind.Array {
-            let first = node.children.get_first()
-            if first != null && first!.semantic_hint != null {
-                node.semantic_hint = canonical_array(first!.semantic_hint!)
-            }
-        } else if node.kind is SyntaxKind.VariantTest {
-            node.semantic_hint = canonical_type(table, ScalarKind.Bool)
-        } else if node.kind is SyntaxKind.Cast {
-            let target = node.children.get_last()!
-            if target.kind is SyntaxKind.TypeName {
-                let symbol = scope_lookup_at(scope, semantic_name(source, target), target.span.start.offset)
-                if symbol != null {
-                    if symbol!.kind is SymbolKind.Type {
-                        node.semantic_hint = symbol!.semantic_type
-                    }
-                }
-            }
-        } else if node.kind is SyntaxKind.Member {
-            let receiver: SyntaxNode = node.children.get_first()!
-            if receiver.semantic_hint != null {
-                let owner = receiver.semantic_hint!.class_symbol.get_child()
-                if owner != null {
-                    let name = semantic_name(source, node)
-                    if child_declaration != null && child_declaration!.kind is SymbolKind.Namespace {
-                        declaration = child_declaration!.member_scope.get_child()!.symbols.get(name)
-                    } else {
-                        var endpoint: ParticipantBinding? = null
-                        if child_declaration != null {
-                            endpoint = child_declaration!.participant_view.get_parent()
-                        }
-                        declaration = semantic_role_member(owner!, endpoint, name)
-                    }
-                    if declaration != null {
-                        if declaration!.kind is SymbolKind.Field {
-                            node.semantic_hint = declaration!.semantic_type
-                        } else if declaration!.kind is SymbolKind.Namespace {
-                            node.semantic_hint = receiver.semantic_hint
-                        }
-                    }
-                }
-            }
-        } else if group {
-            let child: SyntaxNode = node.children.get_first()!
-            if node.kind is SyntaxKind.Postfix {
-                if child.semantic_hint != null && child.semantic_hint!.kind is ScalarKind.Nullable {
-                    declaration = child_declaration
-                    node.semantic_hint = child.semantic_hint!.element.get_parent()
-                }
-            } else if semantic_text(source, node, "!") {
-                node.semantic_hint = canonical_type(table, ScalarKind.Bool)
-            } else {
-                declaration = child_declaration
-                node.semantic_hint = child.semantic_hint
-            }
-        } else if node.kind is SyntaxKind.Integer {
-            node.semantic_hint = semantic_integer_hint(table, source, node)
-        } else if (node.kind is SyntaxKind.Unary) && semantic_text(source, node, "-") {
-            let child: SyntaxNode = node.children.get_first()!
-            if child.kind is SyntaxKind.Integer {
-                node.semantic_hint = semantic_integer_hint(table, source, child)
-            }
-        } else if node.kind is SyntaxKind.If {
-            let preview = semantic_preview_if(source, scope, table, node)
-            node.semantic_hint = preview.semantic_type
-        } else if node.kind is SyntaxKind.String {
-            node.semantic_hint = canonical_array(canonical_type(table, ScalarKind.U8))
-        } else if node.kind is SyntaxKind.Unit {
-            node.semantic_hint = canonical_type(table, ScalarKind.Unit)
-        } else if node.kind is SyntaxKind.Literal {
-            if semantic_text(source, node, "true") || semantic_text(source, node, "false") {
-                node.semantic_hint = canonical_type(table, ScalarKind.Bool)
-            }
-        } else if node.kind is SyntaxKind.Name {
-            let symbol = scope_lookup_at(scope, semantic_name(source, node), node.span.start.offset)
-            if symbol != null {
-                if (symbol!.kind is SymbolKind.Local) || (symbol!.kind is SymbolKind.Parameter) {
-                    declaration = symbol
-                    node.semantic_hint = symbol!.semantic_type
-                }
-            }
-        } else if node.kind is SyntaxKind.Call {
-            let callee: SyntaxNode = node.children.get_first()!
-            if callee.kind is SyntaxKind.Name {
-                let symbol = scope_lookup_at(scope, semantic_name(source, callee), callee.span.start.offset)
-                if symbol != null {
-                    if (symbol!.kind is SymbolKind.Function || symbol!.kind is SymbolKind.Class) {
-                        declaration = symbol
-                        node.semantic_hint = symbol!.semantic_type
-                    }
-                }
-            } else if method && child_declaration != null {
-                if child_declaration!.kind is SymbolKind.Function {
-                    declaration = child_declaration
-                    node.semantic_hint = declaration!.semantic_type
-                }
-            }
-        }
-        node.semantic_phase = SEMANTIC_READY
-        if node == root {
-            break
-        }
-        node = node.parent.get_parent()!
     }
 }
 
@@ -344,25 +345,25 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
 // Cleanup never destroys nodes or accepted facts.
 func semantic_clear_scratch(root: SyntaxNode) {
     var node: SyntaxNode = root
-    while true {
+    do {
+        var child: SyntaxNode? = null
         if node.semantic_phase != SEMANTIC_CLEAR {
             node.semantic_phase = SEMANTIC_CLEAR
             node.semantic_hint = null
             node.semantic_expected = null
-            let child = node.children.get_first()
-            if child != null {
-                node = child!
-                continue
+            child = node.children.get_first()
+        }
+        if child != null {
+            node = child!
+        } else {
+            while node != root && node.parent.get_next() == null {
+                node = node.parent.get_parent()!
+            }
+            if node != root {
+                node = node.parent.get_next()!
             }
         }
-        while node != root && node.parent.get_next() == null {
-            node = node.parent.get_parent()!
-        }
-        if node == root {
-            break
-        }
-        node = node.parent.get_next()!
-    }
+    } while node != root
 }
 
 func semantic_expression(analysis: SemanticAnalysis, source: SourceFile,
@@ -384,177 +385,180 @@ func semantic_expression(analysis: SemanticAnalysis, source: SourceFile,
     return result
 }
 
+// As in discovery, null means complete. Failure is a distinct outcome:
+// the caller must unwind any unfinished short-circuit branches.
+func semantic_value_step(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, table: CanonicalTypes, node: SyntaxNode,
+    var open_branches: u64) -> Result<SyntaxNode?> {
+    let binary = semantic_binary(source, node) || node.kind is SyntaxKind.Index
+    let group = semantic_group(source, node)
+    // A bare variant is a value, not a field access on a runtime receiver.
+    // Resolve it before descending into a qualified enum name. Ordinary
+    // lexical bindings leave this path untouched.
+    if (node.semantic_phase == SEMANTIC_READY &&
+        (node.kind is SyntaxKind.Name || node.kind is SyntaxKind.Member)) {
+        var inferred = false
+        semantic_called_variant(analysis, source, scope, node, node.semantic_expected, inferred)?
+        let binding = node.binding.get_child()
+        if binding != null && binding!.symbol.get_parent()!.kind is SymbolKind.Variant {
+            node.fact = semantic_variant_call(analysis, source, scope,
+                node, binding!.symbol.get_parent()!, inferred)?
+            return Result<SyntaxNode?>.Ok(null)
+        }
+    }
+    if node.semantic_phase == SEMANTIC_READY && (binary || group) {
+        let left: SyntaxNode = node.children.get_first()!
+        var context: SemanticType? = node.semantic_expected
+        if binary {
+            // The enclosing bool destination must not type numeric operands.
+            if semantic_comparison(source, node) {
+                context = null
+            }
+            let right: SyntaxNode = node.children.get_last()!
+            if !semantic_shift(source, node) && right.semantic_hint != null {
+                context = right.semantic_hint
+            }
+            if left.semantic_hint != null {
+                context = left.semantic_hint
+            }
+        }
+        // A cast's target describes its result, never its operand context.
+        if (node.kind is SyntaxKind.Cast || node.kind is SyntaxKind.Member ||
+            node.kind is SyntaxKind.VariantTest) {
+            context = null
+        }
+        if node.kind is SyntaxKind.Postfix {
+            context = null
+        } else if semantic_logical(source, node) || semantic_text(source, node, "!") {
+            context = canonical_type(table, ScalarKind.Bool)
+        }
+        if node.kind is SyntaxKind.Index {
+            context = null
+        }
+        left.semantic_expected = context
+        node.semantic_phase = SEMANTIC_VALUE_LEFT_PENDING
+        return Result<SyntaxNode?>.Ok(left)
+    }
+    if binary && node.semantic_phase == SEMANTIC_VALUE_LEFT_PENDING {
+        let left: SyntaxNode = node.children.get_first()!
+        let right: SyntaxNode = node.children.get_last()!
+        var context: SemanticType? = node.semantic_expected
+        if semantic_comparison(source, node) {
+            context = null
+        }
+        if semantic_shift(source, node) {
+            // Counts have their own type, never the result's width/context.
+            context = right.semantic_hint
+        } else {
+            if left.semantic_hint != null {
+                context = left.semantic_hint
+            }
+            if right.semantic_hint != null {
+                context = right.semantic_hint
+            }
+        }
+        if semantic_logical(source, node) {
+            let boolean = canonical_type(table, ScalarKind.Bool)
+            semantic_require_type(analysis, source, left, boolean, left.fact!.semantic_type)?
+            // The left operand always ran. Only the right path is optional.
+            assignment_step(scope, AssignmentStep.Begin, true, true)
+            open_branches += 1u64
+            context = boolean
+        }
+        if node.kind is SyntaxKind.Index {
+            if !(left.fact!.semantic_type.kind is ScalarKind.Array) {
+                return Result<SyntaxNode?>.Err(semantic_error(analysis, source,
+                    semantic_position(source, left), 321u32,
+                    "Indexing requires an array value."))
+            }
+            context = null
+        }
+        // A checked left operand may supply more than its preview did.
+        if semantic_comparison(source, node) && left.fact!.semantic_type.kind is ScalarKind.Nullable {
+            context = left.fact!.semantic_type
+        }
+        right.semantic_expected = context
+        node.semantic_phase = SEMANTIC_VALUE_RIGHT_PENDING
+        return Result<SyntaxNode?>.Ok(right)
+    }
+    if binary {
+        let left: SyntaxNode = node.children.get_first()!
+        let right: SyntaxNode = node.children.get_last()!
+        if node.kind is SyntaxKind.Index {
+            if semantic_integer_width(right.fact!.semantic_type.kind) == 0u64 {
+                return Result<SyntaxNode?>.Err(semantic_error(analysis, source,
+                    semantic_position(source, right), 322u32,
+                    "Array index must be an integer."))
+            }
+            node.fact = SemanticFact(left.fact!.semantic_type.element.get_parent()!,
+                ValueCategory.Place, IntegerConstant{present: false, negative: false, magnitude: 0u64})
+            node.fact!.read_only_storage = left.fact!.read_only_storage
+        } else if semantic_logical(source, node) {
+            let boolean = canonical_type(table, ScalarKind.Bool)
+            semantic_require_type(analysis, source, right, boolean, right.fact!.semantic_type)?
+            assignment_step(scope, AssignmentStep.Else, true, true)
+            assignment_step(scope, AssignmentStep.Finish, true, true)
+            open_branches -= 1u64
+            node.fact = SemanticFact(boolean, ValueCategory.Value, IntegerConstant { present: false, negative: false, magnitude: 0u64 })
+        } else {
+            node.fact = semantic_binary_fact(analysis, source, node, left.fact!, right.fact!)?
+        }
+    } else if node.kind is SyntaxKind.Member {
+        node.fact = semantic_field(analysis, source, scope, node, true)?
+    } else if group {
+        let child: SyntaxNode = node.children.get_first()!
+        if node.kind is SyntaxKind.VariantTest {
+            semantic_test_variant(analysis, source, scope, node, child.fact!.semantic_type)?
+            node.fact = SemanticFact(canonical_type(table, ScalarKind.Bool),
+                ValueCategory.Value, IntegerConstant { present: false, negative: false, magnitude: 0u64 })
+        } else if node.kind is SyntaxKind.Postfix {
+            let wrapper = child.fact!.semantic_type
+            if !(wrapper.kind is ScalarKind.Nullable) {
+                return Result<SyntaxNode?>.Err(semantic_error(analysis, source,
+                    semantic_position(source, node), 304u32, "Expected a nullable class handle."))
+            }
+            let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+            node.fact = SemanticFact(wrapper.element.get_parent()!, ValueCategory.Value, absent)
+            semantic_observe_view(node.fact!, child.fact!.participant_view.get_parent())
+        } else if semantic_text(source, node, "!") {
+            let boolean = canonical_type(table, ScalarKind.Bool)
+            semantic_require_type(analysis, source, child, boolean, child.fact!.semantic_type)?
+            node.fact = SemanticFact(boolean, ValueCategory.Value, IntegerConstant { present: false, negative: false, magnitude: 0u64 })
+        } else if node.kind is SyntaxKind.Cast {
+            let target = semantic_read_type(analysis, source, scope, node.children.get_last()!)?
+            node.fact = semantic_cast_fact(analysis, source, node, child.fact!, target)?
+        } else if (node.kind is SyntaxKind.Unary) && (semantic_text(source, node, "-") || semantic_text(source, node, "!-")) {
+            // Computed negation is subtraction from zero at the operand width.
+            // This is not the direct negative-literal representability rule.
+            let zero = IntegerConstant { present: true, negative: false, magnitude: 0u64 }
+            let left = SemanticFact(child.fact!.semantic_type, ValueCategory.Value, zero)
+            node.fact = semantic_binary_fact(analysis, source, node, left, child.fact!)?
+        } else {
+            if node.kind is SyntaxKind.Unary && semantic_text(source, node, "copy") {
+                let integer = copy child.fact!.integer
+                node.fact = SemanticFact(child.fact!.semantic_type, ValueCategory.Value, integer)
+            } else {
+                node.fact = child.fact
+            }
+        }
+    } else {
+        node.fact = semantic_leaf(analysis, source, scope, table, node, node.semantic_expected)?
+    }
+    return Result<SyntaxNode?>.Ok(null)
+}
+
 // READY enters evaluation; pending states resume after their child succeeds.
 // Child expectations are fixed before entry. Publish parents only after success.
 func semantic_evaluate(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, table: CanonicalTypes, root: SyntaxNode,
     var open_branches: u64) -> Result<SemanticFact> {
-    var node: SyntaxNode = root
-    while true {
-        let binary = semantic_binary(source, node) || node.kind is SyntaxKind.Index
-        let group = semantic_group(source, node)
-        // A bare variant is a value, not a field access on a runtime receiver.
-        // Resolve it before descending into a qualified enum name. Ordinary
-        // lexical bindings leave this path untouched.
-        if (node.semantic_phase == SEMANTIC_READY &&
-            (node.kind is SyntaxKind.Name || node.kind is SyntaxKind.Member)) {
-            var inferred = false
-            semantic_called_variant(analysis, source, scope, node, node.semantic_expected, inferred)?
-            let binding = node.binding.get_child()
-            if binding != null && binding!.symbol.get_parent()!.kind is SymbolKind.Variant {
-                node.fact = semantic_variant_call(analysis, source, scope,
-                    node, binding!.symbol.get_parent()!, inferred)?
-                if node == root {
-                    break
-                }
-                node = node.parent.get_parent()!
-                continue
-            }
+    var cursor: SyntaxNode? = root
+    while cursor != null {
+        let node = cursor!
+        cursor = semantic_value_step(analysis, source, scope, table, node, open_branches)?
+        if cursor == null && node != root {
+            cursor = node.parent.get_parent()!
         }
-        if node.semantic_phase == SEMANTIC_READY && (binary || group) {
-            let left: SyntaxNode = node.children.get_first()!
-            var context: SemanticType? = node.semantic_expected
-            if binary {
-                // The enclosing bool destination must not type numeric operands.
-                if semantic_comparison(source, node) {
-                    context = null
-                }
-                let right: SyntaxNode = node.children.get_last()!
-                if !semantic_shift(source, node) && right.semantic_hint != null {
-                    context = right.semantic_hint
-                }
-                if left.semantic_hint != null {
-                    context = left.semantic_hint
-                }
-            }
-            // A cast's target describes its result, never its operand context.
-            if (node.kind is SyntaxKind.Cast || node.kind is SyntaxKind.Member ||
-                node.kind is SyntaxKind.VariantTest) {
-                context = null
-            }
-            if node.kind is SyntaxKind.Postfix {
-                context = null
-            } else if semantic_logical(source, node) || semantic_text(source, node, "!") {
-                context = canonical_type(table, ScalarKind.Bool)
-            }
-            if node.kind is SyntaxKind.Index {
-                context = null
-            }
-            left.semantic_expected = context
-            node.semantic_phase = SEMANTIC_VALUE_LEFT_PENDING
-            node = left
-            continue
-        }
-        if binary && node.semantic_phase == SEMANTIC_VALUE_LEFT_PENDING {
-            let left: SyntaxNode = node.children.get_first()!
-            let right: SyntaxNode = node.children.get_last()!
-            var context: SemanticType? = node.semantic_expected
-            if semantic_comparison(source, node) {
-                context = null
-            }
-            if semantic_shift(source, node) {
-                // Counts have their own type, never the result's width/context.
-                context = right.semantic_hint
-            } else {
-                if left.semantic_hint != null {
-                    context = left.semantic_hint
-                }
-                if right.semantic_hint != null {
-                    context = right.semantic_hint
-                }
-            }
-            if semantic_logical(source, node) {
-                let boolean = canonical_type(table, ScalarKind.Bool)
-                semantic_require_type(analysis, source, left, boolean, left.fact!.semantic_type)?
-                // The left operand always ran. Only the right path is optional.
-                assignment_step(scope, AssignmentStep.Begin, true, true)
-                open_branches += 1u64
-                context = boolean
-            }
-            if node.kind is SyntaxKind.Index {
-                if !(left.fact!.semantic_type.kind is ScalarKind.Array) {
-                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                        semantic_position(source, left), 321u32,
-                        "Indexing requires an array value."))
-                }
-                context = null
-            }
-            // A checked left operand may supply more than its preview did.
-            if semantic_comparison(source, node) && left.fact!.semantic_type.kind is ScalarKind.Nullable {
-                context = left.fact!.semantic_type
-            }
-            right.semantic_expected = context
-            node.semantic_phase = SEMANTIC_VALUE_RIGHT_PENDING
-            node = right
-            continue
-        }
-        if binary {
-            let left: SyntaxNode = node.children.get_first()!
-            let right: SyntaxNode = node.children.get_last()!
-            if node.kind is SyntaxKind.Index {
-                if semantic_integer_width(right.fact!.semantic_type.kind) == 0u64 {
-                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                        semantic_position(source, right), 322u32,
-                        "Array index must be an integer."))
-                }
-                node.fact = SemanticFact(left.fact!.semantic_type.element.get_parent()!,
-                    ValueCategory.Place, IntegerConstant{present: false, negative: false, magnitude: 0u64})
-                node.fact!.read_only_storage = left.fact!.read_only_storage
-            } else if semantic_logical(source, node) {
-                let boolean = canonical_type(table, ScalarKind.Bool)
-                semantic_require_type(analysis, source, right, boolean, right.fact!.semantic_type)?
-                assignment_step(scope, AssignmentStep.Else, true, true)
-                assignment_step(scope, AssignmentStep.Finish, true, true)
-                open_branches -= 1u64
-                node.fact = SemanticFact(boolean, ValueCategory.Value, IntegerConstant { present: false, negative: false, magnitude: 0u64 })
-            } else {
-                node.fact = semantic_binary_fact(analysis, source, node, left.fact!, right.fact!)?
-            }
-        } else if node.kind is SyntaxKind.Member {
-            node.fact = semantic_field(analysis, source, scope, node, true)?
-        } else if group {
-            let child: SyntaxNode = node.children.get_first()!
-            if node.kind is SyntaxKind.VariantTest {
-                semantic_test_variant(analysis, source, scope, node, child.fact!.semantic_type)?
-                node.fact = SemanticFact(canonical_type(table, ScalarKind.Bool),
-                    ValueCategory.Value, IntegerConstant { present: false, negative: false, magnitude: 0u64 })
-            } else if node.kind is SyntaxKind.Postfix {
-                let wrapper = child.fact!.semantic_type
-                if !(wrapper.kind is ScalarKind.Nullable) {
-                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                        semantic_position(source, node), 304u32, "Expected a nullable class handle."))
-                }
-                let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
-                node.fact = SemanticFact(wrapper.element.get_parent()!, ValueCategory.Value, absent)
-                semantic_observe_view(node.fact!, child.fact!.participant_view.get_parent())
-            } else if semantic_text(source, node, "!") {
-                let boolean = canonical_type(table, ScalarKind.Bool)
-                semantic_require_type(analysis, source, child, boolean, child.fact!.semantic_type)?
-                node.fact = SemanticFact(boolean, ValueCategory.Value, IntegerConstant { present: false, negative: false, magnitude: 0u64 })
-            } else if node.kind is SyntaxKind.Cast {
-                let target = semantic_read_type(analysis, source, scope, node.children.get_last()!)?
-                node.fact = semantic_cast_fact(analysis, source, node, child.fact!, target)?
-            } else if (node.kind is SyntaxKind.Unary) && (semantic_text(source, node, "-") || semantic_text(source, node, "!-")) {
-                // Computed negation is subtraction from zero at the operand width.
-                // This is not the direct negative-literal representability rule.
-                let zero = IntegerConstant { present: true, negative: false, magnitude: 0u64 }
-                let left = SemanticFact(child.fact!.semantic_type, ValueCategory.Value, zero)
-                node.fact = semantic_binary_fact(analysis, source, node, left, child.fact!)?
-            } else {
-                if node.kind is SyntaxKind.Unary && semantic_text(source, node, "copy") {
-                    let integer = copy child.fact!.integer
-                    node.fact = SemanticFact(child.fact!.semantic_type, ValueCategory.Value, integer)
-                } else {
-                    node.fact = child.fact
-                }
-            }
-        } else {
-            node.fact = semantic_leaf(analysis, source, scope, table, node, node.semantic_expected)?
-        }
-        if node == root {
-            break
-        }
-        node = node.parent.get_parent()!
     }
     return Result<SemanticFact>.Ok(root.fact!)
 }

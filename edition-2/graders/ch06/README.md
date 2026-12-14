@@ -20,11 +20,11 @@ Integer `==`, `!=`, `<`, `<=`, `>`, `>=` compare mathematical values across all 
 
 Prefix `!` requires bool. `&&` and `||` require bool operands and return bool. The right operand executes only when the left requires it; both operands are still statically checked. A skipped runtime overflow is not executed. This is not permission to accept a statically invalid expression in an untaken operand.
 
-`while` requires a boolean condition. Evaluate the condition before every iteration, including after `continue`; zero iterations are possible. Its body has its own lexical scope. `break` exits the nearest loop and `continue` returns to the nearest loop's condition. Return leaves the function and preserves the existing activation-frame cleanup rules.
+`while` requires a boolean test. Evaluate it before every body visit. Body locals have fresh storage on each visit. Normal fallthrough repeats the test; return leaves the function with its usual activation-frame cleanup. Reject the reserved words `break` and `continue` at the keyword with LYC201.
 
-Flow checking retains Chapter 4's definite/possible distinction. The loop body does not establish definite assignment after it: this increment conservatively retains the zero-body-iteration path even for literal `true`. The first condition evaluation is mandatory, so its continuing assignments contribute to the false-condition path. Intersect that path with definite states on every break exit, including breaks inside the condition. Therefore a nonunit function returning only inside such a loop still requires a subsequent return. This is a checker limitation, not a claim that `while true` actually executes zero times. Existing unsupported unreachable-statement handling remains unchanged.
+The first test is mandatory. Its continuing assignments establish the definite state on normal exit. Body assignments cannot establish definite assignment after the loop: conservatively allow zero visits even for literal `true`. A nonunit function returning only inside the body still needs a subsequent return.
 
-Break paths contribute possible assignments after the loop. Condition writes belong to the repeated loop region too. Continue and body fallthrough contribute back-edge assignments; return contributes neither. An assignment to an outer immutable binding must reject if a back-edge can reach the assignment again with that binding possibly initialized. A loop-local declaration denotes fresh storage on each iteration. Nested-loop targets and lexical ownership must distinguish these cases. A read before the first assignment remains invalid even if a later iteration could have initialized the variable.
+A path reaching another test can add possible assignments. Check both test and body writes to outer immutable bindings for repetition on that edge. Returning paths do not repeat. A fresh binding in an outer body can still be written repeatedly by a nested loop. A read before the first assignment remains invalid even if a later iteration could have initialized the variable.
 
 ## Division, remainder, and computed negation
 
@@ -74,7 +74,7 @@ An `if` used as a value requires `else`. Only the selected branch executes; cond
 
 With an expected result type, every continuing branch must convert safely to it. Context types unsuffixed literals but must not widen already-typed intermediate arithmetic. Without an expected type, equal branch types retain that type. Differing integer types use one existing branch type whose entire range contains the other, otherwise require explicit conversion. Do not invent a third type. A typed conditional must provide its result type as context to a neighboring unsuffixed arithmetic literal, including when its result comes from a branch-local declaration.
 
-A branch ending in return, break, or continue contributes neither a value nor a continuing flow path. The remaining continuing arm supplies the result. This increment explicitly rejects a value-position conditional with no continuing arm as LYC306 (unsupported If); propagation of noncontinuation through arbitrary argument/operand positions remains later work. Statement-position conditionals may already transfer on every path. This is an implementation boundary, not a language prohibition.
+A branch ending in return contributes neither a value nor a continuing flow path. The remaining continuing arm supplies the result. This increment explicitly rejects a value-position conditional with no continuing arm as LYC306 (unsupported If); propagation of noncontinuation through arbitrary argument/operand positions remains later work. Statement-position conditionals may already transfer on every path. This is an implementation boundary, not a language prohibition.
 
 Definite assignments are intersected across continuing arms; possible assignments are united. The optional right side of `&&`/`||` must additionally join with the path that skips it: assignments on the right are possible, not necessarily definite. Statically check untaken arms as before, without moving their runtime effects outside the branch.
 
@@ -88,11 +88,11 @@ Each rejection requires `--emit-c` exit 1, empty stdout, and the exact located d
 
 - `LYC313: Comparison requires compatible numeric operands.` at the comparison operator.
 - `LYC314: Loop may assign immutable binding 'NAME' again.` at the assignment target.
-- `LYC315: break requires an enclosing loop.` or the corresponding continue message, at the containing function name. The parser's bare transfer nodes do not retain keyword anchors.
+- `LYC201` at the reserved keyword, even inside a loop.
 
 Graders and fixtures are readable but student-read-only. The implementation must use real semantic checking and emission; fixture recognition is not an implementation. Structural code review remains distinct from these behavioral checks. Human walkthrough remains a separate acceptance step.
 
-The review regressions retain RHS-induced immutable double writes (and the returning-arm control), intrinsic conditional operand widths under destination/neighbor context, and noncontinuation through discarded statement conditionals with return/break/continue. These combinations use the same exact diagnostic and execution comparisons as earlier cases.
+The review regressions retain RHS-induced immutable double writes (and the returning-arm control), intrinsic conditional operand widths under destination/neighbor context, and noncontinuation through discarded statement conditionals with a returning arm. These combinations use the same exact diagnostic and execution comparisons as earlier cases.
 
 ## Retained unsafe-mode checks
 

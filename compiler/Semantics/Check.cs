@@ -113,14 +113,12 @@ internal sealed partial class Compilation
         Stack<SemanticSymbol> protectedArrays = new();
         // Loop records are temporary flow analysis, not model relationships.
         // Their scopes identify storage that exists before this iteration.
-        Stack<(SemanticScope Scope, HashSet<SemanticSymbol> Back,
-            HashSet<SemanticSymbol> Exits, List<HashSet<SemanticSymbol>> ExitDefinite,
+        Stack<(SemanticScope Scope,
             List<(SemanticSymbol Symbol, SyntaxNode Target)> Writes)> loops = new();
         // Transient checking contexts join caller syntax to its producer clone.
         // Persistent identities and ownership belong to GeneratorExpansion.
         Dictionary<GeneratorExpansion, (SemanticScope Scope, SemanticSymbol Function)> generatorContexts = new();
-        Dictionary<GeneratorExpansion, Stack<(SemanticScope Scope, HashSet<SemanticSymbol> Back,
-            HashSet<SemanticSymbol> Exits, List<HashSet<SemanticSymbol>> ExitDefinite,
+        Dictionary<GeneratorExpansion, Stack<(SemanticScope Scope,
             List<(SemanticSymbol Symbol, SyntaxNode Target)> Writes)>> generatorCallerLoops = new();
         bool GeneratorValue(SemanticType type)
         {
@@ -2205,30 +2203,18 @@ internal sealed partial class Compilation
             possiblyAssigned.Add(binding);
             var producerLoops = loops;
             SemanticSymbol? previousFunction = checkingFunction;
-            // The consumer has its own nearest transfer target, but writes also
+            // The consumer has its own iteration, but writes also
             // belong to every enclosing caller loop. Producer loops are separate.
             loops = generatorCallerLoops[expansion];
-            HashSet<SemanticSymbol> back = new();
-            HashSet<SemanticSymbol> exits = new();
-            List<HashSet<SemanticSymbol>> exitDefinite = new();
             List<(SemanticSymbol Symbol, SyntaxNode Target)> writes = new();
-            loops.Push((context.Scope, back, exits, exitDefinite, writes));
+            loops.Push((context.Scope, writes));
             checkingFunction = context.Function;
             try
             {
                 if (CheckBlock(site.ChildAt(2), consumerScope, context.Function))
                 {
-                    back.UnionWith(possiblyAssigned);
+                    CheckBackedge();
                 }
-                foreach (var write in writes)
-                {
-                    if (back.Contains(write.Symbol))
-                    {
-                        Fail(write.Target, "LYC314", $"Loop may assign immutable binding '{write.Symbol.Name}' again.");
-                    }
-                }
-                possiblyAssigned.UnionWith(back);
-                possiblyAssigned.UnionWith(exits);
             }
             finally
             {
@@ -2245,7 +2231,7 @@ internal sealed partial class Compilation
         bool CheckBlock(SyntaxNode block, SemanticScope parent, SemanticSymbol function,
             bool valueBlock = false, SemanticType? expectedType = null, bool sharesScope = false)
         {
-            // Only the initial preparation phase shares the outer body scope.
+            // Preparation and loop prefixes keep their bindings beyond the closing brace.
             SemanticScope scope = sharesScope ? parent : new(analysis, parent);
             bool continues = true;
             SemanticType resultType = analysis.ScalarType(ScalarKind.Unit);
@@ -2329,24 +2315,7 @@ internal sealed partial class Compilation
                         CheckGeneratorYield(statement, scope, function);
                         break;
                     case SyntaxKind.While:
-                        CheckWhile(statement, scope, function);
-                        break;
-                    case SyntaxKind.Break:
-                    case SyntaxKind.Continue:
-                        string transfer = statement.Kind == SyntaxKind.Break ? "break" : "continue";
-                        if (loops.Count == 0)
-                        {
-                            Fail(function.Declaration!, "LYC315", $"{transfer} requires an enclosing loop.");
-                        }
-                        var loop = loops.Peek();
-                        HashSet<SemanticSymbol> destination = statement.Kind == SyntaxKind.Break
-                            ? loop.Exits : loop.Back;
-                        destination.UnionWith(possiblyAssigned);
-                        if (statement.Kind == SyntaxKind.Break)
-                        {
-                            loop.ExitDefinite.Add(new(definitelyAssigned));
-                        }
-                        continues = false;
+                        continues &= CheckWhile(statement, scope, function);
                         break;
                     case SyntaxKind.Return:
                         if (function.ExpansionOwner is not null)
@@ -2456,97 +2425,75 @@ internal sealed partial class Compilation
             HashSet<SemanticSymbol> incomingPossible = new(possiblyAssigned);
             definitelyAssigned.Add(binding);
             possiblyAssigned.Add(binding);
-            HashSet<SemanticSymbol> back = new();
-            HashSet<SemanticSymbol> exits = new();
-            List<HashSet<SemanticSymbol>> exitDefinite = new();
             List<(SemanticSymbol Symbol, SyntaxNode Target)> writes = new();
-            loops.Push((bodyScope, back, exits, exitDefinite, writes));
-            bool continues = CheckBlock(node.ChildAt(2), bodyScope, function);
-            if (continues)
+            loops.Push((bodyScope, writes));
+            if (CheckBlock(node.ChildAt(2), bodyScope, function))
             {
-                back.UnionWith(possiblyAssigned);
+                CheckBackedge(incomingPossible);
             }
             loops.Pop();
-            foreach (var write in writes)
+            definitelyAssigned = incomingDefinite;
+            possiblyAssigned = incomingPossible;
+            _ = new SemanticFact(analysis, node, analysis.ScalarType(ScalarKind.Unit), null);
+        }
+
+        // A continuing body is the only path to another iteration. Check its
+        // live writes before restoring the failed test or zero-visit baseline.
+        // A generator consumer already operates on the caller's live state.
+        void CheckBackedge(HashSet<SemanticSymbol>? exitPossible = null)
+        {
+            var loop = loops.Peek();
+            foreach (var write in loop.Writes)
             {
-                if (back.Contains(write.Symbol))
+                if (possiblyAssigned.Contains(write.Symbol))
                 {
                     Fail(write.Target, "LYC314", $"Loop may assign immutable binding '{write.Symbol.Name}' again.");
                 }
             }
-            definitelyAssigned = incomingDefinite;
-            foreach (HashSet<SemanticSymbol> exit in exitDefinite)
+            if (exitPossible is not null)
             {
-                definitelyAssigned.IntersectWith(exit);
-            }
-            possiblyAssigned = incomingPossible;
-            back.UnionWith(exits);
-            foreach (SemanticSymbol symbol in back)
-            {
-                if (ExistsBeforeLoop(symbol, bodyScope))
+                foreach (SemanticSymbol symbol in possiblyAssigned)
                 {
-                    possiblyAssigned.Add(symbol);
+                    if (ExistsBeforeLoop(symbol, loop.Scope))
+                    {
+                        exitPossible.Add(symbol);
+                    }
                 }
             }
-            _ = new SemanticFact(analysis, node, analysis.ScalarType(ScalarKind.Unit), null);
         }
 
-        void CheckWhile(SyntaxNode node, SemanticScope scope, SemanticSymbol function)
+        bool CheckWhile(SyntaxNode node, SemanticScope scope, SemanticSymbol function)
         {
-            HashSet<SemanticSymbol> back = new();
-            HashSet<SemanticSymbol> exits = new();
-            List<HashSet<SemanticSymbol>> exitDefinite = new();
             List<(SemanticSymbol Symbol, SyntaxNode Target)> writes = new();
             // The condition executes again on a back-edge, so its immutable
             // writes belong to this loop too. Its first evaluation is mandatory;
             // snapshot outgoing initialization only after checking it.
-            loops.Push((scope, back, exits, exitDefinite, writes));
-            SyntaxNode condition = node.ChildAt(0);
-            RequireType(condition, CheckExpression(condition, scope), analysis.ScalarType(ScalarKind.Bool));
+            loops.Push((scope, writes));
+            // A do prefix introduces fresh iteration bindings, but its outer
+            // writes participate in the same backedge check as the test.
+            int testIndex = node.ChildCount() - 2;
+            SemanticScope iteration = scope;
+            bool reachesTest = true;
+            if (testIndex == 1)
+            {
+                iteration = new(analysis, scope);
+                reachesTest = CheckBlock(node.ChildAt(0), iteration, function, sharesScope: true);
+            }
+            SyntaxNode condition = node.ChildAt(testIndex);
+            RequireType(condition, CheckExpression(condition, iteration), analysis.ScalarType(ScalarKind.Bool));
             HashSet<SemanticSymbol> incomingDefinite = new(definitelyAssigned);
             HashSet<SemanticSymbol> incomingPossible = new(possiblyAssigned);
-            bool bodyContinues = CheckBlock(node.ChildAt(1), scope, function);
-            if (bodyContinues)
+            bool bodyContinues = CheckBlock(node.ChildAt(testIndex + 1), iteration, function);
+            if (reachesTest && bodyContinues)
             {
-                back.UnionWith(possiblyAssigned);
+                CheckBackedge(incomingPossible);
             }
             loops.Pop();
-            // Any potentially assigned outer let reaching a back-edge could
-            // encounter its assignment again. Body-local declarations instead
-            // denote fresh storage each iteration and are not recorded here.
-            foreach (var write in writes)
-            {
-                if (back.Contains(write.Symbol))
-                {
-                    Fail(write.Target, "LYC314", $"Loop may assign immutable binding '{write.Symbol.Name}' again.");
-                }
-            }
-            // Do not use constant-condition optimization as an initialization
-            // proof in this increment. Zero iterations preserve the entry path.
             definitelyAssigned = incomingDefinite;
-            // A break in the condition can bypass assignments in its continuing
-            // arm. Every actual break exit must agree with the false-condition
-            // path before a binding is definitely initialized after the loop.
-            foreach (HashSet<SemanticSymbol> exit in exitDefinite)
-            {
-                definitelyAssigned.IntersectWith(exit);
-            }
             possiblyAssigned = incomingPossible;
-            foreach (SemanticSymbol symbol in back)
-            {
-                if (ExistsBeforeLoop(symbol, scope))
-                {
-                    possiblyAssigned.Add(symbol);
-                }
-            }
-            foreach (SemanticSymbol symbol in exits)
-            {
-                if (ExistsBeforeLoop(symbol, scope))
-                {
-                    possiblyAssigned.Add(symbol);
-                }
-            }
             _ = new SemanticFact(analysis, node, analysis.ScalarType(ScalarKind.Unit), null);
+            // Only a mandatory prefix can prevent even the first test.
+            return reachesTest;
         }
         bool CheckMatchType(SyntaxNode node, SemanticScope scope, SemanticSymbol function,
             bool valueRequired = false, SemanticType? expectedType = null)
@@ -6389,7 +6336,7 @@ internal sealed partial class Compilation
                         }
                     }
                 }
-                if (statement.Kind is SyntaxKind.Return or SyntaxKind.Break or SyntaxKind.Continue)
+                if (statement.Kind == SyntaxKind.Return)
                 {
                     return (null, false);
                 }

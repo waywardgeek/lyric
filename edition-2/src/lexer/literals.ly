@@ -63,11 +63,9 @@ func lex_escape(source: SourceFile, var state: LexState, allow_unicode: bool) {
         lex_advance(source, state)
         var scalar = 0u32
         var digits = 0u32
-        while digits < 6u32 {
+        do {
             let digit = lex_hex(lex_scalar(source, state))
-            if digit < 0 {
-                break
-            }
+        } while digits < 6u32 && digit >= 0 {
             scalar = scalar * 16u32 + digit as u32
             digits = digits + 1u32
             lex_advance(source, state)
@@ -135,11 +133,9 @@ func lex_literal(source: SourceFile, var state: LexState) {
     let quote = lex_scalar(source, state)
     lex_advance(source, state)
     state.value.truncate(0u64)
-    while state.offset < len(source.bytes) {
+    do {
         let scalar = lex_scalar(source, state)
-        if scalar == quote {
-            break
-        }
+    } while state.offset < len(source.bytes) && scalar != quote {
         if scalar == 10u32 || scalar == 13u32 {
             let position = lex_position(state)
             if quote == 39u32 {

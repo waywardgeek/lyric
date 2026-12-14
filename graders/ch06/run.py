@@ -60,8 +60,7 @@ func main() {
     var i = 0
     while condition(i) {
         i = i + 1
-        if i < 3 { continue }
-        print("B")
+        if i == 3 { print("B") }
     }
 }""", b'CCCBC'),
     ("nested-loop-targets", """func main() {
@@ -69,11 +68,10 @@ func main() {
     while i < 2 {
         i = i + 1
         var j = 0
-        while j < 3 {
+        do {
             j = j + 1
-            if j == 1 { continue }
-            print("I")
-            break
+        } while j < 3 {
+            if j == 2 { print("I") }
         }
         print("O")
     }
@@ -94,7 +92,7 @@ func main() { if find() == 7 { print("ok") } }""", b'ok'),
 }""", b'xxx'),
     ("outer-let-break", """func main() {
     let once: i32
-    while true { once = 1; break }
+    do { once = 1 } while once != 1 { return }
     print("ok")
 }""", b'ok'),
 ]
@@ -109,20 +107,23 @@ CASES += [
 func main() { if false && bad(127i8) { print("bad") }; if true || bad(127i8) { print("ok") } }""", b'ok'),
     ("loop-short-circuit-condition", """func mark() -> bool { print("M"); return true }
 func main() { var i = 0; while i < 2 && mark() { i = i + 1; print("B") } }""", b'MBMB'),
-    ("branch-break-assignment", """func main() {
+    ("branch-break-assignment", """func visit(i: i32) {
+    let value: i32
+    if i == 1 { return } else { value = 7 }
+    if value == 7 { print("ok") }
+}
+func main() {
     var i = 0
     while i < 2 {
-        let value: i32
-        if i == 0 { i = 1; continue } else { value = 7 }
-        if value == 7 { print("ok") }
-        break
+        i = i + 1
+        visit(i)
     }
 }""", b'ok'),
     ("inner-let-once-per-outer", """func main() {
     var i = 0
     while i < 2 {
         let once: i32
-        while true { once = 1; break }
+        do { once = 1 } while once != 1 { return }
         i = i + 1
         print("x")
     }
@@ -154,24 +155,24 @@ reject("zero-path-unassigned", 'func main() { var x: i32; while false { x = 1 };
        "LYC307: Local 'x' is not definitely assigned.")
 reject("repeat-immutable", 'func main() { let x: i32; while true { x = 1 } }', 'x =',
        "LYC314: Loop may assign immutable binding 'x' again.")
-reject("continue-immutable", 'func main() { let x: i32; while true { x = 1; continue } }', 'x =',
+reject("continue-immutable", 'func main() { let x: i32; do { x = 1 } while true }', 'x =',
        "LYC314: Loop may assign immutable binding 'x' again.")
-reject("break-possible-assignment", 'func main() { let x: i32; while true { x = 1; break }; x = 2 }', 'x = 2',
+reject("break-possible-assignment", 'func main() { let x: i32; do { if true { x = 1 } } while false { return }; x = 2 }', 'x = 2',
        "LYC308: Cannot assign immutable binding 'x' again.")
-reject("break-outside", 'func main() { break }', 'main',
-       'LYC315: break requires an enclosing loop.')
-reject("continue-outside", 'func main() { continue }', 'main',
-       'LYC315: continue requires an enclosing loop.')
+reject("break-outside", 'func main() { break }', 'break',
+       'LYC201: Expected an expression.')
+reject("continue-outside", 'func main() { continue }', 'continue',
+       'LYC201: Expected an expression.')
 
-reject("nested-repeat-immutable", 'func main() { let x: i32; while true { while true { x = 1; break } } }', 'x =',
+reject("nested-repeat-immutable", 'func main() { let x: i32; while true { do { x = 1 } while false { return } } }', 'x =',
        "LYC314: Loop may assign immutable binding 'x' again.")
-reject("branch-continue-immutable", 'func main() { let x: i32; while true { if true { x = 1; continue } else { break } } }', 'x =',
+reject("branch-continue-immutable", 'func main() { let x: i32; while true { if true { x = 1 } else { return } } }', 'x =',
        "LYC314: Loop may assign immutable binding 'x' again.")
 reject("loop-local-invisible", 'func main() { while false { let x = 1 }; let y = x }', 'x }',
        "LYC301: Unknown name 'x'.")
 reject("first-iteration-unassigned", 'func main() { var x: i32; while true { let y = x; x = 1 } }', 'x; x',
        "LYC307: Local 'x' is not definitely assigned.")
-reject("break-path-unassigned", 'func main() { var x: i32; while true { x = 1; break }; let y = x }', 'x }',
+reject("break-path-unassigned", 'func main() { var x: i32; while true { x = 1 }; let y = x }', 'x }',
        "LYC307: Local 'x' is not definitely assigned.")
 
 # Division truncates toward zero; remainder keeps the dividend's sign.
@@ -361,7 +362,7 @@ CASES += [
     ("if-branch-locals", 'func main() { let x = if true { let n = 2; n * 3 } else { let n = 3; n + 4 }; if x == 6 { print("ok") } }', b"ok"),
     ("if-flow", 'func main() { var x: i32; let y = if true { x = 2; x + 1 } else { x = 4; x + 1 }; if x + y == 5 { print("ok") } }', b"ok"),
     ("if-return-arm", 'func choose(b: bool) -> i32 { let x = if b { return 7 } else { 3 }; return x }; func main() { if choose(true) == 7 { print("A") }; if choose(false) == 3 { print("B") } }', b"AB"),
-    ("if-break-arm", 'func main() { var i = 0; while i < 3 { i += 1; let x = if i == 2 { break } else { i }; if x == 1 { print("A") } }; if i == 2 { print("B") } }', b"AB"),
+    ("if-break-arm", 'func visit() -> i32 { var i = 0; while i < 3 { i += 1; let x = if i == 2 { return i } else { i }; if x == 1 { print("A") } }; return i }\nfunc main() { if visit() == 2 { print("B") } }', b"AB"),
     ("if-newline-value", 'func main() { let x = if true { 3\n} else { 4\n}; if x == 3 { print("ok") } }', b"ok"),
     ("if-discard-unit", 'func main() { let x = if true { print("A"); } else { print("bad"); }; let y: unit = x }', b"A"),
     ("if-runtime-overflow-skipped", 'func bad(x: i8) -> i8 { return x + 1 }; func main() { let x = if true { 3i8 } else { bad(127i8) }; if x == 3i8 { print("ok") } }', b"ok"),
@@ -387,12 +388,12 @@ for name, expression in [
 # The condition is also repeated; its writes belong to the loop's back-edge check.
 reject("loop-condition-immutable-repeat", 'func main() { let once: i32; while (if true { once = 1; true } else { false }) { } }', 'once =', "LYC314: Loop may assign immutable binding 'once' again.")
 CASES += [
-    ("loop-condition-write-break", 'func main() { let once: i32; while (if true { once = 1; true } else { once = 2; false }) { break }; if once == 1 { print("ok") } }', b"ok"),
+    ("loop-condition-write-break", 'func main() { let once: i32; while (if true { once = 1; false } else { once = 2; true }) { return }; if once == 1 { print("ok") } }', b"ok"),
     ("loop-condition-write-false", 'func main() { var x: i32; while (if true { x = 3; false } else { x = 4; false }) { print("bad") }; if x == 3 { print("ok") } }', b"ok"),
 ]
 
-reject("loop-condition-break-unassigned", 'func main() { var x: i32; while (if true { break } else { x = 1; false }) { }; if x == 1 { print("bad") } }', 'x ==', "LYC307: Local 'x' is not definitely assigned.")
-CASES.append(("loop-condition-break-assigned", 'func main() { var x: i32; while (if true { x = 2; break } else { x = 1; false }) { }; if x == 2 { print("ok") } }', b"ok"))
+reject("loop-condition-break-unassigned", 'func main() { var x: i32; while (if true { false } else { x = 1; true }) { }; if x == 1 { print("bad") } }', 'x ==', "LYC307: Local 'x' is not definitely assigned.")
+CASES.append(("loop-condition-break-assigned", 'func main() { var x: i32; while (if true { x = 2; false } else { x = 1; true }) { }; if x == 2 { print("ok") } }', b"ok"))
 
 # Review regressions: RHS effects precede the eventual immutable store.
 reject("assignment-rhs-double-write", 'func main() { let x: i32; x = if true { x = 1; 2 } else { 3 } }', 'x = if', "LYC308: Cannot assign immutable binding 'x' again.")
@@ -418,11 +419,14 @@ for name, expression in [
 
 # A discarded statement-if may still transfer on every arm. Such an arm
 # contributes no type to the enclosing value-if, even with a discard marker.
+# Retain the historical IDs for a direct statement, a prefix and a body.
 for transfer in ['return', 'break', 'continue']:
-    expression = f'(if b {{ if c {{ {transfer} }} else {{ {transfer} }}; }} else {{ 255u8 }}) + 1'
+    expression = '(if b { if c { return } else { return }; } else { 255u8 }) + 1'
     body = f'let x = {expression}'
-    if transfer != 'return':
-        body = f'while true {{ {body}; break }}'
+    if transfer == 'break':
+        body = f'do {{ {body} }} while false'
+    elif transfer == 'continue':
+        body = f'while true {{ {body}; return }}'
     source = f'func add(b: bool, c: bool) {{ {body} }}; func main() {{ add(false, false) }}'
     RUNTIME_FAILURES.append(('if-statement-transfer-' + transfer, source, source.index('+') + 1,
                              'LYR001: integer overflow in u8 addition', ['add', 'main']))

@@ -402,14 +402,14 @@ def cases():
                 integer('1'))))
     yield('while-tree',
         False,
-        'func f() { while ready { break } }',
+        'func f() { while ready { return } }',
         function(n('while',
                 None,
                 name('ready'),
-                block(n('break')))))
+                block(n('return')))))
     yield('for-tree',
         False,
-        'func f() { for x, i in items { continue } }',
+        'func f() { for x, i in items { return } }',
         function(n('for',
                 None,
                 pattern('x'),
@@ -418,15 +418,15 @@ def cases():
                 n('iterable',
                     None,
                     name('items')),
-                block(n('continue')))))
+                block(n('return')))))
     yield('for-reference-tree',
         False,
-        'func f() { for ref text in texts { continue } }',
+        'func f() { for ref text in texts { return } }',
         function(n('for',
                 'ref',
                 pattern('text'),
                 n('iterable', None, name('texts')),
-                block(n('continue')))))
+                block(n('return')))))
     yield ('yield-tree', False, 'func f() { yield x }', function(n('yield', None, name('x'))))
     yield('binding-if-initializer-tree',
         False,

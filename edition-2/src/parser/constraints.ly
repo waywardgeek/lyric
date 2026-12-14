@@ -13,7 +13,7 @@ func parse_binders(source: SourceFile, var state: ParseState, constraints: bool)
     let start = parse_current(source, state).span.start
     parse_expect(source, state, PARSE_LESS)?
     let parameters = parse_wrapper(source, state, SyntaxKind.TypeParameters)
-    while true {
+    do {
         let token = parse_current(source, state)
         parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
         let parameter = parse_leaf(token, SyntaxKind.TypeParameter)
@@ -23,10 +23,7 @@ func parse_binders(source: SourceFile, var state: ParseState, constraints: bool)
         }
         parse_finish_span(source, state, parameter, token.span.start)
         parameters.children.append(parameter)
-        if !parse_take(source, state, PARSE_COMMA) {
-            break
-        }
-    }
+    } while parse_take(source, state, PARSE_COMMA)
     if !parse_type_close(source, state) {
         return Result<SyntaxNode>.Err(parse_failure(source, state))
     }
@@ -77,13 +74,10 @@ func parse_where(source: SourceFile, var state: ParseState) -> Result<SyntaxNode
     let start = parse_current(source, state).span.start
     parse_expect(source, state, DECL_WHERE)?
     let requirements = parse_wrapper(source, state, SyntaxKind.Where)
-    while true {
+    do {
         let requirement = parse_requirement(source, state)?
         requirements.children.append(requirement)
-        if !parse_take(source, state, PARSE_COMMA) {
-            break
-        }
-    }
+    } while parse_take(source, state, PARSE_COMMA)
     parse_finish_span(source, state, requirements, start)
     return Result<SyntaxNode>.Ok(requirements)
 }

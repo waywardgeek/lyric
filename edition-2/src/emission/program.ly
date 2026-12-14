@@ -74,61 +74,7 @@ func emission_translation_unit(compilation: Compilation, var output: [u8]) -> Re
         while current != null {
             let body_ir: IrFunction = current!
             current = body_ir.program.get_next()
-            let function = body_ir.declaration.get_parent()!
-            let source = function.declaring_source.get_parent()!
-            let node = function.declaration.get_child()!
-            if pass == 0u64 && function == entry {
-                append_text(output, "static const ly_site ly_entry_site = ")
-                emission_site(output, source, node)
-                append_text(output, ";\n")
-            }
-            if function.kind is Class {
-                // The lifetime helper already emitted the prototype. The first
-                // Local is the incoming unnamed receiver, not an empty slot.
-                if pass == 0u64 {
-                    continue
-                }
-                let root: IrNode = body_ir.body.get_child()!
-                let receiver = root.children.get_first()!.output_id
-                let id = function.output_id
-                append_text(output, f"static ly_unit f{id}(ly_c{id} t{receiver}, ly_site site")
-            } else {
-                let c_type = emission_storage_type(function.semantic_type!)
-                append_text(output, f"static {c_type} f{function.output_id}(")
-                var parameter: SemanticSymbol? = function.parameters.get_first()
-                while parameter != null {
-                    let symbol = parameter!
-                    let parameter_type = emission_storage_type(symbol.semantic_type!)
-                    if parameter != function.parameters.get_first() {
-                        append_text(output, ", ")
-                    }
-                    if emission_const_scalar(symbol) {
-                        append_text(output, "const ")
-                    }
-                    append_text(output, parameter_type)
-                    // The validated storage definition selects the calling convention.
-                    let storage: IrNode = symbol.ir_users.get_first()!
-                    if storage.kind is IrKind.Borrow {
-                        append_text(output, " *")
-                    }
-                    append_text(output, f" t{storage.output_id}")
-                    parameter = symbol.parameter_function.get_next()
-                }
-                if function.parameters.get_first() == null {
-                    append_text(output, "void")
-                }
-            }
-            if pass == 0u64 {
-                append_text(output, ");\n")
-            } else {
-                append_text(output, ") {\n    ly_frame frame = {")
-                var quoted_name: [u8] = []
-                append_json(quoted_name, function.name.get_name())
-                emission_quote(output, quoted_name)
-                append_text(output, ", ly_active};\n    ly_active = &frame;\n")
-                emission_body(output, source, body_ir)?
-                append_text(output, "}\n")
-            }
+            emission_function(output, body_ir, entry, pass == 0u64)?
         }
         pass += 1u64
     }
@@ -139,10 +85,86 @@ func emission_translation_unit(compilation: Compilation, var output: [u8]) -> Re
     return Result<unit>.Ok(())
 }
 
+func emission_function(var output: [u8], body_ir: IrFunction, entry: SemanticSymbol,
+                       prototype: bool) -> Result<unit> {
+    let function = body_ir.declaration.get_parent()!
+    let source = function.declaring_source.get_parent()!
+    let node = function.declaration.get_child()!
+    if prototype && function == entry {
+        append_text(output, "static const ly_site ly_entry_site = ")
+        emission_site(output, source, node)
+        append_text(output, ";\n")
+    }
+    if function.kind is Class {
+        // The lifetime helper already emitted the prototype. The first
+        // Local is the incoming unnamed receiver, not an empty slot.
+        if prototype {
+            return Result<unit>.Ok(())
+        }
+        let root: IrNode = body_ir.body.get_child()!
+        let receiver = root.children.get_first()!.output_id
+        let id = function.output_id
+        append_text(output, f"static ly_unit f{id}(ly_c{id} t{receiver}, ly_site site")
+    } else {
+        let c_type = emission_storage_type(function.semantic_type!)
+        append_text(output, f"static {c_type} f{function.output_id}(")
+        var parameter: SemanticSymbol? = function.parameters.get_first()
+        while parameter != null {
+            let symbol = parameter!
+            let parameter_type = emission_storage_type(symbol.semantic_type!)
+            if parameter != function.parameters.get_first() {
+                append_text(output, ", ")
+            }
+            if emission_const_scalar(symbol) {
+                append_text(output, "const ")
+            }
+            append_text(output, parameter_type)
+            // The validated storage definition selects the calling convention.
+            let storage: IrNode = symbol.ir_users.get_first()!
+            if storage.kind is IrKind.Borrow {
+                append_text(output, " *")
+            }
+            append_text(output, f" t{storage.output_id}")
+            parameter = symbol.parameter_function.get_next()
+        }
+        if function.parameters.get_first() == null {
+            append_text(output, "void")
+        }
+    }
+    if prototype {
+        append_text(output, ");\n")
+    } else {
+        append_text(output, ") {\n    ly_frame frame = {")
+        var quoted_name: [u8] = []
+        append_json(quoted_name, function.name.get_name())
+        emission_quote(output, quoted_name)
+        append_text(output, ", ly_active};\n    ly_active = &frame;\n")
+        emission_body(output, source, body_ir)?
+        append_text(output, "}\n")
+    }
+    return Result<unit>.Ok(())
+}
+
 // Preserve the pointee qualifier through local aliases as well as formals.
 // Aggregate permission follows IR projections, including separately stored payloads.
 func emission_const_scalar(symbol: SemanticSymbol) -> bool {
     return (symbol.acquisition is Acquisition.ConstRef) && !semantic_aggregate(symbol.semantic_type!.kind)
+}
+
+func emission_local(var output: [u8], node: IrNode) {
+    if node.result is None || node.kind is SelectField || (node.kind is Local && node.symbol.get_parent() == null) {
+        return
+    }
+    let symbol = node.symbol.get_parent()
+    if symbol != null && symbol!.kind is Parameter {
+        return
+    }
+    if node.kind is IrKind.Borrow && symbol != null && emission_const_scalar(symbol!) {
+        append_text(output, "const ")
+    }
+    let c_type = emission_storage_type(node.semantic_type.get_parent()!)
+    let pointer = if emission_pointer(node) { "*" } else { "" }
+    append_text(output, f"{c_type} {pointer}t{node.output_id};\n")
 }
 
 // The arena determines declaration scope only. Order is the structured tree;
@@ -151,49 +173,38 @@ func emission_body(var output: [u8], source: SourceFile, function: IrFunction) -
     append_text(output, "/* Body emitted from validated structured IR. */\n")
     var cursor = function.nodes.get_first()
     while cursor != null {
-        let node: IrNode = cursor!
-        cursor = node.function.get_next()
-        if node.result is None || node.kind is SelectField || (node.kind is Local && node.symbol.get_parent() == null) {
-            continue
-        }
-        let symbol = node.symbol.get_parent()
-        if symbol != null && symbol!.kind is Parameter {
-            continue
-        }
-        if node.kind is IrKind.Borrow && symbol != null && emission_const_scalar(symbol!) {
-            append_text(output, "const ")
-        }
-        let c_type = emission_storage_type(node.semantic_type.get_parent()!)
-        let pointer = if emission_pointer(node) { "*" } else { "" }
-        append_text(output, f"{c_type} {pointer}t{node.output_id};\n")
+        emission_local(output, cursor!)
+        cursor = cursor!.function.get_next()
     }
-    var current: IrNode = function.body.get_child()!
-    while true {
+    cursor = function.body.get_child()
+    while cursor != null {
+        let current = cursor!
         emission_instruction(output, source, current)?
-        let child = current.children.get_first()
-        if child != null {
-            current = child!
-            continue
-        }
-        while true {
-            if current.kind is If {
-                append_text(output, f"}}\ndone{current.output_id}: ;\n")
-            } else if current.kind is While {
-                append_text(output, f"goto test{current.output_id};\ndone{current.output_id}: ;\n")
-            }
-            let sibling = current.parent.get_next()
-            if sibling != null {
-                current = sibling!
-                break
-            }
-            let parent = current.parent.get_parent()
-            if parent == null {
-                return Result<unit>.Ok(())
-            }
-            current = parent!
+        cursor = current.children.get_first()
+        if cursor == null {
+            cursor = emission_close_regions(output, current)
         }
     }
-    return Result<unit>.Err(Status.error(StatusCode.Internal, "Incomplete IR body traversal"))
+    return Result<unit>.Ok(())
+}
+
+// Close each completed control before visiting its sibling or leaving its parent.
+func emission_close_regions(var output: [u8], leaf: IrNode) -> IrNode? {
+    var cursor: IrNode? = leaf
+    while cursor != null {
+        let current = cursor!
+        if current.kind is If {
+            append_text(output, f"}}\ndone{current.output_id}: ;\n")
+        } else if current.kind is While {
+            append_text(output, f"goto test{current.output_id};\ndone{current.output_id}: ;\n")
+        }
+        let sibling = current.parent.get_next()
+        if sibling != null {
+            return sibling
+        }
+        cursor = current.parent.get_parent()
+    }
+    return null
 }
 
 func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) -> Result<unit> {
@@ -208,10 +219,6 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         }
     } else if kind is While {
         append_text(output, f"test{id}: ;\n")
-    } else if kind is Break || kind is Continue {
-        let target = node.target.get_parent()!.output_id
-        let label = if kind is Break { "done" } else { "test" }
-        append_text(output, f"goto {label}{target};\n")
     } else if kind is Local {
         let symbol = node.symbol.get_parent()
         if symbol == null || symbol!.kind is Parameter {

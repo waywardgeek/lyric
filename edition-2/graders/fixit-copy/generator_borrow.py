@@ -43,12 +43,15 @@ func main() {
     yield values[0]
     print("BAD")
 }
-func main() {
-    let values = [4u32]
+func inspect_first(values: ref [u32]) {
     for number in inspect(ref values) {
         if number == 4u32 { print("Y") }
-        break
+        return
     }
+}
+func main() {
+    let values = [4u32]
+    inspect_first(ref values)
     values.push(5u32)
     if len(values) == 2u64 && values[0] == 4u32 { print("A") }
 }

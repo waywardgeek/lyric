@@ -1,350 +1,379 @@
-# Chapter 27 — Optimization, execution contracts, and exact numerical primitives
+# Chapter 27 — Making the Semantic Checker Navigable
 
-**Edition 1 status:** Bill accepted Chapter 27 and authorized its commit. The original
-implementation and final campaigns are verified; the follow-up reciprocal
-optimization also passed its numerical campaign and measured comparison. The
-later byte-resize emission optimization has 16 focused checks, not a fresh full
-regression campaign. No new independent review or reconstruction is claimed.
+> **Edition 1 history: expanded chapter text and human walkthrough accepted.**
+> The initial checker extraction and its reviews are complete. The expanded
+> validator, lowering, and emitter work has also passed its final regression
+> campaigns. Earlier reviews cover only the initial checker slice. No language
+> behavior change, additional review, or reconstruction trial is claimed.
 
-The later ordinary-Lyric workspace and paired-digit implementation was adopted
-into the Ryu library and construction teaching. Its numerical campaigns and
-existing within-10%-of-matched-upstream performance requirement remain separate
-from the compiler feature checks here; Chapter 28 integrates that library work.
-The development record preserves the earlier experiments and final frozen
-receipts. Those results are Edition 1 evidence, not an Edition 2 reconstruction.
+## Introduction
 
-## Purpose and prerequisites
+The preceding chapters strengthened ownership checking, but each change required
+finding the same boundaries inside a very large semantic-checking method. Type
+checking, body traversal, lifetime graph construction, and fixed-point solving
+were interleaved. The lifetime graph used integer operation codes, and its old
+legend did not include the newly added source-availability operations.
 
-Start from Chapter 26. The following prerequisites describe the historical C#
-verification recipe, not the implementation language of this edition. At chapter
-entry, migrate invocation to the accepted Lyric predecessor while preserving
-the existing checks and supplied-library provenance. Do not invent a new launcher
-or require recreating older Ryu implementations. The original recipe used the
-existing .NET 10 SDK, restored compiler dependencies,
-Python 3, and a C11 compiler named `cc` on PATH. Do not download dependencies as
-part of these experiments. Run commands from the repository root. The Ryu sources
-are the retained library under `third_party/ryu/src`; its provenance and license
-remain in that directory's parent. Ryu is still a Lyric library, not a native
-formatting backend.
+This chapter audits those responsibility boundaries without changing Lyric. The
+original maintenance increment reorganized an existing checker; this edition
+teaches the construction boundaries earlier and checks their integration here.
+Do not first recreate the tangled implementation in order to refactor it. The
+existing canonical symbols, checked facts, diagnostics, evaluation order, and
+runtime operations remain authoritative.
 
-This increment separates three decisions that are often accidentally combined:
-how hard the native compiler optimizes, which dynamic preconditions Lyric checks,
-and whether the user explicitly requests diagnostic bookkeeping. It then uses a
-small exact integer primitive and two library algorithms to reduce numerical
-formatting overhead without relaxing floating-point semantics.
+The following map shows execution phases, not classes or ownership relationships:
 
-## 1. Keep three independent controls
+```text
+Compilation.Check
+  declaration admission, types, permissions, and body checking
+  CheckLifetimeEffects
+    converge interprocedural summaries
+      CheckBorrows for each function
+        construct its control-flow lifetime graph
+        SolveGraph over that graph
+    check transitive restrictions
+    validate functions against the converged summaries
+  publish success, or use the existing semantic-failure path
+```
 
-The default optimization level is `-O0`. Accept exactly one of `-O0`, `-O1`, `-O2`,
-or `-O3`; reject duplicates and unsupported levels instead of silently choosing
-the last one. The native driver passes the selected level to `cc`. For `--emit-c`,
-the level controls Lyric's instrumentation; the caller must separately pass the
-matching level when compiling the resulting C.
+No new persistent model relationship is introduced. SemanticAnalysis still owns
+the semantic model. The phase methods operate on it; graph tables and solver state
+are temporary analysis data, not additional owners of symbols or syntax.
 
-Safety is independent of optimization. Safe programs retain required dynamic
-checks at every level. `--unsafe` trusts dynamic preconditions at every level;
-it does not disable typing, initialization analysis, borrow checking, cleanup,
-or ordinary effects. Neither option permits general fast-math reassociation.
+## TL;DR
 
-Debugging is independent of both. Emit a manual diagnostic call stack when
-`optimizationLevel == 0 || debugChecks`. Thus default O0 retains the stack but
-is not debug mode; optimized programs omit it unless `--debug` is requested.
-Optimized unsafe debug programs intentionally pay for requested diagnostics.
-Immediate failure locations remain even when the manual stack is absent.
+- Name lifetime operations according to their actual state transitions, including
+  all their producers and consumers. Do not rename numbers by guessing from one
+  call site.
+- Extract a phase only after establishing its real inputs and captured state.
+  The per-function lifetime checker needs the existing analysis and shared summary
+  tables, not a copied checking context.
+- Separate interprocedural convergence from ordinary body checking. Keep the same
+  summary objects and diagnostic ordering. Use the convergence schedule described
+  below rather than introducing a second scheduler.
+- Keep graph solving local to the per-function analysis that owns its temporary
+  tables. Give the phase a clear boundary without requiring captured local
+  functions or a new service object. A large parameter bag would hide, rather
+  than remove, those dependencies.
+- Preserve behavior with small checked transformations and independent retained
+  tests. Review structure separately: correct output does not prove that the code
+  is easier to understand.
 
-Use one parsed integer, passed through the existing `EmitC`/`EmitIrC` declarations
-in Common and their implementations. Do not add another persistent mode owner.
-The native driver's early admission filter and its shared option parser must both
-accept the flags. Preserve paired buffered C/header publication and staged native
-executable publication: a failed compilation must not publish half an output.
+## 1. Map responsibilities before moving code
 
-In emission, gate frame declarations, frame walkers, function entry registration,
-and return restoration consistently. Do not alter cleanup scheduling to remove
-stack frames. Ownership and diagnostic instrumentation have different purposes.
+Begin with the entry operation and classify its responsibilities. Which inspect
+only their arguments? Which depend on initialization or branch state? Which own
+an entire later phase? Do not treat every helper as an extraction target.
 
-## 2. Remove enforcement, not valid-program behavior
+In this implementation, the large body-checking routines remain coupled to the
+current scope, expected types, and initialization state. Moving them behind an
+object containing all that state would merely relocate the complexity. They stay
+with body checking.
 
-Unsafe omits ordinary dynamic arithmetic overflow, divisor, shift, cast, bounds,
-nullable, variant, reference-count overflow, and invalid Result construction
-checks. Allocation-size overflow, class-slot exhaustion, and nonzero allocation
-failure remain checked: invalid backing storage must never be published, even in
-unsafe mode. These failures are fatal diagnostics, not recoverable Results. It also omits the dynamic refusal to grow an array whose element has no
-default value. Such growth remains invalid; static initialization rules remain.
-Invalid unsafe operations may inherit C undefined or implementation-defined
-behavior. They are not programs whose safe diagnostics we promise to preserve.
+The per-function lifetime operation was different. Its outer capture was the
+SemanticAnalysis object, and five supporting operations could work entirely from
+their explicit arguments. That gives a meaningful extraction boundary: pass the
+analysis explicitly and move the independent helpers without changing their
+algorithms. A compiler-backed symbol inspection established these dependencies;
+text searches alone also matched ordinary statements and were not adequate proof.
 
-An assertion is special: unsafe erases its entire condition evaluation. Recognize
-the resolved assertion builtin in function lowering before scheduling receiver or
-argument work on the expression work stack. Return the existing unit continuation
-immediately. Semantic checking still runs first, so malformed assertion arguments
-are statically rejected. Removing only the emitted assertion call would wrongly
-retain its argument effects.
+Use the existing hub-and-spoke organization. Common declares shared vocabulary
+and callable contracts; the semantic module implements its operations. The
+original C# implementation used partial members in one assembly. Those mechanics
+are not Lyric prerequisites. There is no new service interface, callback bag,
+lookup registry, or second copy of analysis state.
 
-Other checks can be omitted at their existing emission boundaries, but do not
-gate allocation integrity on the emitted safe-check constant. Shared array
-allocation helpers always check count-times-stride overflow before malloc/realloc
-and null results before publication. Array push checks length-plus-one overflow;
-class growth checks handle-space exhaustion. Retain overflow, Result construction,
-and resize preconditions have separate policies. Audit helper and caller levels.
-Keep allocation algorithms and publication order unchanged: a failed realloc
-must not replace the old pointer, length, or capacity. Clear holders before
-releasing owned children.
+The historical Edition 1 C# source map is:
 
-Do not delete a conditional merely because it looks defensive. Signed minimum
-remainder by -1 must still produce zero without invoking C's invalid operation.
-Capacity saturation can be part of computing a valid request. Explicit wrapping
-arithmetic retains its specified behavior. Reference increments/decrements,
-destruction, and recursive element cleanup remain unconditional. Explicit abort
-and real output/flush failures remain program behavior. Requested debug checks,
-including stale identities and unbalanced destruction, remain under debug mode.
-Compile-time floating-point target-shape and no-fast-math requirements remain;
-unsafe need not perform the runtime representation probes.
+- `compiler/Common/CheckingOperations.cs`: shared partial operation declarations
+  and their contracts.
+- `compiler/Common/LifetimeOperation.cs`: value-like graph operation vocabulary.
+- `compiler/Semantics/Check.cs`: admission, type and body checking, and orchestration.
+- `compiler/Semantics/CheckingFacts.cs`: argument-based checking helpers.
+- `compiler/Semantics/LifetimeEffects.cs`: interprocedural summary convergence and
+  transitive restrictions.
+- `compiler/Semantics/LifetimeChecking.cs`: per-function graph construction and
+  its local solver.
 
-Unused checked arithmetic helper definitions may remain in emitted C. Audit the
-selected call path rather than declaring failure merely because a diagnostic
-string exists in an unused helper. Conversely, inspect generated or preprocessed
-branches before optimization when proving guard omission: dead-code elimination
-is not evidence that unsafe selected the intended path.
+These paths explain this implementation; they are not acceptance requirements for
+an independently written equivalent design. Cohesion and explicit dependencies
+matter, not private helper names or a target number of lines per file.
 
-## 3. Add one exact unsigned primitive
+## 2. Give graph transitions meaningful names
 
-Declare `mul_wide_u64(left: u64, right: u64) -> (u64, u64)`. Its result is low word
-then high word, with exact mathematical product `low + high * 2^64`. It is defined
-for every pair of unsigned 64-bit inputs, allocates nothing, and has identical
-results in safe and unsafe modes. No general `u128` type is introduced.
+The lifetime graph is not runtime IR. Its operations describe what analysis must
+remember or reject along possible control-flow paths. Preserve existing payloads
+and successor edges while replacing the operation tag with a named enum.
 
-Add one builtin identity in Common. Semantic builtin registration uses the existing
-canonical tuple interning operation for two `u64` components and two `u64`
-parameters. Ordinary call lowering already evaluates arguments left to right,
-once each, and carries the resolved builtin identity. Keep that path and its IR;
-there is no reason to add a new opcode or rediscover the builtin by spelling.
+Audit every producer, helper parameter, comparison, and handler. Keep explicit
+numeric values during this mechanical change so the old and new representations
+can be compared. Those values are internal bookkeeping, not a public ABI.
 
-At emission, write the helper's two outputs directly into the canonical tuple's
-`item0` and `item1` fields. Do not create a second C result struct or compute the
-product twice. When the C compiler advertises a full-width unsigned extension,
-widen before multiplication and split the result. Otherwise use four 32-bit limb
-products. If `a = a1*2^32+a0` and `b = b1*2^32+b0`, compute the low product, add its
-upper half into one cross product, split that carry, then combine the other cross
-product and finally the high product. Keep intermediate sums within `u64`; a naive
-sum of both full cross products can overflow. The retained fallback comments and
-Ryu arithmetic chapter explain these bounds. Preserve the pinned upstream
-attribution for the adapted portable arithmetic.
+Several distinctions deserve names rather than a generic cleanup operation:
 
-Ryu's `multiply_wide` keeps its existing `WideProduct` interface. Its body now
-destructures the builtin tuple and constructs that library value. The compiler
-knows no Ryu type. This is a Chapter 27 compiler prerequisite, not a retroactive
-claim about the historical Chapter 23 reconstruction.
+- `ReleaseHolder` applies release effects and clears occupancy. `MoveHolder`
+  clears occupancy without releasing the transferred contents.
+- `PartiallyReleaseHolder` does not clear possible occupancy: some contents can
+  remain live.
+- `EndLocalStorage` invalidates aliases to local storage independently of whether
+  the local owns counted contents.
+- `RequireAvailableSource`, `ConsumeSource`, and `ResetSource` track whether the
+  whole local owner may be used after transfer and reinitialization.
+- Contained-reference operations attach, load, select, and store referent slots.
+  They must preserve the actual target and invalidation history, not merely the
+  wrapper's identity.
 
-## 4. Improve digit writing without changing rounding
+Source availability, alias validity, and holder occupancy remain separate facts.
+Resetting a consumed variable does not revive an old alias. Moving its holder does
+not run the finalizer that releasing the holder would run. Naming the operations
+makes these differences visible without changing their implementation.
 
-Audit the shared decimal block writer taught in the Ryu construction. Its caller supplies a block fitting
-at most nine decimal digits and a requested width. For zero width, do nothing.
-Otherwise save the old buffer length, resize once by the width, and fill only the
-new suffix from right to left with `value % 10`, then `value / 10`. This preserves
-leading zeroes and the existing prefix. Acquire no element address before resize.
-Constant division also gives the native optimizer a simpler operation than a
-changing divisor. Keep the numerical rounding algorithms and tables unchanged.
+A mechanical replacement still needs checking. One attempted substitution matched
+an operation-number prefix and produced malformed names for larger codes. A
+reversible textual transformation alone did not catch that error. Validate the
+resulting enum members, compile, and compare normalized executable code before
+relying on behavioral tests.
 
-Scientific formatting likewise reuses its rounded digit owner, as taught at its construction point. Finish all carry and
-exponent decisions before changing its layout. Compute space for sign, first
-digit, optional decimal point, and fractional digits; resize before indexed writes.
-Move retained digits backwards so overlapping destinations cannot destroy unread
-source digits. Write the sign and decimal point, fill requested zero padding, and
-append the exponent. Return this owner instead of allocating a second output
-buffer and copying into it. Precision zero, negative values, carry into a new
-exponent, and padding exercise different offsets and must be tested separately.
+## 3. Extract the per-function analysis without copying its state
 
-The library's Chapter 4 and Chapter 5 teach these algorithms at their construction
-points. Historical array-copy workarounds are not current language semantics.
-The rounded significant-digit count and final formatted length remain distinct
-facts even when `len` itself is inexpensive.
+The lifetime operation receives the current SemanticAnalysis, function symbol,
+checked body, and interprocedural summary tables. The summary tables remain the
+same mutable objects across calls. Replacing them with copies would change
+convergence even if each individual function appeared to work.
 
-## 5. Make unsafe tests actually observe results
+Preserve its two uses: summary discovery and final validation. Discovery reports
+whether summaries grew; validation uses the converged information to diagnose
+unsafe paths. Keep optional checking hooks and the failure behavior intact rather
+than introducing a second checking pipeline.
 
-Tests that put all meaningful work inside `assert` become vacuous under unsafe.
-Use explicit mismatch output and exact expected stdout to observe valid results in
-both modes. Keep tests of assertion erasure as assertions: their purpose differs.
-Also remove invalid unsafe executions that expect a deliberately omitted guard.
-Keep the corresponding safe failure and inspect unsafe generated code instead.
-Never replace an intended diagnostic with “any nonzero exit,” which could accept
-a crash. Update reported case counts when test selection changes.
+Keep independent helpers with their contracts and explicit inputs. Implement the
+operations declared in Common without depending on implementation-only sibling
+vocabulary. Matching partial declarations and framework imports were mechanics
+of the original C# extraction, not requirements for the Lyric implementation.
 
-The focused graders below use independent Python integers for wide multiplication,
-force the portable C path with `-U__SIZEOF_INT128__`, check left-to-right argument
-markers, test native-driver optimization forwarding, and inspect preprocessed
-allocation guards. The allocation fake replaces only malloc/realloc with null
-results. In safe and unsafe modes, the real emitted helpers must reject size
-overflow before allocation and report nonzero allocation failure before publishing
-storage. An exit observer checks that a failed reserve leaves the original
-descriptor unchanged; zero-sized requests require no allocator call. Both native
-O0 and O2 are exercised. This does not simulate every allocator or experimentally
-exhaust class-handle space; the caller-side capacity checks also require source
-review.
+There is a subtle C# consequence. A local helper that always throws can contribute
+to the compiler's local control-flow reasoning. After extracting that helper into
+an ordinary method, one caller no longer satisfied definite-assignment analysis.
+The correction was an explicit unreachable throw after the diagnostic call,
+matching an existing pattern. It did not invent a default semantic value or change
+the diagnostic. Do not silence such a failure with fabricated initialization.
 
-## 6. Build and run the focused checks
+## 4. Separate graph construction from solving at the right scale
 
-These are historical Edition 1 commands; publish the reconciled Lyric invocation
-at chapter entry without dropping the existing checks. In this original recipe,
-set DOTNET to your installed SDK executable. These commands assume dependencies
-were restored during prerequisite setup. They build one configuration and finish
-all its consumers before building the other. Graders remove their temporary files.
-Every command must exit zero; read each reported count, not merely the shell's last
-status. Keep `set -e` so a failed setup cannot be masked by a later success.
+After graph construction records the normal-fallthrough FunctionExit, run the
+solver phase. Explicit return paths already have their own exits. Its worklist
+and per-node arrays remain temporary state of this per-function analysis, with
+one authoritative set of graph tables. Preserve that lifetime and access boundary;
+a captured local function is not required.
+
+Why not extract another class or a many-argument method? The solver region reads
+35 surrounding values and uses nine helpers. Some helpers also publish ordered
+interprocedural obligations. A service bag would obscure these relationships and
+create a misleading independent component. The original C# local function gave the phase a
+name and bounded its working state without pretending its graph was independent.
+The Lyric construction preserves that cohesion without requiring closures.
+
+Preserve the solver body, joins, iteration, and operation handling during this
+step. This is not an opportunity to change the fixed-point algorithm, optimize
+storage, or alter conservative rejection behavior. A newly discovered correctness
+problem requires its own agreed correction, not an undocumented refactoring fix.
+
+For interprocedural summary convergence, alternate forward and reverse complete
+sweeps of the existing function order. Continue until a complete sweep changes
+no summary. The original Ryu integration demonstrated that forward-only sweeps
+propagated information slowly through deep helper chains. Alternating direction
+keeps the same authoritative summaries and conservative result without adding
+a dependency scheduler. This is the measured scheduling correction from Chapter
+28, not permission to change joins, local graph solving, or diagnostic timing.
+
+## 5. Make interprocedural convergence an explicit phase
+
+After all function bodies and concrete layouts have been checked, call the
+interprocedural phase with the analysis and the function-to-body map. This phase
+creates the summary tables, repeatedly analyzes functions until those summaries
+stop growing, prepares transitive restrictions, and performs final validation.
+
+Keep the table identities and order unchanged. In particular, the absence of an
+established returning path is not an identity replacement: prematurely publishing
+an unchanged target could contaminate recursive or forward-call summaries.
+Contained-reference exit information includes invalidation causes and expiration,
+not only target paths. Initializer graphs use result positions rather than handles
+from a particular graph build.
+
+The phase remains inside the existing semantic failure boundary. Extracting it
+must not publish partial success, reorder diagnostics, or bypass rollback. Its
+only required outer inputs are the analysis and checked bodies; its finalizer and
+relationship preparation state stays inside the phase.
+
+Finish with a source-seam review. Move comments with the operations they explain.
+A block-reachability comment left above a void generator-loop checker was misleading
+even though every executable statement still worked; it belongs above the boolean
+block-checking operation. Remove unused imports only after checking actual uses.
+
+## Extend the responsibility map beyond checking
+
+Inspect large handwritten operations throughout the compiler, rather than treating
+line count as a limit or the checker as the only problem. Generated Unicode data
+is a different case: its size represents pinned language data, not tangled control
+flow. Preserve that data and its acceptance rules.
+
+### Separate structural validation from opcode contracts
+
+The IR already declares two independent operations in Common: `ValidateStructure`
+and `ValidateOperations`. The first validates membership, ownership, and control-flow
+shape; the second validates typed opcode contracts. Keep those responsibilities
+separate. The original extraction used `IR/StructuralValidation.cs` and
+`IR/Validation.cs`; those filenames are historical. Both operations belong to the
+same `IrProgram`; do not
+introduce a validator object, duplicate program state, or change validation order.
+Compare the moved body and remaining operation before testing both valid IR and
+intentionally invalid ownership cases.
+
+### Separate program assembly from function lowering
+
+`LowerIr` assembles the program and retains the failure handler responsible for
+cleaning up a partially built result. `LowerFunction` implements one function's
+storage selection, expression scheduling, and cleanup. Its temporary state belongs
+inside that invocation, not in a shared lowering context.
+
+Check the function's complete dependencies before extraction. Here the function
+body has no outer-state captures and needs only the stateless unsupported-diagnostic
+helper. Declare both operations in Common and implement them in
+`IR/FunctionLowering.cs`, retaining the original parameter list and execution order.
+The diagnostic operation is named `UnsupportedLowering` to distinguish its role.
+Do not move error recovery into individual expression helpers or release an owner
+at a different point merely to make extraction easier. Compare the bodies, then
+exercise IR validation, ownership, emitted C, and local ownership transfers.
+
+### Name discovery before emitting layouts
+
+An emitter's sections are not automatically independent modules. This emitter
+shares an output buffer, generated names, and layout inventories. Passing a bundle
+of those facts to new objects would hide rather than remove the dependencies.
+
+Within the existing emitter, separate `DiscoverAggregateLayouts` from
+`AggregateLayouts`. The discovery phase follows all required roots, including
+native signatures that may be unused by ordinary code. It assigns names and fills
+the same per-invocation inventories. Keep its visited sets local to that phase.
+The emission phase calls discovery first, then writes forward declarations and
+complete definitions in the previously established order.
+
+Discovery follows arrays and native pointers to find required types. Complete
+C definition ordering follows inline aggregate components instead: a pointer can
+refer to an incomplete declared type. Confusing those traversals can reject legal
+indirection or emit a field before its layout exists. Preserve traversal order
+exactly because it also determines generated names. Check both ordinary aggregate
+emission and native struct/header and pointer cases.
+
+### Leave coupled operations together when that is clearer
+
+A helper's immediate captures do not describe its full dependency chain. Type-hint
+lookup reaches type reading, which in turn reaches layout readiness and generic
+specialization. Moving the first helper alone does not create an independent phase.
+Similarly, parser operations share cursor and backtracking state, and native-name
+encoding is already cohesive with its naming operation. Do not extract these merely
+to shorten a file. Record the dependency-based decision, not a claim that their
+current organization can never improve.
+
+## Exercises and completion contract
+
+Start from the accepted Chapter 26 implementation and preserve its public behavior.
+Review and, where necessary, correct the responsibility boundaries above without changing language rules,
+diagnostics, ownership, or evaluation order. Keep Common declarations separate
+from implementations and retain one authoritative analysis state.
+
+For each needed extraction, record its actual inputs and dependencies, compare the moved body,
+build, and run focused lifetime/transfer checks. Inspect operation producers and
+consumers together. Review the final source map as a reader: can you find body
+checking, convergence, graph construction, and solving without reconstructing the
+whole checker?
+
+The required retained verification is:
+
+1. `make test` for Chapters 1–15 in Debug and Release.
+2. The complete shell matrix in [Chapter 26's grader contract](../graders/ch25/README.md),
+   including both compiler configurations, four runtime layouts, intended refusals,
+   and allocation observations at C O0/O2.
+3. The four suites in the [retained grader contract](../graders/fixit-copy/README.md):
+   `focused`, `later`, `layouts`, and `model-syntax`.
+
+The linked command blocks are historical C# invocation recipes. At chapter entry,
+reconcile their invocation with the accepted Lyric predecessor while preserving
+the listed checks and their purposes; do not invent a replacement launcher here.
+Use the resulting public commands with your own compiler, public-grader, and
+candidate paths. The original blocks document differing invocation interfaces. The retained runner takes a fresh results directory and
+writes individual command logs and exits; it does not build the compiler or hash
+inputs for you. Build before running it, freeze inputs during each campaign, and
+record source and compiler hashes before and after. A complete receipt containing
+failed checks is not a pass.
+
+All existing behavioral checks remain retained. No chapter-only exemption or
+source-layout gate is introduced here. Expected refusals must produce their
+specified diagnostics, not a crash or arbitrary nonzero exit. Source review,
+independent reconstruction, and human use are separate from these automated checks.
+
+## Take it for a Spin
+
+This historical Edition 1 walkthrough uses an already built Chapter 27 compiler with its adjacent
+standard library. It creates a disposable native program, runs it, and removes the
+workspace. It needs Python 3, the existing .NET SDK, and a working C compiler; it
+performs no network access or installation. Set DOTNET and COMPILER to your own
+absolute paths first. Adapt this invocation at chapter entry for the Lyric
+candidate; no such invocation has been verified here. The program demonstrates unchanged default borrowing and
+explicit-copy independence, not a performance result.
 
 ```sh
 set -eu
-: "${DOTNET:?Set DOTNET to the installed .NET 10 dotnet executable}"
-ROOT="$PWD"
-for configuration in Debug Release; do
-    DOTNET_GENERATE_ASPNET_CERTIFICATE=false "$DOTNET" build compiler/Lyric.csproj \
-        -c "$configuration" --no-restore --nologo --tl:off
-    DLL="$ROOT/compiler/bin/$configuration/net10.0/Lyric.dll"
-    python3 graders/ch27/allocation_guards.py "$DOTNET" "$DLL"
-    python3 graders/ch27/precondition_guards.py "$DOTNET" "$DLL"
-    python3 graders/ch27/optimization.py --dotnet "$DOTNET" --compiler "$DLL"
-    python3 graders/ch27/wide_multiply.py --dotnet "$DOTNET" --compiler "$DLL"
-done
-```
-
-These are focused checks, not cumulative acceptance. Run the retained Chapters
-1–15 campaign, Chapter 25 ownership matrix, later/layout/model-syntax regressions,
-and Ryu numerical/allocation campaigns serially with frozen source and grader
-inputs. Rebuilding campaigns cannot promise unchanged DLL hashes; consumers of a
-finished build should freeze those hashes too. Record complete receipts and logs.
-Use the following public runners after the focused checks. The Chapter 25
-[matrix instructions](../graders/ch25/README.md) contain the complete shell block;
-run that block between the cumulative command and the retained consumers below.
-It rebuilds both configurations. Do not run these campaigns concurrently.
-
-```sh
-make test CHAPTER=15 DOTNET="$DOTNET"
-```
-
-After the Chapter 25 matrix finishes, retain receipts in a fresh directory:
-
-```sh
-set -eu
-: "${DOTNET:?Set DOTNET to the installed .NET 10 dotnet executable}"
-ROOT="$PWD"
-EVIDENCE=$(mktemp -d)
-printf 'Retained evidence: %s\n' "$EVIDENCE"
-for suite in focused later layouts model-syntax; do
-    python3 graders/fixit-copy/regressions.py --suite "$suite" \
-        --candidate "$ROOT" --dotnet "$DOTNET" --output "$EVIDENCE/$suite"
-done
-for configuration in Debug Release; do
-    python3 third_party/ryu/graders/run_all.py --dotnet "$DOTNET" \
-        --compiler "$ROOT/compiler/bin/$configuration/net10.0/Lyric.dll" \
-        --candidate "$ROOT/third_party/ryu/src" \
-        --receipts "$EVIDENCE/ryu-$configuration"
-done
-```
-
-The retained suites currently contain 23, 114, 112, and 39 commands; each Ryu
-campaign contains 53 checks, including allocation behavior in all four layouts.
-Require zero exits, complete passing manifests, and every referenced log. Ryu's
-runner records its own candidate/grader input hashes; separately freeze compiler
-and remaining campaign inputs as described above. Preserve this evidence directory
-for inspection, then remove it deliberately when it is no longer needed. These
-commands do not install or publish anything. The completed Chapter 27 verification
-and its acceptance boundary are summarized in Section 9.
-
-## 7. Practical walkthrough
-
-This historical Edition 1 walkthrough follows the Release build above. Adapt its
-invocation at chapter entry for the Lyric candidate. The script compiles a valid full-width product
-through the native driver in default safe mode and optimized unsafe mode. Checks
-are outside assertions so both executions must do the arithmetic. The expected
-product of two maximum words has low word 1 and high word `2^64-2`.
-
-```sh
-set -eu
-: "${DOTNET:?Set DOTNET to the installed .NET 10 dotnet executable}"
-DLL="$PWD/compiler/bin/Release/net10.0/Lyric.dll"
-WORK=$(mktemp -d)
-trap 'rm -rf "$WORK"' EXIT HUP INT TERM
-cat > "$WORK/main.ly" <<'LYRIC'
+: "${DOTNET:?Set DOTNET to the dotnet executable}"
+: "${COMPILER:?Set COMPILER to the built Lyric.dll}"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cat > "$work/main.ly" <<'LYRIC'
 func main() {
-    let (low, high) = mul_wide_u64(18446744073709551615, 18446744073709551615)
-    if low != 1 { println("bad low") }
-    if high != 18446744073709551614 { println("bad high") }
-    println("wide ok")
+    let owner = [10i32, 20i32]
+    let alias = owner
+    let independent = copy owner
+    alias[0] = 30i32
+    assert(owner[0] == 30i32)
+    assert(independent[0] == 10i32)
 }
 LYRIC
-printf 'wide ok\n' > "$WORK/expected"
-"$DOTNET" "$DLL" "$WORK/main.ly" -o "$WORK/safe"
-"$WORK/safe" > "$WORK/actual" 2> "$WORK/errors"
-cmp "$WORK/expected" "$WORK/actual"
-test ! -s "$WORK/errors"
-"$DOTNET" "$DLL" "$WORK/main.ly" -O3 --unsafe -o "$WORK/lean"
-"$WORK/lean" > "$WORK/actual" 2> "$WORK/errors"
-cmp "$WORK/expected" "$WORK/actual"
-test ! -s "$WORK/errors"
+"$DOTNET" "$COMPILER" "$work/main.ly" -o "$work/program"
+"$work/program"
+printf 'Borrow and copy behavior preserved.\n'
 ```
 
-The shell removes its disposable directory on exit. Successful output comparison
-proves these two executions, not every product or every optimization combination;
-the graders provide the broader oracle and mode coverage. Human walkthrough
-acceptance remains a separate event.
+Expected output is exactly `Borrow and copy behavior preserved.` followed by a
+newline, with successful compilation and program exit. The native program itself
+is silent. A nonzero exit prevents the success message. Human walkthrough acceptance
+remains a separate decision.
 
-## 8. Interpret measurements narrowly
+## Verification status
 
-Measure baseline and candidate in the same session with the same compiler,
-native reference sources, input set, optimization flags, repeats, and sample
-count. Pass O2 to both Lyric emission and C compilation. Otherwise a comparison
-may accidentally measure default shadow-stack instrumentation. Preserve hashes
-and checksums; matching checksums alone do not replace numerical oracles.
+In Edition 1, the expanded implementation and construction teaching were completed. Final
+frozen-input campaigns passed: `make test` Chapters 1–15 in Debug and Release,
+the published Chapter 26 configuration/layout and allocation matrix, and all
+288 retained commands (23 focused, 114 later, 112 layouts, 39 model-syntax).
+All 227 frozen retained-campaign inputs, including both compiler DLLs, were
+unchanged. Focused extraction checks and final evidence paths are recorded in the
+[development record](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch26-development.md).
 
-The development experiments found a binary64 core benefit from wide multiplication,
-then a block-writing benefit and another scientific-buffer benefit. Fixed formatting
-did not improve from the scientific-only change. Scientific formatting remained
-slower than the native owned-result wrapper; the earlier improver's experimental
-near-parity result was not reproduced. Allocation counts describe instrumented
-generated calls, not total process memory or a universal leak proof. Detailed
-session numbers and retained artifact paths belong in the development record,
-not as portable performance promises in the language contract.
+These regressions support behavior preservation; they are not an exhaustive
+equivalence proof. The reviews and executed practical walkthrough described below
+cover only the earlier checker slice, not the subsequent validator, lowering, and
+emitter work. No additional reviewers or student trial were authorized. Bill accepted the expanded chapter text and walkthrough, then explicitly
+authorized a local commit. This does not extend the scope of the earlier reviews.
 
-
-## 9. Verified evidence and acceptance boundary
-
-The original Edition 1 final serial verification passed:
-
-- Cumulative Chapters 1–15 with Debug and Release compilers; all 257 frozen inputs remained unchanged.
-- The published Chapter 25 matrix: both compiler configurations, four runtime layouts, static refusals, and allocation checks at C O0 and O2.
-- All 288 retained commands: focused 23, later 114, layouts 112, model-syntax 39.
-- Ryu's complete 53-check campaign with each Debug and Release compiler, including four layouts, numerical oracles, and allocation checks.
-
-The retained and Ryu consumers used frozen source and compiler binaries. Every
-recorded check exit and log was audited. The public focused commands and native
-walkthrough also passed for both configurations. Setup failures in external
-campaign wrappers were corrected separately; passing stages were audited from
-saved evidence rather than needlessly rerun.
-
-The development record contains receipt locations and the failed setup attempts.
-Bill subsequently accepted the compiler chapter and its walkthrough, as recorded
-in the development history. The later Ryu follow-up was verified and approved for a scoped commit, but no separate human walkthrough was reported for that follow-up.
-No new independent review or student reconstruction was performed. None of these
-receipts establishes Edition 2 verification or human acceptance.
-
-
-## Historical precision reciprocal follow-up
-
-These Edition 1 measurements precede the adopted workspace follow-up described
-above; they are not the final workspace performance-gate result.
-
-The precision converter's final remainder calculation now uses an exact reciprocal
-instead of four dependent reductions. Ryu Chapter 5 teaches the full-domain proof,
-column carries, and why the low 32 quotient bits suffice; no public arithmetic
-contract is narrowed. The expanded independent oracle covers 11,236 products.
-Debug and Release each passed all 53 Ryu checks, plus unsafe/O3 precision arithmetic
-in all four layouts per configuration, with frozen-input hashes verified.
-
-A separate unsafe/O3 comparison (both compilation stages, 2,000 repetitions,
-nine randomized measured samples after warmup) reduced median fixed-format time
-from 75.935 to 68.466 ms and scientific time from 42.047 to 38.146 ms: 9.8% and
-9.3% less time respectively. Complete owned results still took 1.36 times and
-1.49 times the native C wrapper's time. Checksums matched and all 55 timing
-inputs remained unchanged. These are workload-specific measurements of the
-reciprocal change, not universal performance guarantees or evidence attributing
-the remaining gap to allocation or output assembly. Numerical correctness comes
-from the independent oracle campaign, not the timing checksums.
+For that earlier slice, `make test` passed
+Chapters 1–15 in Debug and Release. The Chapter 26 matrix passed with unchanged
+source inputs, followed by all 288 retained commands (23 focused, 114 later,
+112 layouts, and 39 model/syntax) with unchanged source and compiler DLL hashes.
+The corrected practical walkthrough passed with exact output and empty stderr.
+One independent code review and one text review are complete. Neither found a
+required implementation or construction-teaching correction; the text review's
+stale review-status wording has been corrected here. No independent student
+reconstruction was performed. The later human acceptance of the expanded chapter
+is recorded above; it does not broaden the earlier reviews. This edition places
+the construction lessons at their earlier teaching points and retains this
+integration audit. These historical receipts do not verify an Edition 2 compiler
+or constitute Edition 2 human acceptance.

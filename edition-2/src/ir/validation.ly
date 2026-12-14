@@ -90,6 +90,25 @@ func ir_cleanup_matches(next: IrNode?, method: SemanticSymbol, receiver: IrNode)
         next!.operands.get_count() == 1u64 && next!.operands.get_first()!.definition.get_parent() == receiver)
 }
 
+func ir_match_cleanup_roles(owner: SemanticSymbol, receiver: IrNode, var next: IrNode?, detach: bool) -> bool {
+    var current = owner.roles.get_first()
+    while current != null {
+        let endpoint = current!
+        if (endpoint.role is ParticipantRole.Child) == detach {
+            let fragment = semantic_fragment(endpoint)
+            if fragment != null {
+                if !ir_cleanup_matches(next, fragment!, receiver) {
+                    return false
+                }
+                let call: IrNode = next!
+                next = call.parent.get_next()
+            }
+        }
+        current = endpoint.concrete.get_next()
+    }
+    return true
+}
+
 func ir_valid_destruction(function: IrFunction, owner: SemanticSymbol) -> bool {
     let first = function.body.get_child()!.children.get_first()
     if first == null || !(first!.kind is Local) || first!.symbol.get_parent() != null {
@@ -110,48 +129,32 @@ func ir_valid_destruction(function: IrFunction, owner: SemanticSymbol) -> bool {
         let call: IrNode = next!
         next = call.parent.get_next()
     }
-    var detach = true
-    while true {
-        var current = owner.roles.get_first()
-        while current != null {
-            let endpoint = current!
-            if (endpoint.role is ParticipantRole.Child) == detach {
-                let fragment = semantic_fragment(endpoint)
-                if fragment != null {
-                    if !ir_cleanup_matches(next, fragment!, receiver) {
-                        return false
-                    }
-                    let call: IrNode = next!
-                    next = call.parent.get_next()
-                }
-            }
-            current = endpoint.concrete.get_next()
-        }
-        if !detach {
-            break
-        }
-        detach = false
+    // Detach as child before cleaning up the remaining roles.
+    if !ir_match_cleanup_roles(owner, receiver, next, true) {
+        return false
+    }
+    if !ir_match_cleanup_roles(owner, receiver, next, false) {
+        return false
     }
     let members = owner.member_scope.get_child()!
     var index = members.fields.get_length()
     while index != 0u64 {
         index -= 1u64
         let field = members.fields.get_at(index)
-        if semantic_managed_handle(field) || !semantic_owned_contents(field.semantic_type!) {
-            continue
+        if !semantic_managed_handle(field) && semantic_owned_contents(field.semantic_type!) {
+            if (next == null || !(next!.kind is SelectField) || next!.symbol.get_parent() != field ||
+                next!.operands.get_first()!.definition.get_parent() != receiver) {
+                return false
+            }
+            let place: IrNode = next!
+            next = place.parent.get_next()
+            if (next == null || !ir_matches_release(next!.kind, field.semantic_type!) ||
+                next!.operands.get_first()!.definition.get_parent() != place) {
+                return false
+            }
+            let release: IrNode = next!
+            next = release.parent.get_next()
         }
-        if (next == null || !(next!.kind is SelectField) || next!.symbol.get_parent() != field ||
-            next!.operands.get_first()!.definition.get_parent() != receiver) {
-            return false
-        }
-        let place: IrNode = next!
-        next = place.parent.get_next()
-        if (next == null || !ir_matches_release(next!.kind, field.semantic_type!) ||
-            next!.operands.get_first()!.definition.get_parent() != place) {
-            return false
-        }
-        let release: IrNode = next!
-        next = release.parent.get_next()
     }
     // ReclaimObject already checks the owner and slot. No suffix can follow return.
     if next == null || !(next!.kind is ReclaimObject) {
@@ -185,7 +188,7 @@ func ir_validate_structure(function: IrFunction) -> Result<unit> {
     // root, no child can occur twice. Count the walk to exclude detached drafts.
     var visited = 0u64
     var node: IrNode = root
-    while true {
+    do {
         if node.function.get_parent() != function || !ir_valid_shape(node) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR operation placement"))
         }
@@ -211,16 +214,15 @@ func ir_validate_structure(function: IrFunction) -> Result<unit> {
         let first = node.children.get_first()
         if first != null {
             node = first!
-            continue
+        } else {
+            while node != root && node.parent.get_next() == null {
+                node = node.parent.get_parent()!
+            }
+            if node != root {
+                node = node.parent.get_next()!
+            }
         }
-        while node != root && node.parent.get_next() == null {
-            node = node.parent.get_parent()!
-        }
-        if node == root {
-            break
-        }
-        node = node.parent.get_next()!
-    }
+    } while node != root
     if visited != function.nodes.get_count() {
         return Result<unit>.Err(Status.error(StatusCode.Internal, "Detached IR draft"))
     }
@@ -228,22 +230,6 @@ func ir_validate_structure(function: IrFunction) -> Result<unit> {
 }
 
 func ir_valid_shape(node: IrNode) -> bool {
-    let target = node.target.get_parent()
-    if node.kind is Break || node.kind is Continue {
-        if target == null || !(target!.kind is While) {
-            return false
-        }
-        var enclosing = node.parent.get_parent()
-        while enclosing != null && enclosing != target {
-            let ancestor: IrNode = enclosing!
-            enclosing = ancestor.parent.get_parent()
-        }
-        if enclosing == null {
-            return false
-        }
-    } else if target != null {
-        return false
-    }
     let parent = node.parent.get_parent()
     if node.kind is Region {
         return parent == null || parent!.kind is If || parent!.kind is While

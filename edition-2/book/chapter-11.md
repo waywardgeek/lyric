@@ -168,7 +168,7 @@ let value:typeof(source)=7
 
 This is valid because querying the declared type does not read uninitialized storage. A later evaluated read of `source` still fails definite-assignment checking. Similarly, asking for an expired reference's type does not access its target or make the reference valid again.
 
-Use the real expression checker. In `semantic_query`, save `analysis.unevaluated`, set it, and open an assignment frame. Capture the expression result before propagating failure. Finish the frame as if neither branch continued, then restore the previous mode. Suppress uninitialized reads and contributions to enclosing loop writes and transfer edges, not checks of names, writable storage, loop targets or operand types. IR never visits the operand, so it contributes no runtime storage effects.
+Use the real expression checker. In `semantic_query`, save `analysis.unevaluated`, set it, and open an assignment frame. Capture the expression result before propagating failure. Finish the frame as if neither branch continued, then restore the previous mode. Suppress uninitialized reads and contributions to enclosing loop writes, not checks of names, writable storage or operand types. IR never visits the operand, so it contributes no runtime storage effects.
 
 A parameter annotation can contain `typeof(if true { 1 } else { 2 })`. There is no enclosing body yet. Let the usual block checker accept an absent function context; reject a return without a target. Do not expose earlier parameters or assert that every value choice must have a function.
 
@@ -212,7 +212,7 @@ Borrow analysis must visit only the selected block. Reuse its outgoing-result sn
 
 Do not manufacture a boolean condition and lower `matchtype` as an `If`. Neither the subject nor the unselected blocks belong in executable IR.
 
-Lower the selected block directly into the enclosing execution region. Save the current boundary of that region's owner list. While lowering the arm, register locals and temporaries normally. This allows ordinary `return`, `break`, and `continue` cleanup to see all currently live holders.
+Lower the selected block directly into the enclosing execution region. Save the current boundary of that region's owner list. While lowering the arm, register locals and temporaries normally. This allows ordinary `return` cleanup to see all currently live holders.
 
 On normal completion, preserve the outgoing result holder before dropping the other arm-local holders. Preserve the stable holder itself; do not replace it with a transient `Move` consumed more than once. A transfer and the storage holding its result have different ownership contracts. Remove the arm's ownership suffix and retain the surviving result in the enclosing region. Apply any already-validated widening at the ordinary result boundary. Unit selection still executes selected statements and cleans up their values.
 

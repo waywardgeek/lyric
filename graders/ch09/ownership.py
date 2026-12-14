@@ -28,12 +28,12 @@ COUNTED = """value class Counter {
 """
 
 CASES = [
-    ('array-condition-eager-later-break', 'func yes(a:[i32])->bool { return a[0]>0 }; func use()->i32 { var n=0; while (if n==2 { break } else { true }) == yes([1]) { n+=1 }; return n }', 2),
-    ('array-condition-eager-continue', 'func yes(a:[i32])->bool { return a[0]>0 }; func use()->i32 { var n=0; while (if n<2 { n+=1; continue } else { false }) == yes([1]) {}; return n }', 2),
-    ('array-condition-eager-bypass', 'func yes(a:[i32])->bool { return a[0]>0 }; func use()->i32 { var n=0; while (if n==0 { break } else { true }) == yes([1]) { n+=1 }; return n }', 0),
-    ('array-condition-bypass', 'func yes(a:[i32])->bool { return a[0]>0 }; func use()->i32 { var n=0; while (if n==0 { break } else { true }) && yes([1]) { n+=1 }; return n }', 0),
-    ('array-condition-break', 'func use()->i32 { var n=0; while if true { let a=[7]; n=a[0]; break } else { false } {}; return n }', 7),
-    ('array-condition-continue', 'func use()->i32 { var n=0; while if n<2 { let a=[1]; n+=a[0]; continue } else { false } {}; return n }', 2),
+    ('array-condition-eager-later-break', 'func yes(a:[i32])->bool { return a[0]>0 }; func use()->i32 { var n=0; while (if n==2 { return n } else { true }) == yes([1]) { n+=1 }; return n }', 2),
+    ('array-condition-eager-continue', 'func yes(a:[i32])->bool { return a[0]>0 }; func use()->i32 { var n=0; do { let a=[1]; n+=a[0] } while if n<2 { true } else { false == yes([1]) }; return n }', 2),
+    ('array-condition-eager-bypass', 'func yes(a:[i32])->bool { return a[0]>0 }; func use()->i32 { var n=0; while (if n==0 { return n } else { true }) == yes([1]) { n+=1 }; return n }', 0),
+    ('array-condition-bypass', 'func yes(a:[i32])->bool { return a[0]>0 }; func use()->i32 { var n=0; while (if n==0 { return n } else { true }) && yes([1]) { n+=1 }; return n }', 0),
+    ('array-condition-break', 'func use()->i32 { var n=0; while if true { let a=[7]; n=a[0]; return n } else { false } {}; return n }', 7),
+    ('array-condition-continue', 'func use()->i32 { var n=0; do { let a=[1] } while n<2 { n+=a[0] }; return n }', 2),
     ('array-condition-return', 'func use()->i32 { while if true { let a=[9]; return a[0] } else { false } {}; return 0 }', 9),
     ('counted-object-array-push', COUNTED+'func use()->i32 { let c=Counter(7); var a:[Counter]=[]; a.reserve(4); a.push(c); a.resize(0); return c.n }', 7),
     ('counted-object-array-replace', COUNTED+'func use()->i32 { var a=[Counter(7)]; a[0]=Counter(9); return a[0].n }', 9),
@@ -114,12 +114,12 @@ CASES = [
     ('branch', 'func choose(b:bool)->[i32] { return if b { [1,2] } else { [3] } }; func use()->u64 { let a=choose(true); let b=choose(false); return len(a)+len(b) }', 3),
     ('early-return', 'func choose(b:bool)->[i32] { let a=[1,2]; if b { let unused=[3]; return copy a }; return [4] }; func use()->u64 { let a=choose(true); let b=choose(false); return len(a)+len(b) }', 3),
     ('loop-repeat', 'func use()->u64 { var i:u64=0; while i<3 { let a=[1,2]; i+=len(a) }; return i }', 4),
-    ('loop-break', 'func use()->u64 { while true { let a=[1,2]; break }; return 7 }', 7),
-    ('loop-continue', 'func use()->u64 { var i:u64=0; while i<3 { let a=[1]; i+=len(a); continue }; return i }', 3),
+    ('loop-break', 'func use()->u64 { while true { let a=[1,2]; return 7 }; return 7 }', 7),
+    ('loop-continue', 'func use()->u64 { var i:u64=0; while i<3 { let a=[1]; i+=len(a) }; return i }', 3),
     ('loop-return', 'func use()->u64 { let outer=[1]; while len([1,2])>0 { let a=[3]; return len(a)+len(outer) }; return 0 }', 2),
-    ('loop-nested-return', 'func use()->u64 { while len([1])>0 { let a=[2]; while len([3])>0 { let b=[4]; if true { return len(a)+len(b) } }; break }; return 0 }', 2),
-    ('loop-false', 'func use()->u64 { while len([1])==0 { let a=[2]; break }; return 5 }', 5),
-    ('loop-nested', 'func use()->u64 { var i:u64=0; while i<2 { let a=[1]; var j:u64=0; while len([2])>j { let b=[3]; j+=1; continue }; i+=len(a) }; return i }', 2),
+    ('loop-nested-return', 'func use()->u64 { while len([1])>0 { let a=[2]; while len([3])>0 { let b=[4]; if true { return len(a)+len(b) } }; return 0 }; return 0 }', 2),
+    ('loop-false', 'func use()->u64 { while len([1])==0 { let a=[2]; return 0 }; return 5 }', 5),
+    ('loop-nested', 'func use()->u64 { var i:u64=0; while i<2 { let a=[1]; var j:u64=0; while len([2])>j { let b=[3]; j+=1 }; i+=len(a) }; return i }', 2),
 ]
 
 class Exit(Exception):
@@ -402,26 +402,12 @@ def execute(document, expected_objects=None, expected_hooks=None):
                     try:
                         region(roles['Condition'])
                     except Exit as result:
-                        # Break exits the loop; continue reevaluates its condition.
-                        # Return and outer-loop transfers belong to their enclosing region.
-                        if result.kind == 'Break' and result.value == ident:
-                            break
-                        if result.kind == 'Continue' and result.value == ident:
-                            continue
                         if result.kind != 'Yield':
                             raise
                         condition = result.value
                     if not condition:
                         break
-                    try:
-                        region(roles['Body'])
-                    except Exit as result:
-                        if result.kind not in ('Break', 'Continue') or result.value != ident:
-                            raise
-                        if result.kind == 'Break':
-                            break
-            elif kind in ('Break', 'Continue'):
-                raise Exit(kind, n['target'])
+                    region(roles['Body'])
             elif kind == 'If':
                 role = 'Then' if get(operands[0]) else 'Else'
                 branch = next(i for i in n['children'] if nodes[i]['role'] == role)
@@ -493,8 +479,15 @@ def main():
                             completed_arguments = set()
                             for i in node['children']:
                                 current = nodes[i]
-                                if current['kind'] == 'Store':
-                                    initialized.add(current['operands'][0])
+                                if current['kind'] in ('Store', 'Move'):
+                                    holder = current['operands'][0]
+                                    # A completed call only borrowed the old contents.
+                                    completed_arguments.discard(holder)
+                                    if current['kind'] == 'Store':
+                                        initialized.add(holder)
+                                    else:
+                                        # Cleanup of the empty source cannot release the destination.
+                                        initialized.discard(holder)
                                 elif current['kind'] == 'Call':
                                     completed_arguments.update(current['operands'])
                                 elif current['kind'] == 'FreeArray':

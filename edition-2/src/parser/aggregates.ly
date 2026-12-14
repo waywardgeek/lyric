@@ -21,18 +21,18 @@ func parse_variant(source: SourceFile, var state: ParseState) -> Result<SyntaxNo
     let fields_start = parse_current(source, state).span.start
     if parse_take(source, state, PARSE_OPEN_PAREN) {
         let fields = parse_wrapper(source, state, SyntaxKind.VariantFields)
-        while !parse_at(source, state, PARSE_CLOSE_PAREN) {
-            let field_token = parse_current(source, state)
-            parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
-            let field = parse_leaf(field_token, SyntaxKind.VariantField)
-            parse_expect(source, state, PARSE_COLON)?
-            let field_type = parse_type(source, state, true)?
-            field.children.append(field_type)
-            parse_finish_span(source, state, field, field_token.span.start)
-            fields.children.append(field)
-            if !parse_take(source, state, PARSE_COMMA) {
-                break
-            }
+        if !parse_at(source, state, PARSE_CLOSE_PAREN) {
+            do {
+                let field_token = parse_current(source, state)
+                parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
+                let field = parse_leaf(field_token, SyntaxKind.VariantField)
+                parse_expect(source, state, PARSE_COLON)?
+                let field_type = parse_type(source, state, true)?
+                field.children.append(field_type)
+                parse_finish_span(source, state, field, field_token.span.start)
+                fields.children.append(field)
+            } while (parse_take(source, state, PARSE_COMMA) &&
+                !parse_at(source, state, PARSE_CLOSE_PAREN))
         }
         parse_expect(source, state, PARSE_CLOSE_PAREN)?
         parse_finish_span(source, state, fields, fields_start)
@@ -66,13 +66,10 @@ func parse_aggregate(source: SourceFile, var state: ParseState,
     let bases_start = parse_current(source, state).span.start
     if is_interface && parse_take(source, state, DECL_EXTENDS) {
         let bases = parse_wrapper(source, state, SyntaxKind.Extends)
-        while true {
+        do {
             let base = parse_requirement(source, state)?
             bases.children.append(base)
-            if !parse_take(source, state, PARSE_COMMA) {
-                break
-            }
-        }
+        } while parse_take(source, state, PARSE_COMMA)
         parse_finish_span(source, state, bases, bases_start)
         declaration.children.append(bases)
     }
@@ -148,8 +145,8 @@ func parse_aggregate_body(source: SourceFile, var state: ParseState,
             parse_skip_separators(source, state)
         } else {
             let separated = parse_member_separator(source, state)
-            if !separated && !is_enum {
-                break
+            if !separated && !is_enum && !parse_at(source, state, ST_CLOSE) {
+                return Result<SyntaxNode>.Err(parse_failure(source, state))
             }
         }
     }

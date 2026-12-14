@@ -627,19 +627,16 @@ func semantic_product_rows(rows: [SyntaxNode?], width: u64, column: u64,
     var matched = false
     while start < len(rows) {
         let cell: SyntaxNode? = rows[start + column]
-        if cell == null {
-            var index = 0u64
-            while index < arity {
-                split.push(null)
-                index += 1
-            }
-        } else {
-            let test: SyntaxNode = cell!
-            if variant != null && test.binding.get_child()!.symbol.get_parent() != variant {
-                start += width
-                continue
-            }
-            if arity != 0u64 {
+        if (cell == null || variant == null ||
+            cell!.binding.get_child()!.symbol.get_parent() == variant) {
+            if cell == null {
+                var index = 0u64
+                while index < arity {
+                    split.push(null)
+                    index += 1
+                }
+            } else if arity != 0u64 {
+                let test: SyntaxNode = cell!
                 var arguments: SyntaxNode = test
                 if variant != null {
                     arguments = test.children.get_last()!
@@ -651,12 +648,12 @@ func semantic_product_rows(rows: [SyntaxNode?], width: u64, column: u64,
                     child = part.parent.get_next()
                 }
             }
-        }
-        matched = true
-        var tail = column + 1u64
-        while tail < width {
-            split.push(rows[start + tail])
-            tail += 1
+            matched = true
+            var tail = column + 1u64
+            while tail < width {
+                split.push(rows[start + tail])
+                tail += 1
+            }
         }
         start += width
     }
@@ -718,13 +715,12 @@ func semantic_covered(rows: [SyntaxNode?], width: u64) -> bool {
     while member != null {
         let variant = member!
         member = variant.scope.get_next()
-        if !(variant.kind is SymbolKind.Variant) {
-            continue
-        }
-        split.truncate(0u64)
-        let arity = variant.member_scope.get_child()!.fields.get_length()
-        if !semantic_product_rows(rows, width, column, variant, arity, split) {
-            return false
+        if variant.kind is SymbolKind.Variant {
+            split.truncate(0u64)
+            let arity = variant.member_scope.get_child()!.fields.get_length()
+            if !semantic_product_rows(rows, width, column, variant, arity, split) {
+                return false
+            }
         }
     }
     return true
@@ -862,15 +858,14 @@ func semantic_unwrap(node: SyntaxNode) -> SyntaxNode {
 
 func semantic_enclosing_function(scope: SemanticScope) -> SemanticSymbol? {
     var current: SemanticScope? = scope
-    var function: SemanticSymbol? = null
     while current != null {
-        function = current!.function.get_parent()
+        let function = current!.function.get_parent()
         if function != null {
-            break
+            return function
         }
         current = current!.lexical_parent.get_parent()
     }
-    return function
+    return null
 }
 
 func semantic_value_choice(analysis: SemanticAnalysis, source: SourceFile,
@@ -913,16 +908,20 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
         current = body.children.get_first()
     }
     var continues = true
-    while current != null || resume != null {
-        if current == null {
-            current = resume
-            resume = null
+    do {
+        // Skip separators only after the preceding expression saw its raw successor.
+        while ((current == null && resume != null) ||
+            (current != null && current!.kind is SyntaxKind.DiscardResult)) {
+            if current == null {
+                current = resume
+                resume = null
+            } else {
+                current = current!.parent.get_next()
+            }
         }
+    } while current != null {
         let statement: SyntaxNode = current!
         current = statement.parent.get_next()
-        if statement.kind is SyntaxKind.DiscardResult {
-            continue
-        }
         if !continues {
             return Result<bool>.Err(semantic_unsupported(analysis, source, statement))
         }
@@ -962,14 +961,7 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
             }
             While => {
                 semantic_while(analysis, source, scope, function, statement)?
-            }
-            Break => {
-                semantic_loop_transfer(analysis, source, function, statement, LoopStep.Break)?
-                continues = false
-            }
-            Continue => {
-                semantic_loop_transfer(analysis, source, function, statement, LoopStep.Back)?
-                continues = false
+                continues = statement.semantic_continues
             }
             If => {
                 continues = semantic_if(analysis, source, scope, function, statement, expected, tail)?
@@ -1011,38 +1003,6 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
     return Result<bool>.Ok(continues)
 }
 
-// Resolve the nearest lexical loop, including transfers in a value-if condition.
-// Syntax ancestry is authoritative; no copied active-loop stack is needed.
-func semantic_loop_transfer(analysis: SemanticAnalysis, source: SourceFile,
-    function: SemanticSymbol?, node: SyntaxNode, step: LoopStep) -> Result<unit> {
-    var current: SyntaxNode? = node.parent.get_parent()
-    while current != null {
-        let ancestor: SyntaxNode = current!
-        if ancestor.kind is SyntaxKind.While {
-            // A query checks the transfer target but contributes no runtime edge.
-            if analysis.unevaluated {
-                return Result<unit>.Ok(())
-            }
-            var parent: SyntaxNode? = ancestor.parent.get_parent()
-            while parent != null {
-                let enclosing: SyntaxNode = parent!
-                if enclosing.kind is SyntaxKind.Block {
-                    return loop_step(enclosing.block_scope.get_parent()!, source, step)
-                }
-                parent = enclosing.parent.get_parent()
-            }
-        }
-        current = ancestor.parent.get_parent()
-    }
-    let spelling = if step is LoopStep.Break { "break" } else { "continue" }
-    var location = node
-    if function != null {
-        location = function!.declaration.get_child()!
-    }
-    return Result<unit>.Err(semantic_error(analysis, source,
-        semantic_position(source, location), 315u32, f"{spelling} requires an enclosing loop."))
-}
-
 func semantic_while(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, function: SemanticSymbol?, node: SyntaxNode) -> Result<unit> {
     loop_step(scope, source, LoopStep.Begin)?
@@ -1055,25 +1015,38 @@ func semantic_while(analysis: SemanticAnalysis, source: SourceFile,
         }
         Ok(_) => {}
     }
-    return loop_step(scope, source, LoopStep.Finish)
+    return Result<unit>.Ok(())
 }
 
 func semantic_while_body(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, function: SemanticSymbol?, node: SyntaxNode) -> Result<unit> {
-    let condition: SyntaxNode = node.children.get_first()!
-    let body: SyntaxNode = condition.parent.get_next()!
+    // Only enclosing bindings have loop frames. A prefix introduces fresh
+    // locals each time, visible through both the test and the successful body.
+    let first: SyntaxNode = node.children.get_first()!
+    var condition: SyntaxNode = first
+    var iteration = scope
+    if first.kind is SyntaxKind.Block {
+        let reaches_test = semantic_block(analysis, source, scope, function, first, null, false)?
+        iteration = first.block_scope.get_parent()!
+        condition = first.parent.get_next()!
+        node.semantic_continues = reaches_test
+    } else {
+        node.semantic_continues = true
+    }
     let table = analysis.compilation.get_parent()!.types.get_parent()!
     let boolean = canonical_type(table, ScalarKind.Bool)
-    let fact = semantic_expression(analysis, source, scope, condition, boolean)?
+    let fact = semantic_expression(analysis, source, iteration, condition, boolean)?
     semantic_require_type(analysis, source, condition, boolean, fact.semantic_type)?
     loop_step(scope, source, LoopStep.Condition)?
-    let continues = semantic_block(analysis, source, scope, function, body, null, false)?
-    if continues {
-        loop_step(scope, source, LoopStep.Back)?
+    let body = condition.parent.get_next()
+    var continues = true
+    if body != null {
+        continues = semantic_block(analysis, source, iteration, function, body!, null, false)?
     }
-    // Conservatively retain a false-condition exit even for a literal true.
-    node.semantic_continues = true
-    return Result<unit>.Ok(())
+    if node.semantic_continues && continues {
+        return loop_step(scope, source, LoopStep.Repeat)
+    }
+    return loop_step(scope, source, LoopStep.Finish)
 }
 
 // Check methods and top-level functions through the same body path. The
@@ -1189,10 +1162,6 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
         var current: SyntaxNode? = source.syntax_root!.children.get_first()
         while current != null {
             let declaration: SyntaxNode = current!
-            if declaration.kind is SyntaxKind.DiscardResult {
-                current = declaration.parent.get_next()
-                continue
-            }
             if declaration.kind is SyntaxKind.Class || declaration.kind is SyntaxKind.Struct {
                 var next_member: SyntaxNode? = declaration.children.get_first()
                 while next_member != null {

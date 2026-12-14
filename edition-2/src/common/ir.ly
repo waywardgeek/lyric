@@ -3,7 +3,7 @@ alias std.relations as relations
 
 // Structured execution. A field Place resolves its storage at use, unlike an Address. Yield completes a region, not a function.
 enum IrKind {
-    Region, If, While, Break, Continue, Return, Yield,
+    Region, If, While, Return, Yield,
     Constant, Local, Borrow, AddressOf, SelectIndex, SelectTuple, SelectStruct, SelectField, Load, Store, Call, CallInitializer, NewObject, DestroyObject, ReclaimObject,
     Unary, Binary, Convert, NullHandle, WrapNullable, UnwrapNullable,
     Copy, Move, Ref, Unref, MembershipRetain, MembershipRelease, NewTuple, NewStruct, EnumValue, EnumIs, EnumPayload,
@@ -101,7 +101,6 @@ relation relations.DoublyLinkedList<IrFunction:nodes, IrNode:function> owns
 relation relations.DoublyLinkedList<IrFunction:in_flight, IrNode:pending_pass> refs
 relation relations.OneToOne<IrFunction:body, IrNode:body_owner> refs
 relation relations.DoublyLinkedList<IrNode:children, IrNode:parent> refs
-relation relations.DoublyLinkedList<IrNode:transfers, IrNode:target> refs
 // Temporary local lifetime analysis: a storage root has its still-valid
 // interior selections. Both participants remain owned by the function.
 relation relations.DoublyLinkedList<IrNode:selections, IrNode:storage_root> refs
@@ -129,7 +128,6 @@ func ir_function(program: IrProgram, declaration: SemanticSymbol) -> Result<unit
 func ir_body(function: IrFunction, root: IrNode) -> Result<unit>
 func ir_append(parent: IrNode, child: IrNode) -> Result<unit>
 func ir_select(node: IrNode, symbol: SemanticSymbol) -> Result<unit>
-func ir_target(transfer: IrNode, loop: IrNode) -> Result<unit>
 func ir_operand(consumer: IrNode, definition: IrNode) -> Result<unit>
 // Redirect in place, including repair of an unresolved input.
 func ir_redirect(operand: IrOperand, definition: IrNode) -> Result<unit>

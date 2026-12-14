@@ -50,38 +50,38 @@ func parse_function(source: SourceFile, var state: ParseState,
     let parameters_start = parse_position(source, state)
     parse_expect(source, state, PARSE_OPEN_PAREN)?
     let parameters = parse_wrapper(source, state, SyntaxKind.Parameters)
-    while !parse_at(source, state, PARSE_CLOSE_PAREN) {
-        let parameter_start = parse_position(source, state)
-        var access: SyntaxNode? = null
-        if (parse_at(source, state, ST_VAR) ||
-            parse_at(source, state, TYPE_CONST)) {
-            access = parse_leaf(parse_current(source, state), SyntaxKind.Modifier)
-            state.index = state.index + 1u64
-        }
-        let token = parse_current(source, state)
-        let self_parameter = parse_at(source, state, FUN_SELF)
-        if !self_parameter && !parse_identifier(source, state) {
-            return Result<SyntaxNode>.Err(parse_failure(source, state))
-        }
-        state.index = state.index + 1u64
-        let parameter = parse_leaf(token, SyntaxKind.Parameter)
-        if access != null || !self_parameter || parse_at(source, state, PARSE_COLON) {
-            parse_expect(source, state, PARSE_COLON)?
-            let annotation = parse_type(source, state, true)?
-            if access != null {
-                let parameter_access: SyntaxNode = access!
-                parameter_access.children.append(annotation)
-                parse_finish_span(source, state, parameter_access, parameter_start)
-                parameter.children.append(parameter_access)
-            } else {
-                parameter.children.append(annotation)
+    if !parse_at(source, state, PARSE_CLOSE_PAREN) {
+        do {
+            let parameter_start = parse_position(source, state)
+            var access: SyntaxNode? = null
+            if (parse_at(source, state, ST_VAR) ||
+                parse_at(source, state, TYPE_CONST)) {
+                access = parse_leaf(parse_current(source, state), SyntaxKind.Modifier)
+                state.index = state.index + 1u64
             }
-        }
-        parse_finish_span(source, state, parameter, parameter_start)
-        parameters.children.append(parameter)
-        if !parse_take(source, state, PARSE_COMMA) {
-            break
-        }
+            let token = parse_current(source, state)
+            let self_parameter = parse_at(source, state, FUN_SELF)
+            if !self_parameter && !parse_identifier(source, state) {
+                return Result<SyntaxNode>.Err(parse_failure(source, state))
+            }
+            state.index = state.index + 1u64
+            let parameter = parse_leaf(token, SyntaxKind.Parameter)
+            if access != null || !self_parameter || parse_at(source, state, PARSE_COLON) {
+                parse_expect(source, state, PARSE_COLON)?
+                let annotation = parse_type(source, state, true)?
+                if access != null {
+                    let parameter_access: SyntaxNode = access!
+                    parameter_access.children.append(annotation)
+                    parse_finish_span(source, state, parameter_access, parameter_start)
+                    parameter.children.append(parameter_access)
+                } else {
+                    parameter.children.append(annotation)
+                }
+            }
+            parse_finish_span(source, state, parameter, parameter_start)
+            parameters.children.append(parameter)
+        } while (parse_take(source, state, PARSE_COMMA) &&
+            !parse_at(source, state, PARSE_CLOSE_PAREN))
     }
     parse_expect(source, state, PARSE_CLOSE_PAREN)?
     parse_finish_span(source, state, parameters, parameters_start)
@@ -113,18 +113,18 @@ func parse_closure(source: SourceFile, var state: ParseState) -> Result<SyntaxNo
     let closure = parse_wrapper(source, state, SyntaxKind.Closure)
     parse_expect(source, state, PARSE_OPEN_PAREN)?
     let parameters = parse_wrapper(source, state, SyntaxKind.Parameters)
-    while !parse_at(source, state, PARSE_CLOSE_PAREN) {
-        let parameter_token = parse_current(source, state)
-        parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
-        let parameter = parse_leaf(parameter_token, SyntaxKind.Parameter)
-        parse_expect(source, state, PARSE_COLON)?
-        let parameter_type = parse_type(source, state, true)?
-        parameter.children.append(parameter_type)
-        parse_finish_span(source, state, parameter, parameter.span.start)
-        parameters.children.append(parameter)
-        if !parse_take(source, state, PARSE_COMMA) {
-            break
-        }
+    if !parse_at(source, state, PARSE_CLOSE_PAREN) {
+        do {
+            let parameter_token = parse_current(source, state)
+            parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
+            let parameter = parse_leaf(parameter_token, SyntaxKind.Parameter)
+            parse_expect(source, state, PARSE_COLON)?
+            let parameter_type = parse_type(source, state, true)?
+            parameter.children.append(parameter_type)
+            parse_finish_span(source, state, parameter, parameter.span.start)
+            parameters.children.append(parameter)
+        } while (parse_take(source, state, PARSE_COMMA) &&
+            !parse_at(source, state, PARSE_CLOSE_PAREN))
     }
     parse_expect(source, state, PARSE_CLOSE_PAREN)?
     parse_finish_span(source, state, parameters, start)

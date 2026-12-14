@@ -52,7 +52,7 @@ Each has `kind` (`Source` or `Destruction`), `name`, document-wide `symbolId`,
 - `literal`: decimal integer, `true`/`false`, or null (including unit).
 - `bytes`: numeric byte payload for a literal NewArray; empty for other nodes.
 - `children`: ordered structural children; `operands`: ordered definition IDs.
-- `target`: actual loop ID for break/continue; otherwise null.
+- `target`: null at this stage. Loops have no jump targets.
 
 Node IDs have meaning only within one function. Symbol IDs are document-wide.
 All IDs are output labels, not
@@ -71,8 +71,8 @@ argument, return and branch-result boundaries are explicit Convert/widen operati
 If consumes a boolean operand, executes only its Then or Else region, and receives
 that region's Yield value if it continues. A returning/transferring arm does not
 yield. Short-circuit boolean operations use the same structure. While has Condition
-and Body regions: Condition yields a boolean on every test, Body repeats on ordinary
-completion, continue repeats the test, and break exits its actual target loop.
+and Body regions: Condition yields a boolean on every test, true selects Body, and normal body
+completion repeats Condition. False exits the loop.
 Function Return differs from region Yield. A for-loop vocabulary exists, but the
 current semantic language subset does not yet admit for-loops; this refactor does
 not add them.
@@ -124,11 +124,9 @@ capture and explicit cleanup. Reference arguments forward selected addresses.
 No optimization removes empty-holder cleanup yet.
 
 A true while condition keeps its holders through the selected body. Explicit cleanup
-follows the body on a normal backedge and precedes break/continue. The false-condition
-path releases its holders before yielding false. Cleanup is not unconditional after
-the loop: a condition break may bypass later holder definitions entirely. An empty
-holder can be cleaned harmlessly; a nonexistent holder cannot. Return releases all
-enclosing body and condition scopes. Nested-loop transfers clean only exited scopes.
+follows the body on a normal backedge. The false path releases its holders before
+yielding false. Return releases all active scopes, including outer loops, but
+only holders already defined. An empty holder is not a nonexistent holder.
 The grader has a 10,000-node execution budget and rejects overwriting a live holder
 on another iteration. Structural checks prevent premature true-path cleanup.
 
@@ -207,7 +205,7 @@ A consumer owns each ordered operand occurrence. Removing its producer leaves
 an unresolved slot, not a shorter argument list. Reject unresolved uses even
 when a shorter variadic call would be legal. Check both ends of every link.
 Structure checks require complete arena/tree membership, live operand definitions,
-implemented region shapes, and enclosing-loop transfer targets. Operation checks
+implemented region shapes, and correct placement of terminators. Operation checks
 require arity, result categories, typed results, and appropriate storage operands.
 Exact types are required across Load, AddressOf, Copy, Move and alias Borrow;
 Store requires a value of the selected storage's exact type. NewArray requires
@@ -256,9 +254,9 @@ The execution pass requires definitions before reachable uses. Branch-local defi
 remain private; the explicit If result becomes available on continuing paths. Loop
 condition definitions remain available to the body and after the loop only when
 all relevant exits execute them. Lowering releases condition holders in the false
-condition arm, not unconditionally after the loop: a condition break can bypass
-later holder definitions. True conditions retain holders through the body. Break exits intersect with the false-condition
-exit; continue paths do not exit the loop. Body-only definitions do not escape. Reachable function exits require Return, and branch/condition
+condition arm. True conditions retain holders through the body. Only a failed
+test reaches normal loop exit. Return cleans the active holders at its own site.
+Body-only definitions do not escape. Reachable function exits require Return, and branch/condition
 exits require Yield unless control transfers elsewhere. Loop bodies may fall through.
 Unreachable suffixes still receive structure/type checks, but not execution-order checks.
 The iterative walk and queued completions do not recurse through nested regions.
@@ -266,7 +264,8 @@ The iterative walk and queued completions do not recurse through nested regions.
 The execution pass separately tracks pending Move results. Consumption follows
 an operand's ownership role, not an incomplete opcode whitelist. Owning array
 construction elements and owning region Yield operands consume explicit Move
-results, as do owning stores, pushes, returns and, in Chapter 9, counted-scalar call arguments.
+results, as do owning stores, pushes, and returns.
+Counted scalar arguments borrow a handle protected by the caller.
 Ordinary aggregate call arguments borrow; primitive scalar elements and Boolean loop
 condition yields do not consume ownership transfers. No additional opcode is
 needed to express these rules. A consuming operand removes its pending transfer.
@@ -274,8 +273,8 @@ For an owning Yield, consume its result before checking the region's remaining
 pending transfers. Return must leave none; Yield cannot abandon a
 transfer created within that region, although inherited transfers may remain
 pending for a later enclosing-region consumer. Continuing branches merge pending
-obligations; terminated branches do not. Loop conditions, backedges, break and
-continue preserve the transfers pending at loop entry. Transfers created during
+obligations; terminated branches do not. Loop conditions and backedges
+preserve the transfers pending at loop entry. Transfers created during
 an iteration must therefore be consumed before leaving or repeating it. These are
 structured-IR contracts, not constant-condition reasoning or general ownership
 proofs. Ordinary calls evaluate arguments before generating their transfers.

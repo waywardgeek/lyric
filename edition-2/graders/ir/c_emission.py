@@ -27,8 +27,8 @@ CASES = [
     ('assertion', 'func fail() { assert(false) }; func main() { fail() }', 2, True),
     # Originally a mixed-path ABI check; both bodies now use IR emission.
     ('mixed-body', 'func identity(x:i32)->i32 { return x }; func main() { assert(identity(17)==17) }', 2, False),
-    ('condition-break', 'func use()->i32 { var x:i32=0; while if x==2 { break } else { true } { x+=1 }; return x }; func main() { assert(use()==2) }', 2, False),
-    ('condition-continue', 'func use()->i32 { var x:i32=0; var bodies:i32=0; while if x<2 { x+=1; continue } else { x<4 } { bodies+=1; x+=1 }; return bodies }; func main() { assert(use()==2) }', 2, False),
+    ('condition-break', 'func use()->i32 { var x:i32=0; do { if x==2 { return x }; x+=1 } while x<4; return x }; func main() { assert(use()==2) }', 2, False),
+    ('condition-continue', 'func use()->i32 { var x:i32=0; var bodies:i32=0; do { x+=1 } while x<3 { bodies+=1 }; return bodies }; func main() { assert(use()==2) }', 2, False),
     ('condition-return', 'func use()->i32 { while if true { return 9 } else { false } {}; return 0 }; func main() { assert(use()==9) }', 2, False),
     ('recursive-branch', 'func use(n:i32)->i32 { if n==0 { return 1 }; return n*use(n-1) }; func main() { assert(use(5)==120) }', 2, False),
     ('branch-value', 'func use(b:bool)->i32 { return if b { 3 } else { 4 } }; func main() { assert(use(true)==3); assert(use(false)==4) }', 2, False),

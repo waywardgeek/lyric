@@ -662,7 +662,7 @@ internal sealed partial class Compilation
                     or IrKind.Load or IrKind.Store or IrKind.Call or IrKind.CallInitializer or IrKind.Return
                     or IrKind.NullHandle or IrKind.NullPointer or IrKind.WrapNullable or IrKind.UnwrapNullable
                     or IrKind.Unary or IrKind.Binary or IrKind.Convert
-                    or IrKind.If or IrKind.While or IrKind.Yield or IrKind.Break or IrKind.Continue
+                    or IrKind.If or IrKind.While or IrKind.Yield
                     or IrKind.Scope or IrKind.Leave
                     or IrKind.NewArray or IrKind.Copy or IrKind.Move or IrKind.FreeArray
                     or IrKind.NewTuple or IrKind.SelectTuple or IrKind.DropTuple
@@ -890,10 +890,9 @@ internal sealed partial class Compilation
                     Region(Part(node, IrRole.Condition), loop + "_test");
                     return;
                 }
-                if (node.Kind is IrKind.Break or IrKind.Continue or IrKind.Leave)
+                if (node.Kind == IrKind.Leave)
                 {
-                    string suffix = node.Kind == IrKind.Continue ? "_condition" : "_exit";
-                    Line($"goto {labels[node.Target!]}{suffix};");
+                    Line($"goto {labels[node.Target!]}_exit;");
                     return;
                 }
                 if (node.Kind == IrKind.Yield)

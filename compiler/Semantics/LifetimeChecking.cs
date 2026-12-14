@@ -120,7 +120,6 @@ internal sealed partial class Compilation
         const int classDestruction = -2;
         HashSet<int> indexedFieldDestinations = new();
         List<int> frontier = new();
-        Stack<(int Header, int Exit, int CleanupDepth)> loopEdges = new();
         Dictionary<GeneratorExpansion, (int Exit, int CleanupDepth)> generatorEdges = new();
         // Temporary ownership frames follow lexical/control-transfer exits.
         List<(List<int> Holders, List<SemanticSymbol> Storage)> cleanupFrames =
@@ -3366,13 +3365,11 @@ internal sealed partial class Compilation
                                 graph[edge].Next.Add(arrayExit);
                             }
                             frontier = branch;
-                            loopEdges.Push((arrayHeader, arrayExit, cleanupFrames.Count));
                             BuildBlock(statement.ChildAt(2), arrayPattern: statement.ChildAt(0), arrayTarget: backing);
                             foreach (int back in frontier)
                             {
                                 graph[back].Next.Add(arrayHeader);
                             }
-                            loopEdges.Pop();
                             frontier = new() { arrayExit };
                             Cleanup(statement, arrayCleanup);
                             cleanupFrames.RemoveAt(cleanupFrames.Count - 1);
@@ -3395,22 +3392,10 @@ internal sealed partial class Compilation
                         break;
                     case SyntaxKind.Yield:
                         GeneratorExpansion yielding = statement.ExpansionOwner!;
-                        var boundary = generatorEdges[yielding];
                         BuildExpression(statement.ChildAt(0));
                         MoveAggregate(statement.ChildAt(0));
-                        List<int> consumerEntry = frontier;
-                        frontier = new();
-                        int resume = Event(statement, LifetimeOperation.Join, -1);
-                        frontier = consumerEntry;
-                        loopEdges.Push((resume, boundary.Exit, cleanupFrames.Count));
                         BuildBlock(yielding.Site!.ChildAt(2), entryPattern: yielding.Site.ChildAt(0),
                             entrySubject: statement.ChildAt(0));
-                        loopEdges.Pop();
-                        foreach (int end in frontier)
-                        {
-                            graph[end].Next.Add(resume);
-                        }
-                        frontier = new() { resume };
                         break;
                     case SyntaxKind.While:
                         int header = Event(statement, LifetimeOperation.Join, -1);
@@ -3419,9 +3404,13 @@ internal sealed partial class Compilation
                         int exit = Event(statement, LifetimeOperation.Join, -1);
                         frontier = before;
                         int conditionCleanup = cleanupFrames.Count;
-                        loopEdges.Push((header, exit, conditionCleanup));
                         cleanupFrames.Add((new(), new()));
-                        BuildExpression(statement.ChildAt(0));
+                        int testIndex = statement.ChildCount() - 2;
+                        if (testIndex == 1)
+                        {
+                            BuildBlock(statement.ChildAt(0), sharesCleanup: true);
+                        }
+                        BuildExpression(statement.ChildAt(testIndex));
                         List<int> conditionFrontier = new(frontier);
                         // The false path leaves the condition scope without
                         // entering the body. Keep its cleanup effects off the
@@ -3432,38 +3421,14 @@ internal sealed partial class Compilation
                             graph[condition].Next.Add(exit);
                         }
                         frontier = conditionFrontier;
-                        BuildBlock(statement.ChildAt(1));
+                        BuildBlock(statement.ChildAt(testIndex + 1));
                         Cleanup(statement, conditionCleanup);
                         foreach (int back in frontier)
                         {
                             graph[back].Next.Add(header);
                         }
                         cleanupFrames.RemoveAt(cleanupFrames.Count - 1);
-                        loopEdges.Pop();
                         frontier = new() { exit };
-                        break;
-                    case SyntaxKind.Break:
-                    case SyntaxKind.Continue:
-                        var loop = loopEdges.Peek();
-                        int transferDepth = loop.CleanupDepth;
-                        if (statement.Kind == SyntaxKind.Break)
-                        {
-                            foreach (var generatorEdge in generatorEdges.Values)
-                            {
-                                if (loop.Exit == generatorEdge.Exit)
-                                {
-                                    transferDepth = generatorEdge.CleanupDepth;
-                                    break;
-                                }
-                            }
-                        }
-                        Cleanup(statement, transferDepth);
-                        int transfer = statement.Kind == SyntaxKind.Break ? loop.Exit : loop.Header;
-                        foreach (int previous in frontier)
-                        {
-                            graph[previous].Next.Add(transfer);
-                        }
-                        frontier = new();
                         break;
                     case SyntaxKind.Return:
                         if (statement.ExpansionOwner is GeneratorExpansion returningProducer)

@@ -15,7 +15,6 @@ internal enum SyntaxKind
     Binary,
     Binding,
     Block,
-    Break,
     Byte,
     Call,
     Capability,
@@ -25,7 +24,6 @@ internal enum SyntaxKind
     // Policy-selected relationship teardown; never an ordinary callable method.
     DestructorFragment,
     Closure,
-    Continue,
     Dictionary,
     DiscardResult,
     Endpoint,

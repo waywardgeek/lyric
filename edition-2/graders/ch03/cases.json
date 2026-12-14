@@ -322,7 +322,7 @@
   },
   {
     "id": "locals-and-control",
-    "source": "func work() {\nlet x = 1\nvar y: i32\ny += x\nwhile ready { break }\nfor Some(item), index in items.iter() { continue }\nfor (a, b) in pairs { yield a }\nlet value = if ready { load() } else { return }\nreturn\n}",
+    "source": "func work() {\nlet x = 1\nvar y: i32\ny += x\nwhile ready { return }\nfor Some(item), index in items.iter() { return }\nfor (a, b) in pairs { yield a }\nlet value = if ready { load() } else { return }\nreturn\n}",
     "accept": true,
     "expression": false
   },
@@ -364,7 +364,7 @@
   },
   {
     "id": "header-parenthesized-record",
-    "source": "func f() { if (Point { x: 1 }) { return }; while ({\"a\": 1}) { break } }",
+    "source": "func f() { if (Point { x: 1 }) { return }; while ({\"a\": 1}) { return } }",
     "accept": true,
     "expression": false
   },
@@ -893,7 +893,7 @@
     "accept": false
   },
   {
-    "source": "func f() { for ref item in items { continue } }",
+    "source": "func f() { for ref item in items { return } }",
     "accept": true,
     "id": "for-reference-elements"
   },

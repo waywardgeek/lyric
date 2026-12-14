@@ -16,7 +16,7 @@ CASES = [
     ('short-or', 'func right()->bool { return false }; func use(b:bool)->bool { return b || right() }', 'short'),
     ('value-if', 'func use(b:bool)->i32 { return if b { 3 } else { 4 } }', 'if'),
     ('else-if', 'func later()->bool { return true }; func use(b:bool)->i32 { return if b { 1 } else if later() { 2 } else { 3 } }', 'else-if'),
-    ('loop', 'func use(n:i32)->i32 { var x:i32=0; while x<n { x+=1; if x==2 { continue }; if x==4 { break } }; return x }', 'loop'),
+    ('loop', 'func use(n:i32)->i32 { var x:i32=0; do { let following = x+1 } while x<n { x=following; if x==4 { return x } }; return x }', 'loop'),
     ('compound', 'func later()->i32 { return 1 }; func use()->i32 { var x:i32=3; x+=later(); return x }', 'compound'),
     ('widen', 'func use(x:u8)->u32 { return x }', 'widen'),
     ('cast', 'func use(x:i32)->u8 { return x !as u8 }', 'cast'),
@@ -79,8 +79,8 @@ def verify(doc, kind, name):
         assert {n['role'] for n in children(loop)} == {'Condition', 'Body'}
         condition = next(n for n in children(loop) if n['role'] == 'Condition')
         assert children(condition)[-1]['kind'] == 'Yield'
-        assert all(n['target'] == loop['id'] for n in of('Break') + of('Continue'))
-        assert len(of('Break')) == len(of('Continue')) == 1
+        assert any(n['operator'] == '+' for n in children(condition))
+        assert not of('Break') and not of('Continue')
     elif kind == 'compound':
         call_pos = next(i for i,n in enumerate(ordered) if n['kind'] == 'Call')
         assert ordered[call_pos - 1]['kind'] == 'Load'
@@ -96,8 +96,8 @@ def verify(doc, kind, name):
 # Small independent evaluator of the published scalar inspection contract. It
 # follows child order, not arena/ID order; each call gets distinct local storage.
 class Transfer(Exception):
-    def __init__(self, kind, value=None, target=None):
-        self.kind, self.value, self.target = kind, value, target
+    def __init__(self, kind, value=None):
+        self.kind, self.value = kind, value
 
 def evaluate(doc, function_name, arguments):
     functions = {f['name']: f for f in doc['functions']}
@@ -173,25 +173,13 @@ def evaluate(doc, function_name, arguments):
                         region(condition)
                         raise AssertionError('Loop condition failed to yield')
                     except Transfer as transfer:
-                        # Condition transfers obey the same loop target as body transfers.
-                        if transfer.kind == 'Break' and transfer.target == ident:
-                            break
-                        if transfer.kind == 'Continue' and transfer.target == ident:
-                            continue
                         if transfer.kind != 'Yield':
                             raise
                         if not transfer.value:
                             break
-                    try:
-                        region(body_id)
-                    except Transfer as transfer:
-                        if transfer.target != ident:
-                            raise
-                        if transfer.kind == 'Break':
-                            break
-                        assert transfer.kind == 'Continue'
-            elif kind in ('Yield','Return','Break','Continue'):
-                raise Transfer(kind, args[0] if args else None, node['target'])
+                    region(body_id)
+            elif kind in ('Yield','Return'):
+                raise Transfer(kind, args[0] if args else None)
             else:
                 raise AssertionError('Unimplemented grader operation: '+kind)
         try:
@@ -229,8 +217,8 @@ def execute_cases(doc, name):
         assert evaluate(doc, function, arguments) == expected, (name, arguments, expected)
 
 CASES.extend([
-    ('condition-break', 'func use()->i32 { var x:i32=0; while if x==2 { break } else { true } { x+=1 }; return x }', 'execution'),
-    ('condition-continue', 'func use()->i32 { var x:i32=0; var bodies:i32=0; while if x<2 { x+=1; continue } else { x<4 } { bodies+=1; x+=1 }; return bodies }', 'execution'),
+    ('condition-break', 'func use()->i32 { var x:i32=0; do { if x==2 { return x }; x+=1 } while x<4; return x }', 'execution'),
+    ('condition-continue', 'func use()->i32 { var x:i32=0; var bodies:i32=0; do { x+=1 } while x<3 { bodies+=1 }; return bodies }', 'execution'),
     ('condition-return', 'func use()->i32 { while if true { return 9 } else { false } {}; return 0 }', 'execution'),
     ('branch-return', 'func use(b:bool)->i32 { if b { return 5 }; return 6 }', 'execution'),
     ('recursive', 'func use(n:i32)->i32 { if n==0 { return 1 }; return n*use(n-1) }', 'execution'),

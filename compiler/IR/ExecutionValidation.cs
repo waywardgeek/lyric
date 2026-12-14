@@ -163,14 +163,11 @@ internal sealed partial class IrProgram
                             work.Push(Next);
                         }
                     }
-                    if (node.Kind is IrKind.Break or IrKind.Continue or IrKind.Leave)
+                    if (node.Kind == IrKind.Leave)
                     {
                         Require(pending.SetEquals(boundaryTransfers[node.Target!]),
                             "boundary transfer abandons or consumes pending transfers");
-                        if (node.Kind is IrKind.Break or IrKind.Leave)
-                        {
-                            boundaryExits[node.Target!].Add(new HashSet<IrNode>(available));
-                        }
+                        boundaryExits[node.Target!].Add(new HashSet<IrNode>(available));
                         work.Push(() => finished(false));
                         return;
                     }

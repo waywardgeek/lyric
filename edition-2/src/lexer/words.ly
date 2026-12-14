@@ -5,7 +5,7 @@ const KEYWORDS: [[u8]] = [
     "func", "class", "struct", "enum", "interface", "relation", "destructor",
     "import", "impl", "as", "is", "type", "typeof", "where", "owns", "refs", "ref", "self",
     "from", "true", "false", "null", "pub", "let", "var", "if", "else", "for",
-    "in", "while", "match", "matchtype", "return", "break", "continue", "yield", "extends",
+    "in", "do", "while", "match", "matchtype", "return", "break", "continue", "yield", "extends",
 ]
 const SUFFIXES: [[u8]] = [
     "u16", "u32", "u64", "i16", "i32", "i64", "f32", "f64", "u8", "i8",
@@ -44,12 +44,10 @@ func lex_word(source: SourceFile, var state: LexState,
     var scalars: [u32], var decomposed: [u32], var normalized: [u32]) {
     let start = lex_position(state)
     scalars.truncate(0u64)
-    while state.offset < len(source.bytes) {
-        let scalar = decode(source.bytes, state.offset)
-        if !lex_identifier_continue(scalar.value) {
-            break
-        }
-        scalars.push(scalar.value)
+    do {
+        let scalar = lex_scalar(source, state)
+    } while state.offset < len(source.bytes) && lex_identifier_continue(scalar) {
+        scalars.push(scalar)
         lex_advance(source, state)
     }
     normalize_nfc(scalars, decomposed, normalized)
@@ -79,12 +77,12 @@ func lex_word(source: SourceFile, var state: LexState,
         kind = TokenKind.Discard
     }
     index = 0u64
-    while index < len(KEYWORDS) {
-        if lex_spells(source, start.offset, state.offset - start.offset, KEYWORDS[index]) {
-            kind = TokenKind.Keyword
-            break
-        }
+    while (index < len(KEYWORDS) &&
+        !lex_spells(source, start.offset, state.offset - start.offset, KEYWORDS[index])) {
         index = index + 1u64
+    }
+    if index < len(KEYWORDS) {
+        kind = TokenKind.Keyword
     }
     state.value.truncate(0u64)
     lex_publish(source, state, kind, start, false, 0u64, 0u64)
@@ -108,7 +106,7 @@ func lex_digits(source: SourceFile, var state: LexState) -> bool {
             previous_digit = false
             lex_advance(source, state)
         } else {
-            break
+            return previous_digit
         }
     }
     return previous_digit
@@ -134,7 +132,7 @@ func lex_number(source: SourceFile, var state: LexState, tuple_index: bool) {
     let suffix_start = state.offset
     var suffix_length = 0u64
     var index = 0u64
-    while index < len(SUFFIXES) {
+    while index < len(SUFFIXES) && suffix_length == 0u64 {
         if lex_at(source, state, SUFFIXES[index]) {
             let end = state.offset + len(SUFFIXES[index])
             var boundary = end == len(source.bytes)
@@ -150,7 +148,6 @@ func lex_number(source: SourceFile, var state: LexState, tuple_index: bool) {
                 while state.offset < end {
                     lex_advance(source, state)
                 }
-                break
             }
         }
         index = index + 1u64

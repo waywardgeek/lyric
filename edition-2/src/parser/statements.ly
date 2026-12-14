@@ -9,13 +9,12 @@ const ST_LET: [u8] = "let"
 const ST_VAR: [u8] = "var"
 const ST_IF: [u8] = "if"
 const ST_ELSE: [u8] = "else"
+const ST_DO: [u8] = "do"
 const ST_WHILE: [u8] = "while"
 const ST_FOR: [u8] = "for"
 const ST_IN: [u8] = "in"
 const ST_RETURN: [u8] = "return"
 const ST_YIELD: [u8] = "yield"
-const ST_BREAK: [u8] = "break"
-const ST_CONTINUE: [u8] = "continue"
 const ST_ASSIGNMENTS: [[u8]] = ["=", "+=", "-=", "*=", "/=", "!+=", "!-=", "!*="]
 const ST_DISCARD: [u8] = "_"
 
@@ -156,12 +155,20 @@ func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<S
     if parse_at(source, state, ST_IF) {
         return parse_expression(source, state, 1u64)
     }
-    if parse_take(source, state, ST_WHILE) {
+    let prefixed = parse_take(source, state, ST_DO)
+    if prefixed || parse_take(source, state, ST_WHILE) {
         let loop = parse_wrapper(source, state, SyntaxKind.While)
+        if prefixed {
+            let prefix = parse_block(source, state)?
+            loop.children.append(prefix)
+            parse_expect(source, state, ST_WHILE)?
+        }
         let condition = parse_expression_context(source, state, 1u64, true)?
-        let body = parse_block(source, state)?
         loop.children.append(condition)
-        loop.children.append(body)
+        if !prefixed || parse_at(source, state, ST_OPEN) {
+            let body = parse_block(source, state)?
+            loop.children.append(body)
+        }
         return Result<SyntaxNode>.Ok(loop)
     }
     if parse_take(source, state, ST_FOR) {
@@ -205,15 +212,6 @@ func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<S
             let value = parse_expression(source, state, 1u64)?
             result.children.append(value)
         }
-        return Result<SyntaxNode>.Ok(result)
-    }
-    let token = parse_current(source, state)
-    if parse_take(source, state, ST_BREAK) {
-        let result = parse_wrapper(source, state, SyntaxKind.Break)
-        return Result<SyntaxNode>.Ok(result)
-    }
-    if parse_take(source, state, ST_CONTINUE) {
-        let result = parse_wrapper(source, state, SyntaxKind.Continue)
         return Result<SyntaxNode>.Ok(result)
     }
     let expression = parse_expression(source, state, 1u64)?

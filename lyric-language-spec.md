@@ -312,7 +312,7 @@ The active consolidated syntax draft is [lyric-grammar.peg](lyric-grammar.peg), 
 
 The concrete recommendations in D1–D5 below are adopted. Explicitly open details remain decisions, and D6 remains a proposal. The detailed rules and G01–G60 example expectations are in [grammar-review.md](grammar-review.md); grammar productions alone do not approve additional semantics.
 
-- **D1 — identifiers and keywords.** UTF-8/XID identifiers, required NFC, case sensitivity, ASCII keyword spellings, and standalone `_` are adopted. Hard words are `func class struct enum interface relation destructor import impl as is type where owns refs ref self from true false null pub let var if else for in while match return break continue yield extends`. They cannot be ordinary identifiers. `value`, `final`, `safe`, `field`, `gen`, and `fn` are contextual in their documented syntactic positions and ordinary names elsewhere. The old exceptions permitting hard keywords as identifiers are not retained. The initial Unicode data version is 16.0.0. Name shadowing is prohibited under Section 5.
+- **D1 — identifiers and keywords.** UTF-8/XID identifiers, required NFC, case sensitivity, ASCII keyword spellings, and standalone `_` are adopted. Hard words are `func class struct enum interface relation destructor import impl as is type where owns refs ref self from true false null pub let var if else for in do while match return break continue yield extends`. They cannot be ordinary identifiers. `value`, `final`, `safe`, `field`, `gen`, and `fn` are contextual in their documented syntactic positions and ordinary names elsewhere. The old exceptions permitting hard keywords as identifiers are not retained. The initial Unicode data version is 16.0.0. Name shadowing is prohibited under Section 5.
 - **D2 — literal edges.** Numeric underscores occur singly between digits, never leading, trailing, or consecutive. Ordinary strings exclude raw newlines. Triple strings contain raw text through the first closing triple quote, with no escape processing; trim only leading/trailing ASCII whitespace (U+0009–U+000D and U+0020), not internal indentation. Source-wide character validation precedes trimming, so prohibited controls cannot be hidden in trimmed text. Backtick symbols contain raw text without escapes or boundary trimming; empty symbols denote the canonical interned empty byte string. Unknown punctuation is a lexical diagnostic. Triple f-strings are not included. Ordinary-string Unicode escapes and source-character exclusions remain as specified above.
 - **D3 — generic priority and header/body braces.** Generic-first parsing is adopted. Direct record/dictionary literals are excluded from unparenthesized `if`, `while`, `for ... in`, `match`, and guard headers. Parentheses and call arguments restore ordinary expressions: `match (Point(1, 2)) { ... }`. A body brace cannot be consumed as a direct header literal.
 - **D4 — cast boundaries.** `x as u32 | y` means `(x as u32) | y`; a union target is grouped as `x as (A | B)`. `x as T?` names optional T, while `(x as T)?` applies propagation to a result-producing expression if its type permits it. A dotted target is a qualified type name; use `(x as T).member` for member access after conversion. These parse forms do not authorize arbitrary class/union casts.
@@ -1297,10 +1297,8 @@ In `for item in producer()`, the single-name consumer binding is immutable (let-
 
 ### Consumer control flow
 
-- A `continue` targeting the consuming loop finishes the current consumer body and resumes the generator immediately after `yield`. It does not skip producer code such as the increment in `range`.
-- A `break` targeting the consuming loop stops the entire generated iteration.
-- A `return` in the consumer body returns from the enclosing consumer function, not from a synthetic callback.
-- Control flow in nested consumer loops retains its normal lexical target. Producer-local `break`, `continue`, and `return` retain their producer targets; a producer return ends generation.
+- Normal completion of the consumer body resumes production immediately after `yield`, including any increment and cleanup there.
+- A consumer `return` exits the calling function without resuming the producer. A producer `return` ends only that generation. Both clean up all scopes they leave. These destinations follow the source functions even in nested expansions.
 
 Every exit performs the required cleanup for the scopes it leaves. Ordinary callback substitution without preserving these control-flow targets is not a correct implementation.
 
@@ -1316,7 +1314,7 @@ Separate generic external-method definitions need a precise scope rule when both
 
 ## 7. Control flow and patterns
 
-Blocks introduce lexical scope. `if`, `while`, `for`, `match`, `break`, `continue`, and `return` have structured behavior.
+Blocks introduce lexical scope. `break` and `continue` are reserved words, not statements.
 
 `match` provides conditional extraction through patterns. `if let` and `let-else` are deferred; pattern recognition uses resolved declarations, not capitalization.
 
@@ -1344,7 +1342,19 @@ for item, index in array {
 }
 ```
 
-Conditions have boolean type. A two-variable array loop yields the element followed by its zero-based index. `break` exits the nearest loop; `continue` begins its next iteration. Required cleanup and validity analysis apply on both paths.
+Conditions have boolean type. A two-variable array loop yields the element followed by its zero-based index. The three conditional loop forms are:
+
+```text
+while test { body }
+do { first } while test
+do { first } while test { body }
+```
+
+Each iteration executes `first` if present, then evaluates `test` once. False ends the loop. True executes `body` if present and starts another iteration. A `return` leaves the function without executing the remaining steps.
+
+Immediate declarations in `first` are fresh per iteration and in scope through the test and body, not after the loop. Nested blocks retain ordinary scope. On normal repetition, clean up body locals before first-block locals. On a failed test, clean up the iteration before proceeding past the loop. Ordinary reverse cleanup, result protection and lifetime checks apply on all exits.
+
+Only paths reaching the end of the test contribute to normal loop exit. Definite assignment includes writes guaranteed by the first block and test, never writes that require a successful test. A path reaching another iteration must permit repeating its writes to outer bindings. An ordinary `while` permits zero body executions.
 
 An if-expression requires an else branch and compatible branch result types. With an expected result type, each continuing branch must convert safely to that type; context may type unsuffixed literals but does not change an already-typed operation's width. Without an expected type, equal branch types retain that type. For differing integer branch types, use one existing branch type only if its entire range contains the other's; otherwise require explicit conversion. Do not invent a third wider type. A branch that transfers control instead of producing a value does not contribute a result type. A trailing newline preserves the final expression; a trailing semicolon discards it and leaves unit on a continuing branch:
 
@@ -1374,7 +1384,7 @@ let radius = match shape {
 }
 ```
 
-`match` is the single conditional pattern-binding construct. Both statement and value matches are exhaustive; write `_ => {}` for intentional inaction. A value-producing match can initialize an ordinary local while a failure arm returns, breaks, or continues as permitted by its surrounding context. Only continuing arms contribute to the result type. Use distinct arm-local and enclosing-local names under the no-shadowing rule. Multiple extracted results can be returned as a tuple.
+`match` is the single conditional pattern-binding construct. Both statement and value matches are exhaustive; write `_ => {}` for intentional inaction. A value-producing match can initialize an ordinary local while a failure arm returns from the function. Only continuing arms contribute to the result type. Use distinct arm-local and enclosing-local names under the no-shadowing rule. Multiple extracted results can be returned as a tuple.
 
 `if let` and `let-else` are deferred and absent from both the PEG and recursive-descent grammar. The compiler rejects them during parsing with `LYC201`. Ordinary `if`, including an `if` expression used as a declaration initializer, and ordinary declarations are unchanged.
 

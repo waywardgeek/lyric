@@ -73,7 +73,7 @@ NEGATIVE_CASES = [
 # These cases exercise the existing flow/lifetime pipeline, not just selection.
 CASES += [
     ('matchtype-initialization', 'func main() { var n:i32; matchtype 7 { i32 => { n=9 }; _ => { missing } }; assert(n==9); print("ok") }', b'ok'),
-    ('matchtype-loop-transfers', 'func main() { var n=0; while n<4 { n+=1; matchtype n { i32 => { if n==2 { continue }; if n==3 { break } }; _ => { missing } } }; assert(n==3); print("ok") }', b'ok'),
+    ('matchtype-loop-transfers', 'func first_three() -> i32 { var n=0; while n<4 { n+=1; matchtype n { i32 => { if n==3 { return n } }; _ => { missing } } }; return n }; func main() { let n=first_three(); assert(n==3); print("ok") }', b'ok'),
     ('matchtype-nested', 'func main() { let n=matchtype<U> (7,) { (U,) => { matchtype<V> [true] { [V] => { let x:U=9; let flag:V=true; assert(flag); x } } } }; assert(n==9); print("ok") }', b'ok'),
     ('matchtype-array-result-copy', 'func main() { var original=[3]; var result=matchtype original { [i32] => { let duplicate=copy original; duplicate } }; result[0]=9; assert(original[0]==3); assert(result[0]==9); print("ok") }', b'ok'),
     ('matchtype-tuple-result', 'func main() { let result=matchtype 7 { i32 => { let a=[3]; (a,true) } }; assert(result.0[0]==3); assert(result.1); print("ok") }', b'ok'),

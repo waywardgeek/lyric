@@ -44,7 +44,6 @@ internal sealed partial class Compilation
         function.AddBody(body);
         Dictionary<SemanticSymbol, IrNode> storage = new();
         Dictionary<GeneratorExpansion, IrNode> generatorScopes = new();
-        Dictionary<IrNode, IrNode> consumerScopes = new();
         // Transient lowering bookkeeping only. The resulting Move/release
         // operations are the persistent account of ownership and cleanup.
         Dictionary<IrNode, List<IrNode>> owners = new();
@@ -2403,7 +2402,6 @@ internal sealed partial class Compilation
                     {
                         IrNode consumer = Add(region, IrKind.Scope, node);
                         IrNode consumerRegion = Region(consumer, IrRole.Body, yielding.Site!);
-                        consumerScopes.Add(consumer, generatorScopes[yielding]);
                         SemanticSymbol binding = yielding.Site!.ChildAt(0).Fact!.Symbol!;
                         IrNode local = Add(consumerRegion, IrKind.Local, yielding.Site.ChildAt(0),
                             binding.Type, IrResult.Address, symbol: binding);
@@ -2414,9 +2412,11 @@ internal sealed partial class Compilation
                     });
                     return;
                 case SyntaxKind.While:
+                    int testIndex = node.ChildCount() - 2;
+                    SyntaxNode loopTest = node.ChildAt(testIndex);
                     IrNode repetition = Add(region, IrKind.While, node);
-                    IrNode condition = Region(repetition, IrRole.Condition, node.ChildAt(0));
-                    IrNode contents = Region(repetition, IrRole.Body, node.ChildAt(1));
+                    IrNode condition = Region(repetition, IrRole.Condition, loopTest);
+                    IrNode contents = Region(repetition, IrRole.Body, node.ChildAt(testIndex + 1));
                     // Normal backedges release body holders, then condition
                     // holders. A transfer bypasses this sequence and emits
                     // its own cleanup before the transfer operation.
@@ -2425,8 +2425,8 @@ internal sealed partial class Compilation
                         Cleanup(contents, contents, node);
                         Cleanup(contents, condition, node);
                     });
-                    BlockStatements(node.ChildAt(1), contents, repetition);
-                    Expression(node.ChildAt(0), condition, repetition, value =>
+                    BlockStatements(node.ChildAt(testIndex + 1), contents, repetition);
+                    Expression(loopTest, condition, repetition, value =>
                     {
                         // False-exit cleanup belongs to the path that actually
                         // evaluated this condition. A condition break may bypass
@@ -2434,39 +2434,24 @@ internal sealed partial class Compilation
                         if (owners.TryGetValue(condition, out List<IrNode>? conditionOwners)
                             && conditionOwners.Count != 0)
                         {
-                            IrNode choice = Add(condition, IrKind.If, node.ChildAt(0),
+                            IrNode choice = Add(condition, IrKind.If, loopTest,
                                 Analysis!.ScalarType(ScalarKind.Bool), IrResult.Value);
                             Input(choice, value);
-                            IrNode whenTrue = Region(choice, IrRole.Then, node.ChildAt(0));
-                            IrNode whenFalse = Region(choice, IrRole.Else, node.ChildAt(0));
-                            End(whenTrue, IrKind.Yield, node.ChildAt(0), value, Analysis!.ScalarType(ScalarKind.Bool));
+                            IrNode whenTrue = Region(choice, IrRole.Then, loopTest);
+                            IrNode whenFalse = Region(choice, IrRole.Else, loopTest);
+                            End(whenTrue, IrKind.Yield, loopTest, value, Analysis!.ScalarType(ScalarKind.Bool));
                             Cleanup(whenFalse, condition, node);
-                            End(whenFalse, IrKind.Yield, node.ChildAt(0), value, Analysis!.ScalarType(ScalarKind.Bool));
+                            End(whenFalse, IrKind.Yield, loopTest, value, Analysis!.ScalarType(ScalarKind.Bool));
                             value = choice;
                         }
-                        End(condition, IrKind.Yield, node.ChildAt(0), value, Analysis!.ScalarType(ScalarKind.Bool));
+                        End(condition, IrKind.Yield, loopTest, value, Analysis!.ScalarType(ScalarKind.Bool));
                     });
-                    return;
-                case SyntaxKind.Break:
-                case SyntaxKind.Continue:
-                    if (loop is not null && consumerScopes.TryGetValue(loop, out IrNode? generationExit))
+                    // Work runs last scheduled first. Prefix holders belong to
+                    // the condition region so both exits release them exactly once.
+                    if (testIndex == 1)
                     {
-                        IrNode target = node.Kind == SyntaxKind.Break ? generationExit : loop;
-                        LeaveScope(region, target, node);
-                        return;
+                        BlockStatements(node.ChildAt(0), condition, repetition);
                     }
-                    for (IrNode? scope = region; scope != loop; scope = scope!.Parent)
-                    {
-                        if (scope!.Kind == IrKind.Region)
-                        {
-                            Cleanup(region, scope, node);
-                        }
-                    }
-                    // The condition is a sibling of the body, not an ancestor.
-                    Cleanup(region, loop!.ChildAt(0), node);
-                    IrNode transfer = Add(region,
-                        node.Kind == SyntaxKind.Break ? IrKind.Break : IrKind.Continue, node);
-                    loop!.AddTransfer(transfer);
                     return;
                 default:
                     UnsupportedLowering(node);
@@ -2510,7 +2495,6 @@ internal sealed partial class Compilation
                 // break leaves the whole traversal. Return uses caller cleanup.
                 IrNode consumer = Add(body, IrKind.Scope, node);
                 IrNode contents = Region(consumer, IrRole.Body, node.ChildAt(2));
-                consumerScopes.Add(consumer, traversal);
                 SyntaxNode pattern = node.ChildAt(0);
                 SemanticSymbol binding = pattern.Fact!.Symbol!;
                 IrNode address = SelectIndex(pattern, contents, descriptor, current);

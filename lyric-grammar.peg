@@ -127,14 +127,12 @@ FunctionType <- "fn" "(" (FunctionInput ("," FunctionInput)* (",")?)? ")" "->" T
 FunctionInput <- (AccessMode)? Type
 Block <- "{" SepOpt (Statement (Sep Statement)* (Sep)?)? "}"
 PrepareStmt <- "prepare" Block
-Statement <- PrepareStmt / LocalBinding / ReturnStmt / YieldStmt / BreakStmt / ContinueStmt / WhileStmt / ForStmt / Block / ExpressionStmt
+Statement <- PrepareStmt / LocalBinding / ReturnStmt / YieldStmt / WhileStmt / ForStmt / Block / ExpressionStmt
 LocalBinding <- ("let" / "var") Pattern BindingTail
 BindingTail <- ":" Type ("=" Expr)? / "=" Expr
 ReturnStmt <- "return" (Expr)?
 YieldStmt <- "yield" Expr
-BreakStmt <- "break"
-ContinueStmt <- "continue"
-WhileStmt <- "while" HeaderExpr Block
+WhileStmt <- "while" HeaderExpr Block / "do" Block "while" HeaderExpr (Block)?
 ForStmt <- "for" ("ref")? Pattern ("," Ident)? "in" HeaderExpr Block
 ExpressionStmt <- Expr (AssignmentOp Expr)?
 AssignmentOp <- "=" / "+=" / "-=" / "*=" / "/=" / "!+=" / "!-=" / "!*="

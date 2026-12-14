@@ -510,7 +510,7 @@ func semantic_union_index(domain: SemanticType, selected: SemanticType) -> u64 {
     var index = 0u64
     while index < domain.components.get_length() {
         if domain.components.get_at(index).target.get_parent() == selected {
-            break
+            return index
         }
         index += 1u64
     }
@@ -551,23 +551,21 @@ func semantic_union_problem(domain: SemanticType, completed: bool) -> SemanticTy
         let current = table.query_types.get_at(cursor)
         cursor += 1u64
         if current.kind is Tuple || current.kind is Union || current.kind is Struct {
-            if current.kind is Struct {
-                if !completed {
-                    continue
-                }
+            if current.kind is Struct && completed {
                 let owner = current.class_symbol.get_child()
                 if owner == null || owner!.member_scope.get_child() == null {
                     problem = current
-                    continue
                 }
             }
-            var index = 0u64
-            while index < semantic_part_count(current) {
-                let part = semantic_part(current, index)
-                if part.query_table.get_parent() == null {
-                    table.query_types.append(part)
+            if problem == null && (completed || !(current.kind is Struct)) {
+                var index = 0u64
+                while index < semantic_part_count(current) {
+                    let part = semantic_part(current, index)
+                    if part.query_table.get_parent() == null {
+                        table.query_types.append(part)
+                    }
+                    index += 1u64
                 }
-                index += 1u64
             }
         } else if current.kind is Class || current.kind is Nullable {
             let base = if current.kind is Nullable { current.element.get_parent()! } else { current }
@@ -614,26 +612,25 @@ func semantic_injection_variant(actual: SemanticType, expected: SemanticType) ->
     while current != null {
         let syntax: SyntaxNode = current!
         current = syntax.parent.get_next()
-        if !(syntax.kind is SyntaxKind.Variant) || semantic_variant_arity(syntax) != 1u64 {
-            continue
-        }
-        // During typeof even a later candidate may still be unresolved.
-        // Until every eligible type is known we cannot establish uniqueness.
-        let resolved = syntax.declared_symbol.get_parent()
-        if resolved == null {
-            return null
-        }
-        let variant = resolved!
-        let fields = variant.member_scope.get_child()!
-        if fields.fields.get_length() != 1u64 {
-            return null
-        }
-        let payload = fields.fields.get_at(0u64).semantic_type!
-        if semantic_payload_accepts(payload, actual) {
-            if selected != null {
+        if syntax.kind is SyntaxKind.Variant && semantic_variant_arity(syntax) == 1u64 {
+            // During typeof even a later candidate may still be unresolved.
+            // Until every eligible type is known we cannot establish uniqueness.
+            let resolved = syntax.declared_symbol.get_parent()
+            if resolved == null {
                 return null
             }
-            selected = variant
+            let variant = resolved!
+            let fields = variant.member_scope.get_child()!
+            if fields.fields.get_length() != 1u64 {
+                return null
+            }
+            let payload = fields.fields.get_at(0u64).semantic_type!
+            if semantic_payload_accepts(payload, actual) {
+                if selected != null {
+                    return null
+                }
+                selected = variant
+            }
         }
     }
     return selected
@@ -703,6 +700,35 @@ func semantic_scalar_name(kind: ScalarKind) -> [u8] {
 
 // Each pending tuple position tells us which sibling comes next. A null
 // entry closes an array. Shared component types have no unique way back.
+// A null entry closes an array. A tuple resumes at its next component,
+// or closes too, possibly finishing several enclosing types at once.
+func semantic_next_name_part(var pending: [SemanticTypeComponent?], var result: [u8]) -> SemanticType? {
+    while len(pending) != 0u64 {
+        let top = len(pending) - 1u64
+        let entry = pending[top]
+        pending.truncate(top)
+        if entry == null {
+            result.push(93u8)
+        } else {
+            let position: SemanticTypeComponent = entry!
+            let parent = position.container.get_parent()!
+            let next = position.container.get_index() + 1u64
+            if next < parent.components.get_length() {
+                result.push(44u8)
+                result.push(32u8)
+                let sibling = parent.components.get_at(next)
+                pending.push(sibling)
+                return sibling.target.get_parent()
+            }
+            if next == 1u64 {
+                result.push(44u8)
+            }
+            result.push(41u8)
+        }
+    }
+    return null
+}
+
 func semantic_type_name(semantic_type: SemanticType) -> [u8] {
     if semantic_type.nominal_name != null {
         return semantic_type.nominal_name!.get_name()
@@ -713,59 +739,32 @@ func semantic_type_name(semantic_type: SemanticType) -> [u8] {
     }
     var result: [u8] = []
     var pending: [SemanticTypeComponent?] = []
-    var current = semantic_type
-    while true {
+    var cursor: SemanticType? = semantic_type
+    while cursor != null {
+        let current = cursor!
         if current.kind is ScalarKind.Array {
             result.push(91u8)
             pending.push(null)
-            current = current.element.get_parent()!
-            continue
-        }
-        if current.kind is ScalarKind.Tuple {
+            cursor = current.element.get_parent()!
+        } else if current.kind is ScalarKind.Tuple {
             result.push(40u8)
             let first = current.components.get_at(0u64)
             pending.push(first)
-            current = first.target.get_parent()!
-            continue
-        }
-        let name = if current.kind is ScalarKind.Nullable {
-            var spelling = current.element.get_parent()!.nominal_name!.get_name()
-            spelling.push(63u8)
-            spelling
-        } else if current.nominal_name != null {
-            current.nominal_name!.get_name()
+            cursor = first.target.get_parent()!
         } else {
-            semantic_scalar_name(current.kind)
-        }
-        for byte in name {
-            result.push(byte)
-        }
-        while true {
-            if len(pending) == 0u64 {
-                return result
+            let name = if current.kind is ScalarKind.Nullable {
+                var spelling = current.element.get_parent()!.nominal_name!.get_name()
+                spelling.push(63u8)
+                spelling
+            } else if current.nominal_name != null {
+                current.nominal_name!.get_name()
+            } else {
+                semantic_scalar_name(current.kind)
             }
-            let top = len(pending) - 1u64
-            let entry = pending[top]
-            pending.truncate(top)
-            if entry == null {
-                result.push(93u8)
-                continue
+            for byte in name {
+                result.push(byte)
             }
-            let position: SemanticTypeComponent = entry!
-            let parent = position.container.get_parent()!
-            let next = position.container.get_index() + 1u64
-            if next < parent.components.get_length() {
-                result.push(44u8)
-                result.push(32u8)
-                let sibling = parent.components.get_at(next)
-                pending.push(sibling)
-                current = sibling.target.get_parent()!
-                break
-            }
-            if next == 1u64 {
-                result.push(44u8)
-            }
-            result.push(41u8)
+            cursor = semantic_next_name_part(pending, result)
         }
     }
     return result

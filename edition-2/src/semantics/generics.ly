@@ -28,7 +28,7 @@ func semantic_copy_template(root: SyntaxNode) -> SyntaxNode {
     var target = result
     while true {
         var next = source.children.get_first()
-        while true {
+        while next == null || (source == root && next!.kind is SyntaxKind.TypeParameters) {
             if next == null {
                 if source == root {
                     return result
@@ -36,11 +36,9 @@ func semantic_copy_template(root: SyntaxNode) -> SyntaxNode {
                 next = source.parent.get_next()
                 source = source.parent.get_parent()!
                 target = target.parent.get_parent()!
-            } else if source == root && next!.kind is SyntaxKind.TypeParameters {
+            } else {
                 let binders: SyntaxNode = next!
                 next = binders.parent.get_next()
-            } else {
-                break
             }
         }
         source = next!
@@ -155,7 +153,7 @@ func semantic_demand_enum(analysis: SemanticAnalysis, instance: GenericSpecializ
                 let template = instance.template.get_parent()!
                 semantic_enum_members(analysis, template.declaring_source.get_parent()!, root)?
             }
-            break
+            return Result<unit>.Ok(())
         }
         child = node.parent.get_next()
     }
@@ -309,20 +307,20 @@ func semantic_match_shape(source: SourceFile, scope: SemanticScope,
             let first: SyntaxNode = node.children.get_first()!
             if first.parent.get_next() == null && !node.has_text {
                 work.push(TypeComparison { pattern: first, actual: value })
-                continue
-            }
-            if (!(value.kind is ScalarKind.Tuple) ||
-                value.components.get_length() != node.children.get_count()) {
-                return false
-            }
-            var child: SyntaxNode? = first
-            var index = 0u64
-            while child != null {
-                let part: SyntaxNode = child!
-                let component = value.components.get_at(index)
-                work.push(TypeComparison { pattern: part, actual: component.target.get_parent()! })
-                index += 1u64
-                child = part.parent.get_next()
+            } else {
+                if (!(value.kind is ScalarKind.Tuple) ||
+                    value.components.get_length() != node.children.get_count()) {
+                    return false
+                }
+                var child: SyntaxNode? = first
+                var index = 0u64
+                while child != null {
+                    let part: SyntaxNode = child!
+                    let component = value.components.get_at(index)
+                    work.push(TypeComparison { pattern: part, actual: component.target.get_parent()! })
+                    index += 1u64
+                    child = part.parent.get_next()
+                }
             }
         }
     }
@@ -356,7 +354,7 @@ func semantic_infer(analysis: SemanticAnalysis, source: SourceFile, scope: Seman
         let pattern = semantic_parameter_type(origin, annotation)
         let actual = semantic_unwrap(value).fact!.semantic_type
         if !semantic_match_shape(origin, variables, pattern, actual, false) {
-            break
+            return semantic_finish_inference(analysis, source, scope, callee, template, null, argument)
         }
         argument = value.parent.get_next()
         parameter = parameter!.parameter_function.get_next()
@@ -398,7 +396,7 @@ func semantic_infer_variant(analysis: SemanticAnalysis, source: SourceFile, scop
         let pattern: SyntaxNode = field.declaration.get_child()!.children.get_first()!
         let actual = semantic_unwrap(value).fact!.semantic_type
         if !semantic_match_shape(origin, variables, pattern, actual, false) {
-            break
+            return semantic_finish_inference(analysis, source, scope, callee, template, variant, argument)
         }
         argument = value.parent.get_next()
         index += 1u64

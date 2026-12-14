@@ -47,7 +47,7 @@ That slice admitted nonnullable ordinary and counted class handles. Later milest
 below admit generic producers, nullable handles, scalar/counting-element arrays,
 and tuples composed of supported values. Structs, unsupported array elements,
 and explicit-reference parameters or yields remain gated. Counted tests check
-cleanup on exhaustion, continue, break, and caller return. Maintained-list
+cleanup on exhaustion, filtered visits, traversal-helper return and caller return. Maintained-list
 traversal executes, while deleting its current child is a compile-only rejection.
 
 ### Generic producer milestone
@@ -84,7 +84,7 @@ stderr. The three runtime cases, each at `-O0` and `-O2`, cover nested local lea
 a leave targeting the outer scope, and natural completion. Wrong result values
 print a distinct failure string rather than sharing the expected fallback.
 
-The malformed cases cover an incompatible continue attachment, a nonancestor
+The malformed cases cover an invalid Return attachment to a scope, a nonancestor
 leave target, an unavailable private definition, and an abandoned ownership
 transfer. The last must pass structural and operation validation before execution
 validation rejects it. Invalid graphs are restored and validated again; they are
@@ -266,8 +266,8 @@ Compile-only invalid lifetime fixtures are never executed. The suite covers:
   Plain iteration copies each element; `for ref` aliases its actual writable slot.
 - Nested strings and arrays, later-element writes, and nested reference loops.
   No implicit borrowed-element exception changes ordinary value semantics.
-- Computed iterable ownership and counted finalization on exhaustion, continue,
-  break, and caller return. Reference iteration requires existing writable
+- Computed iterable ownership and counted finalization on exhaustion, filtered visits,
+  traversal-helper return and caller return. Reference iteration requires existing writable
   selected storage; a computed temporary supports copied iteration only.
 - Immutable binding and reference-source checks, zero-iteration assignment, and
   repeated assignments through enclosing loops.

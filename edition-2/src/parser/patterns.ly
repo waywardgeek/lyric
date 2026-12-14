@@ -36,15 +36,12 @@ func parse_pattern_inner(source: SourceFile, var state: ParseState,
         let first = parse_pattern(source, state, allow_typed)?
         tuple.children.append(first)
         parse_expect(source, state, PARSE_COMMA)?
-        while !parse_at(source, state, PARSE_CLOSE_PAREN) {
-            let child = parse_pattern(source, state, allow_typed)?
-            tuple.children.append(child)
-            if !parse_take(source, state, PARSE_COMMA) {
-                break
-            }
-            if parse_at(source, state, PARSE_CLOSE_PAREN) {
-                break
-            }
+        if !parse_at(source, state, PARSE_CLOSE_PAREN) {
+            do {
+                let child = parse_pattern(source, state, allow_typed)?
+                tuple.children.append(child)
+            } while (parse_take(source, state, PARSE_COMMA) &&
+                !parse_at(source, state, PARSE_CLOSE_PAREN))
         }
         parse_expect(source, state, PARSE_CLOSE_PAREN)?
         return Result<SyntaxNode>.Ok(tuple)
@@ -111,16 +108,11 @@ func parse_pattern_inner(source: SourceFile, var state: ParseState,
     if parse_take(source, state, PARSE_OPEN_PAREN) {
         let arguments = parse_wrapper(source, state, SyntaxKind.PatternArguments)
         if !parse_at(source, state, PARSE_CLOSE_PAREN) {
-            while true {
+            do {
                 let argument = parse_pattern(source, state, allow_typed)?
                 arguments.children.append(argument)
-                if !parse_take(source, state, PARSE_COMMA) {
-                    break
-                }
-                if parse_at(source, state, PARSE_CLOSE_PAREN) {
-                    break
-                }
-            }
+            } while (parse_take(source, state, PARSE_COMMA) &&
+                !parse_at(source, state, PARSE_CLOSE_PAREN))
         }
         parse_expect(source, state, PARSE_CLOSE_PAREN)?
         parse_finish_span(source, state, arguments, arguments_start)
@@ -178,13 +170,10 @@ func parse_match(source: SourceFile, var state: ParseState) -> Result<SyntaxNode
     while !parse_at(source, state, ST_CLOSE) {
         let arm = parse_wrapper(source, state, SyntaxKind.MatchArm)
         let alternatives = parse_wrapper(source, state, SyntaxKind.Patterns)
-        while true {
+        do {
             let pattern = parse_pattern(source, state, true)?
             alternatives.children.append(pattern)
-            if !parse_take(source, state, PATTERN_OR) {
-                break
-            }
-        }
+        } while parse_take(source, state, PATTERN_OR)
         parse_finish_span(source, state, alternatives, alternatives.span.start)
         arm.children.append(alternatives)
         let guard_start = parse_current(source, state).span.start

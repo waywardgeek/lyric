@@ -176,33 +176,28 @@ Else-if conditions must remain inside the preceding else. Calls surrounding the 
 
 ## Loops and initialization across iterations
 
-A while condition is checked as bool and runs before every iteration. Resolve break and continue to the innermost enclosing while through maintained syntax ancestry. Its enclosing block already links to the actual semantic scope. No active-loop object graph or copied handle stack is needed.
+A `while` test must produce `bool`. It runs at least once, but the body may never run. Only normal body fallthrough returns to the test. A `return` leaves the function. These facts let us check the body once without manufacturing a second copy of its symbols or guessing how many times it runs.
 
-Before checking the condition, push a plain-value `LoopFrame` on every Local symbol in the enclosing scope chain, stopping before global scope. Preparing each block's immediate declarations beforehand keeps this membership stable. Each frame holds incoming definite/possible flags, the continuing post-condition flags, back-edge possible assignment, break-exit definite/possible assignment, and the first immutable-write location. These are separate facts: do not collapse them into one assigned flag. Parameters are immutable and already initialized, so ordinary assignment checking handles them without loop frames.
+For example, suppose the test assigns `x` before producing a boolean. Even a failed first test assigns `x`. If instead the body assigns `x`, we cannot count on that assignment after the loop. We must still remember that it *may* have happened: a later initialization of an immutable `x` could be a second write.
 
-A symbol created in the loop body has no frame for that loop; its storage is new each iteration. The same symbol acquires a frame if it surrounds a nested loop. Writes update every existing frame on the resolved symbol. A checking-order number selects the earliest offending write independently of HashIndex slot order; it is diagnostic metadata, not an object identity or lookup key.
+Implement `loop_step` in `Semantics` using a stack of plain `LoopFrame` values on each local symbol. Walk the prepared scopes from the enclosing block up to, but not including, global scope. Source-position lookup still hides later declarations. Parameters are already initialized. When constructors arrive, include fields under initialization in this walk without making them lexical names.
 
-Every exit pops the frames. Errors restore incoming flags. Successful finish first validates writes, then merges and pops; this adds one scope-index traversal at loop completion but avoids a second stored exit snapshot or partial cleanup. Break and continue accumulate flags in the nearest loop's frames. Existing branch frames still isolate sibling paths, so a transferring arm does not contaminate a continuing arm.
+1. `Begin` saves incoming definite and possible assignment flags before checking the test. Record the first immutable write in every active frame on the written symbol. Save its source position and checking order so the first diagnostic does not depend on hash table order.
+2. `Condition` saves both flags on paths continuing after the test. Check the body in its own scope. A local declared there gets fresh storage on every visit, so it has no frame for this loop. It does get one for a nested loop that can write it again.
+3. Use `Repeat` only if control can reach the next test. Branch joins already exclude returning paths, so the live flags describe the single back edge. Reject a recorded immutable initialization if the binding can be assigned on that edge and thus written again. Keep ordinary same-iteration write checks too. Validate **all** frames before popping any: a diagnostic must leave rollback possible.
+4. On `Repeat`, restore the condition's definite flag and combine its possible flag with the live possible flag using OR. On `Finish`, no path repeats, so restore just the condition flags. Pop each frame. On error, use `Abort` instead to restore both incoming flags and pop.
 
-Check the body once, with its own scope; do not construct duplicate symbols and facts to simulate iterations. Body fallthrough and continue contribute possible assignments to the back edge. Break contributes to the exit. Return contributes to neither. Existing branch joins exclude paths that transferred.
+The checker conservatively allows a false test even for literal `true`. A return in the body alone therefore does not establish that a function returns. Conversely, if evaluating the test itself always returns from the function, there is no normal exit to propagate.
 
-For each immutable write, record it for every enclosing loop whose entry scope can already see that storage. A declaration inside a loop body denotes fresh storage on each iteration, so it is not an outer write for that loop. However, storage local to an outer loop can still be outer storage for an inner loop.
-
-After checking the body, reject an outer immutable write if its binding can also be possibly initialized on a back edge reaching another iteration. An assignment followed by an unconditional break or return can be valid; an assignment followed by continue cannot silently become repeatable initialization. Keep ordinary same-iteration possible-assignment checking too.
-
-Snapshot the continuing assignment state after the first condition evaluation, which is mandatory. After checking the body, intersect that condition-false path's definite assignments with the accumulated break-exit definite flags. A break inside the condition can bypass assignments in its other arm. Add back-edge and break-exit possible assignments within the loop's enclosing prepared scopes. Future declarations remain invisible through source-position lookup; loop-body locals are outside these frames. Checking only body writes would miss repeated immutable initialization in the condition; joining only the condition's continuing arm would accept an uninitialized read after a condition break. This increment conservatively keeps a zero-iteration path even for literal true. Consequently, a function whose only return is in a while loop may still need a later return. That is a documented checker limitation, not altered runtime behavior.
-
-For example, suppose `x` is uninitialized before a loop whose condition is `if stop { break } else { x = 1; false }`. The continuing condition arm marks `x` definite; the break accumulator does not. Intersecting those exit flags clears `x`, so a read after the loop must be rejected. The fact that the other arm assigns it cannot initialize storage on the break path.
-
-Lower while to an explicit C loop containing the condition's temporary statements followed by a false-condition break and the body. Native continue now repeats those condition computations, rather than jumping to a stale cached bool. Native break exits the nearest loop. Return continues to unlink the current Lyric activation frame normally.
+Emit a C loop with the test's temporary computations inside it. A false result can use a C `break`; this is how the backend implements the test, not a Lyric statement. Fallthrough recomputes the test. Return unlinks the activation frame as usual.
 
 ## Diagnostics are part of the increment
 
-Preserve existing errors and add the published located diagnostics for bad comparison operands, repeatable immutable initialization, transfer outside a loop, zero division, invalid shift counts, out-of-range conversion, missing else, and incompatible branch values. The [grader contract](../graders/ch06/README.md) gives exact codes, messages, and comparison rules.
+Preserve existing errors and add the published located diagnostics for bad comparison operands, repeatable immutable initialization, zero division, invalid shift counts, out-of-range conversion, missing else, and incompatible branch values. The [grader contract](../graders/ch06/README.md) gives exact codes, messages, and comparison rules.
 
 Dynamic zero division, invalid shifts, and conversions use LYR003, LYR004, and LYR005 respectively, with the existing active call trace and exit 1. Fatal failures promise no cleanup. Overflow remains LYR001, output failure LYR002. A signal, crash, unrelated exception, or arbitrary nonzero exit is not an accepted rejection.
 
-Structural if nodes do not carry a keyword anchor; their located diagnostics use the condition's first anchored token. Bare break and continue retain the existing containing-function location when used outside loops. Do not invent new syntax spans merely to match a guessed fixture column.
+Structural if nodes do not carry a keyword anchor; their located diagnostics use the condition's first anchored token. The reserved words `break` and `continue` fail in the parser with LYC201 at the keyword, even inside a loop. Do not invent new syntax spans merely to match a guessed fixture column.
 
 ## Exercises and completion
 
@@ -266,11 +261,9 @@ func main() {
     if true || mark() { print("skipped ") }
     if true && mark() { println("done") }
     var i = 0
-    while i < 10 {
+    while i < 3 {
         i += 1
-        if i < 3 { continue }
-        println("reached three")
-        break
+        if i == 3 { println("reached three") }
     }
     let label = if i == 3 { "three" } else { "other" }
     println(label)
@@ -296,7 +289,7 @@ three
 Bits checked
 ```
 
-The two skipped calls must not print anything. `continue` returns to the condition; `break` exits the loop; only the selected conditional branch provides the value. Wrapping arithmetic is explicit rather than ordinary signed overflow.
+The two skipped calls must not print anything. The third visit prints once. The next test fails with `i` still three, so only the `"three"` branch supplies the label. Wrapping arithmetic is explicit rather than ordinary signed overflow.
 
 Before leaving the same shell, check the existing immutable-loop rejection:
 

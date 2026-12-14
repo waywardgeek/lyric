@@ -14,11 +14,8 @@ func append_number(var target: [u8], value: u64) {
     while value / divisor >= 10u64 {
         divisor = divisor * 10u64
     }
-    while true {
+    while divisor != 0u64 {
         target.push((48u64 + (value / divisor) % 10u64) as u8)
-        if divisor == 1u64 {
-            break
-        }
         divisor = divisor / 10u64
     }
 }

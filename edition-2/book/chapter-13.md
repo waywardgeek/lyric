@@ -483,7 +483,7 @@ controls remove the child's attachment while keeping an ordinary aggregate owner
 and require finalization only when that owner leaves scope.
 
 A contributed array field is a different problem. Here its declaration still
-fails with LYC306. Chapter 30 introduces managed buffers whose slots borrow;
+fails with LYC306. Chapter 31 introduces managed buffers whose slots borrow;
 only then can we reach the check against replacing one with an owning array.
 
 ## Safe, unsafe, and debug execution

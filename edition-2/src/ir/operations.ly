@@ -132,25 +132,22 @@ func ir_valid_membership(declaration: SemanticSymbol, first: IrNode?) -> bool {
                 return false
             }
             charged = true
-            continue
-        }
-        let origin = node.origin
-        if origin == block {
+        } else if node.origin == block {
             if !charged {
                 return false
             }
-            continue
-        }
-        var site = origin
-        while site != null && site != block && !(site!.kind is Prepare) {
-            site = site!.parent.get_parent()
-        }
-        if site != null && site!.kind is Prepare {
-            if charged {
+        } else {
+            var site = node.origin
+            while site != null && site != block && !(site!.kind is Prepare) {
+                site = site!.parent.get_parent()
+            }
+            if site != null && site!.kind is Prepare {
+                if charged {
+                    return false
+                }
+            } else if charged != (operation is Add) {
                 return false
             }
-        } else if charged != (operation is Add) {
-            return false
         }
     }
     return charged
@@ -207,25 +204,24 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                     while variant_cursor != null {
                         let syntax: SyntaxNode = variant_cursor!
                         variant_cursor = syntax.parent.get_next()
-                        if !(syntax.kind is SyntaxKind.Variant) {
-                            continue
-                        }
-                        let variant = syntax.declared_symbol.get_parent()
-                        if (variant == null || !(variant!.kind is Variant) ||
-                            variant!.semantic_type != record ||
-                            variant!.scope.get_parent() != owner.member_scope.get_child() ||
-                            variant!.member_scope.get_child() == null) {
-                            return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR enum variant"))
-                        }
-                        let fields = variant!.member_scope.get_child()!
-                        var index = 0u64
-                        while index < fields.fields.get_length() {
-                            let field = fields.fields.get_at(index)
-                            if !(field.kind is Field) || field.semantic_type == null {
-                                return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR enum payload"))
+                        if syntax.kind is SyntaxKind.Variant {
+                            let variant = syntax.declared_symbol.get_parent()
+                            if (variant == null || !(variant!.kind is Variant) ||
+                                variant!.semantic_type != record ||
+                                variant!.scope.get_parent() != owner.member_scope.get_child() ||
+                                variant!.member_scope.get_child() == null) {
+                                return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR enum variant"))
                             }
-                            ir_nominal_component(field.semantic_type!, function)?
-                            index += 1u64
+                            let fields = variant!.member_scope.get_child()!
+                            var index = 0u64
+                            while index < fields.fields.get_length() {
+                                let field = fields.fields.get_at(index)
+                                if !(field.kind is Field) || field.semantic_type == null {
+                                    return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR enum payload"))
+                                }
+                                ir_nominal_component(field.semantic_type!, function)?
+                                index += 1u64
+                            }
                         }
                     }
                 } else {
@@ -483,7 +479,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     if symbol != null {
         return false
     }
-    if kind is Region || kind is While || kind is Break || kind is Continue {
+    if kind is Region || kind is While {
         return count == 0u64 && node.result is None
     }
     if kind is Constant {

@@ -1,311 +1,256 @@
-# Chapter 30 — Structural Relationship Library
+# Chapter 30 — Generic Classes and Structs
 
-Construct this increment in Lyric using the relationship contract taught earlier. Original C# source references and receipts are historical evidence, not required implementation packaging or Edition 2 verification.
+This chapter extends the [specialization model introduced in Chapter 11](chapter-11.md#1-give-each-concrete-function-a-stable-identity). It introduces no additional ownership relationship: the same specialization now owns a concrete struct or class declaration as well as supporting the earlier function and enum cases.
 
-```text
-OneToOne                       LinkedList
-P ── child ──> C               P ── first ──> C ── next ──> C ...
+- **GenericSpecialization** identifies one template with ordered canonical type arguments. It owns the concrete declaration, copied syntax, binding occurrences, and concrete scopes through the existing two-way relationships.
+- **SemanticSymbol** remains the declaration identity. A class template can have several source contributions; one concrete class must include all of them.
+- **SemanticType** remains the canonical type identity. A struct specialization describes aggregate storage; a class specialization describes an object handle. Sharing specialization machinery does not make those storage models interchangeable.
 
-TailLinked                     DoublyLinkedList
-P ── first/last ──> C ... C     P ── first/last ──> C ⇄ C ...
-                                                    next/previous
-ArrayList
-P ── children buffer ──> [ C, C, C ]
-                          0  1  2       dense indices
-```
+## Introduction
 
-These are storage sketches, not five new owning container objects. Each `P`
-means the class selected for the parent participant, and each `C` means the class
-selected for the child participant. Every child also has the reciprocal `parent`
-link; ArrayList children additionally remember their current `index`. The
-`owns` or `refs` binding determines lifetime policy, not the shape of an arrow in
-these sketches. Labels give each binding its own field and method namespace.
+Build this increment in Lyric, extending the existing canonical specialization model. C# source locations and execution receipts below describe the original edition, not required target-language packaging.
 
-- **OneToOne** contributes one nullable child slot and one parent backlink.
-- **LinkedList** contributes a head and each child's parent/next links. It has no
-  tail or predecessor field.
-- **TailLinked** adds a tail, allowing constant-time append. Finding a predecessor
-  for removal still requires a scan.
-- **DoublyLinkedList** stores both neighbors and both ends. It supports constant-time
-  insertion beside a known child and removal of a known child.
-- **ArrayList** owns a dense buffer of child handles. It provides indexed lookup,
-  appends new memberships, and fills a removed slot with the last child. Child
-  identity survives the move; index and order do not.
+A generic function can operate on different concrete types, but it cannot replace a reusable data declaration. We should be able to write a box once, then ask for a box of integers or a box of booleans. The compiler must give repeated requests for the same box one identity, while keeping the two different boxes distinct.
+
+The important work is not replacing every `T` with a type name. Fields, defaults, methods, constructors, lifetime checks, and generated object layouts must all agree on the same concrete declaration—even when the compiler first encounters it inside a function body.
 
 ## TL;DR
 
-Move the maintained-list pattern from a same-file exercise into `std.relations`,
-then build four related structures with the same admission and teardown rules.
-The library is ordinary Lyric. The compiler recognizes participant storage and
-membership operations; it does not replace these algorithms with hidden containers.
+Use the existing specialization owner and canonical key: template identity plus ordered canonical type arguments. Do not create separate class and struct caches.
 
-Keep links private. Export the interfaces and operations, and provide read-only
-navigation. Every add validates detached membership before mutation. Every remove
-validates the exact current membership, updates both ends, and leaves release
-accounting to the designated operation. An owned child's finalizer sees its
-membership: do not detach it before calling its destructor.
+Publish a new concrete nominal identity before resolving its members. Recursive references must find that identity rather than construct another instance. Publication is not completion: finish member discovery and reject infinite inline layouts before consumers rely on the finished type.
 
-ArrayList requires one new storage distinction. Its array owns its allocation,
-but its slots are managed membership links. Ordinary array copies and borrows
-cannot express that policy, so whole-buffer aliases, copies and helper arguments
-are prohibited. Direct slot operations, `len`, and storage management remain
-available to the trusted relationship implementation.
+Delay concrete member checking for unbound templates. Once bindings exist, use the same field and method admission rules as ordinary declarations. Drain defaults and function bodies to completion, including types discovered by those bodies, before lifetime convergence.
 
-Sorting and member-generator traversal are not part of this chapter. Use public
-navigation for read-only traversal. Do not assume that saving the next child makes
-arbitrary deletion or finalizer cascades safe.
+For merged class contributions, require identical type-parameter names in identical order. Copy every contribution into the same specialization. Keep the existing class ownership policy and persistent-field restrictions.
 
-## Put the implementation in the library
+Lower and emit concrete semantic types, not merely parsed declarations. Unused ordinary classes remain ordinary concrete declarations; unbound generic templates do not become runtime objects.
 
-Create the five `stdlib/relations-*.ly` files in package `std.relations`. Export
-interfaces with `pub`. The build already assembles the standard library beside the
-compiler; clients select its package using:
+## 1. Give a concrete nominal type one identity
+
+Start with explicit applications:
 
 ```lyric
-alias std.relations as relations
-relation relations.DoublyLinkedList<Graph:nodes, Node:graph> owns
-```
+struct Box<T> { value:T }
 
-The binding contributes members to `Graph` and `Node`. A call such as
-`graph.nodes.append(node)` reaches the selected implementation directly. There is
-no separately allocated list adapter, runtime interface dispatch, or automatic
-import caused by a package name. The standard library is already loaded.
+func read(value:const ref Box<i32>)->i32 {
+    return value.value
+}
 
-Qualified implementation heads must use the same qualified declaration resolver
-as other declarations. Preserve package availability, privacy and interface-kind
-validation. Do not special-case the text `std.relations`, and do not make copied
-private declarations public merely by placing them in the library directory.
-
-Private links prevent clients from stranding a backlink. The exported getters
-return selected handles or scalar observations, never a writable buffer alias.
-
-## Keep the designated child explicit
-
-A designated operation may now have trailing placement arguments:
-
-```lyric
-pub add func insert_after(self, child:C, previous:C?) {
-    prepare {
-        assert(child.parent == null)
-        if previous != null {
-            assert(previous!.parent == self)
-        }
-    }
-    // Splice child into this parent's chain and establish child.parent.
+func main() {
+    let first=Box<i32>{value:3}
+    let second=Box<i32>{value:9}
+    let flag=Box<bool>{value:true}
+    print(f"{read(first)};{read(second)};{flag.value}")
 }
 ```
 
-The child remains parameter one, immediately after `self`; `previous` is not a
-second attachment. Audit the earlier at-least-two-parameters rule in semantic and IR validation, preserving checks on the receiver and designated child. Retain
-and release instructions must still name parameter one. Ordinary checking applies
-to trailing arguments.
+The two integer records and the parameter annotation must resolve to the same type. The boolean record must not. Key specialization lookup by the actual template symbol and ordered canonical argument objects, not by source spelling, generated names, or the location of a use.
 
-Preparation must finish before managed-link mutation. Nullable unwrap of a
-borrowed participant parameter does not create an owning receiver temporary in
-lowering. Lifetime analysis must use the same rule: peel grouping and postfix
-unwrap, recognize the existing borrowed-participant predicate, and avoid inventing
-a cleanup holder. Do not suppress actual release effects merely because some
-other reference might keep the object alive. Retain the existing rejection of
-real cleanup that could change links during preparation.
+Extend the existing specialization admission contract to struct and class templates. Preserve its validation, parent memberships, duplicate-key refusal, and failed-construction cleanup. Function-only consumers must remain function-only: a concrete class is not a function body merely because both have specialization owners.
 
-## Implement the linked structures
+Resolve explicit arguments with the existing type resolver and argument-count checks. A missing or excess argument is a type-application error. This increment does not infer a class or struct's type arguments from constructor arguments or record fields.
 
-All attached children identify their parent. Reject attachment when that backlink
-is already present; do not silently move a child between parents. Check supplied
-positions belong to the same parent before touching either chain.
+A record expression and its preliminary type hint must use the same resolver. A generic record head is a compound syntax node, not a simple name whose text can be read and looked up independently. Otherwise hinting can either crash on the syntax shape or return a different identity from authoritative expression checking.
 
-For LinkedList, prepend sets the child's next link to the old head, publishes the
-new head, and establishes the parent backlink. `insert_after(child, null)` also
-prepends. Otherwise it splices between the selected predecessor and its old next
-child. Removal scans from the head for the predecessor, reconnects the chain, and
-clears the removed child's next and parent links.
+## 2. Publish identity before completing layout
 
-TailLinked maintains the same chain plus `last`. Prepending into an empty list
-sets both ends. Appending links the old tail or initializes the head, then updates
-the tail. Inserting after the tail changes `last`; removing it installs its
-predecessor. Empty means both head and tail are null.
+A nominal specialization has two important moments:
 
-DoublyLinkedList adds the reverse link. Prepending repairs the old head's previous
-link; appending repairs the old tail's next link. Positional insertion updates
-both neighbors and whichever endpoint changes. `insert_after(child, null)` means
-prepend; `insert_before(child, null)` means append. Removal reconnects both
-neighbors, updates the endpoints when needed, and clears all three child links.
+1. Its concrete identity exists and recursive references can find it.
+2. Its concrete members are complete and their storage can be validated.
 
-The linked structures expose `get_first`, `get_parent`, `get_next`, `get_count`,
-and checked `get_at`. TailLinked and DoublyLinkedList also expose `get_last`;
-DoublyLinkedList exposes `get_previous`. Counting and indexed lookup walk the
-chain. `get_at` asserts that the position exists; it is not a nullable search.
+Keep those moments distinct. After canonical lookup fails, construct the specialization and its concrete symbol, establish its canonical type, install type bindings, and then declare concrete members. A recursive request for the same key reuses the published identity. Perform canonical reuse before checking the existing discovery-depth bound; reuse at the boundary is not another level of discovery.
 
-OneToOne is smaller but has two admission checks: both the parent slot and the
-child backlink must be empty. Checking only the child can overwrite an existing
-membership and strand its backlink. Removal validates both ends before clearing
-them. Navigation uses `get_child` and `get_parent`.
+The private member scope may expose enclosing type bindings such as `T` through unqualified lookup. Do not use that exception to make fields and methods unqualified lexical names. Their existing receiver and qualification rules still apply.
 
-## Make ArrayList dense
+### Recursion is a storage question
 
-The parent stores `children:[C?]`; the nullable element permits a temporarily empty
-slot while an operation updates storage. Publicly visible membership is dense.
-The child stores `parent:P?` and `index:u64`. Relationship-contributed scalar
-bookkeeping starts at zero/default, managed nullable links at null, and managed
-buffers empty. Ordinary class-field constructor requirements do not change.
-Attachment is determined by the parent link, never by index zero.
+These declarations express different layouts:
 
-Append validates that the child is detached, records the old length, grows the
-buffer by one, stores the child in that slot, and installs its parent and index.
-Growth is amortized; this is not a promise of allocation-free append.
+```lyric
+struct Tree<T> { value:T; children:[Tree<T>] }
+struct Loop<T> { next:Loop<T> }
+```
 
-Removal validates parent identity, index bounds and the actual child at that
-index before mutation. Let `last = length - 1`:
+An array descriptor gives `Tree<i32>` finite inline size. An inline `Loop<i32>` field requires another complete `Loop<i32>` inside itself forever. The latter must produce the existing infinite-layout diagnostic, including when discovered only inside `main`.
 
-1. If the removed index differs from `last`, select the last child, write that
-   handle into the gap, and update that child's index.
-2. Clear the old last slot before shrinking the buffer by one.
-3. Clear the removed child's parent and reset its index to zero.
+Wait until outermost nominal discovery finishes before validating the layouts it completed. Checking a partly populated recursive declaration can mistake missing fields for a finite layout. Checking only the returned outer type is insufficient too: `Holder<T>` with an array of an invalid `Loop<T>` has a finite descriptor, but the element type is still invalid.
 
-The relocated child never leaves this relationship. Do not call remove and append
-on it: doing so would change membership accounting and could trigger cleanup.
-Removing the last child skips the swap. Removal is constant-time apart from any
-cleanup caused by releasing the removed membership. Insertion only appends;
-there is no public resize that creates holes. `get_length` reports membership
-count, and `get_at` returns the checked child at an existing index. On the child,
-`get_parent` reports membership and `get_index` reports its current slot. Index
-zero alone does not mean attached; inspect the parent link.
+The demonstrated implementation checks completed canonical types at this boundary and retains the existing early and final layout checks. That traversal is a straightforward completeness measure, not a claim of optimal performance. Do not remove coverage merely because the returned outer type is finite.
 
-## Separate buffer ownership from membership
+## 3. Complete members through the existing checking phases
 
-Declare the shared participant-array query in Common and implement it with the
-existing relationship identity. It recognizes only direct, one-dimensional arrays
-of a concrete participant's handle in an actual relationship. It must not admit
-unrelated handle arrays, nested arrays, or ordinary class fields as special storage.
+An unbound template cannot yet have concrete field types. Keep it lookup-visible, validate its generic header, and defer concrete member admission until bindings exist. Use one ordinary struct-member admission operation and one ordinary class-member admission operation for both nongeneric declarations and their specializations.
 
-Allocation already installs empty backing values. Constructor analysis must also
-recognize the approved initialized relationship defaults; physical zeroing is not
-a general replacement for source initialized-field checking.
+Initial member admission must tolerate discovery. For example, an ordinary class field of type `Box<i32>?` can create a generic class specialization while the initial class pass is running. Iterate a snapshot of the initial declarations, not the live list that specialization extends. The specialization completes its own members immediately; do not admit them again through the initial pass. Later storage validation still includes every completed concrete class. This distinction avoids both an invalidated collection traversal and duplicate member admission. The snapshot holds nonowning references to live declarations during append-only discovery. If admission fails and cleanup retires declarations, stop that traversal before cleanup; do not resume through saved handles or inspect a destroyed declaration.
 
-An indexed managed slot is borrowed storage. Lowering must select the original
-buffer, not first copy an ordinary array value and retain all its elements. Reads
-of such slots use borrowed loads. Stores do not perform ordinary counted-element
-retain/release: designated add/remove already owns that accounting. Whole buffers
-still own and free their allocations after relationship teardown has emptied them.
+A field-only implementation is not enough:
 
-Private fields alone do not enforce this distinction. Inside an implementation,
-`let alias = self.children` would otherwise create an ordinary array borrow and
-permit replacement through the alias. Reject whole-buffer assignment and validate
-resolved buffer uses before lifetime analysis. Permit only direct indexing,
-`len`, and direct `resize`, `reserve`, or `truncate` storage operations. Copies,
-explicit or implicit borrows, returns, ordinary helper arguments and grouped
-escapes reject with `LYC308`. Resolve built-ins by semantic identity, not a function
-name that a user could imitate. Ordinary arrays retain their existing behavior.
+```lyric
+struct Box<T> {
+    value:T
+    count:i32=7
+    func get(self)->T { return self.value }
+}
+```
 
-This is a bounded storage contract, not a proof of arbitrary relationship code.
-The implementation must still clear occupied slots before shrinking and preserve
-reciprocal links. The compiler does not derive the correctness of a list algorithm
-from its `add` or `remove` annotation.
+If `Box<i32>` first appears inside a function body, its default and method arrive after the initial declaration pass. Give a method its complete signature before examining its receiver or calling it. Use the existing signature-completion machinery, including cycle protection and saved checking context; merely allocating a parameter scope does not establish a valid callable contract.
 
-## Destroy while membership is visible
+Field-default checking changes the current function and definite-assignment context. Do not invoke it arbitrarily from the middle of a record expression. Drain newly discovered struct defaults between function bodies using the existing growing worklists. Defaults may themselves discover further types and functions. Continue until those worklists are exhausted, then run interprocedural lifetime checking over the complete body set.
 
-An owning parent's teardown repeatedly destroys a currently attached child. The
-child's finalizer runs first; its partial teardown then removes its membership.
-Re-read the current head or last slot after every destruction because user cleanup
-can change the structure. Do not iterate a stale snapshot of children.
+Retain every ordinary method contract on the late path: result annotations, separate implementation results, receiver shape, required body, and borrow restrictions. A shared validator should contain the whole original operation. The ordinary struct-value regressions caught an omitted separate-result validation that the new generic examples did not exercise.
 
-A `refs` parent's teardown removes memberships rather than explicitly destroying
-children. For counted children, removal releases the membership reference and can
-finalize an object whose last reference has gone. For ordinary children, detachment
-leaves them alive. Child teardown removes each attached role through the parent's
-operation. With multiple labeled relationships, each membership remains independent.
+This increment covers ordinary methods using enclosing type parameters. It does not settle independently generic methods on generic types or the unresolved scope of separately defined generic methods. Nested type applications are supported; new nested type declarations are not part of this construction.
 
-The finalizer-visible-membership tests print an observation from inside cleanup,
-not merely a finalizer count. Counted tests let local handles end before removal,
-so they check that the relationship itself retained the objects and that removal
-balances those references. These checks are stronger than a demonstration with
-locals that accidentally keep every child alive.
+## 4. Merge class contributions before specialization
 
-## Exercises and checks
+Ordinary class contributions already share a declaration identity. Preserve that rule for generic classes:
 
-Implement the five library interfaces, qualified binding admission, borrowed
-receiver scheduling, and the managed-buffer rules. Integrate the earlier signature
-contract, including trailing placement arguments.
-Preserve ordinary-array and existing relationship behavior. Public case sources
-and comparison rules are in `graders/ch30/README.md`; every Chapter 30 case is
-retained, not chapter-only.
+```lyric
+class Box<T> { value:T }
+class Box<T> {
+    func Box(self,value:T) { self.value=value }
+    func get(self)->T { return self.value }
+}
+```
 
-**Historical Edition 1 invocation recipes.** Align these commands and the walkthrough with the accepted Lyric predecessor at chapter entry, preserving existing cases and comparison rules.
+Both contribution orders must work. Require all headers to agree on whether they are generic and, when generic, on every parameter name and its position. `Box<T>` and `Box<U>` conflict; `Pair<A,B>` and `Pair<B,A>` conflict. There is no positional renaming rule. Validate this agreement and the existing ownership-policy agreement before attaching the new contribution, so refusal leaves the existing class unchanged.
 
-From the repository root, with Python 3, a C11 compiler and the installed .NET 10
-SDK, run:
+When specializing, copy every class contribution under the same specialization owner, preserving source provenance. Strip the enclosing generic parameter list from each concrete root, but do not strip unrelated nested syntax. Complete the owned syntax copies before attaching the concrete declaration, as required by the existing derived-syntax lifecycle.
+
+Construct the concrete symbol with its primary root first. Only then attach the remaining class roots through the ordinary syntax/declaration relationship operation. Attaching an extra root first would accidentally make it the primary declaration. Do not add a second authoritative contribution registry to compensate.
+
+### Preserve storage safety for late classes
+
+A generic field does not bypass persistent-handle restrictions. An ordinary object handle without a maintained relationship cannot become a persistent field merely because its field type was spelled `T`. A counted handle retains the existing permitted storage and cleanup behavior.
+
+Keep the early class-storage pass after relationship contributions. Reuse that complete validator after body discovery to cover late specializations. It must retain the existing traversal through aggregate storage and relationship exceptions, not reduce the rule to one direct-field countedness test. The validator traverses resolved types with a visited set; it does not instantiate further classes or mutate the discovery list.
+
+A recursive nullable counted handle can describe a finite object layout. That does not promise collection of reference-counted cycles. The public recursion fixture initializes the link to `null` and observes ordinary finalization without manufacturing a cycle.
+
+## 5. Carry concrete identities through lowering and retirement
+
+Parsed syntax is no longer a complete runtime inventory. Specialized members live in copied syntax, and a concrete nominal type may have been discovered while checking a body.
+
+Register concrete class destruction functions and concrete member callables from canonical semantic types before lowering their bodies. Do the equivalent for struct methods. Exclude unbound templates. Preserve the distinction between nominal specializations and generic function specializations when collecting callable bodies.
+
+The C emitter must discover concrete class records from those same semantic identities. It should not invent a second specialization or derive a type from an emitted name. These are discovery changes; object layout, reference counting, and destruction continue to use their existing algorithms.
+
+Retirement uses the established specialization lifecycle: retire dependent IR, destroy the concrete declaration, destroy owned scopes and copied syntax, detach binding occurrences, and remove template and analysis memberships. The concrete class declaration must detach from every contributed syntax root before those roots are destroyed. Shared canonical argument types are dependencies, not children to cascade-delete.
+
+Execution tests establish observable cleanup, not every in-memory backlink. Inspect and test the relationship operations separately; successful generated C is not a substitute for lifecycle review.
+
+## 6. Preserve the storage model after substitution
+
+Generic structs retain the Chapter 25 and 26 aggregate rules. An ordinary local alias borrows existing storage; `copy` makes independent aggregate storage; returning an eligible whole local owner transfers ownership. A borrowed parameter cannot silently become an owning return. Class-handle leaves retain their established identity and counting rules rather than turning into recursively copied objects.
+
+The focused storage fixture changes a struct's array through an alias, observes that an explicit copy is unchanged, and returns the copied local owner. The counted-class fixture destroys a holder while retaining a separate local child handle, then observes the child finalizer exactly once at the remaining handle's release. These check different contracts; neither should be substituted for the other.
+
+## Exercises and verification
+
+Implement explicit struct and class specialization through the existing model, then complete member discovery, layout validation, storage checks, lowering, and cleanup as described above. Keep the earlier generic function and enum behavior intact. Do not require a particular private helper name or source-file split.
+
+From the repository root, with Python 3, a supported C compiler, and an already-built .NET 10 candidate, run:
+
+**Historical Edition 1 invocation recipes.** The following commands and walkthrough use the original C# candidate. At chapter entry, align their invocation with the accepted Lyric predecessor while preserving the published checks, comparisons, and retained obligations. They are not evidence of an Edition 2 run.
 
 ```sh
 DOTNET=/absolute/path/to/dotnet
-DOTNET_GENERATE_ASPNET_CERTIFICATE=false "$DOTNET" build compiler/Lyric.csproj \
-  -c Release --no-restore --nologo --tl:off
-python3 graders/ch30/relationships.py "$DOTNET" \
-  "$PWD/compiler/bin/Release/net10.0/Lyric.dll"
+CANDIDATE=/absolute/path/to/compiler/bin/Release/net10.0/Lyric.dll
+python3 graders/ch29/nominal_generics.py "$DOTNET" "$CANDIDATE"
 ```
 
-Use separate positional arguments for the SDK and DLL. A candidate includes its
-assembled adjacent standard library. Passing means every execution and intended
-refusal passes and the grader exits zero. Execution cases require exact stdout,
-empty runtime stderr and zero exit at native O0 and O2; refusals require the located
-specified diagnostic and exit 1, not an arbitrary failure. Repeat with Debug for
-both compiler configurations. Prior chapters' retained checks remain obligations;
-the focused Chapter 30 command is not the whole-book suite.
+The candidate must retain its adjacent runtime and standard-library files. The grader accepts the compiler command positionally. All 31 cases are retained: 16 execution cases require exact stdout, empty stderr, and exit zero at native O0 and O2; 15 rejection cases require exit one, no stdout, and a located diagnostic with the designated code. Crashes, timeouts, and unrelated refusals do not pass.
 
-Inspect the guards and both-direction updates as well as running tests. Fatal
-assertions cannot expose the heap after failure, so observing a refusal is not
-proof of rollback. No deletion-tolerant traversal or sorting feature is required.
+The [grader contract](../graders/ch29/README.md) links the public fixtures. Run the focused retained group in both configurations from the repository root. This requires the repository's offline restore prerequisites to have been completed:
+
+```sh
+set -e
+DOTNET=/absolute/path/to/dotnet
+ROOT="$PWD"
+for configuration in Debug Release; do
+    DOTNET_GENERATE_ASPNET_CERTIFICATE=false "$DOTNET" build compiler/Lyric.csproj \
+        -c "$configuration" --no-restore --nologo --tl:off
+    for grader in \
+        graders/ch29/nominal_generics.py \
+        graders/ch11/generics.py \
+        graders/ch10/structs.py \
+        graders/ch10/struct_values.py \
+        graders/ch13/object_fields_migration.py; do
+        python3 "$grader" "$DOTNET" \
+            "$ROOT/compiler/bin/$configuration/net10.0/Lyric.dll"
+    done
+done
+```
+
+Pass the SDK executable and DLL as separate arguments, not one shell-command string. Every build and runner must exit zero. Per configuration, these runners require respectively 31, 27, 20, 76, and 29 passing cases: 183 total. The layout runner checks admission; the execution runners retain their native O0/O2 checks. Each runner owns its temporary fixture cleanup; builds leave ordinary `bin`/`obj` outputs. No installation or performance benchmark is involved.
+
+The original Chapter 12 object-field suite is a historical endpoint: Chapter 13 deliberately replaced its unrestricted persistent-handle expectations. Do not weaken the current safety policy to make that obsolete endpoint pass.
+
+Also run the cumulative compiler and retained regression inventory serially from the repository root, with `DOTNET` still set to the absolute SDK executable:
+
+```sh
+set -eu
+export DOTNET_GENERATE_ASPNET_CERTIFICATE=false
+export npm_config_offline=true
+make test DOTNET="$DOTNET"
+results=$(mktemp -d "${TMPDIR:-/tmp}/lyric-ch29-retained.XXXXXX")
+for suite in focused later layouts model-syntax; do
+  python3 graders/fixit-copy/regressions.py \
+    --candidate "$PWD" --dotnet "$DOTNET" --suite "$suite" \
+    --output "$results/$suite"
+done
+printf 'Retained evidence: %s\n' "$results"
+```
+
+`make test` already runs Chapters 1–14 in Debug and Release and then Chapter 15 in both configurations; do not wrap it in another chapter or configuration loop. The retained `model-syntax` group also needs Node.js 22 or newer and the pinned Peggy dependencies already available in `tools/peg/node_modules`. Ordinary checks do not install them: the Makefile keeps `grammar-setup` as a separate, explicit `npm ci` operation. The offline environment setting above is a defensive restriction, not a claim that `make test` invokes npm. Missing tools or packages are setup failures, not language rejections. Do not download dependencies silently.
+
+The four retained groups currently contain 23, 114, 112, and 39 grader invocations. Each invocation must exit zero. Each group's `results.json` must report both `complete: true` and `passed: true`, with the expected check count and zero `exit_code` for every saved check. Read the saved logs as well: process completion alone is not success. Keep the printed evidence directory through review; remove only that directory when its records are no longer needed.
 
 ## Take it for a Spin
 
-This historical Edition 1 walkthrough is local, costs no provider usage, and uses no credentials. Run
-from the repository root after the Release build above. Keep the absolute DLL path
-because the source lives in a disposable directory.
-
-`Node` takes its owning `Graph` in the constructor. It initializes its value,
-then calls `graph.nodes.append(self)` to establish both ends of the ownership
-relationship before returning. The later removal and reattachment demonstrate
-explicit relationship changes, not deferred construction.
+This historical Edition 1 walkthrough needs no credentials, network access, or installation. Its candidate invocation remains to be migrated at chapter entry.
+Run from the repository root with a built Release candidate, a native C compiler,
+and `DOTNET` set to your SDK executable. It creates and removes one temporary
+directory.
 
 ```sh
+set -eu
 DOTNET=/absolute/path/to/dotnet
 COMPILER="$PWD/compiler/bin/Release/net10.0/Lyric.dll"
-WORK=$(mktemp -d)
-cat > "$WORK/main.ly" <<'LYRIC'
-alias std.relations as relations
-class Graph { func Graph(self) {} }
-class Node {
-    value:i32
-    func Node(self, graph:Graph, value:i32) {
-        self.value = value
-        graph.nodes.append(self)
-    }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cat > "$work/main.ly" <<'LYRIC'
+struct Box<T> { value:T }
+func make()->Box<[i32]> {
+    let owner=Box<[i32]>{value:[1,2]}
+    let alias=owner
+    let independent=copy owner
+    alias.value[0]=8
+    print(f"{owner.value[0]};{independent.value[0]};")
+    return independent
 }
-relation relations.ArrayList<Graph:nodes, Node:graph> owns
+class Cell<T> { value:T }
+class Cell<T> {
+    func Cell(self,value:T) { self.value=value }
+    func get(self)->T { return self.value }
+}
 func main() {
-    let graph = Graph()
-    let a = Node(graph, 10)
-    let b = Node(graph, 20)
-    let c = Node(graph, 30)
-    graph.nodes.remove(b)
-    print(f"count={graph.nodes.get_length()}; last={graph.nodes.get_at(1u64).value}; index={c.graph.get_index()}\n")
-    if b.graph.get_parent() == null { print("removed child is detached\n") }
-    graph.nodes.append(b)
-    graph.destroy()
+    let result=make()
+    let cell=Cell<i32>(13)
+    println(f"{result.value[0]};{result.value[1]};{cell.get()}")
 }
 LYRIC
-"$DOTNET" "$COMPILER" "$WORK/main.ly" -o "$WORK/demo"
-"$WORK/demo"
-rm -rf "$WORK"
+"$DOTNET" "$COMPILER" "$work/main.ly" -o "$work/demo"
+"$work/demo" > "$work/actual" 2> "$work/stderr"
+printf '8;1;1;2;13\n' > "$work/expected"
+cmp "$work/expected" "$work/actual"
+test ! -s "$work/stderr"
+cat "$work/actual"
 ```
 
-Expected output:
-
-```text
-count=2; last=30; index=1
-removed child is detached
-```
-
-Removing `b` moves `c` into index one. Reattaching `b` puts it last, not back in its
-original position. Parent destruction then owns cleanup of all three nodes.
-Compare this with DoublyLinkedList when preserving the order of remaining children
-matters. Sorting is deferred until a comparator contract is deliberately designed.
+The first `8` shows that the alias writes through to its owner. The following
+`1` shows that the explicit copy stayed independent. The returned record still
+contains `1;2`. The split class declaration supplies both storage and a working
+method, producing `13`.

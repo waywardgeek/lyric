@@ -126,24 +126,23 @@ func emission_tagged_cases(var output: [u8], record: SemanticType, dropping: boo
     while variant != null {
         let syntax: SyntaxNode = variant!
         variant = syntax.parent.get_next()
-        if !(syntax.kind is SyntaxKind.Variant) {
-            continue
-        }
-        let symbol = syntax.declared_symbol.get_parent()!
-        tag += 1u64
-        let fields = symbol.member_scope.get_child()!
-        append_text(output, f"    case {tag}:\n")
-        var field = 0u64
-        while field < fields.fields.get_length() {
-            let part = fields.fields.get_at(field).semantic_type!
-            if dropping {
-                emission_drop_part(output, part, f"value.payload.v{tag}.f{field}")
-            } else {
-                emission_copy_part(output, part, f"value.payload.v{tag}.f{field}", "site")
+        if syntax.kind is SyntaxKind.Variant {
+            let symbol = syntax.declared_symbol.get_parent()!
+            tag += 1u64
+            let fields = symbol.member_scope.get_child()!
+            append_text(output, f"    case {tag}:\n")
+            var field = 0u64
+            while field < fields.fields.get_length() {
+                let part = fields.fields.get_at(field).semantic_type!
+                if dropping {
+                    emission_drop_part(output, part, f"value.payload.v{tag}.f{field}")
+                } else {
+                    emission_copy_part(output, part, f"value.payload.v{tag}.f{field}", "site")
+                }
+                field += 1u64
             }
-            field += 1u64
+            append_text(output, "        break;\n")
         }
-        append_text(output, "        break;\n")
     }
 }
 
@@ -204,33 +203,29 @@ func emission_records(program: IrProgram, var output: [u8]) {
             while variant != null {
                 let syntax: SyntaxNode = variant!
                 variant = syntax.parent.get_next()
-                if !(syntax.kind is SyntaxKind.Variant) {
-                    continue
-                }
-                let symbol = syntax.declared_symbol.get_parent()!
-                tag += 1u64
-                let fields = symbol.member_scope.get_child()!
-                append_text(output, "        struct {\n")
-                if fields.fields.get_length() == 0u64 {
-                    append_text(output, "            uint8_t unused;\n")
-                }
-                var field = 0u64
-                while field < fields.fields.get_length() {
-                    let part = fields.fields.get_at(field).semantic_type!
-                    if emission_managed(part) {
-                        record.output_managed = true
+                if syntax.kind is SyntaxKind.Variant {
+                    let symbol = syntax.declared_symbol.get_parent()!
+                    tag += 1u64
+                    let fields = symbol.member_scope.get_child()!
+                    append_text(output, "        struct {\n")
+                    if fields.fields.get_length() == 0u64 {
+                        append_text(output, "            uint8_t unused;\n")
                     }
-                    let spelling = emission_storage_type(part)
-                    append_text(output, f"            {spelling} f{field};\n")
-                    field += 1u64
+                    var field = 0u64
+                    while field < fields.fields.get_length() {
+                        let part = fields.fields.get_at(field).semantic_type!
+                        if emission_managed(part) {
+                            record.output_managed = true
+                        }
+                        let spelling = emission_storage_type(part)
+                        append_text(output, f"            {spelling} f{field};\n")
+                        field += 1u64
+                    }
+                    append_text(output, f"        }} v{tag};\n")
                 }
-                append_text(output, f"        }} v{tag};\n")
             }
             append_text(output, "    } payload;\n};\n")
-            index += 1u64
-            continue
-        }
-        if record.kind is Union {
+        } else if record.kind is Union {
             append_text(output, "    uint64_t tag;\n    union {\n")
             var position = 0u64
             while position < semantic_part_count(record) {
@@ -243,25 +238,24 @@ func emission_records(program: IrProgram, var output: [u8]) {
                 position += 1u64
             }
             append_text(output, "    } payload;\n};\n")
-            index += 1u64
-            continue
-        }
-        let count = semantic_part_count(record)
-        if count == 0u64 {
-            // C11 has no empty record. This byte has no source-level field.
-            append_text(output, "    uint8_t unused;\n")
-        }
-        var field = 0u64
-        while field < count {
-            let part = semantic_part(record, field)
-            if emission_managed(part) {
-                record.output_managed = true
+        } else {
+            let count = semantic_part_count(record)
+            if count == 0u64 {
+                // C11 has no empty record. This byte has no source-level field.
+                append_text(output, "    uint8_t unused;\n")
             }
-            let spelling = emission_storage_type(part)
-            append_text(output, f"    {spelling} f{field};\n")
-            field += 1u64
+            var field = 0u64
+            while field < count {
+                let part = semantic_part(record, field)
+                if emission_managed(part) {
+                    record.output_managed = true
+                }
+                let spelling = emission_storage_type(part)
+                append_text(output, f"    {spelling} f{field};\n")
+                field += 1u64
+            }
+            append_text(output, "};\n")
         }
-        append_text(output, "};\n")
         index += 1u64
     }
 }

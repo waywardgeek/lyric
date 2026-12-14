@@ -7,7 +7,7 @@ namespace Lyric;
 // first-class: later passes must preserve their failure and finalization effects.
 internal enum IrKind
 {
-    Region, If, While, For, Break, Continue, Return, Yield,
+    Region, If, While, For, Return, Yield,
     // One-shot structured body and its targeted exit. Unlike a loop, Scope has
     // no backedge; Leave preserves explicit cleanup before reaching its end.
     Scope, Leave,
@@ -236,8 +236,7 @@ internal sealed partial class IrNode
     internal IrFunction? Function;
     internal IrFunction? BodyOwner;
     internal IrNode? Parent;
-    // Weak, reciprocal control boundary: Break/Continue target a loop;
-    // Leave targets a one-shot Scope. The boundary retains incoming Transfers.
+    // A Leave targets a one-shot Scope. The reciprocal link is nonowning.
     internal IrNode? Target;
     internal SyntaxNode? Origin;
     internal SemanticSymbol? Symbol;

@@ -22,7 +22,6 @@ func semantic_kind_name(kind: SyntaxKind) -> [u8] {
         Binary => { "Binary" }
         Binding => { "Binding" }
         Block => { "Block" }
-        Break => { "Break" }
         Byte => { "Byte" }
         Call => { "Call" }
         Capability => { "Capability" }
@@ -31,7 +30,6 @@ func semantic_kind_name(kind: SyntaxKind) -> [u8] {
         CleanupTemplate => { "CleanupTemplate" }
         Closure => { "Closure" }
         ConditionBinding => { "ConditionBinding" }
-        Continue => { "Continue" }
         Dictionary => { "Dictionary" }
         DiscardResult => { "DiscardResult" }
         Else => { "Else" }

@@ -14,19 +14,14 @@ func parse_separators(source: SourceFile, var state: ParseState,
     parent: SyntaxNode) -> bool {
     var consumed = false
     var marked = false
-    while state.code == 0u32 && !state.half_close {
-        let token = parse_current(source, state)
-        if parse_take(source, state, PARSE_NEWLINE) {
-            consumed = true
-            continue
-        }
-        if !parse_take(source, state, DECL_SEMICOLON) {
-            break
-        }
-        if !marked {
+    while (state.code == 0u32 && !state.half_close &&
+        (parse_at(source, state, PARSE_NEWLINE) || parse_at(source, state, DECL_SEMICOLON))) {
+        if !marked && parse_at(source, state, DECL_SEMICOLON) {
+            let token = parse_current(source, state)
             parent.children.append(parse_leaf(token, SyntaxKind.DiscardResult))
             marked = true
         }
+        state.index = state.index + 1u64
         consumed = true
     }
     return consumed
@@ -182,14 +177,11 @@ func parse_package(source: SourceFile, var state: ParseState) -> Result<SyntaxNo
         kind = SyntaxKind.PackageAlias
     }
     let result = parse_wrapper(source, state, kind)
-    while true {
+    do {
         let name = parse_current(source, state)
         parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
         result.children.append(parse_leaf(name, SyntaxKind.Name))
-        if !parse_take(source, state, PARSE_DOT) {
-            break
-        }
-    }
+    } while parse_take(source, state, PARSE_DOT)
     if is_alias {
         parse_expect(source, state, DECL_AS)?
         let local_name = parse_current(source, state)

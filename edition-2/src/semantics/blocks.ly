@@ -50,13 +50,12 @@ func semantic_prepare_block(analysis: SemanticAnalysis, source: SourceFile,
         }
         let node: SyntaxNode = current!
         current = node.parent.get_next()
-        if !(node.kind is SyntaxKind.Binding) {
-            continue
+        if node.kind is SyntaxKind.Binding {
+            // A plain name declares the statement's one symbol. Each nested
+            // name needs a distinct declaration endpoint on its own leaf.
+            let pattern: SyntaxNode = node.children.get_first()!
+            semantic_prepare_pattern(source, scope, pattern, node, semantic_text(source, node, "var"))
         }
-        // A plain name declares the statement's one symbol. Each nested
-        // name needs a distinct declaration endpoint on its own leaf.
-        let pattern: SyntaxNode = node.children.get_first()!
-        semantic_prepare_pattern(source, scope, pattern, node, semantic_text(source, node, "var"))
     }
     return scope
 }
@@ -78,31 +77,29 @@ func semantic_preview_branch(source: SourceFile, parent: SemanticScope,
         current = statement.parent.get_next()
         if statement.kind is SyntaxKind.Binding {
             let symbol: SemanticSymbol? = statement.declared_symbol.get_parent()
-            if symbol == null {
-                // A duplicate or unsupported pattern is diagnosed by checking.
-                continue
-            }
-            let pattern: SyntaxNode = statement.children.get_first()!
-            var value: SyntaxNode? = pattern.parent.get_next()
-            var hint: SemanticType? = null
-            if value != null && value!.kind is SyntaxKind.Annotation {
-                let annotation: SyntaxNode = value!
-                let type_node = semantic_acquired_node(source, annotation.children.get_first()!)
-                if type_node.kind is SyntaxKind.TypeName {
-                    let name = semantic_name(source, type_node)
-                    let type_symbol = scope_lookup_at(scope, name, type_node.span.start.offset)
-                    if type_symbol != null && type_symbol!.kind is SymbolKind.Type {
-                        hint = type_symbol!.semantic_type
+            // Checking diagnoses duplicates and unsupported patterns.
+            if symbol != null {
+                let pattern: SyntaxNode = statement.children.get_first()!
+                var value: SyntaxNode? = pattern.parent.get_next()
+                var hint: SemanticType? = null
+                if value != null && value!.kind is SyntaxKind.Annotation {
+                    let annotation: SyntaxNode = value!
+                    let type_node = semantic_acquired_node(source, annotation.children.get_first()!)
+                    if type_node.kind is SyntaxKind.TypeName {
+                        let name = semantic_name(source, type_node)
+                        let type_symbol = scope_lookup_at(scope, name, type_node.span.start.offset)
+                        if type_symbol != null && type_symbol!.kind is SymbolKind.Type {
+                            hint = type_symbol!.semantic_type
+                        }
                     }
+                    value = annotation.parent.get_next()
+                } else if value != null {
+                    let initializer: SyntaxNode = value!
+                    hint = semantic_preview_type(source, scope, table, initializer)
                 }
-                value = annotation.parent.get_next()
-            } else if value != null {
-                let initializer: SyntaxNode = value!
-                hint = semantic_preview_type(source, scope, table, initializer)
+                symbol!.semantic_type = hint
             }
-            symbol!.semantic_type = hint
-        } else if (statement.kind is SyntaxKind.Return
-            || statement.kind is SyntaxKind.Break || statement.kind is SyntaxKind.Continue) {
+        } else if statement.kind is SyntaxKind.Return {
             return SemanticPreview{semantic_type: null, continues: false}
         } else {
             var expression: SyntaxNode? = null

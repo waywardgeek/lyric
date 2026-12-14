@@ -35,13 +35,10 @@ func parse_type_arguments(source: SourceFile, var state: ParseState) -> Result<S
     let start = parse_position(source, state)
     parse_expect(source, state, PARSE_LESS)?
     let arguments = parse_wrapper(source, state, SyntaxKind.TypeArguments)
-    while true {
+    do {
         let argument = parse_binding_argument(source, state)?
         arguments.children.append(argument)
-        if !parse_take(source, state, PARSE_COMMA) {
-            break
-        }
-    }
+    } while parse_take(source, state, PARSE_COMMA)
     if !parse_type_close(source, state) {
         return Result<SyntaxNode>.Err(parse_error(state))
     }
@@ -49,18 +46,26 @@ func parse_type_arguments(source: SourceFile, var state: ParseState) -> Result<S
     return Result<SyntaxNode>.Ok(arguments)
 }
 
+// Leave a tuple selector's dot for the enclosing postfix expression.
+func parse_member_dot(source: SourceFile, var state: ParseState) -> bool {
+    if !parse_at(source, state, PARSE_DOT) {
+        return false
+    }
+    var saved = parse_checkpoint(state)
+    state.index = state.index + 1u64
+    if parse_identifier(source, state) {
+        return true
+    }
+    parse_restore(state, saved)
+    return false
+}
+
 func parse_named_type(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
     let start = parse_position(source, state)
     let token = parse_current(source, state)
     parse_require_identifier(source, state, EXPECT_IDENTIFIER)?
     var result = parse_leaf(token, SyntaxKind.TypeName)
-    while parse_at(source, state, PARSE_DOT) {
-        var saved_member = parse_checkpoint(state)
-        state.index = state.index + 1u64
-        if !parse_identifier(source, state) {
-            parse_restore(state, saved_member)
-            break
-        }
+    while parse_member_dot(source, state) {
         let member = parse_current(source, state)
         state.index = state.index + 1u64
         let qualified = parse_leaf(member, SyntaxKind.TypeMember)
@@ -131,12 +136,12 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
         if parse_take(source, state, PARSE_OPEN_PAREN) {
             let call = parse_wrapper(source, state, SyntaxKind.Call)
             call.children.append(expression)
-            while !parse_at(source, state, PARSE_CLOSE_PAREN) {
-                let argument = parse_expression(source, state, 1u64)?
-                call.children.append(argument)
-                if !parse_take(source, state, PARSE_COMMA) {
-                    break
-                }
+            if !parse_at(source, state, PARSE_CLOSE_PAREN) {
+                do {
+                    let argument = parse_expression(source, state, 1u64)?
+                    call.children.append(argument)
+                } while (parse_take(source, state, PARSE_COMMA) &&
+                    !parse_at(source, state, PARSE_CLOSE_PAREN))
             }
             parse_expect(source, state, PARSE_CLOSE_PAREN)?
             expression = call
@@ -208,7 +213,7 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
             test.children.append(name)
             expression = test
         } else {
-            break
+            return Result<SyntaxNode>.Ok(expression)
         }
         parse_finish_span(source, state, expression, start)
     }
@@ -244,13 +249,7 @@ func parse_qualified_name(source: SourceFile, var state: ParseState) -> Result<S
             parse_restore(state, before)
         }
     }
-    while parse_at(source, state, PARSE_DOT) {
-        var saved = parse_checkpoint(state)
-        state.index = state.index + 1u64
-        if !parse_identifier(source, state) {
-            parse_restore(state, saved)
-            break
-        }
+    while parse_member_dot(source, state) {
         let member = parse_current(source, state)
         state.index = state.index + 1u64
         let access = parse_leaf(member, SyntaxKind.Member)

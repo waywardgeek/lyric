@@ -194,7 +194,11 @@ func main() {
 var saved:[u8]
 func main() {
     let path = [1u8]
-    while true { saved = path; break }
+    do {
+        saved = path
+    } while false {
+        path = [1u8]
+    }
     path = [5u8]
     assert(path[0] == 5)
     saved = []

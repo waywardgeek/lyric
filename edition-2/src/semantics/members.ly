@@ -57,7 +57,7 @@ func semantic_receiver(node: SyntaxNode) -> SyntaxNode {
     while plain.kind is SyntaxKind.Member {
         let label = plain.binding.get_child()
         if label == null || !(label!.symbol.get_parent()!.kind is SymbolKind.Namespace) {
-            break
+            return plain
         }
         plain = semantic_unwrap(plain.children.get_first()!)
     }

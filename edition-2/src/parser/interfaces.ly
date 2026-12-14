@@ -15,7 +15,7 @@ const RELATION_REFS: [u8] = "refs"
 func parse_participants(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
     let result = parse_wrapper(source, state, SyntaxKind.TypeParameters)
     parse_expect(source, state, PARSE_LESS)?
-    while true {
+    do {
         let first = parse_current(source, state)
         let marked = parse_at(source, state, RELATION_PARENT) || parse_at(source, state, RELATION_CHILD)
         if marked {
@@ -29,10 +29,7 @@ func parse_participants(source: SourceFile, var state: ParseState) -> Result<Syn
             parse_finish_span(source, state, parameter, first.span.start)
         }
         result.children.append(parameter)
-        if !parse_take(source, state, PARSE_COMMA) {
-            break
-        }
-    }
+    } while parse_take(source, state, PARSE_COMMA)
     if !parse_type_close(source, state) {
         return Result<SyntaxNode>.Err(parse_error(state))
     }

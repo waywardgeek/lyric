@@ -76,8 +76,17 @@ internal static class IrModelProbe
             }
             if (scenario is 3 or 4 or 7 or 9 or 10 or 11 or 14 or 15)
             {
+                IrNode enclosing = body;
+                IrNode? producer = null;
+                if (scenario is 9 or 10 or 11 or 14 or 15)
+                {
+                    producer = new(function, IrKind.Scope);
+                    body.AddChild(producer);
+                    enclosing = new(function, IrKind.Region, IrRole.Body);
+                    producer.AddChild(enclosing);
+                }
                 IrNode loop = new(function, IrKind.While);
-                body.AddChild(loop);
+                enclosing.AddChild(loop);
                 IrNode condition = new(function, IrKind.Region, IrRole.Condition);
                 IrNode contents = new(function, IrKind.Region, IrRole.Body);
                 loop.AddChild(condition);
@@ -92,10 +101,9 @@ internal static class IrModelProbe
                     IrNode no = new(function, IrKind.Region, IrRole.Else);
                     choice.AddChild(yes);
                     choice.AddChild(no);
-                    IrNode transfer = new(function,
-                        scenario == 11 ? IrKind.Continue : IrKind.Break);
+                    IrNode transfer = new(function, IrKind.Leave);
                     yes.AddChild(transfer);
-                    loop.AddTransfer(transfer);
+                    producer!.AddTransfer(transfer);
                     Exit(no, IrKind.Yield, initial);
                 }
                 IrNode conditionValue = Boolean(condition);
@@ -105,25 +113,34 @@ internal static class IrModelProbe
                 }
                 if (scenario is 14 or 15)
                 {
+                    // Leave directly or from a nested loop. Neither path may
+                    // bypass the store consuming the pending move.
+                    IrNode region = scenario == 14 ? enclosing : contents;
                     SemanticType arrayType = SemanticTypes.ArrayOf(analysis.ScalarType(ScalarKind.I32));
                     IrNode slot = new(function, IrKind.Local, result: IrResult.Address, type: arrayType);
-                    contents.AddChild(slot);
+                    region.AddChild(slot);
                     IrNode array = new(function, IrKind.NewArray, result: IrResult.Value, type: arrayType);
-                    contents.AddChild(array);
+                    region.AddChild(array);
                     IrNode moved = new(function, IrKind.Move, result: IrResult.Value, type: arrayType);
-                    contents.AddChild(moved);
+                    region.AddChild(moved);
                     _ = new IrOperand(moved, array);
-                    IrNode jump = new(function, scenario == 14 ? IrKind.Break : IrKind.Continue);
-                    contents.AddChild(jump);
-                    loop.AddTransfer(jump);
+                    IrNode jump = new(function, IrKind.Leave);
+                    region.AddChild(jump);
+                    producer!.AddTransfer(jump);
                     IrNode skippedStore = new(function, IrKind.Store);
-                    contents.AddChild(skippedStore);
+                    region.AddChild(skippedStore);
                     _ = new IrOperand(skippedStore, slot);
                     _ = new IrOperand(skippedStore, moved);
                 }
                 IrNode bodyValue = Negate(contents, conditionValue);
                 result = scenario == 4 ? bodyValue : conditionValue;
-                if (scenario == 10)
+                // Only 9 tries to export a private definition. In 11 the
+                // condition value remains usable inside its own scope.
+                if (scenario == 11)
+                {
+                    _ = Negate(enclosing, conditionValue);
+                }
+                if (scenario is 10 or 11 or 14 or 15)
                 {
                     result = initial;
                 }
@@ -236,9 +253,9 @@ internal static class IrModelProbe
         Refuses(program.ValidateStructure, "deleted operand definition accepted");
         finish.Destroy();
 
-        IrNode transfer = new(function, IrKind.Break);
+        IrNode transfer = new(function, IrKind.Leave);
         body.AddChild(transfer);
-        Refuses(program.ValidateStructure, "non-enclosing loop target accepted");
+        Refuses(program.ValidateStructure, "Leave without a scope target accepted");
         transfer.Destroy();
         IrNode choice = new(function, IrKind.If);
         body.AddChild(choice);
@@ -823,7 +840,7 @@ internal static class IrModelProbe
             }
             class Graph { func Graph(self) {} }
             value class Node { func Node(self) {} }
-            impl Link<Graph:links, Node:graph> refs {}
+            relation Link<Graph:links, Node:graph> refs
             value class Payload { func Payload(self) {} }
             func main() {}
             """;
@@ -832,8 +849,13 @@ internal static class IrModelProbe
             Compilation compilation = new();
             SourceFile source = new(compilation, "membership.ly",
                 System.Text.Encoding.UTF8.GetBytes(text));
-            Check(source.Parse(false) is null && compilation.Check(false) is null
-                && compilation.LowerIr() is null, "membership fixture failed lowering");
+            Diagnostic? failure = source.Parse(false) ?? compilation.Check(false)
+                ?? compilation.LowerIr();
+            if (failure is not null)
+            {
+                throw new Exception($"membership fixture {failure.Code} at "
+                    + $"{failure.Line}:{failure.Column}: {failure.Message}");
+            }
             SyntaxNode root = source.SyntaxRoot()!;
             IrProgram program = root.ChildAt(root.ChildCount() - 1).DeclaredSymbol!.IrBody!.Program!;
             IrKind selected = defect < 2 || defect is 4 or 5
@@ -930,7 +952,37 @@ internal static class IrModelProbe
         Refuses(program.ValidateOperations, "escaping receiver marked borrowed");
         keep.ObservesReceiver = false;
         show.ObservesReceiver = false;
-        Refuses(program.ValidateOperations, "call missing receiver ownership accepted");
+        // Disabling observation does not change the caller's ownership contract.
+        program.ValidateOperations();
+        IrFunction caller = source.SyntaxRoot()!.ChildAt(1).DeclaredSymbol!.IrBody!;
+        IrNode? invocation = null;
+        for (int i = 0; i < caller.NodeCount(); i += 1)
+        {
+            IrNode candidate = caller.NodeAt(i);
+            if (candidate.Kind == IrKind.Call && candidate.Symbol == show.Declaration)
+            {
+                invocation = candidate;
+            }
+        }
+        IrNode call = invocation ?? throw new Exception("missing show call");
+        IrOperand argument = call.OperandAt(0);
+        IrNode original = argument.Definition!;
+        IrNode region = call.Parent!;
+        int index = 0;
+        while (region.ChildAt(index) != call)
+        {
+            index += 1;
+        }
+        IrNode moved = new(caller, IrKind.Move, result: IrResult.Value,
+            type: original.Type, origin: call.Origin);
+        _ = new IrOperand(moved, original);
+        region.InsertAfter(region.ChildAt(index - 1), moved);
+        argument.SetDefinition(moved);
+        program.ValidateStructure();
+        Refuses(program.ValidateOperations, "caller-held receiver moved into call");
+        argument.SetDefinition(original);
+        moved.Destroy();
+        program.ValidateOperations();
         show.ObservesReceiver = true;
         program.ValidateStructure();
         program.ValidateOperations();
@@ -1026,13 +1078,14 @@ internal static class IrModelProbe
         Refuses(() => condition.AddChild(loop), "tree cycle accepted");
         Refuses(() => loop.AddChild(body), "function body reused as nested child");
         Check(loop.Parent == body && loop.ChildCount() == 2, "tree refusal mutated structure");
-        IrNode transfer = new(function, IrKind.Continue);
-        loop.AddTransfer(transfer);
-        Check(transfer.Target == loop, "loop target not registered");
+        IrNode exitScope = new(function, IrKind.Scope);
+        IrNode transfer = new(function, IrKind.Leave);
+        exitScope.AddTransfer(transfer);
+        Check(transfer.Target == exitScope, "scope target not registered");
         IrNode foreign = new(other, IrKind.Constant, result: IrResult.Value,
             type: analysis.ScalarType(ScalarKind.I32));
         Refuses(() => body.AddChild(foreign), "cross-function tree accepted");
-        Refuses(() => loop.AddTransfer(foreign), "nontransfer target accepted");
+        Refuses(() => exitScope.AddTransfer(foreign), "nontransfer target accepted");
 
         IrNode value = new(function, IrKind.Constant, result: IrResult.Value,
             type: analysis.ScalarType(ScalarKind.I32), origin: origin, literal: new IrLiteral(new BigInteger(7)));
@@ -1092,9 +1145,11 @@ internal static class IrModelProbe
             "value-like literal shares mutable bytes");
 
         loop.Destroy();
-        Check(transfer.Target is null && !transfer.Destroyed
-            && condition.Parent is null && !condition.Destroyed,
-            "weak tree/transfer removal cascaded");
+        Check(condition.Parent is null && !condition.Destroyed
+            && transfer.Target == exitScope, "loop removal disturbed unrelated links");
+        exitScope.Destroy();
+        Check(transfer.Target is null && !transfer.Destroyed,
+            "weak scope transfer removal cascaded");
         // Destroying an actual declaration must retire ALL dependent IR first.
         nominal.Destroy();
         Check(program.Destroyed && analysis.Ir is null && function.Destroyed

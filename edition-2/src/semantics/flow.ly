@@ -121,7 +121,7 @@ func loop_validate(scope: SemanticScope, source: SourceFile) -> Result<unit> {
             if symbol.kind is SymbolKind.Local || symbol.kind is SymbolKind.Field {
                 let index = len(symbol.loop_frames) - 1u64
                 let frame = symbol.loop_frames[index]
-                if (frame.has_write && frame.back_possible &&
+                if (frame.has_write && symbol.possibly_assigned &&
                     (name == null || frame.write_order < order)) {
                     name = symbol.name
                     order = frame.write_order
@@ -141,15 +141,8 @@ func loop_validate(scope: SemanticScope, source: SourceFile) -> Result<unit> {
 }
 
 func loop_step(scope: SemanticScope, source: SourceFile, step: LoopStep) -> Result<unit> {
-    if step is LoopStep.Finish {
-        let validation = loop_validate(scope, source)
-        match validation {
-            Err(error) => {
-                loop_step(scope, source, LoopStep.Abort)?
-                return Result<unit>.Err(error)
-            }
-            Ok(_) => {}
-        }
+    if step is LoopStep.Repeat {
+        loop_validate(scope, source)?
     }
     let global = scope.analysis.get_parent()!.global_scope.get_child()!
     var current: SemanticScope? = scope
@@ -165,10 +158,6 @@ func loop_step(scope: SemanticScope, source: SourceFile, step: LoopStep) -> Resu
                         incoming_possible: symbol.possibly_assigned,
                         condition_definite: false,
                         condition_possible: false,
-                        back_possible: false,
-                        has_break: false,
-                        break_definite: true,
-                        break_possible: false,
                         has_write: false,
                         write_order: 0u64,
                         write_position: Position { offset: 0u64, line: 1u64, column: 1u64 }
@@ -180,23 +169,11 @@ func loop_step(scope: SemanticScope, source: SourceFile, step: LoopStep) -> Resu
                             symbol.loop_frames[index].condition_definite = symbol.definitely_assigned
                             symbol.loop_frames[index].condition_possible = symbol.possibly_assigned
                         }
-                        Back => {
-                            symbol.loop_frames[index].back_possible = (
-                                symbol.loop_frames[index].back_possible || symbol.possibly_assigned)
-                        }
-                        Break => {
-                            symbol.loop_frames[index].has_break = true
-                            symbol.loop_frames[index].break_definite = (
-                                symbol.loop_frames[index].break_definite && symbol.definitely_assigned)
-                            symbol.loop_frames[index].break_possible = (
-                                symbol.loop_frames[index].break_possible || symbol.possibly_assigned)
-                        }
-                        Finish => {
+                        Repeat | Finish => {
                             let frame = copy symbol.loop_frames[index]
-                            symbol.definitely_assigned = (frame.condition_definite &&
-                                (!frame.has_break || frame.break_definite))
-                            symbol.possibly_assigned = (frame.condition_possible ||
-                                frame.back_possible || frame.break_possible)
+                            let repeated = step is LoopStep.Repeat && symbol.possibly_assigned
+                            symbol.definitely_assigned = frame.condition_definite
+                            symbol.possibly_assigned = frame.condition_possible || repeated
                             symbol.loop_frames.truncate(index)
                         }
                         Abort => {

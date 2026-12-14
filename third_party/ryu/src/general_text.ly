@@ -26,11 +26,9 @@ pub func general64_bits(encoding: u64, precision: u32) -> [u8] {
     // Scientific text is an internal, fully specified representation. Locate
     // its exponent without a separate general-purpose parser or float round.
     var marker = start
-    while true {
+    do {
         let current = const ref scientific[marker]
-        if current == ascii_exponent {
-            break
-        }
+    } while current != ascii_exponent {
         marker += 1
     }
     let exponent_sign = const ref scientific[marker + 1]
@@ -47,13 +45,10 @@ pub func general64_bits(encoding: u64, precision: u32) -> [u8] {
     var end = marker
     // Always retain the leading digit, including zero. The decimal point may
     // become the final byte after trimming, in which case trim it too.
-    while end > start + 1 {
+    do {
         let last = const ref scientific[end - 1]
-        if last == ascii_zero || last == ascii_point {
-            end -= 1
-        } else {
-            break
-        }
+    } while end > start + 1 && (last == ascii_zero || last == ascii_point) {
+        end -= 1
     }
     var digit_count = end - start
     if digit_count > 1 {

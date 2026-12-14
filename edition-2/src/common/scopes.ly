@@ -64,24 +64,20 @@ enum AssignmentStep { Begin; Else; Finish; }
 
 // Temporary per-symbol loop extension. Plain values, not saved symbol sets.
 // One frame per enclosing loop outside this declaration's lifetime. The mandatory
-// condition baseline, repeated paths and break exits have distinct meanings.
+// test determines definite assignment; only a backedge adds possible writes.
 struct LoopFrame {
     incoming_definite: bool
     incoming_possible: bool
     condition_definite: bool
     condition_possible: bool
-    back_possible: bool
-    has_break: bool
-    break_definite: bool
-    break_possible: bool
     has_write: bool
     write_order: u64
     write_position: Position
 }
-enum LoopStep { Begin; Condition; Back; Break; Finish; Abort; }
+enum LoopStep { Begin; Condition; Repeat; Finish; Abort; }
 
-// Visit the same enclosing locals on every step; Finish/Abort always pop.
-// Finish diagnoses repeatable immutable writes after restoring all symbol states.
+// Visit the same enclosing locals on every step; Repeat, Finish and Abort pop.
+// Repeat validates live writes before popping; the caller aborts on failure.
 func loop_step(scope: SemanticScope, source: SourceFile, step: LoopStep) -> Result<unit>
 // Record an immutable assignment in all loops enclosing this declaration.
 func loop_write(analysis: SemanticAnalysis, symbol: SemanticSymbol, position: Position)

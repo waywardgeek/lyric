@@ -100,8 +100,8 @@ not additional grammar syntax. Optional wrappers are omitted, not null children.
 - `expression-statement`: one expression.
 - `assignment`: assignment-operator anchor, target expression, value expression.
 - `return`: zero or one expression; `yield`: one expression.
-- `break`, `continue`: no anchor or children.
-- `while`: condition expression, block.
+- `break` and `continue` are reserved words, not statements.
+- `while`: condition expression, block. With `do`, put the prefix block before the condition; include the trailing block only if written.
 - `for`: pattern, optional `iteration-index`, `iterable`, block.
   `iteration-index` anchors a name and has no children; `iterable` wraps one
   expression. Whether control flow is semantically legal is checked later.

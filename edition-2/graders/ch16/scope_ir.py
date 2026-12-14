@@ -37,14 +37,12 @@ internal static class ScopeProbe
     func main() {
         var payload = "owned"
         var answer = 1u32
-        while true {
+        while false {
             answer = 2u32
-            while true {
+            while false {
                 answer = 3u32
-                break
             }
             answer = 4u32
-            break
         }
         if answer == 4u32 { print("4") } else if answer == 3u32 { print("3") } else { print("wrong") }
     }
@@ -72,21 +70,10 @@ internal static class ScopeProbe
                 scope.AddChild(body);
                 loop.Parent!.ReplaceChild(loop, scope);
                 scopes.Add(loop, scope);
-            }
-            List<IrNode> breaks = new();
-            for (int index = 0; index < function.NodeCount(); index += 1)
-            {
-                IrNode node = function.NodeAt(index);
-                if (node.Kind == IrKind.Break) { breaks.Add(node); }
-            }
-            foreach (IrNode transfer in breaks)
-            {
-                IrNode oldTarget = transfer.Target!;
-                IrNode leave = new(function, IrKind.Leave, origin: transfer.Origin);
-                transfer.Parent!.ReplaceChild(transfer, leave);
-                scopes[oldTarget].AddTransfer(leave);
-                leaves.Add(scopes[oldTarget], leave);
-                transfer.Destroy();
+                IrNode leave = new(function, IrKind.Leave, origin: loop.Origin);
+                body.AddChild(leave);
+                scope.AddTransfer(leave);
+                leaves.Add(scope, leave);
             }
             foreach (IrNode loop in loops)
             {
@@ -113,35 +100,30 @@ internal static class ScopeProbe
                 program.ValidateExecution();
             }
             Dictionary<string, object?> observations = new();
-            observations.Add("nested", Failure(Validate));
-            using (StreamWriter writer = new(Path.Combine(args[0], "nested.c")))
+            void ValidateAndEmit(string observation, string fileName)
             {
+                Validate();
+                using StreamWriter writer = new(Path.Combine(args[0], fileName));
                 compilation.EmitIrC(writer);
+                observations.Add(observation, null);
             }
+            ValidateAndEmit("nested", "nested.c");
             IrNode outer = scopes[loops[0]];
             IrNode inner = scopes[loops[1]];
             IrNode innerLeave = leaves[inner];
             inner.RemoveTransfer(innerLeave);
             outer.AddTransfer(innerLeave);
-            observations.Add("outer-exit", Failure(Validate));
-            using (StreamWriter writer = new(Path.Combine(args[0], "outer.c")))
-            {
-                compilation.EmitIrC(writer);
-            }
+            ValidateAndEmit("outer-exit", "outer.c");
             outer.RemoveTransfer(innerLeave);
             inner.AddTransfer(innerLeave);
             // A natural completion is legal too; remove both terminating leaves.
             innerLeave.Destroy();
             leaves[outer].Destroy();
-            observations.Add("fallthrough", Failure(Validate));
-            using (StreamWriter writer = new(Path.Combine(args[0], "fallthrough.c")))
-            {
-                compilation.EmitIrC(writer);
-            }
-            IrNode invalidContinue = new(function, IrKind.Continue);
-            observations.Add("refused-continue", Failure(() => inner.AddTransfer(invalidContinue)));
-            observations.Add("refusal-unchanged", invalidContinue.Target is null);
-            invalidContinue.Destroy();
+            ValidateAndEmit("fallthrough", "fallthrough.c");
+            IrNode invalidReturn = new(function, IrKind.Return);
+            observations.Add("refused-return", Failure(() => inner.AddTransfer(invalidReturn)));
+            observations.Add("refusal-unchanged", invalidReturn.Target is null);
+            invalidReturn.Destroy();
             IrNode detached = new(function, IrKind.Scope);
             IrNode badLeave = new(function, IrKind.Leave);
             inner.ChildAt(0).AddChild(badLeave);
@@ -233,7 +215,7 @@ def main():
         actual = json.loads(result.stdout)
         expected = {
             'nested': None, 'outer-exit': None, 'fallthrough': None,
-            'refused-continue': 'InvalidOperationException: Cannot attach Transfer relationship.', 'refusal-unchanged': True,
+            'refused-return': 'InvalidOperationException: Cannot attach Transfer relationship.', 'refusal-unchanged': True,
             'nonancestor': 'InvalidOperationException: Invalid IR structure: transfer must target an enclosing compatible boundary.', 'restored': None,
             'private-value': 'InvalidOperationException: Invalid IR execution: operand definition has not executed.', 'restored-again': None,
             'destroy-detaches': True,

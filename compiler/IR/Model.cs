@@ -405,10 +405,7 @@ internal sealed partial class IrNode
 {
     internal partial void AddTransfer(IrNode transfer)
     {
-        bool compatible = Kind == IrKind.Scope
-            ? transfer.Kind == IrKind.Leave
-            : Kind is IrKind.While or IrKind.For
-                && transfer.Kind is IrKind.Break or IrKind.Continue;
+        bool compatible = Kind == IrKind.Scope && transfer.Kind == IrKind.Leave;
         if (Destroyed || Function is null || !compatible || transfer.Destroyed
             || transfer.Function != Function || transfer.Target is not null)
         {

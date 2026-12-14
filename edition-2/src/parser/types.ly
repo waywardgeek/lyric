@@ -69,16 +69,11 @@ func parse_function_type(source: SourceFile, var state: ParseState) -> Result<Sy
     parse_expect(source, state, PARSE_OPEN_PAREN)?
     let function_type = parse_wrapper(source, state, SyntaxKind.FunctionType)
     if !parse_at(source, state, PARSE_CLOSE_PAREN) {
-        while state.code == 0u32 {
+        do {
             let parameter = parse_type(source, state, true)?
             function_type.children.append(parameter)
-            if !parse_take(source, state, PARSE_COMMA) {
-                break
-            }
-            if parse_at(source, state, PARSE_CLOSE_PAREN) {
-                break
-            }
-        }
+        } while (parse_take(source, state, PARSE_COMMA) &&
+            !parse_at(source, state, PARSE_CLOSE_PAREN))
     }
     parse_expect(source, state, PARSE_CLOSE_PAREN)?
     parse_expect(source, state, TYPE_ARROW)?
@@ -132,16 +127,11 @@ func parse_optional_type(source: SourceFile, var state: ParseState) -> Result<Sy
                     group.text_offset = comma_token.span.start.offset
                     group.text_length = comma_token.span.byte_length
                 } else {
-                    while state.code == 0u32 {
+                    do {
                         let member = parse_type(source, state, true)?
                         group.children.append(member)
-                        if !parse_take(source, state, PARSE_COMMA) {
-                            break
-                        }
-                        if parse_at(source, state, PARSE_CLOSE_PAREN) {
-                            break
-                        }
-                    }
+                    } while (parse_take(source, state, PARSE_COMMA) &&
+                        !parse_at(source, state, PARSE_CLOSE_PAREN))
                 }
             }
             parse_expect(source, state, PARSE_CLOSE_PAREN)?

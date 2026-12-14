@@ -975,11 +975,14 @@ internal sealed partial class SourceFile
                 Take();
                 return Node(SyntaxKind.Yield, -1, Expression());
             }
-            if (At("break") || At("continue"))
+            if (At("do"))
             {
-                SyntaxKind kind = At("break") ? SyntaxKind.Break : SyntaxKind.Continue;
                 Take();
-                return Node(kind);
+                SyntaxNode prefix = Block();
+                Expect("while");
+                SyntaxNode test = Expression(1, true);
+                SyntaxNode body = At("{") ? Block() : Node(SyntaxKind.Block);
+                return Node(SyntaxKind.While, -1, prefix, test, body);
             }
             if (At("while"))
             {

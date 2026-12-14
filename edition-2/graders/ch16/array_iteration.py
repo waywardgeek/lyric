@@ -46,16 +46,18 @@ func main() {
 ''', b'AOK'),
 ]
 
-# Continue advances to the next array element; break exits the whole traversal.
+# Keep the historical case IDs. Filter one element and stop before the suffix.
 CASES += [
-    ('array-for-continue-break', """func main() {
+    ('array-for-continue-break', """func subtotal() -> i32 {
     var sum = 0
-    for number in [1, 2, 3, 4] {
-        if number == 2 { continue }
-        if number == 4 { break }
-        sum += number
+    for number in [1, 2, 3, 4, 5] {
+        if number == 4 { return sum }
+        if number != 2 { sum += number }
     }
-    if sum == 4 { print("OK") }
+    return sum
+}
+func main() {
+    if subtotal() == 4 { print("OK") }
 }
 """, b'OK'),
     ('array-for-caller-return', """func first() -> i32 {
@@ -85,12 +87,15 @@ CASES += [
     if sum == 13 { print("OK") }
 }
 """, b'OK'),
-    ('array-for-grow-then-break', """func main() {
-    var numbers = [1, 2]
-    for number in numbers {
+    ('array-for-grow-then-break', """func grow_once(numbers: ref [i32]) {
+    for item in numbers {
         numbers.push(3)
-        break
+        return
     }
+}
+func main() {
+    var numbers = [1, 2]
+    grow_once(ref numbers)
     if numbers[2] == 3 { print("OK") }
 }
 """, b'OK'),
@@ -110,9 +115,21 @@ NEGATIVE_CASES = [
     ('array-for-ref-immutable', 'func main() { let owner=[1i32]; let values=const ref owner; for ref item in values { item=2i32 } }', 'LYC308'),
     ('array-for-ref-temporary', 'func main() { for ref item in [1i32] { item=2i32 } }', 'LYC306'),
     ('array-for-copy-immutable', 'func main() { var values=[1i32]; for item in values { item=2i32 } }', 'LYC308'),
-    ('array-for-zero-iteration-assignment', 'func main() { var values:[i32]=[]; let result:i32; for item in values { result=item; break }; let snapshot=result }', 'LYC307'),
+    ('array-for-zero-iteration-assignment', 'func main() { var values:[i32]=[]; var result:i32; for item in values { result=item }; let snapshot=result }', 'LYC307'),
     ('array-for-repeated-immutable-write', 'func main() { var values=[1i32,2i32]; let result:i32; for item in values { result=item } }', 'LYC314'),
-    ('array-for-enclosing-loop-immutable-write', 'func main() { var values=[1i32]; let result:i32; var index=0i32; while index<2i32 { for item in values { result=item; break }; index+=1i32 } }', 'LYC314'),
+    ('array-for-enclosing-loop-immutable-write', """func first(values: [i32]) -> i32 {
+    for item in values { return item }
+    return 0
+}
+func main() {
+    var values = [1i32]
+    let result: i32
+    var index = 0i32
+    while index < 2i32 {
+        result = first(values)
+        index += 1i32
+    }
+}""", 'LYC314'),
     ('array-for-backing-invalidation', """func inspect() {
     var numbers = [1, 2, 3]
     for ref number in numbers {
@@ -151,12 +168,30 @@ COUNTED = """value class Token {
 """
 for suffix, consumer, expected in (
     ('exhaustion', 'print("C")', b'CFE'),
-    ('break', 'print("C"); break', b'CFE'),
-    ('continue', 'print("C"); continue', b'CFE'),
+    ('break', 'print("C"); return', b'CFE'),
     ('return', 'print("C"); return', b'CF'),
 ):
     source = COUNTED + 'func main() { for item in [Token()] { ' + consumer + ' }; print("E") }'
+    if suffix == 'break':
+        source = COUNTED + 'func consume() { for item in [Token()] { ' + consumer + ' }; print("BAD") }\nfunc main() { consume(); print("E") }'
     CASES.append(('array-for-counted-temporary-' + suffix, source, expected))
+
+# The setup local dies before traversal. Two elements retain the same token;
+# filtering the first visit must not prevent the second or finalize it early.
+CASES.append(('array-for-counted-temporary-continue', COUNTED + """
+func pair() -> [Token] {
+    let token = Token()
+    return [token, token]
+}
+func main() {
+    var visits = 0
+    for item in pair() {
+        visits += 1
+        if visits == 2 { print("C") }
+    }
+    print("E")
+}
+""", b'CFE'))
 
 # Selecting a field must preserve its owner's lifetime without copying the array.
 FIELD_OWNER = """class Buffer {
@@ -186,13 +221,17 @@ func main() {
     owner.destroy()
 }
 """, b'SOK'),
-    ('array-for-owner-destroy-break', FIELD_OWNER + """func main() {
+    ('array-for-owner-destroy-break', FIELD_OWNER + """func consume() {
     let owner = Buffer()
     for item in owner.values {
         print("C")
         owner.destroy()
-        break
+        return
     }
+    print("BAD")
+}
+func main() {
+    consume()
     print("E")
 }
 """, b'CE'),
@@ -225,12 +264,15 @@ func main() {}
 
 # Indexed iterables start below the outer descriptor, not at depth zero.
 CASES += [
-    ('array-for-indexed-source-break', """func main() {
-    var rows = [[1, 2], [3, 4]]
+    ('array-for-indexed-source-break', """func grow_once(rows: ref [[i32]]) {
     for item in rows[0] {
         rows[0].push(5)
-        break
+        return
     }
+}
+func main() {
+    var rows = [[1, 2], [3, 4]]
+    grow_once(ref rows)
     if rows[0][2] == 5 { print("OK") }
 }
 """, b'OK'),
@@ -244,13 +286,13 @@ func main() {}
 """, 'LYC326'),
 ]
 
-# A final break removes backedge protection, not the element's own last use.
+# A final return removes backedge protection, not the element's own last use.
 for suffix, setup, source, mutate in (
     ('local', 'var values = [1, 2]', 'values', 'values.push(3)'),
     ('indexed', 'var rows = [[1, 2]]', 'rows[0]', 'rows[0].push(3)'),
 ):
     invalid = ('func inspect() { ' + setup + '; for ref item in ' + source
-        + ' { ' + mutate + '; let saved = item; break } }\nfunc main() {}')
+        + ' { ' + mutate + '; let saved = item; return } }\nfunc main() {}')
     NEGATIVE_CASES.append(('array-for-ref-last-use-' + suffix, invalid, 'LYC326'))
 
 if __name__ == '__main__':

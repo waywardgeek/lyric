@@ -393,10 +393,11 @@ matrix or chapter acceptance.
 
 ### Let-else loop-exit cleanup — verified
 
-Two public execution controls exercise failed owning subjects through `continue`
-and `break`, and successful counted copies through source replacement and
-iteration exit. Finalizer markers prove cleanup before the next iteration or
-post-loop statement. No compiler changes were required.
+Two execution controls distinguish returning from a match arm before the
+result binding initializes from successfully copying a counted payload and
+replacing its source. In the first case only the subject owns the payload.
+Check the finalizer markers before the next visit and before the caller prints
+after the loop.
 
 `/tmp/ch15-let-else-loop-verification.log` records both controls passing in all
 eight Debug/Release, AoS/SoA, production/runtime-debug combinations, with emitted

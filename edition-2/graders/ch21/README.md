@@ -1,4 +1,4 @@
-# Chapter 21 — real floating-point execution
+# Chapter 22 — real floating-point execution
 
 Run from the candidate repository root with Python 3, an installed .NET 10/C# 14 SDK,
 and the supported C11 compiler. No grader installs tools or downloads inputs.
@@ -11,7 +11,7 @@ python3 graders/ch21/floats.py --soa --debug "$DOTNET" compiler/bin/Debug/net10.
 python3 graders/ch21/target.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
 ```
 
-Build first. [Chapter 21](../../book/chapter-21.md) publishes the required
+Build first. [Chapter 22](../../book/chapter-22.md) publishes the required
 Debug/Release four-layout matrix, cumulative obligations, prerequisites, and
 walkthrough. These sample commands do not replace that matrix. Supply the candidate
 compiler explicitly. Graders may reside in a separate read-only checkout;

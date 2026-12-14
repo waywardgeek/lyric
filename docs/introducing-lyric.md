@@ -504,6 +504,10 @@ The caller just names the slot. `const` permits reading but not writing through
 that parameter. A scalar argument is still a snapshot; an aggregate parameter
 still borrows. Calls evaluate arguments once, left to right.
 
+For a counted class handle passed by value, including `self`, the caller
+keeps the evaluated object alive through the call. The callee borrows it.
+Saving it in an owning field or returning it needs a reference of its own.
+
 The target of a borrow is fixed. `view = [7]` would replace the contents of
 `values`, not redirect `view`. Storage must stay alive and stable through the
 last use. A later argument cannot resize the array behind a selected element.
@@ -567,11 +571,28 @@ for item in values {
 for ref item in values {
     item += 1              // writes back to the array
 }
-while total > 0 {
+while total > 2 {
     total -= 1
-    if total == 2 { break }
 }
 ```
+
+When the test needs a fresh value, put the work that produces it **before**
+the test. For example, suppose `read_character()` returns a negative number
+at end of input:
+
+```lyric
+do {
+    let c = read_character()
+} while c >= 0 && c != 10 {
+    process_character(c)
+}
+```
+
+Read once per attempt, including the newline that stops the loop. `c` lives
+through the test and the successful body, then goes out of scope. Omit the
+second block for a simple post-test loop. Lyric reserves `break` and `continue`
+but has neither statement. Use `if` to filter work or return a search result
+from a helper.
 
 A plain `for` copies each element into an immutable binding. `for ref` aliases
 the actual slots, so you can mutate in place. (There's no `for const ref`.)
@@ -598,8 +619,8 @@ for number in up_to(3) {
 }
 ```
 
-Arguments evaluate once. `break` exits the consumer loop; `continue` advances
-the producer. A `return` inside a generator ends production. A `return` in the
+Arguments evaluate once. Finishing the body resumes the producer just after
+`yield`, so even a visit that prints nothing runs `i += 1`. A `return` inside a generator ends production. A `return` in the
 loop body returns from the *calling* function.
 
 ---
@@ -1064,18 +1085,26 @@ std.io.write_once(1, ref "hello\n")?   // fd 1 = stdout
 `std.io.write_once(fd: i32, bytes: const ref [u8]) -> Result<u64>` writes
 directly to a POSIX file descriptor. One attempt, no retry.
 
-### Directory Iteration — `import "std.io"`
+### Directory Iteration
+
+The bootstrap loads the bundled `std.io` package without a directory import.
+Read once per attempt. The `Entry` arm binds the payload and prints its name;
+`End` makes the test false. Each attempt has its own `more` binding.
 
 ```lyric
-import "std.io"
-let dir = std.io.open_directory(ref ".")?
-while true {
-    match dir.next()? {
-        Entry(entry) => { println(entry.name) }
-        End => { break }
-    }
+func list_entries(path: const ref [u8]) -> Status {
+    let dir = std.io.open_directory(const ref path)?
+    do {
+        let more = match dir.next()? {
+            Entry(entry) => {
+                println(entry.name)
+                true
+            }
+            End => { false }
+        }
+    } while more
+    return dir.close()
 }
-dir.close()
 ```
 
 | Operation | Signature | Notes |

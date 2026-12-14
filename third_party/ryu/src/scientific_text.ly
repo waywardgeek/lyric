@@ -81,13 +81,12 @@ pub func scientific64_bits(encoding: u64, precision: u32) -> [u8] {
             block_index = minimum as u64
         }
         let shift = (128 - binary_exponent - 16 * group as i32) as u32
-        while collected < guard_count {
+        // Leading zero blocks precede the stored range of factors.
+        let block_limit = minimum as u64 + (end as u64 - begin as u64)
+        while collected < guard_count && block_index < block_limit {
             var block: u32 = 0
             if block_index >= minimum {
                 let table_index = begin as u64 + block_index - minimum as u64
-                if table_index >= end {
-                    break
-                }
                 let factor = const ref precision_fraction_factors[table_index]
                 block = mul_shift_mod_billion(significand << 8u32, factor.0, factor.1, factor.2, shift)
             }

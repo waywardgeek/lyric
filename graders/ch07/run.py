@@ -30,7 +30,7 @@ CASES += [
     ('string-copy', 'func main() { let a = "ok"; var b = copy a; b[0] = 110u8; print(a); print(b) }', b'oknk'),
     ('conditional-array', 'func pick(b: bool) -> [[i32]] { let a: [[i32]] = if b { [[1]] } else { [[2]] }; return copy a }; func main() { if pick(true)[0][0] == 1 && pick(false)[0][0] == 2 { print("ok") } }', b'ok'),
     ('early-return-array', 'func pick(b: bool) -> [i32] { let a = [1]; if b { let other = [2]; return copy other }; return copy a }; func main() { if pick(true)[0] == 2 && pick(false)[0] == 1 { print("ok") } }', b'ok'),
-    ('loop-array-exits', 'func main() { var i = 0; while i < 100 { let a = [[i]]; i += 1; if i < 99 { continue }; if a[0][0] == 99 { break } }; if i == 100 { print("ok") } }', b'ok'),
+    ('loop-array-exits', 'func main() { var i = 0; while i < 100 { let a = [[i]]; i += 1; if i >= 99 && a[0][0] == 99 { print("ok"); return } } }', b'ok'),
     ('short-circuit-array', 'func yes(a: [i32]) -> bool { return a[0] == 1 }; func main() { if false && yes([1]) { print("bad") }; if true && yes([1]) { print("ok") } }', b'ok'),
     ('array-element-order', 'func first() -> i32 { print("A"); return 1 }; func second() -> i32 { print("B"); return 2 }; func main() { let a = [first(), second()]; if a[0] == 1 && a[1] == 2 { print("ok") } }', b'ABok'),
 ]
@@ -71,7 +71,7 @@ CASES += [
 ]
 CASES += [
     ('borrow-loop-fresh', 'func main() { var a = [1]; var i = 0; while i < 3 { let slot = ref a[0]; slot += 1; a.push(2); i += 1 }; if a[0] == 4 { print("ok") } }', b'ok'),
-    ('borrow-loop-break', 'func main() { var a = [1]; let slot = ref a[0]; while true { slot = 7; a.push(2); break }; if a[0] == 7 { print("ok") } }', b'ok'),
+    ('borrow-loop-break', 'func update(a: ref [i32]) { let slot = ref a[0]; while true { slot = 7; a.push(2); return } }\nfunc main() { var a = [1]; update(ref a); if a[0] == 7 { print("ok") } }', b'ok'),
     ('borrow-reacquire', 'func main() { var a = [1]; let old = ref a[0]; old = 7; a.push(2); let fresh = ref a[0]; fresh += 1; if a[0] == 8 { print("ok") } }', b'ok'),
     ('borrow-returning-arm', 'func run(flag: bool) { var a = [1]; let slot = ref a[0]; if flag { a.push(2); return }; slot = 7; if a[0] == 7 { print("ok") } }; func main() { run(false) }', b'ok'),
     ('borrow-descriptor-replacement', 'func main() { var a = [1]; let alias = ref a; a = [2, 3]; alias.push(4); if len(a) == 3u64 && alias[2] == 4 { print("ok") } }', b'ok'),
@@ -102,7 +102,7 @@ BORROW_REJECTIONS = [
     ('borrow-alias-mutation', 'func main() { var a = [1]; let owner = ref a; let slot = ref a[0]; owner.push(2); slot = 7 }', 'slot = 7'),
     ('borrow-child-descriptor-moved', 'func main() { var a = [[1]]; let child = ref a[0]; a.push([2]); child.push(3) }', 'child.push'),
     ('borrow-call-argument-effects', 'func write(x: ref i32, n: i32) { x = n }; func main() { var a = [1]; write(ref a[0], if true { a.push(2); 7 } else { 8 }) }', 'ref a[0]'),
-    ('borrow-loop-continue', 'func main() { var a = [1]; let slot = ref a[0]; var i = 0; while i < 2 { slot = 7; a.push(2); i += 1; continue } }', 'slot = 7'),
+    ('borrow-loop-continue', 'func main() { var a = [1]; let slot = ref a[0]; var i = 0; do { slot = 7; a.push(2); i += 1 } while i < 2 }', 'slot = 7'),
     ('borrow-after-push', 'func main() { var a = [1]; let slot = ref a[0]; a.push(2); slot = 7 }', 'slot = 7'),
     ('borrow-after-replacement', 'func main() { var a = [[1]]; let slot = ref a[0][0]; a[0] = [2]; slot = 7 }', 'slot = 7'),
     ('borrow-derived-after-growth', 'func main() { var a = [1]; let slot = ref a[0]; let alias = ref slot; a.resize(2u64); alias = 7 }', 'alias = 7'),

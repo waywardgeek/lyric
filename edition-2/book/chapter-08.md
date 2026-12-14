@@ -153,7 +153,7 @@ A statement-valued branch yields unit even when its last expression produces a v
 
 Short-circuit boolean operations lower to this same structure. Do not admit eager binary `&&` or `||` operations: equal result types would not preserve skipped effects. Else-if conditions belong inside the preceding else region, not before the outer condition.
 
-`While` has Condition and Body regions. The condition executes for every test. `Continue` targets a particular loop and repeats that loop's condition; `Break` exits its particular target. `Return` leaves the function, whereas `Yield` leaves a result-producing region.
+`While` has Condition and Body regions. The condition executes for every test. A false result ends the loop. A true result enters Body, whose normal completion returns to Condition. Region nesting already identifies both successors; no jump link is needed. `Return` leaves the function, whereas `Yield` leaves a result-producing region.
 
 Use iterative traversals for lowering and emission. Lowering schedules tasks in reverse execution order on a LIFO stack, but creates operands and appends operations in language order. During emission the ordered tree already tells us where to resume. This is not a cosmetic implementation choice: the retained deep-expression case contains 1,500 nonconstant operations, so constant folding cannot hide recursive traversal.
 
@@ -317,7 +317,7 @@ Finally remove the old fallback. A passing example is weak evidence if unsupport
 
 ## 8. Inspect and test different obligations independently
 
-`--inspect-ir [--unsafe] FILE` checks a library, so main is optional. It writes one `lyric-ir-1` JSON document only after successful lowering and validation. It does not accept a layout option. Inspection exposes flat nodes, ordered children and operands, semantic symbol IDs, loop targets, types, operator tags, byte payloads, and source offsets. IDs identify relationships within the document; display names do not resolve calls.
+`--inspect-ir [--unsafe] FILE` checks a library, so main is optional. It writes one `lyric-ir-1` JSON document only after successful lowering and validation. It does not accept a layout option. Inspection exposes flat nodes, ordered children and operands, semantic symbol IDs, types, operator tags, byte payloads, and source offsets. Preserve the inspection field `target` as JSON `null` without storing a redundant relationship on each node. IDs identify relationships within the document; display names do not resolve calls.
 
 The Python scalar evaluator checks snapshots, calls, branches, recursion, and loop transfers. The ownership evaluator independently models mutable addresses, heap allocations and reservation. Neither evaluator calls the C runtime.
 

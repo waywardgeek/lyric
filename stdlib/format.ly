@@ -15,7 +15,7 @@ func integer_digits(value: u64, radix: u64, upper: bool) -> [u8] {
     assert(radix == 2u64 || radix == 8u64 || radix == 10u64 || radix == 16u64)
     var digits: [u8] = []
     var remaining = value
-    while true {
+    do {
         let digit = remaining % radix
         var code = 48u64 + digit
         if digit >= 10u64 {
@@ -27,10 +27,7 @@ func integer_digits(value: u64, radix: u64, upper: bool) -> [u8] {
         }
         digits.push(code as u8)
         remaining = remaining / radix
-        if remaining == 0u64 {
-            break
-        }
-    }
+    } while remaining != 0u64
 
     // Remainders arrive least-significant first. Reverse the single owned
     // buffer; no second array, static lookup table, or native formatter is needed.

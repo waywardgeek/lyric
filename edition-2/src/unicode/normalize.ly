@@ -51,12 +51,8 @@ func append_ordered(var output: [u32], scalar: u32) {
         return
     }
     var position = len(output) - 1
-    while position > 0 {
-        let previous = output[position - 1]
-        if combining_class(previous) <= order {
-            break
-        }
-        output[position] = previous
+    while position > 0 && combining_class(output[position - 1]) > order {
+        output[position] = output[position - 1]
         position -= 1
     }
     output[position] = scalar

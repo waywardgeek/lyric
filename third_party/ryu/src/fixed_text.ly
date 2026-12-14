@@ -193,14 +193,13 @@ func round_decimal_bytes(output: ref [u8], tie: bool) {
     while cursor > first_digit {
         cursor -= 1
         let byte = ref output[cursor]
-        if byte == ascii_point {
-            continue
+        if byte != ascii_point {
+            if byte != 57u8 {
+                byte += 1
+                return
+            }
+            byte = ascii_zero
         }
-        if byte != 57u8 {
-            byte += 1
-            return
-        }
-        byte = ascii_zero
     }
     let old_length = len(output)
     output.push(ascii_zero)
@@ -299,7 +298,8 @@ pub func fixed64_bits(encoding: u64, precision: u32) -> [u8] {
         let table_index = begin as u64 + block_index - minimum as u64
         if table_index >= end {
             buffer_zeroes(ref output, ref used, precision as u64 - 9u64 * block_index)
-            break
+            output.truncate(used)
+            return output
         }
         let factor = const ref precision_fraction_factors[table_index]
         var digits = mul_shift_mod_billion(significand << 8u32, factor.0, factor.1, factor.2, shift)
@@ -330,7 +330,6 @@ pub func fixed64_bits(encoding: u64, precision: u32) -> [u8] {
                 round_decimal_bytes(ref output, tie)
                 used = len(output)
             }
-            break
         }
         block_index += 1
     }

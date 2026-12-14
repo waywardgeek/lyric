@@ -19,7 +19,6 @@ func syntax_kind_name(kind: SyntaxKind) -> [u8] {
         SyntaxKind.Binary => { return "binary"; }
         SyntaxKind.Binding => { return "binding"; }
         SyntaxKind.Block => { return "block"; }
-        SyntaxKind.Break => { return "break"; }
         SyntaxKind.Byte => { return "byte"; }
         SyntaxKind.Call => { return "call"; }
         SyntaxKind.Capability => { return "capability"; }
@@ -28,7 +27,6 @@ func syntax_kind_name(kind: SyntaxKind) -> [u8] {
         SyntaxKind.CleanupTemplate => { return "cleanup-template"; }
         SyntaxKind.Closure => { return "closure"; }
         SyntaxKind.ConditionBinding => { return "condition-binding"; }
-        SyntaxKind.Continue => { return "continue"; }
         SyntaxKind.Dictionary => { return "dictionary"; }
         SyntaxKind.DiscardResult => { return "discard-result"; }
         SyntaxKind.Else => { return "else"; }
@@ -133,7 +131,7 @@ ffi func inspect_syntax(source: SourceFile, expression: bool) -> bool {
     var node: SyntaxNode = root
     var entering = true
     var output: [u8] = []
-    while true {
+    while entering || node != root {
         if entering {
             append_text(output, SYNTAX_KIND)
             let name = syntax_kind_name(node.kind)
@@ -147,25 +145,23 @@ ffi func inspect_syntax(source: SourceFile, expression: bool) -> bool {
             }
             append_text(output, SYNTAX_CHILDREN)
             let child: SyntaxNode? = node.children.get_first()
-            if child != null {
+            entering = child != null
+            if entering {
                 node = child!
-                continue
+            }
+        } else {
+            append_text(output, SYNTAX_CLOSE)
+            let next: SyntaxNode? = node.parent.get_next()
+            if next != null {
+                output.push(44u8)
+                node = next!
+                entering = true
+            } else {
+                node = node.parent.get_parent()!
             }
         }
-        append_text(output, SYNTAX_CLOSE)
-        if node == root {
-            break
-        }
-        let next: SyntaxNode? = node.parent.get_next()
-        if next != null {
-            output.push(44u8)
-            node = next!
-            entering = true
-        } else {
-            node = node.parent.get_parent()!
-            entering = false
-        }
     }
+    append_text(output, SYNTAX_CLOSE)
     output.push(10u8)
     return write_bytes(1u32, output)
 }

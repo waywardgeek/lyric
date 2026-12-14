@@ -27,17 +27,14 @@ func parse_unicode_line(bytes: [u8], begin: u64, end: u64, var values: [u32]) ->
     }
     cursor += 1
     var first = true
-    while true {
+    do {
         while cursor < end && json_space(bytes[cursor]) {
             cursor += 1
         }
         if cursor == end {
             return false
         }
-        if bytes[cursor] == 93u8 {
-            cursor += 1
-            break
-        }
+    } while bytes[cursor] != 93u8 {
         if !first {
             if bytes[cursor] != 44u8 {
                 return false
@@ -68,6 +65,7 @@ func parse_unicode_line(bytes: [u8], begin: u64, end: u64, var values: [u32]) ->
         values.push(scalar)
         first = false
     }
+    cursor += 1
     while cursor < end && json_space(bytes[cursor]) {
         cursor += 1
     }

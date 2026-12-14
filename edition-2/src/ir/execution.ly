@@ -90,25 +90,25 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
                     region = control.children.get_last()!
                     cursor = region.children.get_first()
                     finished = false
-                    continue
-                }
-                if frame.continues || !continuing {
-                    ir_restore_moves(frames, undo, frame.split)
-                    pending = frame.inherited
-                    if frame.continues && !continuing {
-                        undo.truncate(frame.split)
-                        var replay = frame.undo
-                        while replay < frame.split {
-                            frames[undo[replay]].outer = frames[undo[replay]].outer - 1u64
-                            pending -= 1u64
-                            replay += 1u64
+                } else {
+                    if frame.continues || !continuing {
+                        ir_restore_moves(frames, undo, frame.split)
+                        pending = frame.inherited
+                        if frame.continues && !continuing {
+                            undo.truncate(frame.split)
+                            var replay = frame.undo
+                            while replay < frame.split {
+                                frames[undo[replay]].outer = frames[undo[replay]].outer - 1u64
+                                pending -= 1u64
+                                replay += 1u64
+                            }
+                        } else {
+                            undo.truncate(frame.undo)
                         }
-                    } else {
-                        undo.truncate(frame.undo)
                     }
+                    continuing = continuing || frame.continues
+                    produced = control
                 }
-                continuing = continuing || frame.continues
-                produced = control
             } else if region.role is Condition && continuing {
                 if pending != frame.inherited {
                     return Result<unit>.Err(Status.error(StatusCode.Internal, "IR test consumes outer transfer"))
@@ -122,7 +122,6 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
                 region = control.children.get_last()!
                 cursor = region.children.get_first()
                 finished = false
-                continue
             } else {
                 ir_restore_moves(frames, undo, frame.undo)
                 undo.truncate(frame.undo)
@@ -130,25 +129,28 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
                 ir_forget(definitions, frame.exit_depth)
                 continuing = frame.continues
             }
-            local = frames[top].outer
-            // Only changes to still-open ancestors need further restoration.
-            var read = frame.undo
-            var write = read
-            while read < len(undo) {
-                if undo[read] < top {
-                    undo[write] = undo[read]
-                    write += 1u64
+            // Switching to the second child keeps the frame open. Only a
+            // completed control can publish a result in the parent region.
+            if finished {
+                local = frames[top].outer
+                // Only changes to still-open ancestors need further restoration.
+                var read = frame.undo
+                var write = read
+                while read < len(undo) {
+                    if undo[read] < top {
+                        undo[write] = undo[read]
+                        write += 1u64
+                    }
+                    read += 1u64
                 }
-                read += 1u64
+                undo.truncate(write)
+                frames.truncate(top)
+                region = control.parent.get_parent()!
+                if continuing {
+                    finished = false
+                    cursor = control.parent.get_next()
+                }
             }
-            undo.truncate(write)
-            frames.truncate(top)
-            region = control.parent.get_parent()!
-            if !continuing {
-                continue
-            }
-            finished = false
-            cursor = control.parent.get_next()
         } else {
             let node: IrNode = cursor!
             cursor = node.parent.get_next()
@@ -165,11 +167,13 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
                         local -= 1u64
                     } else {
                         var depth = len(frames)
-                        while depth > 0u64 {
+                        while depth > 0u64 && frames[depth - 1u64].control.parent.get_parent() != owner {
                             depth -= 1u64
-                            let open: IrNode = frames[depth].control
-                            if open.parent.get_parent() == owner { break }
                         }
+                        if depth == 0u64 {
+                            return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing IR transfer frame"))
+                        }
+                        depth -= 1u64
                         frames[depth].outer = frames[depth].outer - 1u64
                         undo.push(depth)
                     }
@@ -184,46 +188,23 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
                 local = 0u64
                 region = node.children.get_first()!
                 cursor = region.children.get_first()
-                continue
-            }
-            if node.kind is Move {
-                local += 1u64
-                pending += 1u64
-            }
-            if (node.kind is Return && pending != 0u64) || (node.kind is Yield && local != 0u64) {
-                return Result<unit>.Err(Status.error(StatusCode.Internal, "IR exit abandons transfer"))
-            }
-            if node.kind is Break || node.kind is Continue {
-                // A break in the condition can skip later definitions. Strip
-                // intervening private scopes using the outermost child's entry
-                // depth. Subsequent exits can only extend that same prefix.
-                var depth = len(definitions)
-                var index = len(frames) - 1u64
-                var exiting = local
-                while frames[index].control != node.target.get_parent()! {
-                    exiting += frames[index].outer
-                    depth = frames[index].entry_depth
-                    index -= 1u64
+            } else {
+                if node.kind is Move {
+                    local += 1u64
+                    pending += 1u64
                 }
-                // Equal totals alone could hide a new Move replacing an old one.
-                if exiting != 0u64 || pending != frames[index].inherited {
-                    return Result<unit>.Err(Status.error(StatusCode.Internal, "IR loop jump changes transfers"))
+                if (node.kind is Return && pending != 0u64) || (node.kind is Yield && local != 0u64) {
+                    return Result<unit>.Err(Status.error(StatusCode.Internal, "IR exit abandons transfer"))
                 }
-                if node.kind is Break && !frames[index].continues {
-                    frames[index].exit_depth = depth
-                    frames[index].continues = true
+                if node.kind is Return || node.kind is Yield {
+                    continuing = node.kind is Yield
+                    finished = true
+                } else if !(node.result is None) {
+                    produced = node
                 }
-            }
-            if node.kind is Break || node.kind is Continue || node.kind is Return || node.kind is Yield {
-                continuing = node.kind is Yield
-                finished = true
-                continue
-            }
-            if !(node.result is None) {
-                produced = node
             }
         }
-        if produced != null {
+        if !finished && produced != null {
             let value: IrNode = produced!
             value.execution_available = true
             definitions.push(value)

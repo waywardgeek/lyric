@@ -18,21 +18,20 @@ func SemanticAnalysis.SemanticAnalysis(self, compilation: Compilation) {
         let root: SyntaxNode? = source!.syntax_root
         if root != null {
             var node: SyntaxNode = root!
-            while true {
+            do {
                 node.fact = null
                 let child = node.children.get_first()
                 if child != null {
                     node = child!
-                    continue
+                } else {
+                    while node != root! && node.parent.get_next() == null {
+                        node = node.parent.get_parent()!
+                    }
+                    if node != root! {
+                        node = node.parent.get_next()!
+                    }
                 }
-                while node != root! && node.parent.get_next() == null {
-                    node = node.parent.get_parent()!
-                }
-                if node == root! {
-                    break
-                }
-                node = node.parent.get_next()!
-            }
+            } while node != root!
         }
         source = source!.sources.get_next()
     }

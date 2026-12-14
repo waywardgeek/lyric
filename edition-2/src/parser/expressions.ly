@@ -83,12 +83,12 @@ func parse_primary(source: SourceFile, var state: ParseState, header: bool) -> R
         if parse_take(source, state, PARSE_COMMA) {
             let tuple = parse_wrapper(source, state, SyntaxKind.Tuple)
             tuple.children.append(inner)
-            while !parse_at(source, state, PARSE_CLOSE_PAREN) {
-                let element = parse_expression(source, state, 1u64)?
-                tuple.children.append(element)
-                if !parse_take(source, state, PARSE_COMMA) {
-                    break
-                }
+            if !parse_at(source, state, PARSE_CLOSE_PAREN) {
+                do {
+                    let element = parse_expression(source, state, 1u64)?
+                    tuple.children.append(element)
+                } while (parse_take(source, state, PARSE_COMMA) &&
+                    !parse_at(source, state, PARSE_CLOSE_PAREN))
             }
             parse_expect(source, state, PARSE_CLOSE_PAREN)?
             parse_finish_span(source, state, tuple, token.span.start)
@@ -102,12 +102,12 @@ func parse_primary(source: SourceFile, var state: ParseState, header: bool) -> R
     }
     if parse_take(source, state, PARSE_OPEN_BRACKET) {
         let array = parse_wrapper(source, state, SyntaxKind.Array)
-        while !parse_at(source, state, PARSE_CLOSE_BRACKET) {
-            let element = parse_expression(source, state, 1u64)?
-            array.children.append(element)
-            if !parse_take(source, state, PARSE_COMMA) {
-                break
-            }
+        if !parse_at(source, state, PARSE_CLOSE_BRACKET) {
+            do {
+                let element = parse_expression(source, state, 1u64)?
+                array.children.append(element)
+            } while (parse_take(source, state, PARSE_COMMA) &&
+                !parse_at(source, state, PARSE_CLOSE_BRACKET))
         }
         parse_expect(source, state, PARSE_CLOSE_BRACKET)?
         parse_finish_span(source, state, array, token.span.start)
@@ -229,11 +229,9 @@ func parse_expression_context(source: SourceFile, var state: ParseState,
 func parse_expression_body(source: SourceFile, var state: ParseState,
     minimum: u64, header: bool) -> Result<SyntaxNode> {
     var left = parse_prefix(source, state, header)?
-    while state.code == 0u32 {
-        let precedence = parse_precedence(source, state)
-        if precedence < minimum {
-            break
-        }
+    do {
+        let precedence = if state.code == 0u32 { parse_precedence(source, state) } else { 0u64 }
+    } while state.code == 0u32 && precedence >= minimum {
         let operation = parse_current(source, state)
         state.index = state.index + 1u64
         let right = parse_expression_context(source, state, precedence + 1u64, header)?

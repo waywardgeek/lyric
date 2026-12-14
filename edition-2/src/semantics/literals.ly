@@ -10,19 +10,13 @@ func semantic_integer(analysis: SemanticAnalysis, source: SourceFile,
     let end = offset + literal.text_length
     var magnitude = 0u64
     var oversized = false
-    while offset < end {
+    while (offset < end && (source.bytes[offset] == 95u8
+        || (source.bytes[offset] >= 48u8 && source.bytes[offset] <= 57u8))) {
         let byte = source.bytes[offset]
-        if byte == 95u8 {
-            offset += 1u64
-            continue
-        }
-        if byte < 48u8 || byte > 57u8 {
-            break
-        }
-        let digit = (byte - 48u8) as u64
         // Once too large for u64, keep scanning to discover the diagnostic type.
         // Never perform an overflowing host multiply or addition.
-        if !oversized {
+        if byte != 95u8 && !oversized {
+            let digit = (byte - 48u8) as u64
             if magnitude > (18446744073709551615u64 - digit) / 10u64 {
                 oversized = true
             } else {

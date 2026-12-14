@@ -887,3 +887,25 @@ including growth, duplicate refusal and inaccessible attachment. It built the
 Edition 2 O0 compiler with lifetime checking enabled. That candidate passed
 seven visibility controls and the Chapter 12 multi-class suite (18 executions,
 16 refusals). This tests the crossover, not self-hosting or Chapter 13 completion.
+
+## Edition 2 Chapter 16: crossing over to structured loops
+
+A compiler cannot start using a new loop form until its builder understands it.
+Keep the old bundle intact. Build a separate transitional host accepting both
+spellings, migrate the compiler, library and fixtures, then build a separate
+replacement with the migrated library. Reserve `break` and `continue` but
+remove their statement rules. Otherwise the parser could silently turn a
+retired jump into an expression.
+
+Run the first block of `do` before **every** test. Its locals survive the test
+and successful body, not the next attempt. The first host rejected a function
+whose mandatory block always returned: checking a loop as if the test were
+always reachable invented a missing return. Propagate reachability from the
+first block. Only normal body fallthrough repeats. That also removes the need
+to accumulate multiple loop jumps. Keep the generator's scope `Leave`: ending
+production must not return from the caller.
+
+The replacement Release host built the native O0 compiler. With `--fast`,
+45 generator and 18 array iteration examples produced the expected output
+at both C optimization levels, O0 and O2. These are bootstrap execution
+checks, not native generator support or proof of lifetime diagnostics.

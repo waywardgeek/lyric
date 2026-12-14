@@ -1,256 +1,200 @@
-# Chapter 29 — Generic Classes and Structs
-
-This chapter extends the [specialization model introduced in Chapter 11](chapter-11.md#1-give-each-concrete-function-a-stable-identity). It introduces no additional ownership relationship: the same specialization now owns a concrete struct or class declaration as well as supporting the earlier function and enum cases.
-
-- **GenericSpecialization** identifies one template with ordered canonical type arguments. It owns the concrete declaration, copied syntax, binding occurrences, and concrete scopes through the existing two-way relationships.
-- **SemanticSymbol** remains the declaration identity. A class template can have several source contributions; one concrete class must include all of them.
-- **SemanticType** remains the canonical type identity. A struct specialization describes aggregate storage; a class specialization describes an object handle. Sharing specialization machinery does not make those storage models interchangeable.
+# Chapter 29 — Standard-Library Floating-Point Formatting
 
 ## Introduction
 
-Build this increment in Lyric, extending the existing canonical specialization model. C# source locations and execution receipts below describe the original edition, not required target-language packaging.
+Edition 2 integrates the formatter with the Lyric compiler. The numerical and
+candidate-selection requirements remain; the C# packaging and command recipes
+below are historical Edition 1 evidence until invocation migration at chapter
+entry. Earlier construction now includes the lookup and convergence lessons
+that this integration originally exposed.
 
-A generic function can operate on different concrete types, but it cannot replace a reusable data declaration. We should be able to write a box once, then ask for a box of integers or a box of booleans. The compiler must give repeated requests for the same box one identity, while keeping the two different boxes distinct.
+A numerical library is not finished integration when users must copy its source to print a number. Our Ryu implementation already supplies independent numerical evidence and measured performance. This chapter makes that implementation the standard library's floating-point conversion engine without adding a native formatting backend, duplicating its algorithms, or changing interpolation's evaluation order.
 
-The important work is not replacing every `T` with a type name. Fields, defaults, methods, constructors, lifetime checks, and generated object layouts must all agree on the same concrete declaration—even when the compiler first encounters it inside a function body.
+There are no new persistent compiler objects or ownership relationships. The existing semantic facts select existing function symbols, lowering emits ordinary calls, and the returned byte arrays use ordinary aggregate ownership. Ryu's numerical records remain value-like.
 
 ## TL;DR
 
-Use the existing specialization owner and canonical key: template identity plus ordered canonical type arguments. Do not create separate class and struct caches.
+- Ship the authoritative `third_party/ryu/src` sources as package `std.ryu` in the compiler's adjacent standard library.
+- Keep numerical spelling in Ryu and sign/width/alignment policy in `std.format`.
+- Bind separate `format_f32` and `format_f64` functions. Widening an f32 to f64 before conversion would change the requested shortest representation.
+- Remove the old float-capability rejection, not the type and option checks.
+- Extend the existing lowering path with presentation and precision arguments. Do not create a second interpolation pipeline.
+- Preserve capture of every interpolation field before converting the first one.
+- Stage independently supplied numerical candidates into disposable compiler environments, and hash every environment input consumed by staging.
 
-Publish a new concrete nominal identity before resolving its members. Recursive references must find that identity rather than construct another instance. Publication is not completion: finish member discovery and reject infinite inline layouts before consumers rely on the finished type.
+## Start with the public contract
 
-Delay concrete member checking for unbound templates. Once bindings exist, use the same field and method admission rules as ordinary declarations. Drain defaults and function bodies to completion, including types discovered by those bodies, before lifetime convergence.
+The language specification already defines floating-point formatting. Implement those rules rather than choosing a backend's defaults:
 
-For merged class contributions, require identical type-parameter names in identical order. Copy every contribution into the same specialization. Keep the existing class ownership policy and persistent-field restrictions.
+- No presentation or precision means shortest, correctly rounded text for the original binary width.
+- Precision without a presentation means general (`g`) formatting.
+- Explicit `f`, `e`, and `g` default to precision six. Fixed counts fractional digits, scientific counts digits after the decimal point, and general counts significant digits.
+- General precision zero is rejected statically, including precision-only zero.
+- Precision conversion rounds the original binary value to nearest, ties to even. Do not round a shortest decimal approximation a second time.
+- Preserve negative zero. Emit canonical lowercase `inf` and `nan`; ignore a NaN's stored sign bit. An explicitly requested plus or space sign still applies to `nan`.
+- Nonfinite values use spaces rather than numeric zero padding. Finite sign-aware zero padding, alignment, and width reuse the existing numeric padding rules.
 
-Lower and emit concrete semantic types, not merely parsed declarations. Unused ordinary classes remain ordinary concrete declarations; unbound generic templates do not become runtime objects.
+For example, f32 `0.1` has shortest spelling `0.1`. Widening that exact f32 value to f64 exposes its binary approximation and can require `0.10000000149011612`. The two outputs describe different original-width contracts, not an inconsistency in Ryu.
 
-## 1. Give a concrete nominal type one identity
+## One authoritative library, shipped with the compiler
 
-Start with explicit applications:
+Keep the implementation in `third_party/ryu/src`, declared as package `std.ryu`. Place those same sources under `stdlib/ryu` beside the compiler executable and ship the retained license alongside them. A build output is a distribution copy, not a second editable implementation. Edition 1 used build and publish content mappings in `compiler/Lyric.csproj`; those mappings are historical packaging mechanics, not a required Lyric project format.
 
-```lyric
-struct Box<T> { value:T }
+Lyric imports name source directories; package names are declared by those sources. Do not assume `import "std.ryu"` searches a package registry. `stdlib/format.ly` imports its sibling directory `"ryu"` and uses `alias std.ryu as ryu`. Because the compiler already loads the standard library, ordinary callers need neither a directory import nor a private copy of the numerical source. A direct numerical client may use the same alias.
 
-func read(value:const ref Box<i32>)->i32 {
-    return value.value
-}
+This distinction matters for independent tests. Loading both a bundled package and a copied candidate with the same declared name produces duplicate declarations. Changing the package spelling alone does not solve candidate selection; the test environment must select exactly one implementation.
 
-func main() {
-    let first=Box<i32>{value:3}
-    let second=Box<i32>{value:9}
-    let flag=Box<bool>{value:true}
-    print(f"{read(first)};{read(second)};{flag.value}")
-}
+Verify distribution separately from compilation: compare shipped source bytes with the authoritative files and compile a direct client from a disposable working directory outside the repository. A successful compiler build alone cannot establish library lookup or relocation behavior.
+
+## Keep library integration affordable during checking
+
+Automatically loading Ryu also makes its function bodies part of ordinary checking. The retained generic-discovery boundary fixture specializes a legal chain to depth 1,024 and reuses an existing specialization at that boundary. Its 30-second limit exposed a cost that numerical formatting tests did not: with the new library, checking took about 74 seconds, compared with about 5.4 seconds for the same Debug compiler using the earlier standard library. These are diagnostic measurements, not a general compiler benchmark.
+
+The Edition 1 lifetime phase in `compiler/Semantics/LifetimeEffects.cs` computes shared interprocedural summaries to a fixed point. A forward-only sweep can run against the direction in which facts need to travel. On this fixture, instrumentation observed 1,027 sweeps of 1,106 bodies: most rounds changed only one summary while rechecking unrelated library functions. Convergence alone consumed about 71.8 seconds.
+
+Audit the alternating complete forward and reverse sweeps introduced in Chapter 27. Keep a temporary traversal order of the existing live functions, visit every function during convergence, and reverse that order after each sweep. The original C# implementation obtained that order from `bodies.Keys`; the container name is not part of the Lyric contract. This list is temporary traversal state, not a second owner of the function model or a copied summary. All effect dictionaries and graph summaries remain the same authoritative objects.
+
+The reason this is sound is monotonicity: effect, obligation, target, and cause sets only gain members; summary flags only become true. An entire sweep that adds nothing establishes the fixed point regardless of direction. Do not stop after a changing sweep, skip functions on an assumed call dependency, or change the final validation order. Keep the existing final diagnostic pass in original body order. Alternating direction is a small ordering improvement, not an optimal dependency scheduler; arbitrary graphs may still require multiple rounds.
+
+The isolated alternate-order experiment reduced this fixture to five sweeps and about 1.2 seconds of total checking. Preserve the unchanged retained generic grader—including its timeout—and the broader lifetime regressions as acceptance checks. Do not raise a deadline to hide avoidable work, or treat a faster diagnostic experiment as full compiler verification.
+
+## Typed formatter contracts
+
+Add two ordinary library operations in `stdlib/format.ly`, with the same option types and only their first argument differing:
+
+```text
+format_f32(value: f32, presentation: u8, precision: u32,
+           sign: u8, width: u32, left: bool, zero: bool) -> [u8]
+format_f64(value: f64, presentation: u8, precision: u32,
+           sign: u8, width: u32, left: bool, zero: bool) -> [u8]
 ```
 
-The two integer records and the parameter annotation must resolve to the same type. The boolean record must not. Key specialization lookup by the actual template symbol and ordered canonical argument objects, not by source spelling, generated names, or the location of a use.
+The presentation byte is an internal call contract, not new language syntax: ASCII `f`, `e`, and `g` request the corresponding precision conversion; zero requests shortest. The checker admits the options before lowering makes this call. The precision argument is unused by shortest conversion.
 
-Extend the existing specialization admission contract to struct and class templates. Preserve its validation, parent memberships, duplicate-key refusal, and failed-construction cleanup. Function-only consumers must remain function-only: a concrete class is not a function body merely because both have specialization owners.
+Each wrapper obtains an owned byte spelling from the width-matched Ryu function. It then passes that spelling to the existing `pad_number`. That helper already handles a leading minus and explicit signs; stripping signs into a new suffix view would duplicate policy unnecessarily.
 
-Resolve explicit arguments with the existing type resolver and argument-count checks. A missing or excess argument is a type-application error. This increment does not infer a class or struct's type arguments from constructor arguments or record fields.
+Identify nonfinite inputs by the all-ones IEEE exponent field through the existing `f32_bits` or `f64_bits` operation. This test selects padding policy only. Ryu still owns numerical conversion, canonical NaN spelling, and negative-zero handling. Supply `zero && !nonfinite` to `pad_number`.
 
-A record expression and its preliminary type hint must use the same resolver. A generic record head is a compound syntax node, not a simple name whose text can be read and looked up independently. Otherwise hinting can either crash on the syntax shape or return a different identity from authoritative expression checking.
+The temporary spelling has ordinary local ownership. It remains live through padding; the padded result is separately owned and returned through existing ownership lowering. No global buffer, cached mutable formatting state, or special cleanup mechanism is needed.
 
-## 2. Publish identity before completing layout
+## Admit floats without weakening validation
 
-A nominal specialization has two important moments:
+In `compiler/Semantics/Check.cs`, update both the interpolation helper selection and the builtin `to_string` attachment. Select `format_f32` or `format_f64` from the actual scalar kind. Declare their exact signatures in the existing formatter-signature validation table.
 
-1. Its concrete identity exists and recursive references can find it.
-2. Its concrete members are complete and their storage can be validated.
+Remove the deliberate “floating-point formatting is not implemented” capability rejection. Also include floats in the ordinary `to_string` admission condition; removing only the diagnostic leaves the later admission gate closed.
 
-Keep those moments distinct. After canonical lookup fails, construct the specialization and its concrete symbol, establish its canonical type, install type bindings, and then declare concrete members. A recursive request for the same key reuses the published identity. Perform canonical reuse before checking the existing discovery-depth bound; reuse at the boundary is not another level of discovery.
+Retain all incompatible-option checks. Integer presentations on floats, float presentations on integers, and general precision zero remain errors. The retained Chapter 23 semantic cases that previously expected capability refusal now become positive admissions; unrelated negative fixtures must not change.
 
-The private member scope may expose enclosing type bindings such as `T` through unqualified lookup. Do not use that exception to make fields and methods unqualified lexical names. Their existing receiver and qualification rules still apply.
+## Extend the shared lowering path
 
-### Recursion is a storage question
+`FormatValue` in `compiler/IR/FunctionLowering.cs` already loads a captured field, widens it to the selected helper's declared parameter type, appends option values, and emits an ordinary call. Preserve that structure.
 
-These declarations express different layouts:
+For a float field, append presentation, precision, and sign. Choose presentation as follows:
 
-```lyric
-struct Tree<T> { value:T; children:[Tree<T>] }
-struct Loop<T> { next:Loop<T> }
-```
+1. Use the explicit presentation if supplied.
+2. Otherwise use `g` if precision was supplied.
+3. Otherwise use the zero tag for shortest.
 
-An array descriptor gives `Tree<i32>` finite inline size. An inline `Loop<i32>` field requires another complete `Loop<i32>` inside itself forever. The latter must produce the existing infinite-layout diagnostic, including when discovered only inside `main`.
+Use the supplied precision or six when omitted. Continue through the shared width, alignment, and zero-padding argument construction. Nonfloat fields keep their existing radix/uppercase/sign argument shape.
 
-Wait until outermost nominal discovery finishes before validating the layouts it completed. Checking a partly populated recursive declaration can mistake missing fields for a finite layout. Checking only the returned outer type is insufficient too: `Holder<T>` with an array of an invalid `Loop<T>` has a finite descriptor, but the element type is still invalid.
+Do not eagerly convert f32 into a universal f64 argument. The selected f32 helper's first parameter is the mechanism that preserves original width through the existing widening operation.
 
-The demonstrated implementation checks completed canonical types at this boundary and retains the existing early and final layout checks. That traversal is a straightforward completeness measure, not a claim of optimal performance. Do not remove coverage merely because the returned outer type is finite.
+Neither this branch nor the library wrapper should reevaluate a field expression. Interpolation first captures all fields once, left to right, and only then performs conversion. Test this with observable mutations and later fields reading the final state. Output comparisons must occur outside Lyric assertions so they remain meaningful in unsafe execution.
 
-## 3. Complete members through the existing checking phases
+## Independent candidates need independent environments
 
-An unbound template cannot yet have concrete field types. Keep it lookup-visible, validate its generic header, and defer concrete member admission until bindings exist. Use one ordinary struct-member admission operation and one ordinary class-member admission operation for both nongeneric declarations and their specializations.
+`third_party/ryu/graders/candidate_environment.py` provides setup, not numerical grading. The original C# adapter copied neighboring managed runtime files and the adjacent standard library into a temporary environment, replaced that copy's bundled `ryu` with the supplied candidate, and returned the staged DLL path. At chapter entry, adapt that existing staging operation to the Lyric compiler executable and its actual runtime/library assets. Preserve exactly one selected candidate and leave the original installation unchanged.
 
-Initial member admission must tolerate discovery. For example, an ordinary class field of type `Box<i32>?` can create a generic class specialization while the initial class pass is running. Iterate a snapshot of the initial declarations, not the live list that specialization extends. The specialization completes its own members immediately; do not admit them again through the initial pass. Later storage validation still includes every completed concrete class. This distinction avoids both an invalidated collection traversal and duplicate member admission. The snapshot holds nonowning references to live declarations during append-only discovery. If admission fails and cleanup retires declarations, stop that traversal before cleanup; do not resume through saved handles or inspect a destroyed declaration.
+Every oracle, vector test, allocation check, and benchmark must actually invoke the staged compiler. Merely creating the staged tree while still executing the original compiler silently tests the wrong library. Generated clients use `alias std.ryu as ryu`, not an import of a second candidate directory.
 
-A field-only implementation is not enough:
+Keep candidate source hashes separate from compiler-environment hashes. The environment fingerprint covers the compiler runtime assets and the standard library except bundled `ryu`, which staging replaces. Numerical campaigns compare both fingerprints before and after execution. The performance gate requires a numerical receipt for the same candidate, grader tree, compiler executable and required runtime assets, and staged environment. Old receipts without that environment identity remain historical evidence, not current acceptance.
 
-```lyric
-struct Box<T> {
-    value:T
-    count:i32=7
-    func get(self)->T { return self.value }
-}
-```
-
-If `Box<i32>` first appears inside a function body, its default and method arrive after the initial declaration pass. Give a method its complete signature before examining its receiver or calling it. Use the existing signature-completion machinery, including cycle protection and saved checking context; merely allocating a parameter scope does not establish a valid callable contract.
-
-Field-default checking changes the current function and definite-assignment context. Do not invoke it arbitrarily from the middle of a record expression. Drain newly discovered struct defaults between function bodies using the existing growing worklists. Defaults may themselves discover further types and functions. Continue until those worklists are exhausted, then run interprocedural lifetime checking over the complete body set.
-
-Retain every ordinary method contract on the late path: result annotations, separate implementation results, receiver shape, required body, and borrow restrictions. A shared validator should contain the whole original operation. The ordinary struct-value regressions caught an omitted separate-result validation that the new generic examples did not exercise.
-
-This increment covers ordinary methods using enclosing type parameters. It does not settle independently generic methods on generic types or the unresolved scope of separately defined generic methods. Nested type applications are supported; new nested type declarations are not part of this construction.
-
-## 4. Merge class contributions before specialization
-
-Ordinary class contributions already share a declaration identity. Preserve that rule for generic classes:
-
-```lyric
-class Box<T> { value:T }
-class Box<T> {
-    func Box(self,value:T) { self.value=value }
-    func get(self)->T { return self.value }
-}
-```
-
-Both contribution orders must work. Require all headers to agree on whether they are generic and, when generic, on every parameter name and its position. `Box<T>` and `Box<U>` conflict; `Pair<A,B>` and `Pair<B,A>` conflict. There is no positional renaming rule. Validate this agreement and the existing ownership-policy agreement before attaching the new contribution, so refusal leaves the existing class unchanged.
-
-When specializing, copy every class contribution under the same specialization owner, preserving source provenance. Strip the enclosing generic parameter list from each concrete root, but do not strip unrelated nested syntax. Complete the owned syntax copies before attaching the concrete declaration, as required by the existing derived-syntax lifecycle.
-
-Construct the concrete symbol with its primary root first. Only then attach the remaining class roots through the ordinary syntax/declaration relationship operation. Attaching an extra root first would accidentally make it the primary declaration. Do not add a second authoritative contribution registry to compensate.
-
-### Preserve storage safety for late classes
-
-A generic field does not bypass persistent-handle restrictions. An ordinary object handle without a maintained relationship cannot become a persistent field merely because its field type was spelled `T`. A counted handle retains the existing permitted storage and cleanup behavior.
-
-Keep the early class-storage pass after relationship contributions. Reuse that complete validator after body discovery to cover late specializations. It must retain the existing traversal through aggregate storage and relationship exceptions, not reduce the rule to one direct-field countedness test. The validator traverses resolved types with a visited set; it does not instantiate further classes or mutate the discovery list.
-
-A recursive nullable counted handle can describe a finite object layout. That does not promise collection of reference-counted cycles. The public recursion fixture initializes the link to `null` and observes ordinary finalization without manufacturing a cycle.
-
-## 5. Carry concrete identities through lowering and retirement
-
-Parsed syntax is no longer a complete runtime inventory. Specialized members live in copied syntax, and a concrete nominal type may have been discovered while checking a body.
-
-Register concrete class destruction functions and concrete member callables from canonical semantic types before lowering their bodies. Do the equivalent for struct methods. Exclude unbound templates. Preserve the distinction between nominal specializations and generic function specializations when collecting callable bodies.
-
-The C emitter must discover concrete class records from those same semantic identities. It should not invent a second specialization or derive a type from an emitted name. These are discovery changes; object layout, reference counting, and destruction continue to use their existing algorithms.
-
-Retirement uses the established specialization lifecycle: retire dependent IR, destroy the concrete declaration, destroy owned scopes and copied syntax, detach binding occurrences, and remove template and analysis memberships. The concrete class declaration must detach from every contributed syntax root before those roots are destroyed. Shared canonical argument types are dependencies, not children to cascade-delete.
-
-Execution tests establish observable cleanup, not every in-memory backlink. Inspect and test the relationship operations separately; successful generated C is not a substitute for lifecycle review.
-
-## 6. Preserve the storage model after substitution
-
-Generic structs retain the Chapter 24 and 25 aggregate rules. An ordinary local alias borrows existing storage; `copy` makes independent aggregate storage; returning an eligible whole local owner transfers ownership. A borrowed parameter cannot silently become an owning return. Class-handle leaves retain their established identity and counting rules rather than turning into recursively copied objects.
-
-The focused storage fixture changes a struct's array through an alias, observes that an explicit copy is unchanged, and returns the copied local owner. The counted-class fixture destroys a holder while retaining a separate local child handle, then observes the child finalizer exactly once at the remaining handle's release. These check different contracts; neither should be substituted for the other.
+Prove selection directly: a supplied candidate containing a deliberately malformed uniquely named source file must produce a diagnostic naming that file. A generic nonzero exit could instead be a broken launcher and is not sufficient. Also test that a non-Ryu standard-library change alters the fingerprint, while a change to the replaced bundled package does not.
 
 ## Exercises and verification
 
-Implement explicit struct and class specialization through the existing model, then complete member discovery, layout validation, storage checks, lowering, and cleanup as described above. Keep the earlier generic function and enum behavior intact. Do not require a particular private helper name or source-file split.
+The commands below are the original C# recipes, not yet runnable Lyric-candidate
+instructions. At chapter entry reconcile invocation and staging with the accepted
+predecessor while preserving these existing test purposes, thresholds, and input
+identity checks. No grader is changed during this prose pass.
 
-From the repository root, with Python 3, a supported C compiler, and an already-built .NET 10 candidate, run:
-
-**Historical Edition 1 invocation recipes.** The following commands and walkthrough use the original C# candidate. At chapter entry, align their invocation with the accepted Lyric predecessor while preserving the published checks, comparisons, and retained obligations. They are not evidence of an Edition 2 run.
-
-```sh
-DOTNET=/absolute/path/to/dotnet
-CANDIDATE=/absolute/path/to/compiler/bin/Release/net10.0/Lyric.dll
-python3 graders/ch29/nominal_generics.py "$DOTNET" "$CANDIDATE"
-```
-
-The candidate must retain its adjacent runtime and standard-library files. The grader accepts the compiler command positionally. All 31 cases are retained: 16 execution cases require exact stdout, empty stderr, and exit zero at native O0 and O2; 15 rejection cases require exit one, no stdout, and a located diagnostic with the designated code. Crashes, timeouts, and unrelated refusals do not pass.
-
-The [grader contract](../graders/ch29/README.md) links the public fixtures. Run the focused retained group in both configurations from the repository root. This requires the repository's offline restore prerequisites to have been completed:
+Bill accepted the chapter and walkthrough. At the accepted commit boundary, broader regression and renewed performance verification continue in the background; their pending status is recorded in the development notes, not treated as a pass. The following focused command is executable from the repository root with the existing offline .NET 10 SDK and a built compiler:
 
 ```sh
-set -e
-DOTNET=/absolute/path/to/dotnet
-ROOT="$PWD"
-for configuration in Debug Release; do
-    DOTNET_GENERATE_ASPNET_CERTIFICATE=false "$DOTNET" build compiler/Lyric.csproj \
-        -c "$configuration" --no-restore --nologo --tl:off
-    for grader in \
-        graders/ch29/nominal_generics.py \
-        graders/ch11/generics.py \
-        graders/ch10/structs.py \
-        graders/ch10/struct_values.py \
-        graders/ch13/object_fields_migration.py; do
-        python3 "$grader" "$DOTNET" \
-            "$ROOT/compiler/bin/$configuration/net10.0/Lyric.dll"
-    done
-done
+: "${DOTNET:?Set DOTNET to the installed .NET 10 executable}"
+COMPILER="$PWD/compiler/bin/Release/net10.0/Lyric.dll"
+python3 third_party/ryu/graders/environment.py --dotnet "$DOTNET" \
+  --compiler "$COMPILER" --candidate "$PWD/third_party/ryu/src"
+python3 graders/ch22/formatting.py "$DOTNET" "$COMPILER"
+python3 graders/ch22/formatting.py --unsafe --soa --debug "$DOTNET" "$COMPILER"
 ```
 
-Pass the SDK executable and DLL as separate arguments, not one shell-command string. Every build and runner must exit zero. Per configuration, these runners require respectively 31, 27, 20, 76, and 29 passing cases: 183 total. The layout runner checks admission; the execution runners retain their native O0/O2 checks. Each runner owns its temporary fixture cleanup; builds leave ordinary `bin`/`obj` outputs. No installation or performance benchmark is involved.
+The retained runner takes the compiler command positionally. Do not substitute the named options used by the Ryu graders. Passing means exit zero with all exact stdout and specified failure checks satisfied, not merely successful compilation.
 
-The original Chapter 12 object-field suite is a historical endpoint: Chapter 13 deliberately replaced its unrestricted persistent-handle expectations. Do not weaken the current safety policy to make that obsolete endpoint pass.
+Required final coverage includes semantic admission/rejection, all four layout combinations in safe and valid unsafe execution, full Debug/Release Ryu campaigns, the retained compiler regressions, and the public four-workload performance gate. Ryu Chapter 6 documents the latter campaigns and their evidence contracts. Execute timing only after correctness work is idle. No reviewer, student reconstruction, or human walkthrough is implied by a passing automated campaign.
 
-Also run the cumulative compiler and retained regression inventory serially from the repository root, with `DOTNET` still set to the absolute SDK executable:
+### Broader regression commands
+
+The original cumulative recipe used `DOTNET` set to the installed SDK and the
+repository root as the working directory:
+
+```sh
+DOTNET_GENERATE_ASPNET_CERTIFICATE=false make test DOTNET="$DOTNET"
+```
+
+Run the published matrix in `graders/ch25/README.md` with this repository as
+`CANDIDATE` and the same SDK. The built assembly is `Lyric.dll` (capital L); use
+that spelling on case-sensitive filesystems. Then run the retained suites into
+a fresh evidence directory:
 
 ```sh
 set -eu
-export DOTNET_GENERATE_ASPNET_CERTIFICATE=false
-export npm_config_offline=true
-make test DOTNET="$DOTNET"
-results=$(mktemp -d "${TMPDIR:-/tmp}/lyric-ch29-retained.XXXXXX")
+: "${DOTNET:?Set DOTNET to the installed .NET 10 executable}"
+REGRESSION_RESULTS=$(mktemp -d)
 for suite in focused later layouts model-syntax; do
-  python3 graders/fixit-copy/regressions.py \
-    --candidate "$PWD" --dotnet "$DOTNET" --suite "$suite" \
-    --output "$results/$suite"
+    python3 graders/fixit-copy/regressions.py \
+        --candidate "$PWD" --dotnet "$DOTNET" \
+        --suite "$suite" --output "$REGRESSION_RESULTS/$suite"
 done
-printf 'Retained evidence: %s\n' "$results"
+printf 'Retained regression receipts: %s\n' "$REGRESSION_RESULTS"
 ```
 
-`make test` already runs Chapters 1–14 in Debug and Release and then Chapter 15 in both configurations; do not wrap it in another chapter or configuration loop. The retained `model-syntax` group also needs Node.js 22 or newer and the pinned Peggy dependencies already available in `tools/peg/node_modules`. Ordinary checks do not install them: the Makefile keeps `grammar-setup` as a separate, explicit `npm ci` operation. The offline environment setting above is a defensive restriction, not a claim that `make test` invokes npm. Missing tools or packages are setup failures, not language rejections. Do not download dependencies silently.
-
-The four retained groups currently contain 23, 114, 112, and 39 grader invocations. Each invocation must exit zero. Each group's `results.json` must report both `complete: true` and `passed: true`, with the expected check count and zero `exit_code` for every saved check. Read the saved logs as well: process completion alone is not success. Keep the printed evidence directory through review; remove only that directory when its records are no longer needed.
+The four suites currently contain 23, 114, 112, and 39 commands respectively.
+Require zero exits, complete passing receipts, and unchanged inputs. Retain the
+printed results directory until its logs are reviewed; remove only that disposable
+directory when the evidence is no longer needed. Ryu Chapter 6 provides the full
+numerical and performance commands: 53 checks per compiler configuration, then
+the four-workload Release unsafe/O3 gate. A numerical receipt must match the
+candidate, graders, compiler, and standard-library environment used for timing.
 
 ## Take it for a Spin
 
-This historical Edition 1 walkthrough needs no credentials, network access, or installation. Its candidate invocation remains to be migrated at chapter entry.
-Run from the repository root with a built Release candidate, a native C compiler,
-and `DOTNET` set to your SDK executable. It creates and removes one temporary
-directory.
+Historical Edition 1 invocation follows. Adapt the compiler command at chapter
+entry; retain the program, byte comparison, and expected observations.
+
+Use a built Chapter 29 compiler and its adjacent standard library. This makes no network calls and needs no credentials. From the repository root:
 
 ```sh
 set -eu
-DOTNET=/absolute/path/to/dotnet
+: "${DOTNET:?Set DOTNET to the installed .NET 10 executable}"
 COMPILER="$PWD/compiler/bin/Release/net10.0/Lyric.dll"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cat > "$work/main.ly" <<'LYRIC'
-struct Box<T> { value:T }
-func make()->Box<[i32]> {
-    let owner=Box<[i32]>{value:[1,2]}
-    let alias=owner
-    let independent=copy owner
-    alias.value[0]=8
-    print(f"{owner.value[0]};{independent.value[0]};")
-    return independent
-}
-class Cell<T> { value:T }
-class Cell<T> {
-    func Cell(self,value:T) { self.value=value }
-    func get(self)->T { return self.value }
-}
+package main
 func main() {
-    let result=make()
-    let cell=Cell<i32>(13)
-    println(f"{result.value[0]};{result.value[1]};{cell.get()}")
+    println(to_string(0.1f32));
+    println(f"{1.25:.1f}");
+    println(f"{1250.0:.2e}");
+    println(f"{-0.0:08.1f}");
 }
 LYRIC
 "$DOTNET" "$COMPILER" "$work/main.ly" -o "$work/demo"
 "$work/demo" > "$work/actual" 2> "$work/stderr"
-printf '8;1;1;2;13\n' > "$work/expected"
+printf '0.1\n1.2\n1.25e+03\n-00000.0\n' > "$work/expected"
 cmp "$work/expected" "$work/actual"
 test ! -s "$work/stderr"
 cat "$work/actual"
 ```
 
-The first `8` shows that the alias writes through to its owner. The following
-`1` shows that the explicit copy stayed independent. The returned record still
-contains `1;2`. The split class declaration supplies both storage and a working
-method, producing `13`.
+The lines demonstrate original-width shortest conversion, ties-to-even rounding, scientific precision, and negative-zero padding. This small demonstration does not establish full numerical correctness or performance; those have separate independent checks. Human use and acceptance remain separate from our execution of these commands.
