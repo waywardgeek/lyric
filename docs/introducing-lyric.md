@@ -723,13 +723,12 @@ back-reference provides access — it doesn't reverse ownership.
 `owns` accepts ordinary children only: destroying an owning parent destroys
 its children. For ordinary children, `refs` is nonowning; destruction clears
 memberships and reverse links without the membership keeping the child alive.
-For counted value-class children, each `refs` membership instead retains **one**
-reference and releases it on removal. Other holders may keep that child alive.
+For counted children, each `refs` membership owns **one reference**. `add func`
+retains after `prepare`; `remove func` releases after unlinking.
 
-**Structural parent back-pointers do not contribute to reference counts and do
-not retain parents.** Parent, first/last, and previous/next links represent the
-membership; they are not additional counted holders. A counted child membership
-contributes one reference in total, not one per structural link.
+Inside the relationship, structural links (including parent backlinks) and
+scalar participant parameters and locals borrow. Relationship authors must
+not use a borrowed child after its last reference is released.
 
 ### Relationship Families
 
