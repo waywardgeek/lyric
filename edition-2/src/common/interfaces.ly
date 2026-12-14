@@ -1,0 +1,38 @@
+package compiler
+alias std.relations as relations
+
+// Transient lookup values. After admission the ordered endpoints are the key.
+struct EndpointKey {
+    concrete: SemanticType
+    label: Sym?
+}
+struct ApplicationKey {
+    parts: [EndpointKey]
+    pub func get_hash(self) -> u64
+}
+
+// The caller resolves every argument against this analysis and checks for a
+// duplicate before constructing the template and analysis co-owned instance.
+class MultiClassInstantiation {
+    hash_value: u64
+    func MultiClassInstantiation(self, analysis: SemanticAnalysis,
+        template: SemanticSymbol, key: ApplicationKey)
+    pub func get_hash(self) -> u64
+    pub func key_equals(self, key: ApplicationKey) -> bool
+}
+
+// Position is list order, not a property of the class. One class can fill
+// multiple roles. Its reciprocal link is navigation, never ownership.
+class ParticipantBinding {
+    label: Sym?
+    func ParticipantBinding(self, application: MultiClassInstantiation,
+        concrete: SemanticSymbol, label: Sym?)
+}
+
+relation relations.HashIndex<SemanticSymbol:applications, MultiClassInstantiation:template, ApplicationKey> owns
+relation relations.TailLinked<SemanticAnalysis:applications, MultiClassInstantiation:analysis> owns
+relation relations.TailLinked<MultiClassInstantiation:endpoints, ParticipantBinding:application> owns
+relation relations.LinkedList<SemanticSymbol:roles, ParticipantBinding:concrete> refs
+// Namespace and flat member symbols also belong to their lookup scopes.
+relation relations.DoublyLinkedList<MultiClassInstantiation:contributions, SemanticSymbol:application> owns
+relation relations.LinkedList<ParticipantBinding:contributed, SemanticSymbol:contributor> refs

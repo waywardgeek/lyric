@@ -28,7 +28,7 @@ class SemanticScope {
     func SemanticScope(self, analysis: SemanticAnalysis, parent: SemanticScope?, owner: SemanticSymbol?)
 }
 
-enum SymbolKind { Type; Template; Interface; Participant; Function; Parameter; Local; Class; Struct; Field; }
+enum SymbolKind { Type; Template; Interface; Participant; Namespace; Function; Parameter; Local; Class; Struct; Field; }
 
 // Access to selected storage is independent of binding mutability and ownership.
 // Reference aliases remain fixed to that storage for their entire lifetime.

@@ -52,7 +52,7 @@ func SemanticScope.SemanticScope(self, analysis: SemanticAnalysis, parent: Seman
     if owner != null {
         let symbol = owner!
         if (symbol.kind is SymbolKind.Class || symbol.kind is SymbolKind.Struct ||
-            symbol.kind is SymbolKind.Participant) {
+            symbol.kind is SymbolKind.Participant || symbol.kind is SymbolKind.Namespace) {
             symbol.member_scope.insert(self)
         } else {
             symbol.function_scope.insert(self)
