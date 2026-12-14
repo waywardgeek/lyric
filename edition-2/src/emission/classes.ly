@@ -243,14 +243,24 @@ func emission_managed_arrays(var output: [u8], leaf: SemanticType) {
     append_text(output, f"        ly_array_resize(array, length, depth, sizeof({name}), truncate_only, site);\n")
     append_text(output, f"        return;\n")
     append_text(output, f"    }}\n")
+    // A final hook can reserve the live array through a relationship. Move
+    // the suffix out of its reach before any releases. Spare slots no longer
+    // own their bytes. A full disposal already owns the detached allocation.
     append_text(output, f"    ly_array old = *array;\n")
-    append_text(output, f"    bool discard = length == 0 && !truncate_only;\n")
-    append_text(output, f"    if (discard) {{\n")
+    append_text(output, f"    if (length == 0 && !truncate_only) {{\n")
     append_text(output, f"        *array = (ly_array){{0}};\n")
     append_text(output, f"    }} else {{\n")
+    append_text(output, f"        if (length == old.length) {{\n")
+    append_text(output, f"            return;\n")
+    append_text(output, f"        }}\n")
+    append_text(output, f"        size_t stride = depth > 1 ? sizeof(ly_array) : sizeof({name});\n")
+    append_text(output, f"        uint64_t removed = old.length - length;\n")
+    append_text(output, f"        old = ly_array_new(removed, stride, site);\n")
+    append_text(output, f"        memcpy(old.data, (unsigned char *)array->data + length * stride, removed * stride);\n")
     append_text(output, f"        array->length = length;\n")
+    append_text(output, f"        old.length = removed;\n")
     append_text(output, f"    }}\n")
-    append_text(output, f"    while (old.length > length) {{\n")
+    append_text(output, f"    while (old.length != 0) {{\n")
     append_text(output, f"        uint64_t i = --old.length;\n")
     append_text(output, f"        if (depth > 1) {{\n")
     append_text(output, f"            {name}_array_resize(&((ly_array *)old.data)[i], 0, depth - 1, false, site);\n")
@@ -258,9 +268,7 @@ func emission_managed_arrays(var output: [u8], leaf: SemanticType) {
     append_text(output, f"            {name}_{discard}(&(({name} *)old.data)[i], site);\n")
     append_text(output, f"        }}\n")
     append_text(output, f"    }}\n")
-    append_text(output, f"    if (discard) {{\n")
-    append_text(output, f"        free(old.data);\n")
-    append_text(output, f"    }}\n")
+    append_text(output, f"    free(old.data);\n")
     append_text(output, f"}}\n")
 }
 
