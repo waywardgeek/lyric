@@ -67,6 +67,7 @@ ffi func main() {
     let check_mode = emit_mode || library_mode || same_bytes(option, "--check")
     let parser_mode = expression_mode || inspect_file || same_bytes(option, "--parse") || check_mode
     var unsafe_mode = false
+    var debug_mode = false
     var class_layout = ClassLayout.Aos
     var layout_seen = false
     var valid_policy = true
@@ -83,6 +84,8 @@ ffi func main() {
         }
         if same_bytes(policy, "--unsafe") && !unsafe_mode {
             unsafe_mode = true
+        } else if emit_mode && !debug_mode && same_bytes(policy, "--debug") {
+            debug_mode = true
         } else if emit_mode && !layout_seen && same_bytes(policy, "--soa") {
             class_layout = ClassLayout.Soa
             layout_seen = true
@@ -104,7 +107,7 @@ ffi func main() {
         return
     }
     let types = CanonicalTypes()
-    let compilation = Compilation(types, unsafe_mode, class_layout)
+    let compilation = Compilation(types, unsafe_mode, debug_mode, class_layout)
     let source = SourceFile(compilation, path)
     if !source.load() {
         let written = write_bytes(2u32, "error LYC004: Cannot read source file.\n")

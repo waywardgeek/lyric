@@ -104,15 +104,15 @@ def main():
                     emitted = run(compiler + ["--emit-c", *options, str(source)])
                     assert emitted.returncode == 0 and not emitted.stderr, emitted.stderr
                     text = emitted.stdout.decode()
-                    for marker in ("unsigned char state;", "_destroying_state", "invalid object retain",
+                    for marker in ("unsigned char state;", "state = 2;", "invalid object retain",
                                    "invalid object release", "invalid object destruction",
                                    "empty object reference count", "unbalanced destruction references",
-                                   "_identities;", "_identity_next;", "_resolve(uint64_t handle"):
+                                   "_identities;", "invalid object reclamation", "_resolve(uint64_t handle"):
                         assert (marker in text) == debug, (label, marker)
                     # Null unwrap remains a required checked operation in either mode.
                     null = run(compiler + ["--emit-c", *options, str(null_source)])
                     assert null.returncode == 0 and not null.stderr, null.stderr
-                    assert b"LYR013: null handle unwrap" in null.stdout
+                    assert b'ly_fail("LYR013",' in null.stdout and b"null handle unwrap" in null.stdout
                     c_source = root / "case.c"
                     c_source.write_bytes(emitted.stdout)
                     for optimization in ("-O0", "-O2"):
@@ -125,21 +125,24 @@ def main():
                     # Exercise the real generated helpers independently of source
                     # effect restrictions and mandatory IR ownership simplification.
                     # This is runtime instrumentation, not a source-language pass.
-                    pattern = r"static ly_unit (\w+)_destroy_body\(uint64_t index\)\n\{"
+                    pattern = r"static ly_unit f\d+\((ly_c\d+) (t\d+), ly_site site\) \{"
                     matches = list(re.finditer(pattern, text))
                     assert len(matches) == 1, "expected one Box destruction body"
                     match = matches[0]
-                    name = match.group(1)
-                    # Runtime debug handles are allocation identities, not slots.
-                    # Resolve freshly after calls rather than retain a metadata pointer.
-                    metadata_index = (f'{name}_resolve(index, __FILE__, __LINE__, 1, "probe")'
-                                      if debug else 'index')
+                    name, handle = match.groups()
+                    position = (f'{name}_resolve({handle}, site, "probe")' if debug else handle)
+                    if layout:
+                        count = f'(({name}_meta *){name}_slots.data)[{position}].refs'
+                    elif debug:
+                        count = f'{name}_at({position})->refs'
+                    else:
+                        count = f'{handle}->refs'
                     probe = f"""
-    if ((({name}_slot *){name}_slots.data)[{metadata_index}].references != 1) exit(91);
-    uint64_t probe_holder = {name}_retain(index, __FILE__, __LINE__, 1);
-    {name}_release(&probe_holder, __FILE__, __LINE__, 1);
-    if (probe_holder != UINT64_MAX) exit(92);
-    if ((({name}_slot *){name}_slots.data)[{metadata_index}].references != 1) exit(93);
+    if ({count} != 1) exit(91);
+    {name} probe_holder = {name}_retain({handle}, site);
+    {name}_release(&probe_holder, site);
+    if (probe_holder != 0) exit(92);
+    if ({count} != 1) exit(93);
 """
                     instrumented = text[:match.end()] + probe + text[match.end():]
                     for broken in (False, True):
@@ -147,8 +150,8 @@ def main():
                         if broken:
                             # A deliberate defect must be detected before retain;
                             # never execute an uncontrolled recursive destruction.
-                            assert checked.count("slot->references = 1;") == 1
-                            checked = checked.replace("slot->references = 1;", "/* missing hold */")
+                            checked, removed = re.subn(r'(?m)^    [^\n;]+refs = 1;$', '', checked)
+                            assert removed == 1
                         c_source.write_text(checked)
                         for optimization in ("-O0", "-O2"):
                             built = run(shlex.split(os.environ.get("CC", "clang")) +

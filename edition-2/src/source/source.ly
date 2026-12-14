@@ -9,8 +9,9 @@ const scalar_suffix: [u8] = "\"}\n"
 const end_prefix: [u8] = "{\"kind\":\"end\""
 const record_suffix: [u8] = "}\n"
 
-func Compilation.Compilation(self, types: CanonicalTypes, unsafe_mode: bool, class_layout: ClassLayout) {
+func Compilation.Compilation(self, types: CanonicalTypes, unsafe_mode: bool, debug_mode: bool, class_layout: ClassLayout) {
     self.unsafe_mode = unsafe_mode
+    self.debug_mode = debug_mode
     self.class_layout = class_layout
     types.compilations.prepend(self)
 }

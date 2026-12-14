@@ -9,8 +9,9 @@ enum ClassLayout { Aos; Soa }
 class Compilation {
     // Fixed for one compilation; unsafe removes checks, never typing or ownership.
     unsafe_mode: bool
+    debug_mode: bool
     class_layout: ClassLayout
-    func Compilation(self, types: CanonicalTypes, unsafe_mode: bool, class_layout: ClassLayout)
+    func Compilation(self, types: CanonicalTypes, unsafe_mode: bool, debug_mode: bool, class_layout: ClassLayout)
 }
 
 // Bytes remain unchanged after loading. Spelling and offsets always refer here.

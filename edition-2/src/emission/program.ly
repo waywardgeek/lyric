@@ -47,7 +47,9 @@ func emission_translation_unit(compilation: Compilation, var output: [u8]) -> Re
         let owner = item.declaration.get_parent()!
         if owner.kind is Class {
             let id = owner.output_id
-            if compilation.class_layout is ClassLayout.Aos {
+            if compilation.debug_mode {
+                append_text(output, f"typedef uint64_t ly_c{id};\n")
+            } else if compilation.class_layout is ClassLayout.Aos {
                 append_text(output, f"typedef struct ly_c{id}_record *ly_c{id};\n")
             } else {
                 append_text(output, f"typedef uint32_t ly_c{id};\n")
@@ -61,8 +63,8 @@ func emission_translation_unit(compilation: Compilation, var output: [u8]) -> Re
         body = item.program.get_next()
         let owner = item.declaration.get_parent()!
         if owner.kind is Class {
-            emission_class_storage(output, owner, compilation.class_layout)
-            emission_class_lifetime(output, owner, compilation.class_layout)
+            emission_class_storage(output, owner, compilation)
+            emission_class_lifetime(output, owner, compilation)
         }
     }
     emission_record_helpers(program, output)

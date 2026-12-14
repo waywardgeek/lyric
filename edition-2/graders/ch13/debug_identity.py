@@ -52,21 +52,14 @@ def main():
             emitted = run(compiler + ['--emit-c', '--debug', *layout, str(source)])
             assert emitted.returncode == 0 and not emitted.stderr, emitted.stderr
             text = emitted.stdout.decode()
-            # Library classes also allocate. Select the fixture's runtime class
-            # through its destruction metadata, then require its allocator.
-            destruction_bodies = re.findall(
-                r'static ly_unit (\w+)_destroy_body\(uint64_t index\)\n\{(.*?)\n\}',
-                text, re.S)
-            owners = [name for name, body in destruction_bodies
-                      if r'{"\"Box.destroy\"", ly_current_frame}' in body]
-            assert len(owners) == 1, owners
-            owner = owners[0]
-            assert one(r'static uint64_t (' + re.escape(owner) + r')_allocate\(', text) == owner
-            read = one(r'static uint32_t (\w+)\(uint64_t \w+\)\n\{', text)
-            candidates = re.findall(r'static ly_unit (\w+)\(uint64_t ly_s\d+\)\n\{(.*?)\n\}', text, re.S)
-            constructors = [name for name, body in candidates if r'{"\"Box\"",' in body]
-            assert len(constructors) == 1, constructors
-            constructor = constructors[0]
+            # One class in this fixture. Require debug resolution before injecting
+            # invalid calls. The generated destructor alone takes a second site.
+            owner = one(r'static ly_unit f\d+\((ly_c\d+) t\d+, ly_site site\) \{', text)
+            assert f'static uint64_t {owner}_resolve(' in text
+            assert f'typedef uint64_t {owner};' in text
+            read = one(r'static uint32_t (f\d+)\(' + owner + r' t\d+\) \{', text)
+            constructor = one(r'static ly_unit (f\d+)\(' + owner +
+                              r' t\d+\) \{\s*ly_frame frame = \{"\\"Box\\"",', text)
             prefix = text[:text.index('int main(void)')]
             modes = ['valid', 'freed', 'reused', 'growth', 'null', 'out-of-range', 'stale-destroy']
             if counted:
@@ -74,36 +67,39 @@ def main():
             for mode in modes:
                 body = f'''int main(void)
 {{
-    uint64_t old = {owner}_allocate(__FILE__, __LINE__, 1);
+    ly_site site = {{"probe", 1, 1}};
+    uint64_t old = {owner}_new(site);
+    uint64_t position = {owner}_resolve(old, site, "probe");
     (void){constructor}(old);
 '''
                 if mode not in ('valid', 'null', 'out-of-range'):
-                    body += f'    (void){owner}_destroy(old, __FILE__, __LINE__, 1);\n'
+                    body += f'    (void){owner}_destroy(old, site);\n'
                 if mode in ('reused', 'growth', 'stale-destroy', 'stale-retain', 'stale-release'):
                     # Exactly one freed slot exists; allocation takes it before
                     # fresh storage. The reference must still identify the old object.
-                    body += f'''    uint64_t fresh = {owner}_allocate(__FILE__, __LINE__, 1);
+                    body += f'''    uint64_t fresh = {owner}_new(site);
     (void){constructor}(fresh);
+    if (old == fresh || {owner}_resolve(fresh, site, "probe") != position) return 95;
     if ({read}(fresh) != 7) return 93;
 '''
                 if mode == 'growth':
                     # Move both tables while retaining a live replacement identity.
                     body += f'''    for (int i = 0; i < 80; i += 1) {{
-        uint64_t extra = {owner}_allocate(__FILE__, __LINE__, 1);
+        uint64_t extra = {owner}_new(site);
         (void){constructor}(extra);
     }}
     old = fresh;
 '''
                 if mode == 'null':
-                    body += '    old = UINT64_MAX;\n'
+                    body += '    old = 0;\n'
                 if mode == 'out-of-range':
                     body += '    old = UINT64_MAX - 1;\n'
                 if mode == 'stale-destroy':
-                    body += f'    (void){owner}_destroy(old, "probe", 1, 1);\n'
+                    body += f'    (void){owner}_destroy(old, site);\n'
                 if mode == 'stale-retain':
-                    body += f'    (void){owner}_retain(old, "probe", 1, 1);\n'
+                    body += f'    (void){owner}_retain(old, site);\n'
                 if mode == 'stale-release':
-                    body += f'    {owner}_release(&old, "probe", 1, 1);\n'
+                    body += f'    {owner}_release(&old, site);\n'
                 body += f'''    uint32_t result = {read}(old);
     return result == 7 ? 0 : 94;
 }}
