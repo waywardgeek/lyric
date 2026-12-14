@@ -171,6 +171,48 @@ func semantic_managed_link(field: SemanticSymbol) -> bool {
     return semantic_ordinary_handle(t, null) || semantic_has_counted(t)
 }
 
+func semantic_operation(function: SemanticSymbol) -> RelationshipOperation {
+    if function.contributor.get_parent() == null || !(function.kind is SymbolKind.Function) {
+        return RelationshipOperation.None
+    }
+    let declaration: SyntaxNode = function.declaration.get_child()!
+    let name: SyntaxNode = declaration.children.get_first()!
+    let part: SyntaxNode = name.parent.get_next()!
+    if part.kind is SyntaxKind.Modifier {
+        let source = function.declaring_source.get_parent()!
+        if semantic_text(source, part, OP_ADD) {
+            return RelationshipOperation.Add
+        }
+        if semantic_text(source, part, OP_REMOVE) {
+            return RelationshipOperation.Remove
+        }
+    }
+    return RelationshipOperation.None
+}
+
+func semantic_operation_child(function: SemanticSymbol) -> SemanticSymbol? {
+    let parent = function.contributor.get_parent()
+    if parent == null || !(parent!.role is ParticipantRole.Parent) {
+        return null
+    }
+    let receiver = function.parameters.get_first()
+    if receiver == null || receiver!.participant_view.get_parent() != parent {
+        return null
+    }
+    let child = receiver!.parameter_function.get_next()
+    if child == null {
+        return null
+    }
+    // A placement argument can also name C. Never search past this position.
+    let view = child!.participant_view.get_parent()
+    if (view == null || !(view!.role is ParticipantRole.Child) ||
+        view!.application.get_parent() != parent!.application.get_parent() ||
+        child!.semantic_type != view!.concrete.get_parent()!.semantic_type) {
+        return null
+    }
+    return child
+}
+
 func semantic_managed_handle(field: SemanticSymbol) -> bool {
     if !(field.kind is SymbolKind.Field) {
         return false

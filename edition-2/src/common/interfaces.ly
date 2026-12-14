@@ -31,6 +31,12 @@ class MultiClassInstantiation {
 func semantic_managed_link(field: SemanticSymbol) -> bool
 func semantic_managed_handle(field: SemanticSymbol) -> bool
 
+enum RelationshipOperation { None; Add; Remove; }
+func semantic_operation(function: SemanticSymbol) -> RelationshipOperation
+
+// For add/remove only: the designated child immediately follows self.
+func semantic_operation_child(function: SemanticSymbol) -> SemanticSymbol?
+
 // The selected fragment is private to the endpoint's alias scope.
 func semantic_fragment(endpoint: ParticipantBinding) -> SemanticSymbol?
 func semantic_fragment_owner(function: SemanticSymbol) -> SemanticSymbol?

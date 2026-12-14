@@ -440,7 +440,16 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 var statement = last
                 while statement != null {
                     let item: SyntaxNode = statement!
-                    if tail && item == last {
+                    if item.kind is SyntaxKind.Prepare {
+                        // No nested block exit: these owners live through structural work.
+                        let preparation: SyntaxNode = item.children.get_first()!
+                        var next = preparation.children.get_last()
+                        while next != null {
+                            let step: SyntaxNode = next!
+                            schedule(work, LowerStep.Statement, region, step)
+                            next = step.parent.get_previous()
+                        }
+                    } else if tail && item == last {
                         // Capture before any cleanup, including the tail's own temporaries.
                         var expression = item
                         if item.kind is SyntaxKind.ExpressionStatement {

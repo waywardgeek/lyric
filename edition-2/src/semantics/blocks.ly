@@ -34,8 +34,20 @@ func semantic_prepare_block(analysis: SemanticAnalysis, source: SourceFile,
     }
     let scope = SemanticScope(analysis, parent, null)
     scope.block.insert(block)
+    // Preparation and structural work share one declaration inventory.
     var current = block.children.get_first()
-    while current != null {
+    var resume: SyntaxNode? = null
+    if current != null && current!.kind is SyntaxKind.Prepare {
+        let prepare: SyntaxNode = current!
+        resume = prepare.parent.get_next()
+        let body: SyntaxNode = prepare.children.get_first()!
+        current = body.children.get_first()
+    }
+    while current != null || resume != null {
+        if current == null {
+            current = resume
+            resume = null
+        }
         let node: SyntaxNode = current!
         current = node.parent.get_next()
         if !(node.kind is SyntaxKind.Binding) {

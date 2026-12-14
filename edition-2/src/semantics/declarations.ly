@@ -359,6 +359,7 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
     let scope = SemanticScope(analysis, inputs, body_owner)
     let name_node: SyntaxNode = declaration.children.get_first()!
     var is_final = false
+    var operation = false
     var child: SyntaxNode? = name_node.parent.get_next()
     while child != null {
         let part: SyntaxNode = child!
@@ -419,6 +420,9 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                 return Result<unit>.Err(semantic_unsupported(analysis, source, part))
             }
             is_final = true
+        } else if (contributor != null && part.kind is SyntaxKind.Modifier &&
+            (semantic_text(source, part, OP_ADD) || semantic_text(source, part, OP_REMOVE))) {
+            operation = true
         } else if part.kind is SyntaxKind.RelationKind && semantic_fragment_owner(function) != null {
             // Policy selected this private body during contribution.
         } else if (!(part.kind is SyntaxKind.Block) && !(part.kind is SyntaxKind.Visibility)) {
@@ -426,6 +430,11 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                 part.span.start, 306u32, "Unsupported function signature."))
         }
         child = part.parent.get_next()
+    }
+    if (operation && (semantic_operation_child(function) == null ||
+        !(function.semantic_type!.kind is ScalarKind.Unit))) {
+        return Result<unit>.Err(semantic_error(analysis, source, declaration.span.start,
+            304u32, "Relationship operation requires parent self, a nonnullable child next, and unit result."))
     }
     if is_final {
         let owner = class_owner!

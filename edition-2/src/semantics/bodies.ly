@@ -381,8 +381,24 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
     let table = analysis.compilation.get_parent()!.types.get_parent()!
     var tail_type = canonical_type(table, ScalarKind.Unit)
     var current: SyntaxNode? = block.children.get_first()
+    var resume: SyntaxNode? = null
+    if current != null && current!.kind is SyntaxKind.Prepare {
+        let prepare: SyntaxNode = current!
+        if (function == null || semantic_body(function!) != block ||
+            semantic_operation(function!) is RelationshipOperation.None) {
+            return Result<bool>.Err(semantic_error(analysis, source, prepare.span.start,
+                303u32, "Preparation must begin a relationship operation."))
+        }
+        resume = prepare.parent.get_next()
+        let body: SyntaxNode = prepare.children.get_first()!
+        current = body.children.get_first()
+    }
     var continues = true
-    while current != null {
+    while current != null || resume != null {
+        if current == null {
+            current = resume
+            resume = null
+        }
         let statement: SyntaxNode = current!
         current = statement.parent.get_next()
         if statement.kind is SyntaxKind.DiscardResult {
