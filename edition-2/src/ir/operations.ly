@@ -88,6 +88,61 @@ func ir_array_temporary(node: IrNode) -> bool {
         (kind is NewArray || kind is Copy || kind is Call || kind is CallInitializer || kind is If))
 }
 
+// One attachment, not every structural field, holds a counted child.
+func ir_membership(declaration: SemanticSymbol) -> RelationshipOperation {
+    let operation = semantic_operation(declaration)
+    if operation is None || !(declaration.application.get_parent()!.policy is Refs) {
+        return RelationshipOperation.None
+    }
+    let child = semantic_operation_child(declaration)
+    if child == null || !ir_counted(child!.semantic_type!) {
+        return RelationshipOperation.None
+    }
+    return operation
+}
+
+// Check actual execution order, not allocation order or the charge's origin.
+// A nested region runs as part of its enclosing outer instruction.
+func ir_valid_membership(declaration: SemanticSymbol, first: IrNode?) -> bool {
+    let operation = ir_membership(declaration)
+    if operation is None {
+        return true
+    }
+    let block = semantic_body(declaration)
+    var charged = false
+    var cursor = first
+    while cursor != null {
+        let node: IrNode = cursor!
+        cursor = node.parent.get_next()
+        if node.kind is MembershipRetain || node.kind is MembershipRelease {
+            if charged || (operation is Add) != (node.kind is MembershipRetain) {
+                return false
+            }
+            charged = true
+            continue
+        }
+        let origin = node.origin
+        if origin == block {
+            if !charged {
+                return false
+            }
+            continue
+        }
+        var site = origin
+        while site != null && site != block && !(site!.kind is Prepare) {
+            site = site!.parent.get_parent()
+        }
+        if site != null && site!.kind is Prepare {
+            if charged {
+                return false
+            }
+        } else if charged != (operation is Add) {
+            return false
+        }
+    }
+    return charged
+}
+
 // Check all definitions before consulting their types through operands. A
 // consumer can precede its inputs in arena order, even in a valid function.
 func ir_validate_operations(function: IrFunction) -> Result<unit> {
@@ -103,6 +158,9 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
         let storage: IrNode = address!
         address = storage.parent.get_next()
         parameter = formal.parameter_function.get_next()
+    }
+    if !ir_valid_membership(declaration, address) {
+        return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid membership accounting order"))
     }
     let source = declaration.declaring_source.get_parent()!
     let table = source.sources.get_parent()!.types.get_parent()!
@@ -202,6 +260,15 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     }
     if !(kind is Unary || kind is Binary || kind is Convert) && !(node.operation is None) {
         return false
+    }
+    if kind is MembershipRetain || kind is MembershipRelease {
+        let function = node.function.get_parent()!
+        if (!(node.result is None) || symbol != null || count != 1u64 ||
+            node.parent.get_parent() != function.body.get_child() || ir_membership(declaration) is None) {
+            return false
+        }
+        let child = semantic_operation_child(declaration)!
+        return node.operands.get_first()!.definition.get_parent() == child.ir_users.get_first()
     }
     if kind is Local && symbol == null {
         return (declaration.kind is Class && count == 0u64 && node.result is Address &&

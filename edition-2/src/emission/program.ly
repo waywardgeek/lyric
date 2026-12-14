@@ -224,7 +224,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
     } else if kind is SelectField {
         // The receiver is already saved. Resolve the field at the use.
         return Result<unit>.Ok(())
-    } else if kind is NewObject || kind is DestroyObject || kind is ReclaimObject || kind is Ref || kind is Unref {
+    } else if kind is NewObject || kind is DestroyObject || kind is ReclaimObject || kind is Ref || kind is Unref || kind is MembershipRetain || kind is MembershipRelease {
         return emission_object(output, source, node)
     } else if kind is NullHandle {
         append_text(output, f"t{id} = 0;\n")

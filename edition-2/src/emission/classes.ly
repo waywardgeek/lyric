@@ -222,6 +222,12 @@ func emission_object(var output: [u8], source: SourceFile, node: IrNode) -> Resu
         let place = emission_place(source, input)
         if kind is DestroyObject {
             append_text(output, f"t{id} = ly_c{owner}_destroy({place}, ")
+        } else if kind is MembershipRetain {
+            append_text(output, f"ly_c{owner}_retain({place}, ")
+        } else if kind is MembershipRelease {
+            // Release empties its argument. The parameter is only borrowed.
+            append_text(output, f"ly_c{owner} membership{id} = {place};\n")
+            append_text(output, f"ly_c{owner}_release(&membership{id}, ")
         } else if kind is Ref {
             if t.kind is Nullable {
                 append_text(output, f"t{id} = {place};\nif (t{id}) ly_c{owner}_retain(t{id}, ")

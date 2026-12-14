@@ -6,7 +6,7 @@ enum IrKind {
     Region, If, While, Break, Continue, Return, Yield,
     Constant, Local, Borrow, AddressOf, SelectIndex, SelectTuple, SelectStruct, SelectField, Load, Store, Call, CallInitializer, NewObject, DestroyObject, ReclaimObject,
     Unary, Binary, Convert, NullHandle, WrapNullable, UnwrapNullable,
-    Copy, Move, Ref, Unref, NewTuple, NewStruct, DropRecord, NewArray, FreeArray,
+    Copy, Move, Ref, Unref, MembershipRetain, MembershipRelease, NewTuple, NewStruct, DropRecord, NewArray, FreeArray,
     ArrayLength, ArrayCapacity, ArrayReserve, ArrayResize, ArrayTruncate, ArrayPush
 }
 enum IrRole { None, Body, Condition, Then, Else }

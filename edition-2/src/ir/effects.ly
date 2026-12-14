@@ -377,11 +377,27 @@ func ir_occupancy(node: IrNode) {
     }
 }
 
+// The destructor keeps this exact receiver allocated until reclamation.
+// Neither a field selected through it nor another local has that guarantee.
+func ir_teardown_slot(function: IrFunction) -> IrNode? {
+    let declaration = function.declaration.get_parent()!
+    if declaration.kind is Class || semantic_fragment_owner(declaration) != null {
+        return function.body.get_child()!.children.get_first()
+    }
+    return null
+}
+
+func ir_active_receiver(slot: IrNode?, value: IrNode) -> bool {
+    return (slot != null && (value == slot ||
+        (value.kind is Load && value.operands.get_first()!.definition.get_parent() == slot)))
+}
+
 // A Place captures a receiver, not a field address. Allocation can
 // move the field without killing the receiver. Destruction cannot.
 func ir_class_effect(function: IrFunction, affected: SemanticSymbol, cause: LifetimeCause) {
     let destroys = cause is Destruction
     let ends_instance = destroys && !affected.counted_class
+    let receiver = ir_teardown_slot(function)
     var current = function.captures.get_first()
     while current != null {
         let holder: IrNode = current!
@@ -402,7 +418,8 @@ func ir_class_effect(function: IrFunction, affected: SemanticSymbol, cause: Life
                     ir_restore_selection(address, true)
                 }
             }
-        } else if ends_instance && semantic_ordinary_handle(holder.semantic_type.get_parent()!, affected) {
+        } else if (ends_instance && !ir_active_receiver(receiver, holder) &&
+            semantic_ordinary_handle(holder.semantic_type.get_parent()!, affected)) {
             holder.object_dead = true
         }
     }
@@ -444,6 +461,13 @@ func ir_object_inputs(function: IrFunction, node: IrNode) -> Result<unit> {
         }
         if root.unavailable {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Unavailable IR holder"))
+        }
+        if node.kind is DestroyObject && ir_active_receiver(ir_teardown_slot(function), value) {
+            let source = function.declaration.get_parent()!.declaring_source.get_parent()!
+            let analysis = function.program.get_parent()!.analysis.get_parent()!
+            let position = semantic_position(source, node.origin!)
+            return Result<unit>.Err(semantic_error(analysis, source, position, 334u32,
+                "A teardown fragment may not destroy its active receiver."))
         }
         if root.object_dead { return ir_object_error(function, node) }
         if node.kind is Move { root.unavailable = true }
@@ -646,6 +670,10 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
         ir_import_effects(function, node, focus, local, node.symbol.get_parent())?
     } else if node.kind is NewObject {
         ir_import_effects(function, node, focus, local, null)?
+    } else if node.kind is MembershipRelease {
+        // The attachment, not the parameter slot, can be the last owner.
+        let child = node.operands.get_first()!.definition.get_parent()!
+        ir_release_effects(function, node, focus, local, child.semantic_type.get_parent()!)?
     } else if (node.kind is Unref || node.kind is DropRecord || node.kind is FreeArray ||
         node.kind is ArrayResize || node.kind is ArrayTruncate) {
         let holder = node.operands.get_first()!.definition.get_parent()!

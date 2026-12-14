@@ -85,7 +85,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
     Block, Statement, Expression, Address, Input, Choice, ResultValue, FinishResult, FinishBinding,
-    BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
+    Membership, BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
 struct LowerTask {
     step: LowerStep,
@@ -425,6 +425,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
     } else {
         schedule(work, LowerStep.Block, body, block!)
     }
+    let membership = ir_membership(declaration)
     var loop_depth = 0u64
     var value: IrNode? = null
     while len(work) != 0u64 {
@@ -437,6 +438,13 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
         let node: SyntaxNode = task.syntax
         let region: IrNode = task.region
         match task.step {
+            Membership => {
+                let child = semantic_operation_child(declaration)!
+                let kind = if membership is Add { IrKind.MembershipRetain } else { IrKind.MembershipRelease }
+                let account = IrNode(function, kind, IrRole.None, IrResult.None, null, node)
+                ir_operand(account, child.ir_users.get_first()!)?
+                ir_append(region, account)?
+            }
             Block => {
                 // Only a continuing block gets a fallthrough. A value tail
                 // schedules its own Yield; a loop body just repeats.
@@ -465,10 +473,17 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     }
                     schedule_exit(work, exit, region, node, len(owners))
                 }
+                // LIFO: removal runs after structural work, before final cleanup.
+                if membership is Remove && node == block {
+                    schedule(work, LowerStep.Membership, region, node)
+                }
                 var statement = last
                 while statement != null {
                     let item: SyntaxNode = statement!
                     if item.kind is SyntaxKind.Prepare {
+                        if membership is Add {
+                            schedule(work, LowerStep.Membership, region, item)
+                        }
                         // No nested block exit: these owners live through structural work.
                         let preparation: SyntaxNode = item.children.get_first()!
                         var next = preparation.children.get_last()

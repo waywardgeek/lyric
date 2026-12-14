@@ -264,6 +264,8 @@ func ir_write_node(var output: [u8], program: IrProgram, source: SourceFile, nod
         Move => { append_text(output, "\"Move\"") }
         Ref => { append_text(output, "\"Ref\"") }
         Unref => { append_text(output, "\"Unref\"") }
+        MembershipRetain => { append_text(output, "\"MembershipRetain\"") }
+        MembershipRelease => { append_text(output, "\"MembershipRelease\"") }
         NewStruct => { append_text(output, "\"NewStruct\"") }
         NewTuple => { append_text(output, "\"NewTuple\"") }
         NewArray => { append_text(output, "\"NewArray\"") }
