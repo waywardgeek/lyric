@@ -130,6 +130,30 @@ correct: the relationship author must preserve reciprocal links, uniqueness and
 reachability. The compiler supplies accounting and lifecycle orchestration around
 that trusted algorithm.
 
+### Keep implementation calls inside the binding
+
+`HashIndex.try_insert` checks the key, refuses duplicates and grows the table
+before calling `attach`. Calling `attach` directly skips those guarantees.
+Use `private add func attach(self, child: C)` to express both facts: this is
+an internal operation, and a successful call adds one membership. The same
+privacy boundary hides `place`, which also runs during rehashing and must not
+add a second membership.
+
+Keep the visibility marker on the declaration. Before checking a private call,
+find the nearest enclosing function. For a contributed target require the same
+application backlink on caller and target. Both roles may cooperate. Neither a
+second binding with different labels nor the concrete class alone supplies this
+privilege. For an ordinary private method require an ordinary caller with the
+same declaring type. Refuse inaccessible calls with `LYC301`. Exercise both
+instance and type selection; knowing the receiver type is not authorization.
+
+Check writable scalar participant parameters at signature completion, even if
+the method is never called. Require `private` (`LYC308` otherwise): a helper
+writing a borrowed link must not expose that assignment convention to a caller
+with an ordinary owning slot. Keep value arguments, read-only inputs and
+unrelated owning slots distinct. Inside the binding the author remains
+responsible for using the right slots and restoring all structural invariants.
+
 ### Separate preparation from structural mutation
 
 An `add` or `remove` method has parent-role `self`, one nonnullable child-role

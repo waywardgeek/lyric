@@ -866,3 +866,24 @@ standalone commands differed in C and header bytes. We observed differences
 in record numbering and declaration order. That does not explain every
 full-build difference. Keep reproducibility separate from successful linking
 and execution; do not normalize away a failed byte comparison.
+
+### Bootstrap private relationship methods
+
+The Chapter 13 candidate checked a `private add func attach` example, but
+its C# bootstrap reported `LYC201` (expected a colon). The member parser
+interpreted `private` as a field name. Merely accepting the word would leave
+same-package callers free to bypass `HashIndex.try_insert` and its checks.
+
+With Bill’s approval we kept the visibility marker on the method declaration,
+checked the caller’s actual binding or declaring type, and required private
+access for writable scalar participant slots. We built a separate Release
+generation without restoring packages. After checking both permitted calls
+and refusals, we marked `mix`, `find_from`, `place`, `grow` and `attach` private
+and built again into fresh output. Verify the library copied alongside the DLL:
+a compiler that loads the old library has not exercised the change.
+
+The new generation passed the six hash-index executions and four rejections,
+including growth, duplicate refusal and inaccessible attachment. It built the
+Edition 2 O0 compiler with lifetime checking enabled. That candidate passed
+seven visibility controls and the Chapter 12 multi-class suite (18 executions,
+16 refusals). This tests the crossover, not self-hosting or Chapter 13 completion.

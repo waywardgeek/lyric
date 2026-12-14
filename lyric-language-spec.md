@@ -108,7 +108,9 @@ The architectural requirement remains that Common supplies shared vocabulary, st
 
 The standard library's public exports are automatically available through unqualified global lookup in every package. No explicit `import std` or `std.` accessor is required. Private standard-library implementation names are not exported. These are ordinary visible declarations: the no-shadowing and ambiguity rules apply, and automatic availability does not create duplicate declaration identities. An incremental compiler must state which library operations it implements; automatic visibility is not permission to silently accept an unimplemented operation.
 
-Names are private to their package unless marked `pub`. Imports are file-local and name modules, not packages. Availability is nontransitive: importing A does not expose B merely because A imports B. Cross-package access requires qualification and `pub` as well as module availability. Same-package names may be unqualified. Aliases are file-local spelling conveniences; they neither import modules nor grant access:
+Names are package-visible by default. `pub` permits export. A `private func` method is callable only within its declaring class or struct. For contributed methods the boundary is instead the exact multi-class binding: all its roles share access, but neither another binding nor unrelated methods of the same concrete class do. `private` may precede `add` or `remove`. A maintained relationship method with a writable scalar participant slot parameter (`var` or legacy `ref`) must be private. Passing a participant by value does not impose that restriction.
+
+Imports are file-local and name modules, not packages. Availability is nontransitive: importing A does not expose B merely because A imports B. Cross-package access requires qualification and `pub` as well as module availability. Same-package names may be unqualified. Aliases are file-local spelling conveniences; they neither import modules nor grant access:
 
 ```lyric
 package application
