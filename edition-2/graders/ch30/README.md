@@ -59,7 +59,7 @@ book's retained suite):
 
 ```sh
 python3 graders/ch13/relationships.py "$DOTNET" "$PWD/compiler/bin/Release/net10.0/Lyric.dll"
-python3 graders/ch14/aggregate_participants.py "$DOTNET" "$PWD/compiler/bin/Release/net10.0/Lyric.dll"
+python3 graders/ch14/aggregate_participants.py --managed-buffers "$DOTNET" "$PWD/compiler/bin/Release/net10.0/Lyric.dll"
 ```
 
 A development receipt is evidence only for the exact tests/configurations run.
