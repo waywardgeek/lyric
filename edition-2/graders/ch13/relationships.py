@@ -495,7 +495,7 @@ CASES.append(("refs-counted-chained-managed-alias", _chain_alias, b"liveNdone"))
 # this parameter and direct removal must not accidentally acquire a second owner.
 _helper_link = _direct_source.replace(
     "        pub add func append(self, child: C) {",
-    "        func write_link(self, slot: ref C?, child: C) { slot = child }\n"
+    "        private func write_link(self, slot: ref C?, child: C) { slot = child }\n"
     "        pub add func append(self, child: C) {")
 _helper_link = _helper_link.replace(
     "self.first = child\n", "self.write_link(ref self.first, child)\n")

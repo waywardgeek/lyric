@@ -324,6 +324,14 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
     return Result<unit>.Ok(())
 }
 
+const METHOD_PRIVATE: [u8] = "private"
+
+func semantic_private_method(source: SourceFile, declaration: SyntaxNode) -> bool {
+    let marker = declaration.children.get_last()
+    return (marker != null && marker!.kind is SyntaxKind.Visibility &&
+        semantic_text(source, marker!, METHOD_PRIVATE))
+}
+
 func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode, function: SemanticSymbol) -> Result<unit> {
     var class_owner = function.scope.get_parent()!.class_owner.get_parent()
@@ -407,6 +415,14 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                 let annotation = semantic_parameter_type(source, type_node)
                 semantic_declare_view(parameter, semantic_annotation_view(annotation))
                 parameter.read_only_storage = semantic_read_only_parameter(source, type_node, mode)
+                // An outside caller cannot supply a slot with structural assignment semantics.
+                if (mode is Acquisition.Ref && !parameter.read_only_storage &&
+                    parameter.participant_view.get_parent() != null && contributor != null &&
+                    !(contributor!.application.get_parent()!.policy is RelationshipPolicy.None) &&
+                    !semantic_private_method(source, declaration)) {
+                    return Result<unit>.Err(semantic_error(analysis, source, node.span.start,
+                        308u32, "A writable participant slot requires a private method."))
+                }
                 function.parameters.append(parameter)
                 parameter_node = node.parent.get_next()
             }

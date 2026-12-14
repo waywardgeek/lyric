@@ -610,6 +610,32 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
     return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, node))
 }
 
+// A contribution shares its application with the other roles, not the
+// privileges of the concrete class that happens to store its members.
+func semantic_method_access(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, callee: SyntaxNode, method: SemanticSymbol) -> Result<unit> {
+    let declaration = method.declaration.get_child()
+    if declaration == null || !semantic_private_method(method.declaring_source.get_parent()!, declaration!) {
+        return Result<unit>.Ok(())
+    }
+    let caller = semantic_enclosing_function(scope)
+    if caller != null {
+        let application = method.application.get_parent()
+        if application != null {
+            if caller!.application.get_parent() == application {
+                return Result<unit>.Ok(())
+            }
+        } else if caller!.application.get_parent() == null {
+            let owner = method.scope.get_parent()!.class_owner.get_parent()
+            if owner != null && caller!.scope.get_parent()!.class_owner.get_parent() == owner {
+                return Result<unit>.Ok(())
+            }
+        }
+    }
+    return Result<unit>.Err(semantic_error(analysis, source, semantic_position(source, callee),
+        301u32, "Private method is not accessible here."))
+}
+
 func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<SemanticFact> {
     let callee: SyntaxNode = node.children.get_first()!
@@ -684,6 +710,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_position(source, callee), 329u32,
                 f"No instance method '{method_name}' exists on {class_name}."))
         }
+        semantic_method_access(analysis, source, scope, callee, member!)?
         // A query can reach a later method before its receiver is installed.
         semantic_signature(analysis, member!.declaring_source.get_parent()!,
             member!.declaration.get_child()!)?
@@ -776,6 +803,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     if !(function!.kind is SymbolKind.Function) {
         return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, callee))
     }
+    semantic_method_access(analysis, source, scope, callee, function!)?
     let count = node.children.get_count() - 1u64
     var required = function!.parameters.get_count()
     if semantic_has_receiver(function!) {

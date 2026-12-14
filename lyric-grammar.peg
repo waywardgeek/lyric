@@ -70,7 +70,7 @@ StructDecl <- Visibility "struct" Ident (TypeParams)? StructBody
 StructBody <- "{" SepOpt (AggregateMember (MemberSep AggregateMember)* (MemberSep)?)? "}"
 ClassDecl <- Visibility ("value" / "create_only")? "class" Ident (TypeParams)? ClassBody
 ClassBody <- "{" SepOpt (AggregateMember (MemberSep AggregateMember)* (MemberSep)?)? "}"
-AggregateMember <- FunctionDecl / FieldDecl
+AggregateMember <- "private" FunctionBodyDecl / FunctionDecl / FieldDecl
 FieldDecl <- Visibility Ident ":" Type ("=" Expr)?
 EnumDecl <- Visibility "enum" Ident (TypeParams)? EnumBody
 EnumBody <- "{" SepOpt (EnumVariant (MemberSep)?)* "}"
@@ -87,10 +87,11 @@ ParticipantParam <- ("parent" / "child")? TypeParam
 ParticipantBody <- "{" SepOpt (ParticipantMember (MemberSep ParticipantMember)* (MemberSep)?)? "}"
 ParticipantMember <- DestructorFragment / RelationshipFunction / AggregateMember
 DestructorFragment <- "partial" RelationKind "destroy" "(" "self" ")" Block
-RelationshipFunction <- Visibility ("add" / "remove") "func" FunctionName Parameters ("->" Type)? (Block)?
+RelationshipFunction <- ("private" / Visibility) ("add" / "remove") "func" FunctionName Parameters ("->" Type)? (Block)?
 InterfaceField <- "field" Ident "." Ident ":" Type
 CleanupTemplate <- "destructor" RelationKind Ident Block
-FunctionDecl <- Visibility ("final" / "ffi" / ("extern" StringLiteral))? "func" FunctionName (TypeParams)? Parameters ("->" Type)? (WhereClause)? (Block)?
+FunctionDecl <- Visibility FunctionBodyDecl
+FunctionBodyDecl <- ("final" / "ffi" / ("extern" StringLiteral))? "func" FunctionName (TypeParams)? Parameters ("->" Type)? (WhereClause)? (Block)?
 FunctionName <- QualifiedName
 Parameters <- "(" (ParameterList)? ")"
 ParameterList <- Parameter ("," Parameter)* (",")?
