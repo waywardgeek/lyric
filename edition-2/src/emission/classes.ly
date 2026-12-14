@@ -14,18 +14,22 @@ func emission_class_storage(var output: [u8], object_class: SemanticSymbol,
     }
     if aos {
         append_text(output, f"struct ly_c{id}_record {{\n")
+        if object_class.counted_class {
+            append_text(output, "    uint64_t refs;\n")
+        }
+        append_text(output, f"    ly_c{id} next;\n")
+        if debug {
+            append_text(output, "    unsigned char state;\n")
+        }
     } else {
-        append_text(output, "typedef struct {\n")
-    }
-    if object_class.counted_class {
-        append_text(output, "    uint64_t refs;\n")
-    }
-    append_text(output, f"    ly_c{id} next;\n")
-    if debug {
-        append_text(output, "    unsigned char state;\n")
-    }
-    if !aos {
-        append_text(output, f"}} ly_c{id}_meta;\nstatic ly_array ly_c{id}_slots;\n")
+        // Free links identify physical slots, even when debug identities are wider.
+        append_text(output, f"static ly_array ly_c{id}_next_free;\n")
+        if object_class.counted_class {
+            append_text(output, f"static ly_array ly_c{id}_references;\n")
+        }
+        if debug {
+            append_text(output, f"static ly_array ly_c{id}_states;\n")
+        }
     }
     var index = 0u64
     while index < members.fields.get_length() {
@@ -73,22 +77,35 @@ func emission_class_storage(var output: [u8], object_class: SemanticSymbol,
         append_text(output, f"        value = ((ly_c{id} *)chunks->data)[chunks->length - 1] + ly_c{id}_used++;\n    }}\n")
         append_text(output, f"    *value = (struct ly_c{id}_record){{.next = 0")
     } else {
-        append_text(output, f"    if (value) {{\n        ly_c{id}_free = ((ly_c{id}_meta *)ly_c{id}_slots.data)[value].next;\n    }} else {{\n")
+        append_text(output, f"    if (value) {{\n        ly_c{id}_free = ((uint32_t *)ly_c{id}_next_free.data)[value];\n    }} else {{\n")
         append_text(output, f"        uint64_t index = ly_c{id}_used;\n")
-        append_text(output, "        if (index > UINT32_MAX) ly_fail(\"LYR007\", site, \"allocation too large\");\n")
-        append_text(output, f"        ly_class_reserve(&ly_c{id}_slots, index + 1, sizeof(ly_c{id}_meta), site);\n")
+        append_text(output, "        if (index > UINT32_MAX) ly_fail(\"LYR007\", site, \"class allocation size overflow\");\n")
+        append_text(output, f"    ly_class_reserve(&ly_c{id}_next_free, index + 1, sizeof(uint32_t), site);\n")
+        if object_class.counted_class {
+            append_text(output, f"    ly_class_reserve(&ly_c{id}_references, index + 1, sizeof(uint64_t), site);\n")
+        }
+        if debug {
+            append_text(output, f"    ly_class_reserve(&ly_c{id}_states, index + 1, sizeof(unsigned char), site);\n")
+        }
         emission_columns(output, members, true)
         append_text(output, f"        value = (uint32_t)index;\n        ++ly_c{id}_used;\n    }}\n")
         emission_columns(output, members, false)
-        append_text(output, f"    ((ly_c{id}_meta *)ly_c{id}_slots.data)[value] = (ly_c{id}_meta){{.next = 0")
+        if object_class.counted_class {
+            append_text(output, f"    ((uint64_t *)ly_c{id}_references.data)[value] = 1;\n")
+        }
+        if debug {
+            append_text(output, f"    ((unsigned char *)ly_c{id}_states.data)[value] = 1;\n")
+        }
     }
-    if debug {
-        append_text(output, ", .state = 1")
+    if aos {
+        if debug {
+            append_text(output, ", .state = 1")
+        }
+        if object_class.counted_class {
+            append_text(output, ", .refs = 1")
+        }
+        append_text(output, "};\n")
     }
-    if object_class.counted_class {
-        append_text(output, ", .refs = 1")
-    }
-    append_text(output, "};\n")
     if debug {
         append_text(output, f"    ly_array *history = &ly_c{id}_identities;\n")
         append_text(output, "    uint64_t handle = history->length + 1;\n")
@@ -108,13 +125,13 @@ func emission_identity(var output: [u8], id: u64, aos: bool) {
         append_text(output, f"    ly_c{id}_pointer *chunks = ly_c{id}_chunks.data;\n")
         append_text(output, "    return chunks[(value - 1) / 64] + (value - 1) % 64;\n}\n")
     }
-    let slot = if aos { f"ly_c{id}_at(value)->" } else { f"((ly_c{id}_meta *)ly_c{id}_slots.data)[value]." }
+    let state = if aos { f"ly_c{id}_at(value)->state" } else { f"((unsigned char *)ly_c{id}_states.data)[value]" }
     append_text(output, f"static uint64_t ly_c{id}_resolve(uint64_t handle, ly_site site, const char *error) {{\n")
     append_text(output, f"    ly_array history = ly_c{id}_identities;\n")
     append_text(output, "    if (!handle || handle > history.length) ly_fail(\"LYR009\", site, error);\n")
     append_text(output, "    uint64_t value = ((uint64_t *)history.data)[handle - 1];\n")
     append_text(output, f"    if (!value || value >= ly_c{id}_used) ly_fail(\"LYR009\", site, error);\n")
-    append_text(output, f"    unsigned char state = {slot}state;\n")
+    append_text(output, f"    unsigned char state = {state};\n")
     append_text(output, "    if (state != 1 && state != 2) ly_fail(\"LYR009\", site, error);\n    return value;\n}\n")
 }
 
@@ -142,14 +159,17 @@ func emission_class_lifetime(var output: [u8], owner: SemanticSymbol, compilatio
     let aos = compilation.class_layout is Aos
     let physical = if debug { "position" } else { "value" }
     let record = if debug { f"ly_c{id}_at(position)" } else { "value" }
-    let slot = if aos { f"{record}->" } else { f"((ly_c{id}_meta *)ly_c{id}_slots.data)[{physical}]." }
+    // Emit lvalues, never addresses cached across a hook that may grow a column.
+    let count_slot = if aos { f"{record}->refs" } else { f"((uint64_t *)ly_c{id}_references.data)[{physical}]" }
+    let state = if aos { f"{record}->state" } else { f"((unsigned char *)ly_c{id}_states.data)[{physical}]" }
+    let link = if aos { f"{record}->next" } else { f"((uint32_t *)ly_c{id}_next_free.data)[{physical}]" }
     append_text(output, f"static ly_unit f{id}(ly_c{id}, ly_site);\n")
     if debug || !owner.counted_class {
         append_text(output, f"static ly_unit ly_c{id}_destroy(ly_c{id} value, ly_site site) {{\n")
         if debug {
             append_text(output, f"    uint64_t position = ly_c{id}_resolve(value, site, \"invalid object destruction\");\n")
-            append_text(output, f"    if ({slot}state != 1) ly_fail(\"LYR009\", site, \"invalid object destruction\");\n")
-            append_text(output, f"    {slot}state = 2;\n")
+            append_text(output, f"    if ({state} != 1) ly_fail(\"LYR009\", site, \"invalid object destruction\");\n")
+            append_text(output, f"    {state} = 2;\n")
         }
         append_text(output, f"    return f{id}(value, site);\n}}\n")
     }
@@ -157,20 +177,20 @@ func emission_class_lifetime(var output: [u8], owner: SemanticSymbol, compilatio
         append_text(output, f"static ly_c{id} ly_c{id}_retain(ly_c{id} value, ly_site site) {{\n")
         if debug {
             append_text(output, f"    uint64_t position = ly_c{id}_resolve(value, site, \"invalid object retain\");\n")
-            append_text(output, f"    if (!{slot}refs) ly_fail(\"LYR009\", site, \"empty object reference count\");\n")
+            append_text(output, f"    if (!{count_slot}) ly_fail(\"LYR009\", site, \"empty object reference count\");\n")
         }
-        append_text(output, f"#if LY_SAFE\n    if ({slot}refs == UINT64_MAX) {{\n")
+        append_text(output, f"#if LY_SAFE\n    if ({count_slot} == UINT64_MAX) {{\n")
         append_text(output, "        ly_fail(\"LYR012\", site, \"reference count overflow\");\n    }\n#endif\n")
-        append_text(output, f"    ++{slot}refs;\n    return value;\n}}\n")
+        append_text(output, f"    ++{count_slot};\n    return value;\n}}\n")
         append_text(output, f"static void ly_c{id}_release(ly_c{id} *holder, ly_site site) {{\n")
         append_text(output, f"    ly_c{id} value = *holder;\n    *holder = 0;\n    if (!value) return;\n")
         if debug {
             append_text(output, f"    uint64_t position = ly_c{id}_resolve(value, site, \"invalid object release\");\n")
-            append_text(output, f"    if (!{slot}refs) ly_fail(\"LYR009\", site, \"empty object reference count\");\n")
+            append_text(output, f"    if (!{count_slot}) ly_fail(\"LYR009\", site, \"empty object reference count\");\n")
         }
-        append_text(output, f"    if (--{slot}refs) return;\n")
+        append_text(output, f"    if (--{count_slot}) return;\n")
         // A temporary retain during teardown balances against the hold, not zero.
-        append_text(output, f"    {slot}refs = 1;\n")
+        append_text(output, f"    {count_slot} = 1;\n")
         if debug {
             append_text(output, f"    (void)ly_c{id}_destroy(value, site);\n}}\n")
         } else {
@@ -184,14 +204,14 @@ func emission_class_lifetime(var output: [u8], owner: SemanticSymbol, compilatio
     append_text(output, f"static void ly_c{id}_reclaim(ly_c{id} value, ly_site site) {{\n")
     if debug {
         append_text(output, f"    uint64_t position = ly_c{id}_resolve(value, site, \"invalid object reclamation\");\n")
-        append_text(output, f"    if ({slot}state != 2) ly_fail(\"LYR009\", site, \"invalid object reclamation\");\n")
+        append_text(output, f"    if ({state} != 2) ly_fail(\"LYR009\", site, \"invalid object reclamation\");\n")
         if owner.counted_class {
-            append_text(output, f"    if ({slot}refs != 1) ly_fail(\"LYR009\", site, \"unbalanced destruction references\");\n")
+            append_text(output, f"    if ({count_slot} != 1) ly_fail(\"LYR009\", site, \"unbalanced destruction references\");\n")
         }
-        append_text(output, f"    {slot}state = 0;\n")
+        append_text(output, f"    {state} = 0;\n")
         append_text(output, f"    ((uint64_t *)ly_c{id}_identities.data)[value - 1] = 0;\n")
     }
-    append_text(output, f"    {slot}next = ly_c{id}_free;\n    ly_c{id}_free = {physical};\n}}\n")
+    append_text(output, f"    {link} = ly_c{id}_free;\n    ly_c{id}_free = {physical};\n}}\n")
 }
 
 func emission_managed_arrays(var output: [u8], leaf: SemanticType) {

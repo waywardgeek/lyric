@@ -79,7 +79,7 @@ def check_receivers(functions):
                 assert order.index(move["id"]) < order.index(cleanup["id"]) < order.index(result["id"])
 
 
-def main():
+def main(*, columns=False):
     compiler = sys.argv[1:]
     if not compiler:
         raise SystemExit("supply compiler command")
@@ -104,7 +104,10 @@ def main():
                     emitted = run(compiler + ["--emit-c", *options, str(source)])
                     assert emitted.returncode == 0 and not emitted.stderr, emitted.stderr
                     text = emitted.stdout.decode()
-                    for marker in ("unsigned char state;", "state = 2;", "invalid object retain",
+                    state = ("unsigned char state;", "state = 2;")
+                    if layout and columns:
+                        state = ("_states;", "_states.data)[position] = 2;")
+                    for marker in (*state, "invalid object retain",
                                    "invalid object release", "invalid object destruction",
                                    "empty object reference count", "unbalanced destruction references",
                                    "_identities;", "invalid object reclamation", "_resolve(uint64_t handle"):
@@ -131,7 +134,9 @@ def main():
                     match = matches[0]
                     name, handle = match.groups()
                     position = (f'{name}_resolve({handle}, site, "probe")' if debug else handle)
-                    if layout:
+                    if layout and columns:
+                        count = f'((uint64_t *){name}_references.data)[{position}]'
+                    elif layout:
                         count = f'(({name}_meta *){name}_slots.data)[{position}].refs'
                     elif debug:
                         count = f'{name}_at({position})->refs'
@@ -150,7 +155,9 @@ def main():
                         if broken:
                             # A deliberate defect must be detected before retain;
                             # never execute an uncontrolled recursive destruction.
-                            checked, removed = re.subn(r'(?m)^    [^\n;]+refs = 1;$', '', checked)
+                            checked, removed = re.subn(
+                                r'(?m)^(    if \(--(.+)\) return;)\n    \2 = 1;$',
+                                r'\1', checked)
                             assert removed == 1
                         c_source.write_text(checked)
                         for optimization in ("-O0", "-O2"):
