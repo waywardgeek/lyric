@@ -254,12 +254,30 @@ both helpers. The converse need not hold: a previous analysis can leave a
 permanent array type behind. Emitting an unused helper then costs some C
 text but needs neither a new pass nor a flag to reset after failed emission.
 
-Implement a full drop as a resize to zero. Save the old descriptor by value,
-not a copy of its elements. Clear the public descriptor for a full drop, or
-publish the shorter length for a truncate, before the first release. Walk
-backward from the saved length to the new length, recursing into removed
-children or releasing leaf holders. Free the saved backing only on full drop,
-even if the saved length was already zero.
+Implement a full drop as a resize to zero. Take the entire old descriptor
+and clear the public one before releasing anything. Free the detached backing
+even when its initialized length was already zero.
+
+For a shrink that keeps capacity, ask once when emitting the helper whether
+cleanup can call user code. In `semantic_drop_calls_user`, follow array and
+nullable elements, record components and the owning fields of counted classes.
+Use the existing type-query queue so cycles terminate. Stop at a `final` hook;
+a class without one can still own another class that has one. Ordinary handles
+stop the walk: dropping the handle does not destroy its object.
+
+If no callback is possible, shorten the live array and release the removed
+slots backward in place. Keep the backing. Otherwise, if the length changes,
+allocate checked scratch space for exactly the removed slots. Move
+the suffix there with `memcpy`, then shorten the public length. This is a
+transfer: the old tail is now spare capacity, not a second set of owners.
+Do not retain it or release it again. At an outer level the slots are array
+descriptors; at a leaf use the actual emitted element size.
+
+For detached storage walk the slots backward, dropping each child or leaf,
+then free the detached allocation. Why pay for scratch space? A finalizer can
+reserve more space in the live array. A saved descriptor would still point
+into the old allocation. After the first release, use only private storage;
+even writing the new length on return could overwrite a callback’s change.
 
 Reading a counted element must retain that selected handle before the temporary parent array is cleaned up. Moving elements into a literal, binding, return, or conditional result empties the moved source. Array replacement computes the independent RHS before releasing the old contents. Keep builtin lowering honest: calls borrow aggregate arguments, and inline `len` likewise leaves its evaluated array temporary owned by the caller. `capacity` observes selected storage without copying; a computed argument still has normal temporary ownership.
 

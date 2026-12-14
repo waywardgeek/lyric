@@ -120,6 +120,8 @@ func semantic_has_default(t: SemanticType) -> bool
 func semantic_ordinary_handle(t: SemanticType, affected: SemanticSymbol?) -> bool
 func semantic_owned_contents(t: SemanticType) -> bool
 func semantic_has_counted(t: SemanticType) -> bool
+// Can releasing an owner reach a final hook or relationship fragment?
+func semantic_drop_calls_user(t: SemanticType) -> bool
 func semantic_release_classes(t: SemanticType, classes: [SemanticSymbol])
 
 // Temporary work queue for a single non-reentrant type query. The table

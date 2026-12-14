@@ -196,6 +196,16 @@ emitter as safe merely because its last source-level use has passed: callbacks
 and generated loop accesses remain uses. Conversely, a hypothetical emitter hazard
 is not an accepted-language hole when a required checker rule already rejects it.
 
+Now change the callback. Let a counted item navigate through a nonowning
+relationship to a box whose tuple holds an array of two items. Truncate it
+to zero. The last item’s final hook can call `reserve` on that very array
+before its relationship detaches. Reservation destroys no item, so the
+own-class rule does not reject it. But it can move the backing before the
+loop reaches the other item. Check `emission_managed_arrays` in
+`src/emission/classes.ly`: Chapter 9’s private suffix must own both slots
+before the first release. The callback must see length zero and the caller
+must see the callback’s capacity change.
+
 ## 5. Preserve order through calls and cleanup
 
 A summary saying “this function destroys a Node” is sufficient to invalidate a

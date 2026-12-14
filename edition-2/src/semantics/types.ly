@@ -189,7 +189,7 @@ func semantic_array_leaf(t: SemanticType) -> SemanticType {
     return leaf
 }
 
-enum ContentQuery { Owned; Ordinary; Counted; Releases; MissingDefault }
+enum ContentQuery { Owned; Ordinary; Counted; Releases; CallsUser; MissingDefault }
 
 // A tuple lacks a default if any inline component lacks one. Walk distinct
 // canonical types, not every path through repeated pairs like (a, a).
@@ -228,6 +228,27 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
             let owner: SemanticSymbol = current.class_symbol.get_child()!
             if query is Ordinary {
                 found = !owner.counted_class && (affected == null || affected == owner)
+            } else if query is CallsUser {
+                // Follow generated destruction, not every class reachable by a link.
+                if owner.counted_class {
+                    found = owner.finalizer.get_child() != null
+                    var role = owner.roles.get_first()
+                    while role != null && !found {
+                        let endpoint = role!
+                        found = semantic_fragment(endpoint) != null
+                        role = endpoint.concrete.get_next()
+                    }
+                    let members = owner.member_scope.get_child()!
+                    var position = 0u64
+                    while position < members.fields.get_length() && !found {
+                        let field = members.fields.get_at(position)
+                        let part = field.semantic_type!
+                        if !semantic_managed_handle(field) && part.query_table.get_parent() == null {
+                            table.query_types.append(part)
+                        }
+                        position += 1u64
+                    }
+                }
             } else if query is Releases {
                 if owner.counted_class {
                     classes.push(owner)
@@ -259,6 +280,10 @@ func semantic_ordinary_handle(t: SemanticType, affected: SemanticSymbol?) -> boo
 
 func semantic_owned_contents(t: SemanticType) -> bool {
     return semantic_contents(t, ContentQuery.Owned, null, [])
+}
+
+func semantic_drop_calls_user(t: SemanticType) -> bool {
+    return semantic_contents(t, ContentQuery.CallsUser, null, [])
 }
 
 func semantic_has_counted(t: SemanticType) -> bool {

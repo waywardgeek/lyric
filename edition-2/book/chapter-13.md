@@ -235,6 +235,11 @@ after each operation. A child may detach from several parents or trigger another
 cascade, so a saved successor is not a reliable continuation. This drain is
 trusted teardown code, not an implementation of the deferred safe-iterator feature.
 
+Extend Chapter 9’s `semantic_drop_calls_user` here. A selected teardown
+fragment can run user code even if the class has no `final`. Check the
+actual roles with `semantic_fragment`. Follow owning fields, including
+contributed payloads, but skip structural handles just as destruction does.
+
 The lifetime checker must also understand why the active fragment receiver survives
 that cascade. Generated destruction keeps this object's storage allocated until all
 fragments return and reclamation runs. When entering a fragment, record the exact
