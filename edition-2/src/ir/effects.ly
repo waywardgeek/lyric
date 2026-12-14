@@ -443,7 +443,10 @@ func ir_object_inputs(function: IrFunction, node: IrNode) -> Result<unit> {
         current = input.consumer.get_next()
         let value = input.definition.get_parent()!
         let kind = value.semantic_type.get_parent()!.kind
-        if value.result is Value && !(kind is Class || semantic_aggregate(kind)) { continue }
+        // A later argument can destroy a captured object even if its handle is optional.
+        if value.result is Value && !(kind is Class || kind is Nullable || semantic_aggregate(kind)) {
+            continue
+        }
         var depth = 0u64
         let root = ir_storage_root(value, depth)
         // Empty cleanup is harmless. Whole stores initialize even through
