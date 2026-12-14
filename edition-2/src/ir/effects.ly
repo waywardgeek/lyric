@@ -364,6 +364,9 @@ func ir_occupancy(node: IrNode) {
             }
             current = input.consumer.get_next()
         }
+    } else if node.kind is NullHandle {
+        // Initialized and readable, but releasing null cannot run a hook.
+        node.occupied = false
     } else if node.kind is Copy || node.kind is Move {
         let source = node.operands.get_first()!.definition.get_parent()!
         node.occupied = ir_occupied(source)

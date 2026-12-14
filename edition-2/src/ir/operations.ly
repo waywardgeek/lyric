@@ -12,32 +12,74 @@ func ir_counted(t: SemanticType) -> bool {
     return t.kind is Class && t.class_symbol.get_child()!.counted_class
 }
 
-func ir_owning_binding(symbol: SemanticSymbol) -> bool {
+// Only transparent aliases carry a slot policy through to a new address.
+// Index and record projections always select ordinary owning elements.
+func ir_participant_slot(address: IrNode) -> bool {
+    let function = address.function.get_parent()!
+    let declaration = function.declaration.get_parent()!
+    if declaration.application.get_parent() == null {
+        return false
+    }
+    var current = address
+    var remaining = function.nodes.get_count()
+    while remaining != 0u32 {
+        let symbol = current.symbol.get_parent()
+        if (current.kind is SelectField || current.kind is Local ||
+            (current.kind is Borrow && current.operands.get_count() == 0u64)) {
+            return symbol != null && semantic_participant_slot(symbol!, declaration)
+        }
+        if (!(current.kind is Borrow || current.kind is AddressOf) || current.operands.get_count() != 1u64) {
+            return false
+        }
+        let input = current.operands.get_first()!.definition.get_parent()
+        if input == null || input!.function.get_parent() != function {
+            return false
+        }
+        current = input!
+        remaining -= 1u32
+    }
+    return false
+}
+
+func ir_owning_binding(symbol: SemanticSymbol, function: IrFunction) -> bool {
     if !ir_counted(symbol.semantic_type!) {
         return symbol.owns_aggregate && semantic_owned_contents(symbol.semantic_type!)
     }
     // Caller-held handle snapshots are values, not writable slot aliases.
-    return symbol.acquisition is Value && symbol.parameter_function.get_parent() == null
+    if !(symbol.acquisition is Value) || symbol.parameter_function.get_parent() != null {
+        return false
+    }
+    return !semantic_participant_slot(symbol, function.declaration.get_parent()!)
 }
 
 func ir_owner(node: IrNode) -> bool {
     if node.kind is Local {
         let symbol = node.symbol.get_parent()
-        return symbol != null && symbol!.semantic_type != null && ir_owning_binding(symbol!)
+        return symbol != null && symbol!.semantic_type != null && ir_owning_binding(symbol!, node.function.get_parent()!)
     }
     if !(node.result is Value) {
         return false
     }
     if ir_counted(node.semantic_type.get_parent()!) {
+        if node.kind is WrapNullable || node.kind is UnwrapNullable {
+            let first = node.operands.get_first()
+            return first != null && first!.definition.get_parent()!.kind is Move
+        }
         return (node.kind is Ref || node.kind is NewObject || node.kind is Call ||
-            node.kind is CallInitializer || node.kind is If || node.kind is NullHandle ||
-            node.kind is WrapNullable || node.kind is UnwrapNullable)
+            node.kind is CallInitializer || node.kind is If || node.kind is NullHandle)
     }
     let t = node.semantic_type.get_parent()!
     if t.kind is Tuple || t.kind is Struct {
         return semantic_owned_contents(t) && (node.kind is NewStruct || node.kind is NewTuple || node.kind is Copy || node.kind is Call || node.kind is CallInitializer || node.kind is If)
     }
     return ir_array_temporary(node)
+}
+
+// Each conversion is independently validated: its input must be a transfer
+// or another observation. Execution validation rules out definition cycles.
+func ir_observation(node: IrNode) -> bool {
+    return (node.result is Value && (node.kind is Load ||
+        ((node.kind is WrapNullable || node.kind is UnwrapNullable) && !ir_owner(node))))
 }
 
 func ir_array_temporary(node: IrNode) -> bool {
@@ -314,7 +356,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     let source = input.semantic_type.get_parent()!
     if kind is WrapNullable || kind is UnwrapNullable {
         if (!(node.result is Value) || selected == null || !(input.result is Value) ||
-            ir_counted(source) != (input.kind is Move)) {
+            (ir_counted(source) && !(input.kind is Move || ir_observation(input)))) {
             return false
         }
         if kind is WrapNullable {
@@ -343,13 +385,13 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     // Resolve a deferred field slot at the operation, not across intervening calls.
     let slot = input.result is Address || (input.kind is SelectField && input.result is Place)
     if kind is Ref {
-        return (ir_counted(source) && slot &&
+        return (ir_counted(source) && (slot || ir_observation(input)) &&
             node.result is Value && selected == source)
     }
     if kind is Unref {
         // Release an owner or replace a writable slot, never borrowed self.
         return (ir_counted(source) && node.result is None &&
-            (ir_owner(input) || (!(input.kind is Local) && slot && ir_writable(input))))
+            (ir_owner(input) || (!(input.kind is Local) && slot && !ir_participant_slot(input) && ir_writable(input))))
     }
     if kind is Move {
         if (!(node.result is Value) || source != selected || !ir_owner(input) ||
@@ -417,7 +459,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         if kind is Store {
             return (node.result is None && (input.result is Address || input.result is Place) && source == other &&
                 (input.kind is Local || ir_writable(input)) &&
-                (!semantic_owned_contents(source) || right.kind is Move))
+                ((semantic_owned_contents(source) && !ir_participant_slot(input)) == (right.kind is Move)))
         }
         return (node.result is Value && input.result is Value &&
             ir_valid_binary(node.operation, source, other, selected!))
@@ -519,6 +561,12 @@ func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: Semanti
     return scope != null && scope!.function.get_parent() == declaration
 }
 
+func ir_participant_call(caller: IrFunction, formal: SemanticSymbol) -> bool {
+    let target = formal.parameter_function.get_parent()!
+    return (caller.declaration.get_parent()!.application.get_parent() == target.application.get_parent() &&
+        semantic_participant_slot(formal, target))
+}
+
 func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
     let function: IrFunction = node.function.get_parent()!
     if (!(target.kind is Function) || target.function_scope.get_child() == null ||
@@ -541,7 +589,8 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
         if argument.kind is Move {
             return false
         }
-        if ir_counted(formal.semantic_type!) && !ir_borrowed_storage(formal) && !ir_owner(argument) {
+        if (ir_counted(formal.semantic_type!) && !ir_borrowed_storage(formal) && !ir_owner(argument) &&
+            !(ir_observation(argument) && ir_participant_call(function, formal))) {
             // Generated teardown loads self under the runtime destruction hold.
             if (!(argument.kind is Load) || (target.finalizer_owner.get_parent() == null &&
                 semantic_fragment_owner(target) == null)) {

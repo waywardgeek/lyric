@@ -213,6 +213,28 @@ func semantic_operation_child(function: SemanticSymbol) -> SemanticSymbol? {
     return child
 }
 
+// A named alias has no policy of its own. IR follows its selected slot.
+func semantic_participant_slot(symbol: SemanticSymbol, function: SemanticSymbol) -> bool {
+    let application = function.application.get_parent()
+    if application == null || application!.policy is RelationshipPolicy.None {
+        return false
+    }
+    if symbol.kind is Field {
+        return symbol.application.get_parent() == application && semantic_managed_handle(symbol)
+    }
+    let view = symbol.participant_view.get_parent()
+    if (view == null || view!.application.get_parent() != application ||
+        !semantic_role_type(view!, symbol.semantic_type!)) {
+        return false
+    }
+    if symbol.kind is Parameter {
+        return (symbol.parameter_function.get_parent() == function &&
+            symbol.scope.get_parent() == function.function_scope.get_child())
+    }
+    return (symbol.kind is Local && symbol.acquisition is Value &&
+        semantic_enclosing_function(symbol.scope.get_parent()!) == function)
+}
+
 func semantic_managed_handle(field: SemanticSymbol) -> bool {
     if !(field.kind is SymbolKind.Field) {
         return false
