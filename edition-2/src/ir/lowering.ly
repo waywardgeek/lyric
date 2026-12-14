@@ -276,14 +276,18 @@ func ir_release_kind(t: SemanticType) -> IrKind {
     return if t.kind is Array { IrKind.FreeArray } else { IrKind.Unref }
 }
 
-func ir_cleanup(region: IrNode, const owners: [IrNode], depth: u64) -> Result<unit> {
+func ir_cleanup(region: IrNode, const owners: [IrNode], depth: u64, exit_site: SyntaxNode?) -> Result<unit> {
     var cursor = len(owners)
     while cursor > depth {
         cursor = cursor - 1u64
         let holder: IrNode = owners[cursor]
         let kind = ir_release_kind(holder.semantic_type.get_parent()!)
+        // An operation can keep a preparation local until function exit.
+        // Its release runs at the exit, not at the declaration.
+        var site = holder.origin
+        if exit_site != null { site = exit_site }
         let release = IrNode(region.function.get_parent()!, kind, IrRole.None,
-            IrResult.None, null, holder.origin)
+            IrResult.None, null, site)
         ir_operand(release, holder)?
         ir_append(region, release)?
     }
@@ -466,7 +470,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 // A transfer emitted its own cleanup. Retire the construction
                 // suffix only after lowering every path through the statement.
                 if node.semantic_continues {
-                    ir_cleanup(region, owners, task.depth)?
+                    ir_cleanup(region, owners, task.depth, null)?
                 }
                 owners.truncate(task.depth)
             }
@@ -551,11 +555,11 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                         schedule(work, LowerStep.Expression, condition, test)
                     }
                     Break => {
-                        ir_cleanup(region, owners, loop_depth)?
+                        ir_cleanup(region, owners, loop_depth, null)?
                         ir_loop_exit(region, node, IrKind.Break)?
                     }
                     Continue => {
-                        ir_cleanup(region, owners, loop_depth)?
+                        ir_cleanup(region, owners, loop_depth, null)?
                         ir_loop_exit(region, node, IrKind.Continue)?
                     }
                     default => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Unknown checked statement")) }
@@ -641,7 +645,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     ir_move(region, value!, node)?
                     value = region.children.get_last()!
                 }
-                ir_cleanup(region, owners, 0u64)?
+                ir_cleanup(region, owners, 0u64, node)?
                 ir_end(region, node, IrKind.Return, value, declaration.semantic_type!)?
             }
             Restore => { owners.truncate(task.depth) }
@@ -656,7 +660,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     ir_append(guard, yes)?
                     ir_append(guard, no)?
                     ir_end(yes, node, IrKind.Yield, value, boolean)?
-                    ir_cleanup(no, owners, loop_depth)?
+                    ir_cleanup(no, owners, loop_depth, null)?
                     ir_end(no, node, IrKind.Yield, value, boolean)?
                     value = guard
                 }
@@ -664,7 +668,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
             }
             FinishLoop => {
                 if node.semantic_continues {
-                    ir_cleanup(region, owners, loop_depth)?
+                    ir_cleanup(region, owners, loop_depth, null)?
                 }
                 owners.truncate(loop_depth)
                 loop_depth = task.depth
@@ -681,7 +685,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     ir_move(region, value!, node)?
                     value = region.children.get_last()!
                 }
-                ir_cleanup(region, owners, task.depth)?
+                ir_cleanup(region, owners, task.depth, null)?
                 owners.truncate(task.depth)
                 ir_end(region, node, IrKind.Yield, value, expected)?
             }
@@ -697,7 +701,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 if owned {
                     owners.truncate(len(owners) - 1u64)
                 }
-                ir_cleanup(region, owners, task.depth)?
+                ir_cleanup(region, owners, task.depth, null)?
                 owners.truncate(task.depth)
                 if owned {
                     owners.push(value!)

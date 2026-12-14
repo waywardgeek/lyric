@@ -31,6 +31,7 @@ func ir_function(program: IrProgram, declaration: SemanticSymbol) -> Result<unit
 }
 
 func IrFunction.IrFunction(self, program: IrProgram, declaration: SemanticSymbol) {
+    self.writes_links = false
     program.functions.append(self)
     declaration.ir_body.insert(self)
 }

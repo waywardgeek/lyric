@@ -28,6 +28,8 @@ class IrProgram {
 // The declaration owner is a function for a source body and a class for its
 // generated destruction body. The latter has a borrowed receiver and returns unit.
 class IrFunction {
+    // Temporary lifetime summary. Set once during discovery, cleared on every ir_check exit.
+    writes_links: bool
     func IrFunction(self, program: IrProgram, declaration: SemanticSymbol)
 }
 // Per-address temporary history for open If and While regions. Incoming

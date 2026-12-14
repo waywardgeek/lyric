@@ -455,6 +455,32 @@ func ir_object_inputs(function: IrFunction, node: IrNode) -> Result<unit> {
     return Result<unit>.Ok(())
 }
 
+// Discover writes through the same call and destruction edges as storage effects.
+// Only the local pass diagnoses the execution site, after summaries converge.
+func ir_link_write(function: IrFunction, node: IrNode, local: bool) -> Result<unit> {
+    let declaration = function.declaration.get_parent()!
+    if !local {
+        if !function.writes_links {
+            function.writes_links = true
+            lifetime_schedule_callers(declaration)
+        }
+    } else if !(semantic_operation(declaration) is None) {
+        var current = node.origin
+        while current != null {
+            let site: SyntaxNode = current!
+            if site.kind is Prepare {
+                let source = declaration.declaring_source.get_parent()!
+                let analysis = function.program.get_parent()!.analysis.get_parent()!
+                let position = semantic_position(source, node.origin!)
+                return Result<unit>.Err(semantic_error(analysis, source, position, 308u32,
+                    "Preparation cannot modify relationship links."))
+            }
+            current = site.parent.get_parent()
+        }
+    }
+    return Result<unit>.Ok(())
+}
+
 func ir_import_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect?,
     local: bool, callee: SemanticSymbol?) -> Result<unit> {
     // Even a hookless destructor ends an instance. Recording the effect
@@ -473,6 +499,10 @@ func ir_import_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect
         }
     }
     if callee != null {
+        let body = callee!.ir_body.get_child()
+        if body != null && body!.writes_links {
+            ir_link_write(function, node, local)?
+        }
         var current = callee!.storage_effects.get_first()
         while current != null {
             let effect: LifetimeEffect = current!
@@ -567,6 +597,14 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
         }
     }
     ir_occupancy(node)
+    if (node.kind is Store || node.kind is ArrayReserve || node.kind is ArrayResize ||
+        node.kind is ArrayTruncate || node.kind is ArrayPush) {
+        var depth = 0u64
+        let root = ir_storage_root(node.operands.get_first()!.definition.get_parent()!, depth)
+        if root.kind is SelectField && semantic_managed_link(root.symbol.get_parent()!) {
+            ir_link_write(function, node, local)?
+        }
+    }
     if node.kind is Call || node.kind is CallInitializer || node.kind is DestroyObject {
         ir_import_effects(function, node, focus, local, node.symbol.get_parent())?
     } else if node.kind is NewObject {
@@ -762,6 +800,7 @@ func ir_check(program: IrProgram) -> Result<unit> {
     while cursor != null {
         let function: IrFunction = cursor!
         let declaration = function.declaration.get_parent()!
+        function.writes_links = false
         while declaration.storage_effects.get_first() != null {
             declaration.storage_effects.get_first()!.destroy()
         }
