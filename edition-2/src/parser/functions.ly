@@ -10,12 +10,13 @@ const FUN_SELF: [u8] = "self"
 
 // Signature children follow source grammar order. The function draft retains
 // its completed signature and body; only the file root publishes it afterward.
-func parse_function(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+func parse_function(source: SourceFile, var state: ParseState,
+    operation: bool) -> Result<SyntaxNode> {
     let start = parse_position(source, state)
     let function = parse_wrapper(source, state, SyntaxKind.Function)
     var modifier: SyntaxNode? = null
     let safe_function = parse_at(source, state, FUN_SAFE)
-    if (parse_at(source, state, FUN_SAFE)
+    if (operation || parse_at(source, state, FUN_SAFE)
         || parse_at(source, state, FUN_FFI)
         || parse_at(source, state, FUN_EXTERN)
         || parse_at(source, state, FUN_FINAL)) {
@@ -42,7 +43,7 @@ func parse_function(source: SourceFile, var state: ParseState) -> Result<SyntaxN
     if modifier != null {
         function.children.append(modifier!)
     }
-    if parse_at(source, state, PARSE_LESS) {
+    if !operation && parse_at(source, state, PARSE_LESS) {
         let generics = parse_type_parameters(source, state)?
         function.children.append(generics)
     }
@@ -93,7 +94,7 @@ func parse_function(source: SourceFile, var state: ParseState) -> Result<SyntaxN
         let result = syntax_wrap_child(SyntaxKind.ResultType, annotation)
         function.children.append(result)
     }
-    if parse_at(source, state, DECL_WHERE) {
+    if !operation && parse_at(source, state, DECL_WHERE) {
         let requirements = parse_where(source, state)?
         function.children.append(requirements)
     }

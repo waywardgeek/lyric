@@ -47,7 +47,7 @@ func parse_declaration(source: SourceFile, var state: ParseState) -> Result<Synt
         || parse_at(source, state, FUN_FFI)
         || parse_at(source, state, FUN_EXTERN)
         || parse_at(source, state, FUN_FINAL)) {
-        let function = parse_function(source, state)?
+        let function = parse_function(source, state, false)?
         if visibility != null {
             function.children.append(visibility!)
         }
@@ -62,13 +62,13 @@ func parse_declaration(source: SourceFile, var state: ParseState) -> Result<Synt
     var aggregate: SyntaxNode? = null
     var aggregate_selected = true
     if parse_at(source, state, DECL_STRUCT) {
-        aggregate = parse_aggregate(source, state, SyntaxKind.Struct, false, false, null)?
+        aggregate = parse_aggregate(source, state, SyntaxKind.Struct, null)?
     } else if parse_at(source, state, DECL_CLASS) {
-        aggregate = parse_aggregate(source, state, SyntaxKind.Class, false, false, null)?
+        aggregate = parse_aggregate(source, state, SyntaxKind.Class, null)?
     } else if parse_at(source, state, DECL_ENUM) {
-        aggregate = parse_aggregate(source, state, SyntaxKind.Enum, true, false, null)?
+        aggregate = parse_aggregate(source, state, SyntaxKind.Enum, null)?
     } else if parse_at(source, state, DECL_INTERFACE) {
-        aggregate = parse_aggregate(source, state, SyntaxKind.Interface, false, true, null)?
+        aggregate = parse_aggregate(source, state, SyntaxKind.Interface, null)?
     } else if (parse_at(source, state, DECL_VALUE)
         || parse_at(source, state, DECL_CREATE_ONLY)) {
         let marker = parse_current(source, state)
@@ -77,7 +77,7 @@ func parse_declaration(source: SourceFile, var state: ParseState) -> Result<Synt
             return Result<SyntaxNode>.Err(parse_failure(source, state))
         }
         let modifier = parse_leaf(marker, SyntaxKind.Modifier)
-        aggregate = parse_aggregate(source, state, SyntaxKind.Class, false, false, modifier)?
+        aggregate = parse_aggregate(source, state, SyntaxKind.Class, modifier)?
     } else {
         aggregate_selected = false
     }

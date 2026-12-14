@@ -78,6 +78,7 @@ enum SyntaxKind {
     PatternTuple,
     Patterns,
     Postfix,
+    Prepare,
     Record,
     Relation,
     RelationBinding,

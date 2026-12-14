@@ -1,6 +1,8 @@
 package compiler
 import "common"
 
+const RELATION_PREPARE: [u8] = "prepare"
+
 const ST_OPEN: [u8] = "{"
 const ST_CLOSE: [u8] = "}"
 const ST_LET: [u8] = "let"
@@ -124,6 +126,13 @@ func parse_statement(source: SourceFile, var state: ParseState) -> Result<Syntax
 }
 
 func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+    if parse_at(source, state, RELATION_PREPARE) && parse_followed_by(source, state, ST_OPEN) {
+        let preparation = parse_wrapper(source, state, SyntaxKind.Prepare)
+        state.index = state.index + 1u64
+        let body = parse_block(source, state)?
+        preparation.children.append(body)
+        return Result<SyntaxNode>.Ok(preparation)
+    }
     // A brace statement prefers a block. A colon can reject that choice and
     // allow a dictionary expression, without mutating any preexisting tree.
     if parse_at(source, state, ST_OPEN) {

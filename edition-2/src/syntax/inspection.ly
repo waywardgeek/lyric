@@ -83,6 +83,7 @@ func syntax_kind_name(kind: SyntaxKind) -> [u8] {
         SyntaxKind.PatternTuple => { return "pattern-tuple"; }
         SyntaxKind.Patterns => { return "patterns"; }
         SyntaxKind.Postfix => { return "postfix"; }
+        SyntaxKind.Prepare => { return "prepare"; }
         SyntaxKind.Record => { return "record"; }
         SyntaxKind.Relation => { return "relation"; }
         SyntaxKind.RelationBinding => { return "relation-binding"; }

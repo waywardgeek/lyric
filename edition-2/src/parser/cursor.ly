@@ -45,6 +45,16 @@ func parse_position(source: SourceFile, var state: ParseState) -> Position {
     return position
 }
 
+// The caller has matched one contextual word. Inspect its successor without
+// consuming the word or changing diagnostics when it is an ordinary name.
+func parse_followed_by(source: SourceFile, var state: ParseState, const word: [u8]) -> bool {
+    let saved = state.index
+    state.index = saved + 1u64
+    let matches = parse_at(source, state, word)
+    state.index = saved
+    return matches
+}
+
 // Compare authoritative source bytes without allocating a token spelling.
 func parse_at(source: SourceFile, var state: ParseState,
     const spelling: [u8]) -> bool {
