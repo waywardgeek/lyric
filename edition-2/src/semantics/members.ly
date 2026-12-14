@@ -122,7 +122,9 @@ func semantic_tuple_index(source: SourceFile, node: SyntaxNode, arity: u64) -> u
 // A label changes lookup, not storage. Its checked binding is the authority
 // even when the receiver is a computed handle rather than a local name.
 func semantic_member(receiver: SyntaxNode, owner: SemanticSymbol, name: Sym) -> SemanticSymbol? {
-    let binding = semantic_unwrap(receiver).binding.get_child()
+    // Keep the counted syntax owner alive while following its ordinary binding.
+    let plain = semantic_unwrap(receiver)
+    let binding = plain.binding.get_child()
     if binding != null {
         let selected = binding!.symbol.get_parent()!
         if selected.kind is SymbolKind.Namespace {
