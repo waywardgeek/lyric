@@ -106,6 +106,15 @@ then rerun affected checks. Never change the bootstrap beneath running jobs.
 Record approved bootstrap fixes in `book/chapter-34.md` and the relevant teaching;
 proposals and observed fixes must remain distinct.
 
+An approved language migration can require changing the bootstrap itself.
+When Bill authorizes implementing that migration, edit and rebuild the C#
+bootstrap as needed for it; no second permission gate is required. Keep the
+previous bundle intact. Build separately, test both the new feature and the
+predecessor inputs needed for migration, then record the compiler and library
+hashes and switch only between jobs. Keep compatibility until consumers have
+migrated. Use `--fast` for C# bootstrap compilation of Lyric, not for the new
+compiler’s own checks. This does not authorize unrelated language changes.
+
 ## Build and test the real increment
 
 Read the complete chapter. Extend the agreed implementation with small checked

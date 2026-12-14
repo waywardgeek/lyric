@@ -109,6 +109,12 @@ feature or inferior workaround. Record accepted bootstrap fixes in
 `book/chapter-34.md`: problem, cause or uncertainty, correction, reason and actual
 verification. Absorb lessons at their original construction points as well.
 
+When Bill authorizes implementing a language change, that authorization includes
+necessary C# bootstrap source changes and a separate rebuild for the transition.
+Explain the dependency, preserve the old compiler and matching library, and
+verify the replacement before switching builds. Do not ask again for the same
+approval. Unrelated changes, installation and publication are not included.
+
 ## Review the whole design, not just legal relationships
 
 Personally read all changed handwritten code and relevant integration paths at
