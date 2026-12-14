@@ -40,7 +40,7 @@ func parse_binding(source: SourceFile, var state: ParseState) -> Result<SyntaxNo
     let keyword = parse_current(source, state)
     state.index = state.index + 1u64
     let binding = parse_leaf(keyword, SyntaxKind.Binding)
-    let pattern = parse_pattern(source, state)?
+    let pattern = parse_pattern(source, state, false)?
     binding.children.append(pattern)
     if parse_take(source, state, PARSE_COLON) {
         let annotation = parse_type(source, state, true)?
@@ -173,7 +173,7 @@ func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<S
         } else {
             parse_wrapper(source, state, SyntaxKind.For)
         }
-        let pattern = parse_pattern(source, state)?
+        let pattern = parse_pattern(source, state, false)?
         loop.children.append(pattern)
         if parse_take(source, state, PARSE_COMMA) {
             let iteration_index_token = parse_current(source, state)

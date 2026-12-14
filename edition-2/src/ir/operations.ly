@@ -42,6 +42,12 @@ func ir_participant_slot(address: IrNode) -> bool {
 }
 
 func ir_owning_binding(symbol: SemanticSymbol, function: IrFunction) -> bool {
+    if symbol.semantic_type!.kind is Enum || symbol.semantic_type!.kind is Union {
+        // Value parameters borrow the caller's protected snapshot. Local tagged
+        // bindings own independently copied contents, not aggregate aliases.
+        return (symbol.acquisition is Value && symbol.parameter_function.get_parent() == null &&
+            semantic_owned_contents(symbol.semantic_type!))
+    }
     if !ir_counted(symbol.semantic_type!) {
         return symbol.owns_aggregate && semantic_owned_contents(symbol.semantic_type!)
     }
@@ -60,6 +66,9 @@ func ir_owner(node: IrNode) -> bool {
     if !(node.result is Value) {
         return false
     }
+    if node.kind is EnumPayload || node.kind is UnionPayload {
+        return semantic_owned_contents(node.semantic_type.get_parent()!)
+    }
     if ir_counted(node.semantic_type.get_parent()!) {
         if node.kind is WrapNullable || node.kind is UnwrapNullable {
             let first = node.operands.get_first()
@@ -69,6 +78,10 @@ func ir_owner(node: IrNode) -> bool {
             node.kind is CallInitializer || node.kind is If || node.kind is NullHandle)
     }
     let t = node.semantic_type.get_parent()!
+    if t.kind is Enum || t.kind is Union {
+        return (semantic_owned_contents(t) && (node.kind is EnumValue || node.kind is UnionValue || node.kind is Copy ||
+            node.kind is Call || node.kind is CallInitializer || node.kind is If))
+    }
     if t.kind is Tuple || t.kind is Struct {
         return semantic_owned_contents(t) && (node.kind is NewStruct || node.kind is NewTuple || node.kind is Copy || node.kind is Call || node.kind is CallInitializer || node.kind is If)
     }
@@ -85,7 +98,7 @@ func ir_observation(node: IrNode) -> bool {
 func ir_array_temporary(node: IrNode) -> bool {
     let kind = node.kind
     return (node.result is Value && node.semantic_type.get_parent()!.kind is Array &&
-        (kind is NewArray || kind is Copy || kind is Call || kind is CallInitializer || kind is If))
+        (kind is NewArray || kind is EnumPayload || kind is UnionPayload || kind is Copy || kind is Call || kind is CallInitializer || kind is If))
 }
 
 // One attachment, not every structural field, holds a counted child.
@@ -173,29 +186,54 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected IR result type"))
             }
         } else if (selected == null || selected!.table.get_parent() != table ||
-            !(semantic_aggregate(selected!.kind) || selected!.kind is Class || selected!.kind is Nullable || selected!.kind is Bool || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
+            !(semantic_aggregate(selected!.kind) || selected!.kind is Enum || selected!.kind is Union || selected!.kind is Class || selected!.kind is Nullable || selected!.kind is Bool || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR result type"))
-        } else if semantic_aggregate(selected!.kind) || selected!.kind is Class || selected!.kind is Nullable {
+        } else if semantic_aggregate(selected!.kind) || selected!.kind is Enum || selected!.kind is Union || selected!.kind is Class || selected!.kind is Nullable {
             // Even an empty array needs the live policy of every nominal leaf.
-            let leaf = semantic_array_leaf(selected!)
-            ir_live_nominal(leaf, function)?
             let program = function.program.get_parent()!
             var next = program.output_types.get_length()
-            if (leaf.kind is Tuple || leaf.kind is Struct) && leaf.type_output.get_parent() == null {
-                program.output_types.append(leaf)
-            }
+            ir_nominal_component(selected!, function)?
             while next < program.output_types.get_length() {
                 let record = program.output_types.get_at(next)
                 next += 1u64
-                var index = 0u64
-                while index < semantic_part_count(record) {
-                    let component = semantic_part(record, index)
-                    let part = semantic_array_leaf(component)
-                    ir_live_nominal(part, function)?
-                    if (part.kind is Tuple || part.kind is Struct) && part.type_output.get_parent() == null {
-                        program.output_types.append(part)
+                if record.kind is Union && !semantic_union_storage(record) {
+                    return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR union storage"))
+                }
+                if record.kind is Enum {
+                    // Validate every alternative, not only the constructed tag.
+                    // Payload scopes are the authority for field order and types.
+                    let owner = record.class_symbol.get_child()!
+                    var variant_cursor = owner.declaration.get_child()!.children.get_first()
+                    while variant_cursor != null {
+                        let syntax: SyntaxNode = variant_cursor!
+                        variant_cursor = syntax.parent.get_next()
+                        if !(syntax.kind is SyntaxKind.Variant) {
+                            continue
+                        }
+                        let variant = syntax.declared_symbol.get_parent()
+                        if (variant == null || !(variant!.kind is Variant) ||
+                            variant!.semantic_type != record ||
+                            variant!.scope.get_parent() != owner.member_scope.get_child() ||
+                            variant!.member_scope.get_child() == null) {
+                            return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR enum variant"))
+                        }
+                        let fields = variant!.member_scope.get_child()!
+                        var index = 0u64
+                        while index < fields.fields.get_length() {
+                            let field = fields.fields.get_at(index)
+                            if !(field.kind is Field) || field.semantic_type == null {
+                                return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR enum payload"))
+                            }
+                            ir_nominal_component(field.semantic_type!, function)?
+                            index += 1u64
+                        }
                     }
-                    index += 1u64
+                } else {
+                    var index = 0u64
+                    while index < semantic_part_count(record) {
+                        ir_nominal_component(semantic_part(record, index), function)?
+                        index += 1u64
+                    }
                 }
             }
         }
@@ -212,15 +250,36 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
     return Result<unit>.Ok(())
 }
 
+// The existing output membership records which compound types are pending or
+// already visited. Array indirection does not hide nominal payload dependencies.
+func ir_nominal_component(component: SemanticType, function: IrFunction) -> Result<unit> {
+    let leaf = semantic_array_leaf(component)
+    ir_live_nominal(leaf, function)?
+    if (leaf.kind is Tuple || leaf.kind is Struct || leaf.kind is Enum || leaf.kind is Union) && leaf.type_output.get_parent() == null {
+        function.program.get_parent()!.output_types.append(leaf)
+    }
+    return Result<unit>.Ok(())
+}
+
 func ir_live_nominal(leaf: SemanticType, function: IrFunction) -> Result<unit> {
-    if leaf.kind is Struct {
+    if leaf.kind is Struct || leaf.kind is Enum {
         let symbol = leaf.class_symbol.get_child()
         let program = function.program.get_parent()!
         let analysis = program.analysis.get_parent()!
-        if (symbol == null || !(symbol!.kind is Struct) || symbol!.semantic_type != leaf ||
-            symbol!.scope.get_parent() != analysis.global_scope.get_child() ||
-            symbol!.member_scope.get_child() == null) {
-            return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR struct type"))
+        if (symbol == null ||
+            !((leaf.kind is Struct && symbol!.kind is Struct) || (leaf.kind is Enum && symbol!.kind is Enum)) ||
+            symbol!.semantic_type != leaf || symbol!.declaration.get_child() == null ||
+            symbol!.scope.get_parent() == null || symbol!.member_scope.get_child() == null) {
+            return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR nominal type"))
+        }
+        if symbol!.scope.get_parent() != analysis.global_scope.get_child() {
+            let instance = symbol!.specialization.get_parent()
+            if (!(leaf.kind is Enum) || instance == null || instance!.discovery.get_parent() != analysis ||
+                symbol!.scope.get_parent()!.instance.get_parent() != instance ||
+                instance!.template.get_parent() == null || !(instance!.template.get_parent()!.kind is EnumTemplate) ||
+                instance!.template.get_parent()!.scope.get_parent() != analysis.global_scope.get_child()) {
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR specialized enum"))
+            }
         }
     }
     if leaf.kind is Nullable {
@@ -248,14 +307,15 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     let kind = node.kind
     let selected = node.semantic_type.get_parent()
     if (selected != null && selected!.kind is Array &&
-        !(kind is NewArray || kind is Borrow || kind is AddressOf || kind is Local ||
-            kind is Copy || kind is Move || kind is Call || kind is CallInitializer || kind is If ||
+        !(ir_array_temporary(node) || kind is Borrow || kind is AddressOf || kind is Local ||
+            kind is Move ||
             kind is SelectIndex || kind is SelectTuple || kind is SelectStruct || kind is SelectField)) {
         return false
     }
     let symbol = node.symbol.get_parent()
     let count = node.operands.get_count()
-    if !(kind is Constant || kind is NewArray || kind is SelectTuple) && !(node.literal is None) {
+    let indexed_union = kind is UnionValue || kind is UnionIs || kind is UnionPayload
+    if !(kind is Constant || kind is NewArray || kind is BytesEqual || kind is SelectTuple || indexed_union) && !(node.literal is None) {
         return false
     }
     if !(kind is Unary || kind is Binary || kind is Convert) && !(node.operation is None) {
@@ -360,6 +420,66 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
         return node.result is Address && ir_valid_storage(node, symbol!, declaration)
     }
+    if kind is EnumPayload {
+        if (symbol == null || !(symbol!.kind is SymbolKind.Field) ||
+            selected == null || selected != symbol!.semantic_type ||
+            !(node.result is Value) || count != 1u64) {
+            return false
+        }
+        let fields = symbol!.field_scope.get_parent()
+        if fields == null || fields != symbol!.scope.get_parent() {
+            return false
+        }
+        let variant = fields!.class_owner.get_parent()
+        let subject: IrNode = node.operands.get_first()!.definition.get_parent()!
+        let nominal = subject.semantic_type.get_parent()
+        return (subject.result is Value && nominal != null && nominal!.kind is Enum &&
+            variant != null && variant!.kind is SymbolKind.Variant && variant!.semantic_type == nominal &&
+            variant!.scope.get_parent()!.class_owner.get_parent() == nominal!.class_symbol.get_child())
+    }
+    if kind is EnumIs {
+        if (symbol == null || !(symbol!.kind is SymbolKind.Variant) ||
+            selected == null || !(selected!.kind is Bool) ||
+            !(node.result is Value) || count != 1u64) {
+            return false
+        }
+        let subject: IrNode = node.operands.get_first()!.definition.get_parent()!
+        let nominal = subject.semantic_type.get_parent()
+        return (subject.result is Value && nominal != null && nominal!.kind is Enum &&
+            symbol!.semantic_type == nominal &&
+            symbol!.scope.get_parent()!.class_owner.get_parent() == nominal!.class_symbol.get_child())
+    }
+    if kind is EnumValue {
+        if (symbol == null || !(symbol!.kind is SymbolKind.Variant) ||
+            selected == null || !(selected!.kind is Enum) || !(node.result is Value) ||
+            symbol!.semantic_type != selected ||
+            symbol!.scope.get_parent()!.class_owner.get_parent() != selected!.class_symbol.get_child()) {
+            return false
+        }
+        // Persistent payloads cannot hide nonowning ordinary handles. Owned
+        // payloads are admitted below only through explicit transfer operands.
+        if semantic_ordinary_handle(selected!, null) {
+            return false
+        }
+        let fields = symbol!.member_scope.get_child()!
+        if count != fields.fields.get_length() {
+            return false
+        }
+        var position = 0u64
+        var cursor = node.operands.get_first()
+        while cursor != null {
+            let slot: IrOperand = cursor!
+            let item: IrNode = slot.definition.get_parent()!
+            let component = fields.fields.get_at(position).semantic_type!
+            if (!(item.result is Value) || item.semantic_type.get_parent() != component ||
+                (semantic_owned_contents(component) && !(item.kind is Move))) {
+                return false
+            }
+            position += 1u64
+            cursor = slot.consumer.get_next()
+        }
+        return true
+    }
     if symbol != null {
         return false
     }
@@ -389,6 +509,15 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             cursor = slot.consumer.get_next()
         }
         return true
+    }
+    if kind is BytesEqual {
+        if !(node.result is Value && selected!.kind is ScalarKind.Bool && node.literal is Bytes && count == 1u64) {
+            return false
+        }
+        let array = node.operands.get_first()!.definition.get_parent()!
+        let array_type = array.semantic_type.get_parent()!
+        return (array.result is Value && !(array.kind is Move) && array_type.kind is ScalarKind.Array &&
+            array_type.element.get_parent()!.kind is ScalarKind.U8)
     }
     if kind is NewArray {
         if !(node.result is Value && selected!.kind is Array) {
@@ -421,6 +550,28 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     let first: IrOperand = node.operands.get_first()!
     let input: IrNode = first.definition.get_parent()!
     let source = input.semantic_type.get_parent()!
+    if indexed_union {
+        if selected == null || !(node.result is Value && input.result is Value) || symbol != null {
+            return false
+        }
+        let domain = if kind is UnionValue { selected! } else { source }
+        match node.literal {
+            Integer(negative, index) => {
+                if !(domain.kind is Union) || negative || index >= domain.components.get_length() {
+                    return false
+                }
+                let part = domain.components.get_at(index).target.get_parent()
+                if kind is UnionValue {
+                    return source == part && (!semantic_owned_contents(source) || input.kind is Move)
+                }
+                if kind is UnionIs {
+                    return selected!.kind is Bool
+                }
+                return selected == part
+            }
+            default => { return false }
+        }
+    }
     if kind is WrapNullable || kind is UnwrapNullable {
         if (!(node.result is Value) || selected == null || !(input.result is Value) ||
             (ir_counted(source) && !(input.kind is Move || ir_observation(input)))) {
@@ -452,7 +603,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     // Resolve a deferred field slot at the operation, not across intervening calls.
     let slot = input.result is Address || (input.kind is SelectField && input.result is Place)
     if kind is Ref {
-        return (ir_counted(source) && (slot || ir_observation(input)) &&
+        return (ir_counted(source) && (slot || ir_observation(input) || (input.result is Value && ir_owner(input))) &&
             node.result is Value && selected == source)
     }
     if kind is Unref {
@@ -470,16 +621,19 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         if sink.kind is WrapNullable || sink.kind is UnwrapNullable {
             return ir_counted(source)
         }
-        return sink.kind is Call || sink.kind is NewTuple || sink.kind is NewStruct || sink.kind is NewArray || sink.kind is Return || sink.kind is Yield || ((sink.kind is Store || sink.kind is ArrayPush) && sink.operands.get_last() == use)
+        return sink.kind is Call || sink.kind is EnumValue || sink.kind is UnionValue || sink.kind is NewTuple || sink.kind is NewStruct || sink.kind is NewArray || sink.kind is Return || sink.kind is Yield || ((sink.kind is Store || sink.kind is ArrayPush) && sink.operands.get_last() == use)
     }
     let record_source = source.kind is Tuple || source.kind is Struct
-    if kind is DropRecord || (kind is Copy && record_source) {
-        if (!record_source || !semantic_owned_contents(source) ||
+    let tagged_source = source.kind is Enum || source.kind is Union
+    if kind is DropRecord || kind is DropEnum || kind is DropUnion || (kind is Copy && (record_source || tagged_source)) {
+        if ((!(record_source || tagged_source)) || !semantic_owned_contents(source) ||
             !(input.result is Address || input.result is Place || ir_owner(input))) {
             return false
         }
-        if kind is DropRecord {
-            return node.result is None && (ir_owner(input) || ir_writable(input))
+        if kind is DropRecord || kind is DropEnum || kind is DropUnion {
+            return (node.result is None && (ir_owner(input) || ir_writable(input)) &&
+                ((kind is DropRecord && record_source) || (kind is DropEnum && source.kind is Enum) ||
+                 (kind is DropUnion && source.kind is Union)))
         }
         return node.result is Value && selected == source
     }
@@ -496,7 +650,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         return node.result is Value && selected!.kind is ScalarKind.U64
     }
     if kind is Load {
-        if semantic_aggregate(source.kind) && semantic_owned_contents(source) {
+        if (semantic_aggregate(source.kind) || tagged_source) && semantic_owned_contents(source) {
             return false
         }
         return (input.result is Address || input.result is Place) && node.result is Value && selected == source

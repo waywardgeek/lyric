@@ -8,19 +8,21 @@ const PATTERN_MINUS: [u8] = "-"
 
 // Pattern recursion shares the parser's resource guard. No pattern draft is
 // attached to an existing tree until the complete alternative has succeeded.
-func parse_pattern(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+func parse_pattern(source: SourceFile, var state: ParseState,
+    allow_typed: bool) -> Result<SyntaxNode> {
     if !parse_enter(source, state) {
         return Result<SyntaxNode>.Err(parse_error(state))
     }
     let start = parse_current(source, state).span.start
-    let result = parse_pattern_inner(source, state)
+    let result = parse_pattern_inner(source, state, allow_typed)
     state.depth = state.depth - 1u64
     let node = result?
     parse_finish_span(source, state, node, start)
     return Result<SyntaxNode>.Ok(node)
 }
 
-func parse_pattern_inner(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+func parse_pattern_inner(source: SourceFile, var state: ParseState,
+    allow_typed: bool) -> Result<SyntaxNode> {
     let token = parse_current(source, state)
     match token.kind {
         TokenKind.Discard => {
@@ -31,11 +33,11 @@ func parse_pattern_inner(source: SourceFile, var state: ParseState) -> Result<Sy
     }
     if parse_take(source, state, PARSE_OPEN_PAREN) {
         let tuple = parse_wrapper(source, state, SyntaxKind.PatternTuple)
-        let first = parse_pattern(source, state)?
+        let first = parse_pattern(source, state, allow_typed)?
         tuple.children.append(first)
         parse_expect(source, state, PARSE_COMMA)?
         while !parse_at(source, state, PARSE_CLOSE_PAREN) {
-            let child = parse_pattern(source, state)?
+            let child = parse_pattern(source, state, allow_typed)?
             tuple.children.append(child)
             if !parse_take(source, state, PARSE_COMMA) {
                 break
@@ -95,6 +97,14 @@ func parse_pattern_inner(source: SourceFile, var state: ParseState) -> Result<Sy
         return Result<SyntaxNode>.Ok(parse_leaf(token, SyntaxKind.PatternLiteral))
     }
     let name = parse_qualified_name(source, state)?
+    // Only match patterns own the colon. A top-level bar starts the next pattern.
+    if allow_typed && name.kind is SyntaxKind.Name && parse_take(source, state, PARSE_COLON) {
+        let typed = parse_wrapper(source, state, SyntaxKind.PatternTyped)
+        let selected = parse_type(source, state, false)?
+        typed.children.append(name)
+        typed.children.append(selected)
+        return Result<SyntaxNode>.Ok(typed)
+    }
     let result = parse_wrapper(source, state, SyntaxKind.PatternName)
     result.children.append(name)
     let arguments_start = parse_current(source, state).span.start
@@ -102,7 +112,7 @@ func parse_pattern_inner(source: SourceFile, var state: ParseState) -> Result<Sy
         let arguments = parse_wrapper(source, state, SyntaxKind.PatternArguments)
         if !parse_at(source, state, PARSE_CLOSE_PAREN) {
             while true {
-                let argument = parse_pattern(source, state)?
+                let argument = parse_pattern(source, state, allow_typed)?
                 arguments.children.append(argument)
                 if !parse_take(source, state, PARSE_COMMA) {
                     break
@@ -169,7 +179,7 @@ func parse_match(source: SourceFile, var state: ParseState) -> Result<SyntaxNode
         let arm = parse_wrapper(source, state, SyntaxKind.MatchArm)
         let alternatives = parse_wrapper(source, state, SyntaxKind.Patterns)
         while true {
-            let pattern = parse_pattern(source, state)?
+            let pattern = parse_pattern(source, state, true)?
             alternatives.children.append(pattern)
             if !parse_take(source, state, PATTERN_OR) {
                 break

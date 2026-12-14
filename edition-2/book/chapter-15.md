@@ -13,12 +13,11 @@ payload fields. These are the existing reciprocal symbol/scope relationships,
 not a separate variant registry.
 
 **SemanticType** supplies canonical nominal enum identities and structural union
-identities. A union owns component occurrences, not the shared component types.
-The existing component links maintain reverse dependencies so retiring an
-alternative invalidates the union that depends on it.
+identities. Tuple and union component occurrences are permanent, just like their
+endpoints. The current declaration of a nominal type is not permanent.
 
-**GenericSpecialization** now owns a concrete declaration, which may be an enum
-or a function. Its ordered type bindings and cloned syntax retain their existing
+**GenericSpecialization** owns a private scope which owns the concrete enum or
+function symbol. Its `declaration` link reaches that symbol without owning it. Its ordered type bindings and cloned syntax retain their existing
 ownership. A concrete enum is not a callable and must not enter function lowering.
 
 **SemanticFact** records the actual resolved variant, payload field, local binding,
@@ -76,7 +75,9 @@ regardless of their order. Create variants in the enum's member scope and payloa
 fields in each variant's member scope. Reuse normal duplicate-name checks and
 reciprocal scope membership. Derive a variant's ordinal from its live declaration
 order; do not store an additional authoritative tag number or search generated C
-names to recover its identity.
+names to recover its identity. When emitting the whole layout or a helper
+switch, increment a local tag only on `Variant` children. Restarting the search
+for each child turns one declaration walk into quadratic work.
 
 Resolve constructors to actual variant symbols. Ordinary lexical names win in
 expressions. Otherwise a direct expected enum supplies the variant; without that
@@ -131,22 +132,28 @@ its arguments.
 
 ## Canonicalize anonymous unions
 
-Read every written alternative normally. Flatten nested unions with a temporary
-worklist and remove duplicate canonical identities. If one identity remains,
-return it directly: `T | T` is `T`, not a one-tag wrapper.
+Resolve every written alternative before marking any type. A nested type read
+may itself need the marks. Check that every input belongs to the same
+`CanonicalTypes` table before changing anything. Reject empty input. A canonical
+union is already flat, so expand its components just once. Mark each distinct
+leaf with `union_member` and append it only on the first visit. Clear the marks
+before lookup, even when returning a singleton: `T | T` is `T`.
 
-For two or more alternatives, use the analysis's canonical type buckets. An
-order-independent hash selects a bucket; exact membership comparison establishes
-equality. A hash collision is not identity. Retain one internal component order
-for the canonical instance and use that order consistently in IR and C helpers.
-Do not expose its order as a language guarantee.
+Use an order-independent hash to select a bucket, not to prove equality. For
+equal lengths, mark the stored alternatives and consume one mark per incoming
+identity. A missing or repeated alternative fails. Clear remaining marks even
+on a miss. Keep the first canonical instance’s order for IR indexes and C tags;
+source order in another spelling cannot change them. Tuple keys still compare
+positions, including repetitions.
 
-Generalize a component occurrence's parent from `Tuple` to `Container`. Tuples
-still compare ordered positions; unions compare sets. Both own their occurrence
-links and maintain the component's reverse dependency. Destroying a container
-removes its links but does not destroy shared alternatives. Retiring an alternative
-invalidates dependent containers. Reject foreign-analysis components before
-publishing relationships.
+Generalize `SemanticTypeComponent.tuple_type` to `container`. Each occurrence
+connects the container’s ordered `components` to its target’s `component_uses`.
+These permanent links describe **identity**, not current program membership.
+For example, retiring a program that uses `Color | bool` detaches `Color`’s
+`class_symbol` but leaves both components intact. Never resolve a declaration
+from the cached spelling. Require the live symbol in the current analysis.
+Rechecking surviving declaration syntax can reuse the nominal identity; a new
+declaration with the same name must get a different one.
 
 Named enums remain useful even when payload types are equal: `Width(i32)` and
 `Height(i32)` are distinct variants. An anonymous `i32 | i32` cannot express that
@@ -160,6 +167,15 @@ direct nullable conversion, and requires exactly one compatible candidate.
 An exact candidate does not outrank another nullable-compatible candidate.
 No context means no invented tagged type. Reference arguments still require exact
 storage identity; never point a reference argument at a wrapped temporary.
+
+Injection needs an actual expression. A call that produces `unit` supplies an
+operand; a bare `return` supplies none and cannot construct `unit | bool`.
+
+A `typeof` inside a field can ask about a constructor before the next field
+has resolved. Use `semantic_variant_arity` on the written declaration: the first
+resolved field of a two-field variant does not make it eligible. Visit even
+later declarations. If any one-field candidate still lacks its resolved type,
+uniqueness is not established. Do not choose the first ready candidate.
 
 Keep this policy separate from arithmetic widening. Do not search speculative
 numeric conversions or recursive wrapping chains to find an alternative. Evaluate
@@ -199,8 +215,9 @@ A forward struct can initially have no resolved fields. Therefore initial type
 reads cannot be the final proof of storage validity. After declared fields resolve,
 validate completed enum payloads. After checking bodies and creating their generic
 instances, traverse the authoritative canonical type collection and validate union
-storage before lifetime-effect analysis. This is a read-only enumeration, not a
-second registry of types awaiting checks.
+storage before lifetime-effect analysis. Mark unions read by this check with `audit_union` and examine only marked
+entries: permanent components of a retired program need not have live declarations.
+Clear every mark even on an earlier refusal. Do not create a second type registry.
 
 Semantic queries must also see through wrappers. Extend contained-borrow,
 owned-content, and contained-class traversals through enum fields and union
@@ -223,9 +240,11 @@ and canonical types. Payload positions may differ. Do not duplicate the body or
 create a second persistent binding inventory.
 
 Ordinary whole-value names work at roots too. They copy the whole enum, tuple,
-union, or admitted leaf subject, unless an enum variant takes precedence. Preserve
-reference-target provenance when copying a tuple containing existing local borrows;
-a correct runtime copy is not sufficient lifetime analysis.
+union, or admitted leaf subject, unless an enum variant takes precedence. Keep the original
+borrow separate from the copy. For example, bind an inner array through
+`let live = values[0]` and copy it through a match. Replacing `values` can
+invalidate `live` even while the copied binding remains usable. A stored
+reference field is not a legal way to carry this alias through a tuple.
 
 Integer patterns reuse checked integer literals with the component's context,
 including signed minimum and exact suffix compatibility. Boolean leaves require
@@ -313,8 +332,7 @@ remaining children are arms. Each arm has a pattern list, optional guard, and a
 block. Each arm owns its binding scope. There is no synthetic fallback arm or
 nullable body, and no projection of another construct's syntax.
 
-When lowering an already-selected arm, `LowerMatch.SelectedBlock` tests that
-block's `Fact.CanContinue`, not the whole match's fact, before widening its result
+When lowering an already-selected arm, test that block’s continuation fact, not the whole match's fact, before widening its result
 or emitting continuing-arm cleanup. The match can continue through
 another arm while this one returns, breaks, or continues. Do not invent a unit
 result and convert it on a path that never reaches the join.
@@ -418,14 +436,13 @@ Parser checks also passed 70 trees, 157 recognition cases, and 7 boundary cases
 per configuration; PEG/parser comparison passed 50 base and 16 Chapter 15
 fixtures. This targeted rerun is not a new whole-book cumulative run.
 
-All Chapter 15 behavioral cases, initialization cases, syntax fixtures, and model
-observations are **retained**; none is classified chapter-only. Stable identifiers
-are the case names in `enums.py`, the initialization runner, syntax fixture IDs,
-and the named model observations. Retain earlier chapters' classifications rather
-than reclassifying their tests here. The [grader contract](../graders/ch15/README.md)
-provides direct invocation commands and comparison rules. Execution cases require
-exit zero, exact stdout bytes, and empty stderr at C O0 and O2. Rejection cases
-must produce the intended diagnostic; a crash or unrelated failure does not pass.
+Retain the behavioral, initialization, syntax and external model checks. Use
+case names, fixture IDs and observation names, not historical totals. Edition 2
+replaces the destructive type-retirement observations with analysis retirement
+and identity reuse; see the [grader contract](../graders/ch15/README.md).
+Retain earlier chapters’ classifications. Execution requires exit zero, exact
+stdout and empty stderr at C O0 and O2. A rejection requires the intended
+diagnostic, not a crash or unrelated failure.
 
 The default target is not the full eight-mode matrix. Use the documented `--soa`
 and `--runtime-debug` combinations when checking changed representation-sensitive
@@ -435,18 +452,47 @@ installed PEG comparison and human walkthrough are distinct from this target.
 
 The model adapter receives an explicit candidate source root. It exercises real
 model operations and emits named JSON observations; Python owns expected values,
-identity comparisons, exception expectations, and report completeness. A missing
-observation, duplicate name, wrong exception, or unrelated process failure is not
-a passing rejection. Keep these checks outside the candidate implementation.
+identity comparisons, status expectations, and report completeness. Require
+the operation validator’s refusal, not a broken relationship. For example,
+redirect the constructor operand from its `Move` to the original definition
+with `ir_redirect`, which maintains both use lists. Validate, restore the same
+operand, and validate again. Never emit a damaged graph. A missing observation,
+duplicate name, wrong status or unrelated process failure is not a passing rejection. Keep these checks outside the candidate implementation.
+
+## Edition 2 construction and verification
+
+Compare the handwritten changes with Edition 1 from `2f0df94` to `0a03937`.
+The new compiler shares the existing scope and specialization machinery for
+nominal declarations, and canonical components for structural types. It does
+not need C#’s destructive retirement of dependent types. The tradeoff is that
+canonical identities remain resident, and a completed-storage audit visits
+the table even when only a few unions belong to this analysis.
+
+For coverage, a flat buffer stores a whole matrix rather than a list per row.
+This saves per-row allocations, not the work of specializing correlated rows.
+An adversarial product can still produce many branches. In lowering, retesting
+an alternative to select the right copies is safe because the subject is a
+saved value. Repeating its source expression would not be safe. The linear
+layout and helper walks preserved the emitted C byte for byte on a 128-variant
+array-payload example. This is not a compiler throughput comparison.
+
+The local cumulative run (`anchored.gRkgMH6Y`) built O0 and O2 with the fast
+C# bootstrap. Each native compiler passed 197 executions and 168 intended
+refusals in each of four layout/debug modes, with generated C at O0 and O2.
+Both passed 16 syntax cases and 59 model/IR observations. The PEG passed the
+16 grammar fixtures. See the [grader guide](../graders/ch15/README.md) for
+initialization checks and direct commands. Both builds parsed all 72 compiler
+sources individually. Checking the actual entry still stops at `package compiler`
+with LYC306, before lifetime checking the compiler itself. This is not
+self-hosting, independent reconstruction or human acceptance.
 
 ## Take it for a Spin
 
-Build the Release compiler first, using the prerequisites above. From the
-repository root, run:
+From the Edition 2 root, use the native compiler built with the approved fast
+bootstrap. The argument is a compiler executable, not the bootstrap host:
 
 ```sh
-"$DOTNET" build compiler/Lyric.csproj -c Release --no-restore --nologo --tl:off
-python3 tools/spin15.py "$DOTNET"
+python3 -B tools/spin15.py build/O0/lyric
 ```
 
 The script prints its disposable source, then compiles and runs it in AoS and
@@ -455,7 +501,8 @@ compiler (`CC`, or `cc`), not a remote service. No credentials, network access,
 or paid services are required. Generated source and executables live in a
 temporary directory removed on exit, including failure.
 
-Watch the copied array payload. Replacing the original tagged value does not
+Watch the copied array payload. `var changed = copy bytes` makes a new array;
+`var changed = bytes` would alias the binding’s storage. Replacing the original tagged value does not
 invalidate the saved value. Changing one extracted copy prints `xbc`; the
 unchanged extracted value still prints `abc`. A value match with a typed pattern then selects
 an `i32` payload from an anonymous union. Each of the four modes must print:

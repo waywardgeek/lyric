@@ -8,48 +8,36 @@ the field-name changes below are explicit cross-references, not duplicate figure
 
 ## Canonical components: Chapter 10
 
-The `tuple-positions` relationship in `ch10-canonical.dot` now uses
-`SemanticTypeComponent.Container`, rather than `Tuple`. The container strongly
-owns component occurrences in its `Components` list. Each occurrence retains
-`Container` and `Component`; position comes from the ordered collection, not a
-stored index field. Its component retains the reciprocal `ComponentUses`
-relationship. Both tuple and union types use these same links.
+Follow `components` from a tuple or union to an occurrence. Its `container`
+points back; its `target` points to the component type. Follow `component_uses`
+from that type to find its occurrences. Both relationships are `refs` between
+create-only objects. The array position supplies the index. Tuple identity uses
+that order; union identity uses membership, not order.
 
-Tuple identity remains ordered. Union identity is an unordered set of canonical
-types; its retained component order is an internal representation choice. A
-container's destruction removes occurrences without destroying shared component
-types. Component retirement invalidates dependent containers. This changes the
-allowed parent kind and equality policy, not the ownership topology.
-
-The canonical nominal-declaration relationship introduced in
-[Chapter 8](ch08-relationships.md) now also
-connects an enum type with its enum declaration. Existing symbol, semantic-fact,
-and IR type users continue using their reciprocal canonical-type relationships.
+In contrast, the nominal type’s `class_symbol` and the declaration’s
+`nominal_type` form a live one-to-one relationship. Generated teardown detaches
+it when the analysis retires. No component occurrence needs to change.
 
 ## Concrete declarations: Chapter 11
 
-The `specialized-function` relationship in `ch11-specializations.dot` is now
-`GenericSpecialization.Declaration` ↔ `SemanticSymbol.Specialization`. The
-specialization still strongly owns one concrete declaration, now of the same
-kind as its function or enum template. Its existing analysis/template parents,
-owned syntax clone, type-binding occurrences, and reverse type dependencies are
-unchanged.
+Follow `GenericSpecialization.owned_scopes` to the private declaration scope.
+The scope owns the concrete symbol. `GenericSpecialization.declaration` ↔
+`SemanticSymbol.specialization` is a one-to-one `refs` shortcut, not another
+owner. The template index and the analysis discovery list both own the instance.
+Generated teardown removes both memberships and detaches the shortcut.
 
-The old figure's “concrete callable” label describes the Chapter 11 subset. In
-Chapter 15 read it as “concrete declaration.” Callable enumeration explicitly
-filters function templates; an enum specialization must not enter lowering as a
-function. Destruction retires the concrete declaration before its clone and type
-bindings and detaches reciprocal memberships. No second specialization cache is
-introduced.
+The earlier figure’s concrete callable is now a concrete declaration of the
+template’s kind. Filter callable enumeration so an enum never enters function
+lowering. There is still only one specialization cache.
 
 ## Variant declarations: existing symbol/scope relationships
 
 An enum declaration owns its member scope. That scope owns variant declarations.
 Each variant owns its member scope, which owns the actual payload field symbols.
 These use the already introduced declaration/member-scope and scope/symbol
-relationships. `Variants()` enumerates actual declarations, and `VariantOrdinal()`
-derives source order from those relationships rather than storing a second tag
-inventory.
+relationships. Walk the declaration’s syntax children in order, counting only
+`Variant` nodes. `semantic_variant_tag` compares each child’s `declared_symbol`
+with the selected symbol. Type parameters never get tags.
 
 Enum pattern and construction facts refer to actual variant or field symbols
 through existing fact/symbol relationships. Tagged IR does the same through its

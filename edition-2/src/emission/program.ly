@@ -265,6 +265,62 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
             }
             default => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing tuple position")) }
         }
+    } else if kind is UnionValue || kind is UnionIs || kind is UnionPayload {
+        let item: IrNode = node.operands.get_first()!.definition.get_parent()!
+        match node.literal {
+            Integer(negative, index) => {
+                // IR indexes canonical components from zero. A C holder with
+                // tag zero is empty, never the first source alternative.
+                let tag = index + 1u64
+                if kind is UnionValue {
+                    append_text(output, f"t{id}.payload.f{index} = t{item.output_id};\n")
+                    append_text(output, f"t{id}.tag = {tag};\n")
+                } else if kind is UnionIs {
+                    append_text(output, f"t{id} = t{item.output_id}.tag == {tag};\n")
+                } else {
+                    var site: [u8] = []
+                    emission_site(site, source, node.origin!)
+                    if !source.sources.get_parent()!.unsafe_mode {
+                        append_text(output, f"if (t{item.output_id}.tag != {tag}) ly_fail(\"LYR014\", {site}, \"wrong union alternative\");\n")
+                    }
+                    append_text(output, f"t{id} = t{item.output_id}.payload.f{index};\n")
+                    emission_copy_part(output, node.semantic_type.get_parent()!, f"t{id}", site)
+                }
+            }
+            default => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing union position")) }
+        }
+    } else if kind is EnumPayload {
+        let subject: IrNode = node.operands.get_first()!.definition.get_parent()!
+        let field = node.symbol.get_parent()!
+        let variant = field.field_scope.get_parent()!.class_owner.get_parent()!
+        let tag = semantic_variant_tag(variant)
+        let index = field.field_scope.get_index()
+        var site: [u8] = []
+        emission_site(site, source, node.origin!)
+        if !source.sources.get_parent()!.unsafe_mode {
+            append_text(output, f"if (t{subject.output_id}.tag != {tag}) ly_fail(\"LYR014\", {site}, \"wrong enum variant\");\n")
+        }
+        append_text(output, f"t{id} = t{subject.output_id}.payload.v{tag}.f{index};\n")
+        emission_copy_part(output, field.semantic_type!, f"t{id}", site)
+    } else if kind is EnumIs {
+        let subject: IrNode = node.operands.get_first()!.definition.get_parent()!
+        let tag = semantic_variant_tag(node.symbol.get_parent()!)
+        append_text(output, f"t{id} = t{subject.output_id}.tag == {tag};\n")
+    } else if kind is EnumValue {
+        let variant = node.symbol.get_parent()!
+        let tag = semantic_variant_tag(variant)
+        // Inputs already ran in source order. Initialize the payload before
+        // publishing its tag; zero remains the internal empty-holder state.
+        var position = 0u64
+        var input = node.operands.get_first()
+        while input != null {
+            let slot: IrOperand = input!
+            let item: IrNode = slot.definition.get_parent()!
+            append_text(output, f"t{id}.payload.v{tag}.f{position} = t{item.output_id};\n")
+            position += 1u64
+            input = slot.consumer.get_next()
+        }
+        append_text(output, f"t{id}.tag = {tag};\n")
     } else if kind is NewStruct || kind is NewTuple {
         if node.operands.get_first() == null {
             append_text(output, f"t{id}.unused = 0;\n")

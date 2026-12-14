@@ -17,6 +17,10 @@ func emission_c_type(kind: ScalarKind) -> [u8] {
         F64 => { "double" }
         Array => { "ly_array" }
         // These representations need a complete type, not just its kind.
+        Enum | Union => {
+            assert(false)
+            ""
+        }
         Tuple => {
             assert(false)
             ""
@@ -39,7 +43,7 @@ func emission_c_type(kind: ScalarKind) -> [u8] {
 // Class typedefs choose a layout-specific handle representation. Their names
 // use the existing emission ordinal, not a second type-number registry.
 func emission_storage_type(semantic_type: SemanticType) -> [u8] {
-    if semantic_type.kind is Tuple || semantic_type.kind is Struct {
+    if semantic_type.kind is Tuple || semantic_type.kind is Struct || semantic_type.kind is Enum || semantic_type.kind is Union {
         return f"ly_t{semantic_type.type_output.get_index()}"
     }
     if semantic_type.kind is ScalarKind.Class || semantic_type.kind is ScalarKind.Nullable {

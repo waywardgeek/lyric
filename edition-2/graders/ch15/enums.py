@@ -512,24 +512,23 @@ func main() { show(Flag.Bit(true)); show(Flag.Bit(false)); show(Flag.Empty()) }
 }
 func main() { show((true,true)); show((true,false)); show((false,true)); show((false,false)) }
 """, b'ABCD'),
-    ('tuple-match-alias-helper-before-replace', """struct Borrowed { target:ref i32 }
-func use(holder:Borrowed,values:ref [i32]) { assert(holder.target==1); values=[2] }
-func main() { var values=[1]; match (Borrowed { target:ref values[0] },true) { (holder,_) => { use(copy holder,ref values) } }; print("ok") }
+    # Edition 2 forbids stored references. live aliases the original inner array;
+    # match copies it. Only the alias becomes invalid on outer replacement.
+    ('tuple-match-alias-helper-before-replace', """func use(holder:[i32],live:[i32],values:ref [[i32]]) { assert(holder[0]==1); assert(live[0]==1); values=[[2]] }
+func main() { var values=[[1]]; let live=values[0]; match (live,true) { (holder,_) => { use(copy holder,live,ref values) } }; print("ok") }
 """, b'ok'),
-    ('tuple-match-borrow-before-replace', """struct Borrowed { target:ref i32 }
-func main() {
-    var values=[1]
-    match (Borrowed { target:ref values[0] },true) {
-        (holder,_) => { assert(holder.target==1); values=[2] }
+    ('tuple-match-borrow-before-replace', """func main() {
+    var values=[[1]]; let live=values[0]
+    match (live,true) {
+        (holder,_) => { assert(holder[0]==1); assert(live[0]==1); values=[[2]] }
     }
     print("ok")
 }""", b'ok'),
-    ('tuple-match-discard-reference-offset', """struct Borrowed { target:ref i32 }
-func main() {
-    var first=[1]
-    var second=[2]
-    match (Borrowed { target:ref first[0] },(Borrowed { target:ref second[0] },true)) {
-        (_,(holder,_)) => { first=[3]; assert(holder.target==2) }
+    ('tuple-match-discard-reference-offset', """func main() {
+    var first=[[1]]
+    var second=[[2]]; let live=second[0]
+    match (first[0],(live,true)) {
+        (_,(holder,_)) => { first=[[3]]; assert(holder[0]==2); assert(live[0]==2) }
     }
     print("ok")
 }""", b'ok'),
@@ -1198,32 +1197,28 @@ func main() { match Flags.Pair(true,false) { Pair(true,true) => {}; Pair(false,f
 func main() { match Flag.Bit(false) { Bit(true) => {}; Empty => {} } }
 """, 'LYC304'),
     ('tuple-pattern-on-scalar-payload', 'enum E { Item(number:i32) }; func main() { match E.Item(1) { Item((x,y)) => {} } }', 'LYC304'),
-    ('tuple-match-alias-helper-after-replace', """struct Borrowed { target:ref i32 }
-func use(holder:Borrowed,values:ref [i32]) { values=[2]; assert(holder.target==1) }
-func main() { var values=[1]; match (Borrowed { target:ref values[0] },true) { (holder,_) => { use(copy holder,ref values) } } }
+    ('tuple-match-alias-helper-after-replace', """func use(holder:[i32],live:[i32],values:ref [[i32]]) { values=[[2]]; assert(holder[0]==1); assert(live[0]==1) }
+func main() { var values=[[1]]; let live=values[0]; match (live,true) { (holder,_) => { use(copy holder,live,ref values) } } }
 """, 'LYC326'),
-    ('tuple-match-alias-failed-guard', """struct Borrowed { target:ref i32 }
-func reject(values:ref [i32])->bool { values=[2]; return false }
+    ('tuple-match-alias-failed-guard', """func reject(values:ref [[i32]])->bool { values=[[2]]; return false }
 func main() {
-    var values=[1]
-    match (Borrowed { target:ref values[0] },true) {
+    var values=[[1]]; let live=values[0]
+    match (live,true) {
         (_,_) if reject(ref values) => {};
-        (holder,_) => { assert(holder.target==1) }
+        (holder,_) => { assert(holder[0]==1); assert(live[0]==1) }
     }
 }""", 'LYC326'),
-    ('tuple-match-borrow-after-replace', """struct Borrowed { target:ref i32 }
-func main() {
-    var values=[1]
-    match (Borrowed { target:ref values[0] },true) {
-        (holder,_) => { values=[2]; assert(holder.target==1) }
+    ('tuple-match-borrow-after-replace', """func main() {
+    var values=[[1]]; let live=values[0]
+    match (live,true) {
+        (holder,_) => { values=[[2]]; assert(holder[0]==1); assert(live[0]==1) }
     }
 }""", 'LYC326'),
-    ('tuple-match-nested-borrow-after-replace', """struct Borrowed { target:ref i32 }
-func main() {
-    var first=[1]
-    var second=[2]
-    match (Borrowed { target:ref first[0] },(Borrowed { target:ref second[0] },true)) {
-        (_,(holder,_)) => { second=[3]; assert(holder.target==2) }
+    ('tuple-match-nested-borrow-after-replace', """func main() {
+    var first=[[1]]
+    var second=[[2]]; let live=second[0]
+    match (first[0],(live,true)) {
+        (_,(holder,_)) => { second=[[3]]; assert(holder[0]==2); assert(live[0]==2) }
     }
 }""", 'LYC326'),
     ('tuple-match-duplicate', 'func main() { match (1,2) { (x,x) => {} } }', 'LYC304'),
@@ -1724,22 +1719,20 @@ func pick()->Item {
 func run() { let saved=pick(); print("held") }
 func main() { run(); print("done") }
 """, b'onceguardheldBdone'),
-    ('root-binding-borrow-before-replace', """struct Borrowed { target:ref i32 }
-func main() {
-    var values=[1]
-    match (Borrowed { target:ref values[0] },true) {
-        whole => { assert(whole.0.target==1); values=[2] }
+    ('root-binding-borrow-before-replace', """func main() {
+    var values=[[1]]; let live=values[0]
+    match (live,true) {
+        whole => { assert(whole.0[0]==1); assert(live[0]==1); values=[[2]] }
     }
     print("ok")
 }
 """, b'ok'),
 ]
 NEGATIVE_CASES += [
-    ('root-binding-borrow-after-replace', """struct Borrowed { target:ref i32 }
-func main() {
-    var values=[1]
-    match (Borrowed { target:ref values[0] },true) {
-        whole => { values=[2]; assert(whole.0.target==1) }
+    ('root-binding-borrow-after-replace', """func main() {
+    var values=[[1]]; let live=values[0]
+    match (live,true) {
+        whole => { values=[[2]]; assert(whole.0[0]==1); assert(live[0]==1) }
     }
 }
 """, 'LYC326'),
@@ -1899,12 +1892,11 @@ func choose()->Box {
 func use() { let saved=choose(); print("held") }
 func main() { use(); print("done") }
 """, b'heldBdone'),
-    ('match-conditional-borrow-before-replace', """struct Borrowed { target:ref i32 }
-func main() {
-    var values=[1]
-    match (Borrowed { target:ref values[0] },true) { (whole,true) => {
-        assert(whole.target==1)
-        values=[2]
+    ('match-conditional-borrow-before-replace', """func main() {
+    var values=[[1]]; let live=values[0]
+    match (live,true) { (whole,true) => {
+        assert(whole[0]==1); assert(live[0]==1)
+        values=[[2]]
     }; _ => {} }
     print("ok")
 }
@@ -1918,8 +1910,7 @@ func main() { assert(choose(Item(7))==7); assert(choose(Empty)==8); print("ok") 
 """, b'ok'),
 ]
 NEGATIVE_CASES += [
-    ('match-conditional-borrow-after-replace', """struct Borrowed { target:ref i32 }
-func main() { var values=[1]; match (Borrowed { target:ref values[0] },true) { (whole,true) => { values=[2]; assert(whole.target==1) }; _ => {} } }""", 'LYC326'),
+    ('match-conditional-borrow-after-replace', """func main() { var values=[[1]]; let live=values[0]; match (live,true) { (whole,true) => { values=[[2]]; assert(whole[0]==1); assert(live[0]==1) }; _ => {} } }""", 'LYC326'),
     ('match-conditional-immutable', """enum Choice { Empty; Item(value:i32) }
 func main() { let value:Choice=Item(1); match value { Item(number) => { number=2 }; _ => {} } }""", 'LYC308'),
     ('match-conditional-shadowing', """enum Choice { Empty; Item(value:i32) }
@@ -2016,12 +2007,11 @@ func make()->Box {
 func use() { let held=make(); print("held") }
 func main() { use(); print("done") }
 """, b'heldBdone'),
-    ('match-extraction-borrow-before-replace', """struct Borrowed { target:ref i32 }
-func main() {
-    var values=[1]
-    let whole = match (Borrowed { target:ref values[0] },true) { (wholeSelected,true) => { wholeSelected }; _ => { return } }
-    assert(whole.target==1)
-    values=[2]
+    ('match-extraction-borrow-before-replace', """func main() {
+    var values=[[1]]; let live=values[0]
+    let whole = match (live,true) { (wholeSelected,true) => { copy wholeSelected }; _ => { return } }
+    assert(whole[0]==1); assert(live[0]==1)
+    values=[[2]]
     print("ok")
 }
 """, b'ok'),
@@ -2035,8 +2025,7 @@ func main() { assert(choose(Wrapped(Number(7)))==7); assert(choose(Wrapped(Empty
 """, b'ok'),
 ]
 NEGATIVE_CASES += [
-    ('match-extraction-borrow-after-replace', """struct Borrowed { target:ref i32 }
-func main() { var values=[1]; let whole = match (Borrowed { target:ref values[0] },true) { (wholeSelected,true) => { wholeSelected }; _ => { return } }; values=[2]; assert(whole.target==1) }""", 'LYC326'),
+    ('match-extraction-borrow-after-replace', """func main() { var values=[[1]]; let live=values[0]; let whole = match (live,true) { (wholeSelected,true) => { copy wholeSelected }; _ => { return } }; values=[[2]]; assert(whole[0]==1); assert(live[0]==1) }""", 'LYC326'),
     ('match-extraction-immutable', """enum Choice { Empty; Item(value:i32) }
 func main() { let value:Choice=Item(1); let number = match value { Item(numberSelected) => { numberSelected }; _ => { return } }; number=2 }""", 'LYC308'),
     ('match-extraction-shadowing', """enum Choice { Empty; Item(value:i32) }
@@ -2588,7 +2577,7 @@ NEGATIVE_CASES += [
 enum Event { Held(value:Holder); Empty }
 struct Holder { target:ref i32 }
 func main() {}
-""", 'LYC306'),
+""", 'LYC343'),
     ('enum-struct-payload-forward-handle', """
 enum Event { Held(value:Holder); Empty }
 struct Holder { target:Node }
@@ -2640,7 +2629,7 @@ func main() {}
 enum PayloadBox<T> { Value(value:T); Empty }
 struct Packet { target:ref i32 }
 func main() { let value:PayloadBox<Packet> = PayloadBox.Empty }
-""", 'LYC306'),
+""", 'LYC343'),
 ]
 for original_name, new_name, collection in (
     ('enum-cleanup-before-borrow-use', 'enum-struct-payload-cleanup-before-borrow-use', NEGATIVE_CASES),
@@ -2744,7 +2733,7 @@ NEGATIVE_CASES += [
 enum Envelope { Item(value: Hidden | bool) }
 struct Hidden { value:ref i32 }
 func main() {}
-""", "LYC306"),
+""", "LYC343"),
     ("union-struct-payload-signature-handle", r"""
 func inspect(value: Hidden | bool) {}
 struct Hidden { value: Node }
@@ -2755,7 +2744,7 @@ func main() {}
 enum PayloadBox<T> { Value(value:T); Empty }
 struct Hidden { value:ref i32 }
 func main() { let value:PayloadBox<Hidden | bool> = Empty }
-""", "LYC306"),
+""", "LYC343"),
 ]
 # The previous tuple-contained struct gate is deliberately superseded.
 NEGATIVE_CASES[:] = [case for case in NEGATIVE_CASES

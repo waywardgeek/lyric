@@ -28,7 +28,7 @@ class SemanticScope {
     func SemanticScope(self, analysis: SemanticAnalysis, parent: SemanticScope?, owner: SemanticSymbol?)
 }
 
-enum SymbolKind { Type; Template; Interface; Participant; Namespace; Function; Parameter; Local; Class; Struct; Field; }
+enum SymbolKind { Type; Template; Interface; Participant; Namespace; Function; Parameter; Local; Class; Struct; Enum; EnumTemplate; Variant; Field; }
 
 // Access to selected storage is independent of binding mutability and ownership.
 // Reference aliases remain fixed to that storage for their entire lifetime.
@@ -148,8 +148,9 @@ relation relations.HashIndex<SemanticScope:symbols, SemanticSymbol:scope, Sym> o
 // each symbol and can differ from the physical scope for labeled members.
 relation relations.ArrayList<SemanticScope:fields, SemanticSymbol:field_scope> refs
 relation relations.OneToOne<SemanticSymbol:function_scope, SemanticScope:function> owns
-// A class owns its qualified member namespace. Method parameter scopes instead
-// link lexically to globals, so bare field names never enter lexical lookup.
+// Nominal declarations own their qualified namespaces; enum variants own their
+// payload-field namespaces through the same relationship. Method parameter scopes
+// link lexically to globals, so bare fields and variants never enter lexical lookup.
 relation relations.OneToOne<SemanticSymbol:member_scope, SemanticScope:class_owner> owns
 // The member scope owns this method; the class only designates its validated hook.
 // Deleting either symbol automatically detaches this nonowning role.

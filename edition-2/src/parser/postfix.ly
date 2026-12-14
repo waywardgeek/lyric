@@ -231,6 +231,19 @@ func parse_qualified_name(source: SourceFile, var state: ParseState) -> Result<S
     let token = parse_current(source, state)
     parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
     var result = parse_leaf(token, SyntaxKind.Name)
+    if parse_at(source, state, PARSE_LESS) {
+        var before = parse_checkpoint(state)
+        let arguments = parse_expression_generics(source, state)?
+        if arguments != null && parse_at(source, state, PARSE_DOT) {
+            let generic = parse_wrapper(source, state, SyntaxKind.Generic)
+            parse_finish_span(source, state, generic, start)
+            generic.children.append(result)
+            generic.children.append(arguments!)
+            result = generic
+        } else {
+            parse_restore(state, before)
+        }
+    }
     while parse_at(source, state, PARSE_DOT) {
         var saved = parse_checkpoint(state)
         state.index = state.index + 1u64

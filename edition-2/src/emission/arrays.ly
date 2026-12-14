@@ -10,6 +10,20 @@ func emission_pointer(node: IrNode) -> bool {
 func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Result<unit> {
     let kind = node.kind
     let id = node.output_id
+    if kind is BytesEqual {
+        // Compare the saved subject directly with pooled bytes. An empty
+        // array can have a null data pointer; don't pass it to memcmp.
+        match node.literal {
+            Bytes(spelling) => {
+                let label = source.sources.get_parent()!.constants.get(spelling)!.ordinal
+                let array = node.operands.get_first()!.definition.get_parent()!.output_id
+                append_text(output, f"t{id} = t{array}.length == sizeof(c{label}) - 1 && ")
+                append_text(output, f"(!t{array}.length || memcmp(t{array}.data, c{label}, sizeof(c{label}) - 1) == 0);\n")
+                return Result<unit>.Ok(())
+            }
+            _ => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing pattern bytes")) }
+        }
+    }
     if kind is NewArray {
         if node.origin == null {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing allocation site"))
@@ -50,11 +64,11 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
     let holder: IrNode = node.operands.get_first()!.definition.get_parent()!
     let array = holder.semantic_type.get_parent()!
     let place = emission_place(source, holder)
-    if array.kind is Tuple || array.kind is Struct {
+    if array.kind is Tuple || array.kind is Struct || array.kind is Enum || array.kind is Union {
         let name = emission_storage_type(array)
         if kind is Move {
             append_text(output, f"t{id} = {place};\n{place} = ({name}){{0}};\n")
-        } else if kind is DropRecord && node.origin != null {
+        } else if (kind is DropRecord || kind is DropEnum || kind is DropUnion) && node.origin != null {
             append_text(output, f"{name}_drop(&{place}, ")
             emission_site(output, source, node.origin!)
             append_text(output, ");\n")

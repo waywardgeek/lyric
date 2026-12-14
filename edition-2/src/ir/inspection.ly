@@ -116,6 +116,8 @@ func ir_write_type(var output: [u8], program: IrProgram, item: SemanticType) {
         append_text(output, "\"Nullable\",\"scalar\":null")
     } else if item.kind is Tuple {
         append_text(output, "\"Tuple\",\"scalar\":null")
+    } else if item.kind is Union {
+        append_text(output, "\"Union\",\"scalar\":null")
     } else if item.nominal_name != null {
         append_text(output, "\"Nominal\",\"scalar\":null")
     } else {
@@ -158,6 +160,8 @@ func ir_write_scalar(var output: [u8], kind: ScalarKind) {
         ScalarKind.Nullable => { assert(false) }
         ScalarKind.Struct => { assert(false) }
         ScalarKind.Tuple => { assert(false) }
+        ScalarKind.Enum => { assert(false) }
+        ScalarKind.Union => { assert(false) }
     }
 }
 
@@ -268,8 +272,17 @@ func ir_write_node(var output: [u8], program: IrProgram, source: SourceFile, nod
         MembershipRelease => { append_text(output, "\"MembershipRelease\"") }
         NewStruct => { append_text(output, "\"NewStruct\"") }
         NewTuple => { append_text(output, "\"NewTuple\"") }
+        EnumValue => { append_text(output, "\"EnumValue\"") }
+        EnumPayload => { append_text(output, "\"EnumPayload\"") }
+        UnionValue => { append_text(output, "\"UnionValue\"") }
+        UnionIs => { append_text(output, "\"UnionIs\"") }
+        UnionPayload => { append_text(output, "\"UnionPayload\"") }
+        EnumIs => { append_text(output, "\"EnumIs\"") }
+        BytesEqual => { append_text(output, "\"BytesEqual\"") }
         NewArray => { append_text(output, "\"NewArray\"") }
         DropRecord => { append_text(output, "\"DropRecord\"") }
+        DropUnion => { append_text(output, "\"DropUnion\"") }
+        DropEnum => { append_text(output, "\"DropEnum\"") }
         FreeArray => { append_text(output, "\"FreeArray\"") }
         ArrayLength => { append_text(output, "\"ArrayLength\"") }
         ArrayCapacity => { append_text(output, "\"ArrayCapacity\"") }

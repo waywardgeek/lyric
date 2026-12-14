@@ -74,6 +74,7 @@ enum SyntaxKind {
     PatternArguments,
     PatternLiteral,
     PatternName,
+    PatternTyped,
     PatternNegative,
     PatternTuple,
     Patterns,

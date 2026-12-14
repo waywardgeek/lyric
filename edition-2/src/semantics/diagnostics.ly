@@ -82,6 +82,7 @@ func semantic_kind_name(kind: SyntaxKind) -> [u8] {
         PatternArguments => { "PatternArguments" }
         PatternLiteral => { "PatternLiteral" }
         PatternName => { "PatternName" }
+        PatternTyped => { "PatternTyped" }
         PatternNegative => { "PatternNegative" }
         PatternTuple => { "PatternTuple" }
         Patterns => { "Patterns" }

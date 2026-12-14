@@ -51,7 +51,11 @@ func SemanticScope.SemanticScope(self, analysis: SemanticAnalysis, parent: Seman
     }
     if owner != null {
         let symbol = owner!
+        // Nominal declarations and enum variants own qualified namespaces;
+        // callable and initializer owners instead own execution scopes.
         if (symbol.kind is SymbolKind.Class || symbol.kind is SymbolKind.Struct ||
+            symbol.kind is SymbolKind.Enum || symbol.kind is SymbolKind.EnumTemplate ||
+            symbol.kind is SymbolKind.Variant ||
             symbol.kind is SymbolKind.Participant || symbol.kind is SymbolKind.Namespace) {
             symbol.member_scope.insert(self)
         } else {
@@ -116,7 +120,8 @@ func scope_lookup_at(scope: SemanticScope, name: Sym, offset: u64) -> SemanticSy
                 // A destructured leaf identifies the symbol, but visibility
                 // starts only after the whole initializer, just as for a name.
                 var declaration: SyntaxNode = symbol.declaration.get_child()!
-                while !(declaration.kind is SyntaxKind.Binding) {
+                while (!(declaration.kind is SyntaxKind.Binding) &&
+                    !(declaration.kind is SyntaxKind.Patterns)) {
                     declaration = declaration.parent.get_parent()!
                 }
                 let end = declaration.span.start.offset + declaration.span.byte_length

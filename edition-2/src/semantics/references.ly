@@ -34,6 +34,17 @@ func semantic_acquired_node(source: SourceFile, node: SyntaxNode) -> SyntaxNode 
     return semantic_unwrap(plain)
 }
 
+func semantic_match_slot(symbol: SemanticSymbol) -> bool {
+    // A pattern owns a copy, but its binding cannot be replaced through ref.
+    if symbol.kind is SymbolKind.Local {
+        let block = symbol.scope.get_parent()!.block.get_child()
+        if block != null && block!.kind is SyntaxKind.MatchArm {
+            return true
+        }
+    }
+    return false
+}
+
 // A fixed aggregate binding selects storage. Replacing its contents is a
 // storage write, not a change of binding. Check read-only permission separately.
 func semantic_single_assignment(symbol: SemanticSymbol) -> bool {
@@ -75,7 +86,7 @@ func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
     }
     if mode is Acquisition.Ref && plain.kind is SyntaxKind.Name {
         let symbol = plain.binding.get_child()!.symbol.get_parent()!
-        if semantic_single_assignment(symbol) {
+        if semantic_single_assignment(symbol) || semantic_match_slot(symbol) {
             let spelling = symbol.name.get_name()
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 semantic_position(source, plain), 308u32,
@@ -96,7 +107,7 @@ func semantic_fresh_aggregate(source: SourceFile, node: SyntaxNode) -> bool {
     if (plain.kind is SyntaxKind.Array || plain.kind is SyntaxKind.String
         || plain.kind is SyntaxKind.Tuple || plain.kind is SyntaxKind.Record
         || plain.kind is SyntaxKind.Call || plain.kind is SyntaxKind.If
-        || plain.kind is SyntaxKind.MatchType) {
+        || plain.kind is SyntaxKind.MatchType || plain.kind is SyntaxKind.Match) {
         return true
     }
     return plain.kind is SyntaxKind.Unary && semantic_text(source, plain, "copy")

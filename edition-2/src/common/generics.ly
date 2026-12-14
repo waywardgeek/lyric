@@ -17,9 +17,9 @@ class GenericSpecialization {
 }
 
 // Discovery order also serves as the growing body queue. Lookup stays on
-// the template. A private declaration scope keeps the callable out of lookup
+// the template. A private declaration scope keeps the concrete symbol out of lookup
 // in the source program; the body must see the original template by name.
 relation relations.HashIndex<SemanticSymbol:instances, GenericSpecialization:template, TypeKey> owns
 relation relations.TailLinked<SemanticAnalysis:instances, GenericSpecialization:discovery> owns
 relation relations.DoublyLinkedList<GenericSpecialization:owned_scopes, SemanticScope:instance> owns
-relation relations.OneToOne<GenericSpecialization:callable, SemanticSymbol:specialization> refs
+relation relations.OneToOne<GenericSpecialization:declaration, SemanticSymbol:specialization> refs

@@ -5,7 +5,8 @@ func ir_matches_release(actual: IrKind, t: SemanticType) -> bool {
     let expected = ir_release_kind(t)
     return ((expected is FreeArray && actual is FreeArray) ||
         (expected is Unref && actual is Unref) ||
-        (expected is DropRecord && actual is DropRecord))
+        (expected is DropRecord && actual is DropRecord) ||
+        (expected is DropEnum && actual is DropEnum) || (expected is DropUnion && actual is DropUnion))
 }
 
 func ir_clear_types(program: IrProgram) {
@@ -43,7 +44,10 @@ func ir_validate_program(program: IrProgram) -> Result<unit> {
         while selected != null {
             let symbol: SemanticSymbol = selected!
             let body = symbol.ir_body.get_child()
-            if (!(symbol.kind is SymbolKind.Template || symbol.kind is SymbolKind.Interface) &&
+            // Source ownership also records templates and specialized enums.
+            // Only executable declarations require a lowered body.
+            if ((symbol.kind is SymbolKind.Function || symbol.kind is SymbolKind.Class ||
+                symbol.kind is SymbolKind.Field) &&
                 (body == null || body!.program.get_parent() != program)) {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing IR function"))
             }

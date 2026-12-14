@@ -51,7 +51,19 @@ func ir_restore_selection(node: IrNode, invalid: bool) {
     }
 }
 
-enum IrStorageStep { Enter, ElseArm, Join, Backedge, Repeat, Leave, Mutate, Clear }
+// If the miss yields the tested value unchanged, it can only yield false.
+// Prove the immediate consumer from execution and operands, never source labels.
+func ir_guard_pair(control: IrNode, miss: IrNode) -> bool {
+    let next = control.parent.get_next()
+    if next == null || !(next!.kind is If) || next!.operands.get_first()!.definition.get_parent() != control {
+        return false
+    }
+    let exit = miss.children.get_first()!
+    return (exit == miss.children.get_last() && exit.kind is Yield &&
+        exit.operands.get_first()!.definition.get_parent() == control.operands.get_first()!.definition.get_parent())
+}
+
+enum IrStorageStep { Enter, Guard, ElseArm, Join, Backedge, Repeat, Leave, Mutate, Clear }
 
 // A focused walk tracks whether this one cause has occurred since each
 // address was captured. Never chase operands of unexecuted definitions.
@@ -69,6 +81,23 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                     dead: node.object_dead, joined_dead: false, back_dead: false,
                     unavailable: node.unavailable, joined_unavailable: false, back_unavailable: false
                 })
+            }
+            Guard => {
+                // The current path is the miss, and joined describes the hit.
+                // Reuse this frame: the next Else sees both, Then only the hit.
+                let frame_slot = node.storage_frames[index]
+                let hit = copy frame_slot
+                node.storage_frames[index] = IrStorageFrame {
+                    active: hit.active, incoming: node.storage_invalid || hit.joined, joined: false, backedge: false,
+                    occupied: node.occupied || hit.joined_occupied, joined_occupied: false, back_occupied: false,
+                    dead: node.object_dead || hit.joined_dead, joined_dead: false, back_dead: false,
+                    unavailable: node.unavailable || hit.joined_unavailable, joined_unavailable: false, back_unavailable: false
+                }
+                node.object_dead = hit.joined_dead
+                node.unavailable = hit.joined_unavailable
+                node.occupied = hit.joined_occupied
+                node.storage_active = hit.active
+                ir_restore_selection(node, hit.joined)
             }
             ElseArm => {
                 node.object_dead = node.storage_frames[index].dead
@@ -353,7 +382,7 @@ func ir_occupancy(node: IrNode) {
         node.occupied = symbol == null || symbol!.parameter_function.get_parent() != null
     } else if node.kind is Borrow {
         node.occupied = node.operands.get_first() == null
-    } else if node.kind is NewArray || node.kind is NewTuple || node.kind is NewStruct {
+    } else if node.kind is NewArray || node.kind is NewTuple || node.kind is NewStruct || node.kind is EnumValue || node.kind is UnionValue {
         node.occupied = false
         var current = node.operands.get_first()
         while current != null {
@@ -444,7 +473,7 @@ func ir_object_inputs(function: IrFunction, node: IrNode) -> Result<unit> {
         let value = input.definition.get_parent()!
         let kind = value.semantic_type.get_parent()!.kind
         // A later argument can destroy a captured object even if its handle is optional.
-        if value.result is Value && !(kind is Class || kind is Nullable || semantic_aggregate(kind)) {
+        if value.result is Value && !(kind is Class || kind is Nullable || kind is Enum || kind is Union || semantic_aggregate(kind)) {
             continue
         }
         var depth = 0u64
@@ -452,7 +481,7 @@ func ir_object_inputs(function: IrFunction, node: IrNode) -> Result<unit> {
         // Empty cleanup is harmless. Whole stores initialize even through
         // aliases. An indexed store still needs its containing array.
         if !(root.kind is SelectField) && ir_whole_slot(root, value, depth) {
-            if node.kind is DropRecord || node.kind is FreeArray || node.kind is Unref {
+            if node.kind is DropRecord || node.kind is DropEnum || node.kind is DropUnion || node.kind is FreeArray || node.kind is Unref {
                 if ir_owner(root) { root.unavailable = true }
                 continue
             }
@@ -677,14 +706,14 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
         // The attachment, not the parameter slot, can be the last owner.
         let child = node.operands.get_first()!.definition.get_parent()!
         ir_release_effects(function, node, focus, local, child.semantic_type.get_parent()!)?
-    } else if (node.kind is Unref || node.kind is DropRecord || node.kind is FreeArray ||
+    } else if (node.kind is Unref || node.kind is DropRecord || node.kind is DropEnum || node.kind is DropUnion || node.kind is FreeArray ||
         node.kind is ArrayResize || node.kind is ArrayTruncate) {
         let holder = node.operands.get_first()!.definition.get_parent()!
         var depth = 0u64
         let root = ir_storage_root(holder, depth)
         if root.occupied {
             if (ir_whole_slot(root, holder, depth) &&
-                (node.kind is DropRecord || node.kind is FreeArray || node.kind is Unref)) {
+                (node.kind is DropRecord || node.kind is DropEnum || node.kind is DropUnion || node.kind is FreeArray || node.kind is Unref)) {
                 root.occupied = false
             }
             ir_release_effects(function, node, focus, local, holder.semantic_type.get_parent()!)?
@@ -692,7 +721,7 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
     }
     // Establish the result after applying effects to earlier values.
     if local { node.object_dead = false }
-    if (node.kind is DropRecord || node.kind is FreeArray || node.kind is ArrayReserve || node.kind is ArrayResize ||
+    if (node.kind is DropRecord || node.kind is DropEnum || node.kind is DropUnion || node.kind is FreeArray || node.kind is ArrayReserve || node.kind is ArrayResize ||
         node.kind is ArrayTruncate || node.kind is ArrayPush) {
         let address = node.operands.get_first()!.definition.get_parent()!
         if local {
@@ -745,6 +774,15 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) 
             }
             let top = len(frames) - 1u64
             let control: IrNode = frames[top].control
+            if (tracking && continuing && frames[top].continues && region.role is Else &&
+                ir_guard_pair(control, region)) {
+                ir_storage_step(function, IrStorageStep.Guard, top)
+                let branch = control.parent.get_next()!
+                frames[top] = IrLifetimeFrame { control: branch, continues: false }
+                region = branch.children.get_first()!
+                cursor = region.children.get_first()
+                continue
+            }
             if tracking && continuing {
                 if control.kind is While && !(region.role is Condition) {
                     ir_storage_step(function, IrStorageStep.Backedge, top)

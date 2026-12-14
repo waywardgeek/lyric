@@ -4,7 +4,7 @@ alias std.relations as relations
 // Type kinds, including canonical arrays and nominal identities. Element identity lives in the
 // maintained element relationship, not in a spelling or a numeric type ID.
 enum ScalarKind {
-    Unit; Bool; I8; I16; I32; I64; U8; U16; U32; U64; F32; F64; Array; Class; Tuple; Struct; Nullable
+    Unit; Bool; I8; I16; I32; I64; U8; U16; U32; U64; F32; F64; Array; Class; Tuple; Struct; Nullable; Enum; Union
 }
 
 // Value-only lookup key, computed before allocating a permanent type. The tag
@@ -15,7 +15,7 @@ struct TypeKey {
     tag: u64,
     element: SemanticType?,
     nominal: SemanticType?,
-    // Temporary ordered lookup input, never kept on a published type.
+    // Temporary component lookup input, never kept on a published type.
     parts: [SemanticType],
     pub func get_hash(self) -> u64
 }
@@ -30,6 +30,11 @@ create_only class SemanticType {
     // Temporary layout extension. Linked types are active or complete until
     // the declaration pass clears both the path flag and cleanup membership.
     layout_active: bool
+    // Temporary union extension. Cleared before lookup and after each key comparison.
+    union_member: bool
+    // Only union types read by the current semantic check need an audit.
+    // The permanent table also contains types from retired compilations.
+    audit_union: bool
     // Temporary C emission extension. Set in inline definition order;
     // valid only until ir_clear_types detaches this record from output_types.
     output_managed: bool
@@ -65,14 +70,15 @@ func semantic_has_array(element: SemanticType) -> bool
 relation relations.LinkedList<SemanticType:wrappers, SemanticType:element> refs
 // Distinct positions can have the same target. Both relationships are permanent.
 create_only class SemanticTypeComponent {
-    func SemanticTypeComponent(self, tuple_type: SemanticType, target: SemanticType)
+    func SemanticTypeComponent(self, container: SemanticType, target: SemanticType)
 }
-relation relations.ArrayList<SemanticType:components, SemanticTypeComponent:tuple_type> refs
+relation relations.ArrayList<SemanticType:components, SemanticTypeComponent:container> refs
 relation relations.LinkedList<SemanticType:component_uses, SemanticTypeComponent:target> refs
 func semantic_type_tag(kind: ScalarKind) -> u64
 func semantic_type_key(kind: ScalarKind) -> TypeKey
 // Null for a malformed key or foreign component. No permanent changes on refusal.
 func canonical_tuple(table: CanonicalTypes, key: TypeKey) -> SemanticType?
+func canonical_union(table: CanonicalTypes, key: TypeKey) -> SemanticType?
 
 // Value-like integer payload: absent or a sign and a full u64 magnitude. This
 // represents signed minima without overflowing an intermediate signed integer.
@@ -97,6 +103,8 @@ value class SemanticFact {
     semantic_type: SemanticType
     category: ValueCategory
     integer: IntegerConstant
+    // Checked truth value for a boolean pattern literal.
+    boolean_pattern: bool
     // Selected storage permission, independent of type and ownership.
     read_only_storage: bool
     array_operation: ArrayOperation
@@ -128,6 +136,9 @@ func semantic_release_classes(t: SemanticType, classes: [SemanticSymbol])
 // retains its capacity; no query retains membership after returning.
 relation relations.ArrayList<CanonicalTypes:query_types, SemanticType:query_table> refs
 // Positions are permanent for tuples and declaration-owned for structs.
+// Derive the nonzero runtime tag from the variant's live declaration order.
+// Zero is reserved for cleanup-empty storage, never a source-level default.
+func semantic_variant_tag(variant: SemanticSymbol) -> u64
 func semantic_part_count(record: SemanticType) -> u64
 func semantic_part(record: SemanticType, index: u64) -> SemanticType
 func semantic_definition_order(program: IrProgram, order: [SemanticType])
@@ -138,6 +149,11 @@ func semantic_float(kind: ScalarKind) -> bool
 func semantic_represents(kind: ScalarKind, value: IntegerConstant) -> bool
 func semantic_same_class(left: SemanticType, right: SemanticType) -> bool
 // Widening is lossless for every value, not just a particular literal.
+func semantic_union_index(domain: SemanticType, selected: SemanticType) -> u64
+// Returns the component count for no candidate or ambiguous injection.
+func semantic_union_injection(domain: SemanticType, actual: SemanticType) -> u64
+func semantic_union_storage(domain: SemanticType) -> bool
+func semantic_injection_variant(actual: SemanticType, expected: SemanticType) -> SemanticSymbol?
 func semantic_can_widen(source: SemanticType, destination: SemanticType) -> bool
 // Choose an operand type that contains the other; never invent a third type.
 func semantic_arithmetic_type(left: SemanticType, right: SemanticType) -> SemanticType?

@@ -79,6 +79,7 @@ func syntax_kind_name(kind: SyntaxKind) -> [u8] {
         SyntaxKind.PatternArguments => { return "pattern-arguments"; }
         SyntaxKind.PatternLiteral => { return "pattern-literal"; }
         SyntaxKind.PatternName => { return "pattern-name"; }
+        SyntaxKind.PatternTyped => { return "pattern-typed"; }
         SyntaxKind.PatternNegative => { return "pattern-negative"; }
         SyntaxKind.PatternTuple => { return "pattern-tuple"; }
         SyntaxKind.Patterns => { return "patterns"; }
