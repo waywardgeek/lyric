@@ -376,6 +376,10 @@ allocation effects that the same program must respect in SoA.
 
 ## Required safety audit
 
+The [Edition 2 implementation audit](notes/ch14-safety.md) maps the actual
+checker, lowering and runtime paths to verified receipts and explicit limits.
+It is separate from the historical Edition 1 reconstruction evidence above.
+
 The central milestone of this chapter is single-threaded memory safety for the
 supported safe subset, not merely completion of its patches. Assuming correct
 compiler/runtime and trusted relationship algorithms, accepted programs must access
