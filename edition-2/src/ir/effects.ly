@@ -1188,6 +1188,9 @@ func ir_has_interior(function: IrFunction) -> bool {
 }
 
 func ir_crosses_backing(node: IrNode) -> bool {
+    if node.kind is Borrow {
+        return ir_buffer_lease(node)
+    }
     return node.kind is SelectIndex || ir_traversal_range(node)
 }
 

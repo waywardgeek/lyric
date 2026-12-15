@@ -34,10 +34,13 @@ func parse_parameter_type(source: SourceFile, var state: ParseState,
     return Result<SyntaxNode>.Ok(prefix)
 }
 
+enum FunctionContext { Top; Member; Operation }
+
 // Signature children follow source grammar order. The function draft retains
 // its completed signature and body; only the file root publishes it afterward.
 func parse_function(source: SourceFile, var state: ParseState,
-    operation: bool) -> Result<SyntaxNode> {
+    context: FunctionContext) -> Result<SyntaxNode> {
+    let operation = context is Operation
     let start = parse_position(source, state)
     let function = parse_wrapper(source, state, SyntaxKind.Function)
     var modifier: SyntaxNode? = null
@@ -62,6 +65,17 @@ func parse_function(source: SourceFile, var state: ParseState,
             modifier!.children.append(parse_leaf(abi, SyntaxKind.String))
             state.index = state.index + 1u64
         }
+    }
+    // Only a top-level foreign prefix can introduce an incomplete type.
+    // Keep the name first and the ABI on the modifier, as for functions.
+    if external && context is Top && parse_take(source, state, "opaque") {
+        let identifier = parse_current(source, state)
+        parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
+        function.kind = SyntaxKind.Opaque
+        function.children.append(parse_leaf(identifier, SyntaxKind.Name))
+        function.children.append(modifier!)
+        parse_finish_span(source, state, function, start)
+        return Result<SyntaxNode>.Ok(function)
     }
     parse_expect(source, state, FUN_WORD)?
     let name = parse_qualified_name(source, state)?
@@ -170,7 +184,11 @@ func parse_function_ahead(source: SourceFile, var state: ParseState) -> bool {
     if parse_at(source, state, FUN_WORD) {
         return true
     }
+    if parse_at(source, state, FUN_EXTERN) {
+        return !parse_followed_by(source, state, PARSE_COLON)
+    }
     if (!parse_at(source, state, FUN_SAFE)
+        && !parse_at(source, state, FUN_FFI)
         && !parse_at(source, state, FUN_FINAL)) {
         return false
     }

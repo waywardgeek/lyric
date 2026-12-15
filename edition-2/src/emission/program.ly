@@ -9,10 +9,20 @@ func emission_program(compilation: Compilation, var output: [u8]) -> Result<unit
 }
 
 func emission_checked(compilation: Compilation, var output: [u8]) -> Result<unit> {
+    var header: [u8] = []
+    return emission_native(compilation, output, header, false)
+}
+
+func emission_native(compilation: Compilation, var output: [u8], var header: [u8], header_only: bool) -> Result<unit> {
     output.truncate(0u64)
     let program = compilation.analysis.get_child()!.ir.get_child()!
     ir_labels(program, false)
-    let result = emission_translation_unit(compilation, output)
+    emission_header(compilation, header)
+    if header_only {
+        ir_labels(program, true)
+        return Result<unit>.Ok(())
+    }
+    let result = emission_translation_unit(compilation, output, header)
     ir_labels(program, true)
     // Unused globals have no IR user to clear their temporary output label.
     for binding in emission_globals(program) {
@@ -21,13 +31,134 @@ func emission_checked(compilation: Compilation, var output: [u8]) -> Result<unit
     match result {
         Ok(value) => { return Result<unit>.Ok(()) }
         Err(error) => {
+            header.truncate(0u64)
             output.truncate(0u64)
             return Result<unit>.Err(error)
         }
     }
 }
 
-func emission_translation_unit(compilation: Compilation, var output: [u8]) -> Result<unit> {
+// Escape even underscore: an encoded byte never aliases literal input.
+func emission_escape_name(var output: [u8], bytes: [u8]) {
+    let digits = "0123456789abcdef"
+    for byte in bytes {
+        if ((byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8) ||
+            (byte >= 48u8 && byte <= 57u8)) {
+            output.push(byte)
+        } else {
+            output.push(95u8)
+            output.push(digits[byte / 16u8])
+            output.push(digits[byte % 16u8])
+        }
+    }
+}
+
+func emission_native_type(t: SemanticType) -> [u8] {
+    if t.kind is ScalarKind.Unit { return "void" }
+    if !(t.kind is Struct || t.kind is Opaque) { return emission_c_type(t.kind) }
+    let owner: SemanticSymbol = t.class_symbol.get_child()!
+    let scope = owner.scope.get_parent()!
+    let group: SemanticPackage = scope.logical_package.get_parent()!
+    var name = "ly_native_"
+    emission_escape_name(name, group.name.get_name())
+    append_text(name, "__")
+    emission_escape_name(name, owner.name.get_name())
+    return name
+}
+
+// Discover the public prefix before private storage enters output_types.
+// Append nested records while walking the growing list, then define leaves first.
+func emission_header(compilation: Compilation, var header: [u8]) {
+    header.truncate(0u64)
+    append_text(header, "#ifndef LYRIC_NATIVE_H\n#define LYRIC_NATIVE_H\n#include <stdint.h>\n")
+    var prototypes: [u8] = []
+    emission_externals(compilation, header, prototypes)
+    let program = compilation.analysis.get_child()!.ir.get_child()!
+    var index = 0u64
+    while index < program.output_types.get_length() {
+        let record = program.output_types.get_at(index)
+        var field = 0u64
+        while field < semantic_part_count(record) {
+            emission_record(program, semantic_part(record, field))
+            field += 1u64
+        }
+        index += 1u64
+    }
+    var order: [SemanticType] = []
+    semantic_definition_order(program, order)
+    for record in order {
+        let name = emission_native_type(record)
+        append_text(header, f"typedef struct {name} {{\n")
+        var field = 0u64
+        while field < semantic_part_count(record) {
+            let part = emission_native_type(semantic_part(record, field))
+            append_text(header, f"    {part} item{field};\n")
+            field += 1u64
+        }
+        append_text(header, f"}} {name};\n")
+    }
+    append_text(header, prototypes)
+    append_text(header, "#endif\n")
+}
+
+// Signatures include unused imports; no Lyric IR body is created for them.
+func emission_external_type(var header: [u8], t: SemanticType) -> [u8] {
+    if !(t.kind is NativePointer) {
+        return emission_native_type(t)
+    }
+    let element = t.element.get_parent()!
+    let name = emission_native_type(element)
+    if element.kind is Opaque {
+        // Keep the tag at file scope. C11 permits identical typedefs.
+        append_text(header, f"typedef struct {name} {name};\n")
+    }
+    return f"{name} *"
+}
+
+func emission_externals(compilation: Compilation, var header: [u8], var output: [u8]) {
+    let program = compilation.analysis.get_child()!.ir.get_child()!
+    var current = compilation.source_files.get_first()
+    while current != null {
+        let source: SourceFile = current!
+        current = source.sources.get_next()
+        var selected = source.body_owners.get_first()
+        while selected != null {
+            let symbol: SemanticSymbol = selected!
+            selected = symbol.declaring_source.get_next()
+            if semantic_foreign(symbol) {
+                emission_record(program, symbol.semantic_type!)
+                let result = emission_external_type(header, symbol.semantic_type!)
+                let name = symbol.name.get_name()
+                append_text(output, f"extern {result} {name}(")
+                var parameter = symbol.parameters.get_first()
+                if parameter == null {
+                    append_text(output, "void")
+                }
+                while parameter != null {
+                    let formal: SemanticSymbol = parameter!
+                    if formal.semantic_type!.kind is ScalarKind.Array {
+                        if formal.read_only_storage {
+                            append_text(output, "const ")
+                        }
+                        append_text(output, "uint8_t *, uint64_t")
+                    } else {
+                        emission_record(program, formal.semantic_type!)
+                        append_text(output, emission_external_type(header, formal.semantic_type!))
+                    }
+                    parameter = formal.parameter_function.get_next()
+                    if parameter != null {
+                        append_text(output, ", ")
+                    }
+                }
+                append_text(output, ");\n")
+            }
+        }
+    }
+}
+
+func emission_translation_unit(compilation: Compilation, var output: [u8], header: [u8]) -> Result<unit> {
+    let shared = compilation.analysis.get_child()!.ir.get_child()!.output_types.get_length()
+    append_text(output, header)
     emission_prepare(compilation)
     emission_runtime(output, compilation.unsafe_mode)
     var constant: EmissionConstant? = compilation.constants.get_first()
@@ -60,7 +191,7 @@ func emission_translation_unit(compilation: Compilation, var output: [u8]) -> Re
             }
         }
     }
-    emission_records(program, output)
+    emission_records(program, output, shared)
     for binding in emission_globals(program) {
         let storage = emission_storage_type(binding.semantic_type!)
         append_text(output, f"static {storage} g{binding.output_id};\n")
@@ -265,6 +396,8 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         return Result<unit>.Ok(())
     } else if kind is NewObject || kind is DestroyObject || kind is ReclaimObject || kind is Ref || kind is Unref || kind is MembershipRetain || kind is MembershipRelease {
         return emission_object(output, source, node)
+    } else if kind is NullPointer {
+        append_text(output, f"t{id} = NULL;\n")
     } else if kind is NullHandle {
         append_text(output, f"t{id} = 0;\n")
     } else if kind is WrapNullable || kind is UnwrapNullable {
@@ -292,13 +425,13 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         let place = emission_place(source, receiver)
         let field = node.symbol.get_parent()!
         let index = field.field_scope.get_index()
-        append_text(output, f"t{id} = &({place}).f{index};\n")
+        append_text(output, f"t{id} = &({place}).item{index};\n")
     } else if kind is SelectTuple {
         let receiver: IrNode = node.operands.get_first()!.definition.get_parent()!
         let place = emission_place(source, receiver)
         match node.literal {
             Integer(negative, index) => {
-                append_text(output, f"t{id} = &({place}).f{index};\n")
+                append_text(output, f"t{id} = &({place}).item{index};\n")
             }
             default => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing tuple position")) }
         }
@@ -353,7 +486,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
             let status: IrNode = node.operands.get_first()!.definition.get_parent()!
             var site: [u8] = []
             emission_site(site, source, node.origin!)
-            append_text(output, f"if (!t{status.output_id}.f0) ly_fail(\"LYR015\", {site}, \"Result.Err requires a non-OK status\");\n")
+            append_text(output, f"if (!t{status.output_id}.item0) ly_fail(\"LYR015\", {site}, \"Result.Err requires a non-OK status\");\n")
         }
         // Inputs already ran in source order. Initialize the payload before
         // publishing its tag; zero remains the internal empty-holder state.
@@ -377,15 +510,24 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         while input != null {
             let slot: IrOperand = input!
             let item: IrNode = slot.definition.get_parent()!
-            append_text(output, f"t{id}.f{index} = t{item.output_id};\n")
+            append_text(output, f"t{id}.item{index} = t{item.output_id};\n")
             index += 1u64
             input = slot.consumer.get_next()
         }
     } else if kind is Call || kind is CallInitializer {
         let target = node.symbol.get_parent()!
-        append_text(output, f"t{id} = ")
+        let external = semantic_foreign(target)
+        let no_value = external && target.semantic_type!.kind is ScalarKind.Unit
+        if !no_value {
+            append_text(output, f"t{id} = ")
+        }
         if target.builtin is None {
-            append_text(output, f"f{target.output_id}(")
+            if external {
+                append_text(output, target.name.get_name())
+                append_text(output, "(")
+            } else {
+                append_text(output, f"f{target.output_id}(")
+            }
             var input = node.operands.get_first()
             while input != null {
                 let slot: IrOperand = input!
@@ -393,10 +535,19 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
                 if slot != node.operands.get_first() {
                     append_text(output, ", ")
                 }
-                if argument.kind is Local {
-                    output.push(38u8)
+                if external {
+                    let place = emission_place(source, argument)
+                    if argument.semantic_type.get_parent()!.kind is ScalarKind.Array {
+                        append_text(output, f"({place}).data, ({place}).length")
+                    } else {
+                        append_text(output, place)
+                    }
+                } else {
+                    if argument.kind is Local {
+                        output.push(38u8)
+                    }
+                    append_text(output, f"t{argument.output_id}")
                 }
-                append_text(output, f"t{argument.output_id}")
                 input = slot.consumer.get_next()
             }
         } else {
@@ -414,6 +565,9 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
             emission_site(output, source, node.origin!)
         }
         append_text(output, ");\n")
+        if no_value {
+            append_text(output, f"t{id} = (ly_unit){{0}};\n")
+        }
     } else if kind is Unary || kind is Binary || kind is Convert {
         append_text(output, f"t{id} = ")
         emission_numeric(output, source, node)?

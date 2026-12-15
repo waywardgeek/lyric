@@ -4,7 +4,10 @@ import "common"
 // Discover every record, including those behind array descriptors.
 // Membership fixes its C name before we visit its dependencies.
 func emission_record(program: IrProgram, selected: SemanticType) {
-    let root = semantic_array_leaf(selected)
+    var root = semantic_array_leaf(selected)
+    if root.kind is NativePointer {
+        root = root.element.get_parent()!
+    }
     if (root.kind is Tuple || root.kind is Struct || root.kind is Enum || root.kind is Union) && root.type_output.get_parent() == null {
         program.output_types.append(root)
     }
@@ -87,7 +90,7 @@ func emission_record_operations(var output: [u8], record: SemanticType) {
     append_text(output, f"static inline {name} {name}_copy({name} value, ly_site site) {{\n")
     var field = 0u64
     while field < semantic_part_count(record) {
-        emission_copy_part(output, semantic_part(record, field), f"value.f{field}", "site")
+        emission_copy_part(output, semantic_part(record, field), f"value.item{field}", "site")
         field += 1u64
     }
     append_text(output, "    return value;\n}\n")
@@ -95,7 +98,7 @@ func emission_record_operations(var output: [u8], record: SemanticType) {
     append_text(output, f"    {name} value = *holder;\n    *holder = ({name}){{0}};\n")
     field = 0u64
     while field < semantic_part_count(record) {
-        emission_drop_part(output, semantic_part(record, field), f"value.f{field}")
+        emission_drop_part(output, semantic_part(record, field), f"value.item{field}")
         field += 1u64
     }
     append_text(output, "}\n")
@@ -159,8 +162,14 @@ func emission_tagged_operations(var output: [u8], record: SemanticType) {
     append_text(output, "    default: break;\n    }\n}\n")
 }
 
-func emission_records(program: IrProgram, var output: [u8]) {
+func emission_records(program: IrProgram, var output: [u8], shared: u64) {
     var index = 0u64
+    // An alias, not a second C layout, for each header definition.
+    while index < shared {
+        let name = emission_native_type(program.output_types.get_at(index))
+        append_text(output, f"typedef {name} ly_t{index};\n")
+        index += 1u64
+    }
     while index < program.output_types.get_length() {
         let record = program.output_types.get_at(index)
         append_text(output, f"typedef struct ly_t{index} ly_t{index};\n")
@@ -193,70 +202,76 @@ func emission_records(program: IrProgram, var output: [u8]) {
     index = 0u64
     while index < len(order) {
         let record: SemanticType = order[index]
-        let name = emission_storage_type(record)
-        append_text(output, f"struct {name} {{\n")
-        if record.kind is Enum {
-            append_text(output, "    uint64_t tag;\n    union {\n")
-            let owner = record.class_symbol.get_child()!
-            var tag = 0u64
-            var variant = owner.declaration.get_first()!.children.get_first()
-            while variant != null {
-                let syntax: SyntaxNode = variant!
-                variant = syntax.parent.get_next()
-                if syntax.kind is SyntaxKind.Variant {
-                    let symbol = syntax.declared_symbol.get_parent()!
-                    tag += 1u64
-                    let fields = symbol.member_scope.get_child()!
-                    append_text(output, "        struct {\n")
-                    if fields.fields.get_length() == 0u64 {
-                        append_text(output, "            uint8_t unused;\n")
-                    }
-                    var field = 0u64
-                    while field < fields.fields.get_length() {
-                        let part = fields.fields.get_at(field).semantic_type!
-                        if emission_managed(part) {
-                            record.output_managed = true
-                        }
-                        let spelling = emission_storage_type(part)
-                        append_text(output, f"            {spelling} f{field};\n")
-                        field += 1u64
-                    }
-                    append_text(output, f"        }} v{tag};\n")
-                }
-            }
-            append_text(output, "    } payload;\n};\n")
-        } else if record.kind is Union {
-            append_text(output, "    uint64_t tag;\n    union {\n")
-            var position = 0u64
-            while position < semantic_part_count(record) {
-                let component = semantic_part(record, position)
-                if emission_managed(component) {
-                    record.output_managed = true
-                }
-                let spelling = emission_storage_type(component)
-                append_text(output, f"        {spelling} f{position};\n")
-                position += 1u64
-            }
-            append_text(output, "    } payload;\n};\n")
-        } else {
-            let count = semantic_part_count(record)
-            if count == 0u64 {
-                // C11 has no empty record. This byte has no source-level field.
-                append_text(output, "    uint8_t unused;\n")
-            }
-            var field = 0u64
-            while field < count {
-                let part = semantic_part(record, field)
-                if emission_managed(part) {
-                    record.output_managed = true
-                }
-                let spelling = emission_storage_type(part)
-                append_text(output, f"    {spelling} f{field};\n")
-                field += 1u64
-            }
-            append_text(output, "};\n")
+        if record.type_output.get_index() >= shared {
+            emission_define_record(record, output)
         }
         index += 1u64
+    }
+}
+
+func emission_define_record(record: SemanticType, var output: [u8]) {
+    let name = emission_storage_type(record)
+    append_text(output, f"struct {name} {{\n")
+    if record.kind is Enum {
+        append_text(output, "    uint64_t tag;\n    union {\n")
+        let owner = record.class_symbol.get_child()!
+        var tag = 0u64
+        var variant = owner.declaration.get_first()!.children.get_first()
+        while variant != null {
+            let syntax: SyntaxNode = variant!
+            variant = syntax.parent.get_next()
+            if syntax.kind is SyntaxKind.Variant {
+                let symbol = syntax.declared_symbol.get_parent()!
+                tag += 1u64
+                let fields = symbol.member_scope.get_child()!
+                append_text(output, "        struct {\n")
+                if fields.fields.get_length() == 0u64 {
+                    append_text(output, "            uint8_t unused;\n")
+                }
+                var field = 0u64
+                while field < fields.fields.get_length() {
+                    let part = fields.fields.get_at(field).semantic_type!
+                    if emission_managed(part) {
+                        record.output_managed = true
+                    }
+                    let spelling = emission_storage_type(part)
+                    append_text(output, f"            {spelling} f{field};\n")
+                    field += 1u64
+                }
+                append_text(output, f"        }} v{tag};\n")
+            }
+        }
+        append_text(output, "    } payload;\n};\n")
+    } else if record.kind is Union {
+        append_text(output, "    uint64_t tag;\n    union {\n")
+        var position = 0u64
+        while position < semantic_part_count(record) {
+            let component = semantic_part(record, position)
+            if emission_managed(component) {
+                record.output_managed = true
+            }
+            let spelling = emission_storage_type(component)
+            append_text(output, f"        {spelling} f{position};\n")
+            position += 1u64
+        }
+        append_text(output, "    } payload;\n};\n")
+    } else {
+        let count = semantic_part_count(record)
+        if count == 0u64 {
+            // C11 has no empty record. This byte has no source-level field.
+            append_text(output, "    uint8_t unused;\n")
+        }
+        var field = 0u64
+        while field < count {
+            let part = semantic_part(record, field)
+            if emission_managed(part) {
+                record.output_managed = true
+            }
+            let spelling = emission_storage_type(part)
+            append_text(output, f"    {spelling} item{field};\n")
+            field += 1u64
+        }
+        append_text(output, "};\n")
     }
 }
 
@@ -293,7 +308,7 @@ func emission_record_default(var output: [u8], record: SemanticType) {
     } else {
         while field < semantic_part_count(record) {
             let initial = emission_default(semantic_part(record, field))
-            append_text(output, f"    value.f{field} = {initial};\n")
+            append_text(output, f"    value.item{field} = {initial};\n")
             field += 1u64
         }
     }

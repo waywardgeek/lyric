@@ -117,12 +117,12 @@ func parse_aggregate_body(source: SourceFile, var state: ParseState,
             member = parse_fragment(source, state)?
         } else if in_participant && (parse_at(source, state, RELATION_ADD) ||
             parse_at(source, state, RELATION_REMOVE)) && parse_followed_by(source, state, FUN_WORD) {
-            member = parse_function(source, state, true)?
+            member = parse_function(source, state, FunctionContext.Operation)?
         } else if parse_function_ahead(source, state) {
             if is_interface && !parse_at(source, state, FUN_WORD) {
                 return Result<SyntaxNode>.Err(parse_failure(source, state))
             }
-            member = parse_function(source, state, false)?
+            member = parse_function(source, state, FunctionContext.Member)?
         } else if !is_interface && parse_identifier(source, state) {
             let field_token = parse_current(source, state)
             state.index = state.index + 1u64

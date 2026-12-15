@@ -95,7 +95,10 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
         let value = last.output_id
         let element = array.element.get_parent()!
         let c_type = emission_storage_type(element)
-        if kind is SelectIndex {
+        if kind is SelectNative {
+            // The wrapper, not an array descriptor, guarantees extent and lifetime.
+            append_text(output, f"t{id} = &({place})[t{value}];\n")
+        } else if kind is SelectIndex {
             append_text(output, f"t{id} = &(({c_type} *){place}.data)[ly_array_index({place}, (uint64_t)t{value}, ")
             let signed = semantic_signed(last.semantic_type.get_parent()!.kind)
             append_text(output, if signed { f"t{value} < 0" } else { "false" })
@@ -144,7 +147,7 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
                     append_text(output, f"if (t{value} > {place}.length) ly_fail(\"LYR011\", ")
                     emission_site(output, source, node.origin!)
                     append_text(output, ", \"array element has no default value\");\n")
-                } else if kind is ArrayResize && (element.kind is Tuple || element.kind is Struct || element.kind is Enum) {
+                } else if kind is ArrayResize && (element.kind is Tuple || element.kind is Struct || element.kind is Enum || element.kind is NativePointer) {
                     // Reserve may relocate the backing. Fill the new suffix before
                     // publishing length, including dirty slots left by truncate.
                     let initial = emission_default(element)

@@ -95,7 +95,8 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
         let booleans = (left_type.kind is ScalarKind.Bool) && (right_type.kind is ScalarKind.Bool)
         let integers = (semantic_integer_width(left_type.kind) != 0u64 &&
             semantic_integer_width(right_type.kind) != 0u64)
-        let identity = equality && semantic_same_class(left_type, right_type)
+        let identity = equality && (semantic_same_class(left_type, right_type) ||
+            (left_type.kind is ScalarKind.NativePointer && left_type == right_type))
         if !(integers || (equality && booleans) || identity) {
             if (left_type.kind is ScalarKind.Class || left_type.kind is ScalarKind.Nullable ||
                 right_type.kind is ScalarKind.Class || right_type.kind is ScalarKind.Nullable) {

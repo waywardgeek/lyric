@@ -1,18 +1,18 @@
 [
   {
     "id": "const-ref-parameter",
-    "source": "func inspect(bytes:const ref [u8]) {}",
+    "source": "extern \"C\" func inspect(bytes:const ref [u8])",
     "accept": true
   },
   {
     "id": "const-ref-acquisition",
-    "source": "func f() { let bytes = [1u8]; let view = const ref bytes; inspect(const ref view) }",
+    "source": "func f() { let bytes = [1u8]; let view = bytes; inspect(const ref view) }",
     "accept": true
   },
   {
     "id": "const-ref-typed-alias",
     "source": "func f() { let view:const ref [u8] = const ref bytes }",
-    "accept": true
+    "accept": false
   },
   {
     "id": "const-ref-header-call",
@@ -22,7 +22,7 @@
   {
     "id": "const-ref-header-prefix",
     "source": "func f() { if const ref flag {} }",
-    "accept": true
+    "accept": false
   },
   {
     "id": "const-contextual-name",
@@ -31,7 +31,7 @@
   },
   {
     "id": "const-ref-missing-type",
-    "source": "func inspect(bytes:const ref) {}",
+    "source": "extern \"C\" func inspect(bytes:const ref)",
     "accept": false
   },
   {

@@ -112,6 +112,8 @@ func ir_write_type(var output: [u8], program: IrProgram, item: SemanticType) {
     append_text(output, ",\"kind\":")
     if item.kind is Array {
         append_text(output, "\"Array\",\"scalar\":null")
+    } else if item.kind is NativePointer {
+        append_text(output, "\"NativePointer\",\"scalar\":null")
     } else if item.kind is Nullable {
         append_text(output, "\"Nullable\",\"scalar\":null")
     } else if item.kind is Tuple {
@@ -162,6 +164,8 @@ func ir_write_scalar(var output: [u8], kind: ScalarKind) {
         ScalarKind.Tuple => { assert(false) }
         ScalarKind.Enum => { assert(false) }
         ScalarKind.Union => { assert(false) }
+        ScalarKind.Opaque => { assert(false) }
+        ScalarKind.NativePointer => { assert(false) }
     }
 }
 
@@ -252,6 +256,7 @@ func ir_write_node(var output: [u8], program: IrProgram, source: SourceFile, nod
         SelectStruct => { append_text(output, "\"SelectStruct\"") }
         SelectTuple => { append_text(output, "\"SelectTuple\"") }
         SelectIndex => { append_text(output, "\"SelectIndex\"") }
+        SelectNative => { append_text(output, "\"SelectNative\"") }
         Load => { append_text(output, "\"Load\"") }
         Store => { append_text(output, "\"Store\"") }
         CallInitializer => { append_text(output, "\"CallInitializer\"") }
@@ -260,6 +265,7 @@ func ir_write_node(var output: [u8], program: IrProgram, source: SourceFile, nod
         Binary => { append_text(output, "\"Binary\"") }
         Convert => { append_text(output, "\"Convert\"") }
         NullHandle => { append_text(output, "\"NullHandle\"") }
+        NullPointer => { append_text(output, "\"NullPointer\"") }
         WrapNullable => { append_text(output, "\"WrapNullable\"") }
         UnwrapNullable => { append_text(output, "\"UnwrapNullable\"") }
         Copy => { append_text(output, "\"Copy\"") }

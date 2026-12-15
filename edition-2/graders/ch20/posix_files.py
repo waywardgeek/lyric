@@ -46,20 +46,20 @@ ffi func finish_replacement()->i32 { return native_finish_replacement() }
 
 func read_and_close()->Status {
     let path = "binary.dat"
-    let file = open_file(const ref path)?
+    let file = open_file(path)?
     let alias = file
     let forbidden = "no"
-    match file.write_once(const ref forbidden) {
+    match file.write_once(forbidden) {
         Ok(unexpected_write) => { assert(false) }
         Err(error) => {
-            match (const ref error).code() {
+            match error.code() {
                 InvalidArgument => { }
                 _ => { assert(false) }
             }
         }
     }
     var bytes:[u8] = [9u8, 9u8, 9u8, 9u8, 9u8]
-    let count = file.read(ref bytes)?
+    let count = file.read(bytes)?
     assert(count == 3)
     assert(bytes[0] == 65u8)
     assert(bytes[1] == 0u8)
@@ -67,17 +67,17 @@ func read_and_close()->Status {
     // A short read leaves the unused tail unchanged.
     assert(bytes[3] == 9u8)
     assert(bytes[4] == 9u8)
-    let eof = alias.read(ref bytes)?
+    let eof = alias.read(bytes)?
     assert(eof == 0)
     var empty:[u8] = []
-    let zero = file.read(ref empty)?
+    let zero = file.read(empty)?
     assert(zero == 0)
     file.close()?
     alias.close()?
-    match alias.read(ref bytes) {
+    match alias.read(bytes) {
         Ok(unexpected_count) => { assert(false) }
         Err(error) => {
-            match (const ref error).code() {
+            match error.code() {
                 FailedPrecondition => { }
                 _ => { assert(false) }
             }
@@ -90,7 +90,7 @@ func read_and_close()->Status {
 
 func automatic_close(before:i32)->Status {
     let path = "binary.dat"
-    let file = open_file(const ref path)?
+    let file = open_file(path)?
     assert(open_count() == before + 1)
     // No explicit close: last counted owner must finalize on return.
     return Status.ok()
@@ -98,28 +98,28 @@ func automatic_close(before:i32)->Status {
 
 func create_exclusive()->Status {
     let fresh = "created.dat"
-    let file = create_file(const ref fresh)?
+    let file = create_file(fresh)?
     let bytes:[u8] = [65u8, 0u8, 255u8]
-    let written = file.write_once(const ref bytes)?
+    let written = file.write_once(bytes)?
     assert(written == 3)
     let empty:[u8] = []
-    let zero = file.write_once(const ref empty)?
+    let zero = file.write_once(empty)?
     assert(zero == 0)
     file.close()?
-    match file.write_once(const ref bytes) {
+    match file.write_once(bytes) {
         Ok(unexpected_write) => { assert(false) }
         Err(error) => {
-            match (const ref error).code() {
+            match error.code() {
                 FailedPrecondition => { }
                 _ => { assert(false) }
             }
         }
     }
     let existing = "binary.dat"
-    match create_file(const ref existing) {
+    match create_file(existing) {
         Ok(unexpected_file) => { assert(false) }
         Err(error) => {
-            match (const ref error).code() {
+            match error.code() {
                 AlreadyExists => { }
                 _ => { assert(false) }
             }
@@ -130,20 +130,20 @@ func create_exclusive()->Status {
 
 func rejected_paths() {
     let missing = "does-not-exist"
-    match open_file(const ref missing) {
+    match open_file(missing) {
         Ok(file) => { assert(false) }
         Err(error) => {
-            match (const ref error).code() {
+            match error.code() {
                 NotFound => { }
                 _ => { assert(false) }
             }
         }
     }
     let embedded:[u8] = [98u8, 0u8, 120u8]
-    match open_file(const ref embedded) {
+    match open_file(embedded) {
         Ok(file) => { assert(false) }
         Err(error) => {
-            match (const ref error).code() {
+            match error.code() {
                 InvalidArgument => { }
                 _ => { assert(false) }
             }
@@ -155,15 +155,15 @@ func main() {
     let before = open_count()
     assert(before < 250)
     let read_status = read_and_close()
-    assert((const ref read_status).is_ok())
+    assert(read_status.is_ok())
     assert(open_count() == before + 1)
     assert(finish_replacement() == 1)
     assert(open_count() == before)
     let cleanup_status = automatic_close(before)
-    assert((const ref cleanup_status).is_ok())
+    assert(cleanup_status.is_ok())
     assert(open_count() == before)
     let create_status = create_exclusive()
-    assert((const ref create_status).is_ok())
+    assert(create_status.is_ok())
     assert(open_count() == before)
     rejected_paths()
     assert(open_count() == before)

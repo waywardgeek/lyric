@@ -17,7 +17,7 @@ CASES = [
     ("opaque-body-missing", """
         func update(var value:i32);
         func use() { var value=1; update(value) }
-    """, "LYC342: Missing function implementation."),
+    """, "LYC342: A callable declaration requires exactly one body."),
 ]
 
 if __name__ == "__main__":

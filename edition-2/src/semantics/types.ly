@@ -28,6 +28,8 @@ func semantic_type_tag(kind: ScalarKind) -> u64 {
         ScalarKind.Nullable => { return 16u64 }
         ScalarKind.Enum => { return 17u64 }
         ScalarKind.Union => { return 18u64 }
+        ScalarKind.Opaque => { return 19u64 }
+        ScalarKind.NativePointer => { return 20u64 }
     }
 }
 
@@ -128,13 +130,36 @@ func SemanticType.SemanticType(self, table: CanonicalTypes, kind: ScalarKind,
 func canonical_type(table: CanonicalTypes, kind: ScalarKind) -> SemanticType {
     assert(!(kind is ScalarKind.Nullable) && !(kind is ScalarKind.Array) && !(kind is ScalarKind.Class) &&
         !(kind is ScalarKind.Struct) && !(kind is ScalarKind.Tuple) && !(kind is ScalarKind.Enum) &&
-        !(kind is ScalarKind.Union))
+        !(kind is ScalarKind.Union) && !(kind is ScalarKind.Opaque) && !(kind is ScalarKind.NativePointer))
     let key = semantic_type_key(kind)
     let existing = table.entries.get(key)
     if existing != null {
         return existing!
     }
     return SemanticType(table, kind, key, null)
+}
+
+func canonical_pointer(analysis: SemanticAnalysis, element: SemanticType) -> SemanticType? {
+    // Identity is permanent. Authority to use a nominal pointee comes from
+    // its current declaration, even when a wrapper is already interned.
+    let program = analysis.compilation.get_parent()
+    if program == null || program!.types.get_parent() != element.table.get_parent() {
+        return null
+    }
+    if element.kind is ScalarKind.Opaque || element.kind is ScalarKind.Struct {
+        let declaration = element.class_symbol.get_child()
+        if declaration == null {
+            return null
+        }
+        let scope = declaration!.scope.get_parent()
+        if scope == null || scope!.analysis.get_parent() != analysis {
+            return null
+        }
+    } else if semantic_integer_width(element.kind) == 0u64 {
+        return null
+    }
+    // Field compatibility is checked after all forward declarations bind.
+    return semantic_wrapper(element, ScalarKind.NativePointer)
 }
 
 func canonical_array(element: SemanticType) -> SemanticType {
@@ -157,7 +182,7 @@ func semantic_has_array(element: SemanticType) -> bool {
 }
 
 func semantic_wrapper(element: SemanticType, kind: ScalarKind) -> SemanticType {
-    assert(kind is ScalarKind.Array || (kind is ScalarKind.Nullable && element.kind is ScalarKind.Class))
+    assert(kind is ScalarKind.Array || kind is ScalarKind.NativePointer || (kind is ScalarKind.Nullable && element.kind is ScalarKind.Class))
     let table = element.table.get_parent()!
     var key = semantic_type_key(kind)
     key.element = element
@@ -241,7 +266,9 @@ func canonical_nominal(table: CanonicalTypes, declaration: SyntaxNode,
     }
     // A declaration is the uniqueness check: different declarations with the
     // same spelling deliberately allocate distinct permanent identities.
-    let kind = if declaration.kind is SyntaxKind.Struct {
+    let kind = if declaration.kind is SyntaxKind.Opaque {
+        ScalarKind.Opaque
+    } else if declaration.kind is SyntaxKind.Struct {
         ScalarKind.Struct
     } else if declaration.kind is SyntaxKind.Enum {
         ScalarKind.Enum
@@ -274,7 +301,19 @@ func semantic_array_leaf(t: SemanticType) -> SemanticType {
     return leaf
 }
 
-enum ContentQuery { Owned; Ordinary; Counted; Releases; CallsUser; MissingDefault }
+enum ContentQuery { Owned; Ordinary; Counted; Releases; CallsUser; MissingDefault; NonNative }
+
+// Layout has already rejected inline cycles. Check every distinct field
+// type, including unit placeholders for prohibited stored references.
+func semantic_native_value(t: SemanticType) -> bool {
+    if t.kind is NativePointer {
+        return true
+    }
+    if t.kind is Struct {
+        return !semantic_contents(t, ContentQuery.NonNative, null, [])
+    }
+    return semantic_integer_width(t.kind) != 0u64
+}
 
 // A tuple lacks a default if any inline component lacks one. Walk distinct
 // canonical types, not every path through repeated pairs like (a, a).
@@ -296,7 +335,11 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
     while cursor < table.query_types.get_length() && !found {
         let current = table.query_types.get_at(cursor)
         cursor += 1u64
-        if query is MissingDefault && (current.kind is Class || current.kind is Union) {
+        if query is NonNative && !(current.kind is Struct) {
+            found = semantic_integer_width(current.kind) == 0u64
+        } else if query is NonNative && semantic_part_count(current) == 0u64 {
+            found = true
+        } else if query is MissingDefault && (current.kind is Class || current.kind is Union) {
             found = true
         } else if current.kind is Array || current.kind is Nullable {
             // Both default to empty. Only arrays own backing storage;
@@ -697,6 +740,8 @@ func semantic_scalar_name(kind: ScalarKind) -> [u8] {
         Nullable => { "nullable" }
         Enum => { "enum" }
         Union => { "union" }
+        Opaque => { "opaque" }
+        NativePointer => { "ptr" }
     }
 }
 
@@ -736,7 +781,7 @@ func semantic_type_name(semantic_type: SemanticType) -> [u8] {
         return semantic_type.nominal_name!.get_name()
     }
     if !(semantic_type.kind is ScalarKind.Array || semantic_type.kind is ScalarKind.Tuple ||
-        semantic_type.kind is ScalarKind.Nullable) {
+        semantic_type.kind is ScalarKind.Nullable || semantic_type.kind is ScalarKind.NativePointer) {
         return semantic_scalar_name(semantic_type.kind)
     }
     var result: [u8] = []
@@ -754,7 +799,21 @@ func semantic_type_name(semantic_type: SemanticType) -> [u8] {
             pending.push(first)
             cursor = first.target.get_parent()!
         } else {
-            let name = if current.kind is ScalarKind.Nullable {
+            // Supported pointees are named or integral, never another wrapper.
+            let name = if current.kind is ScalarKind.NativePointer {
+                let element = current.element.get_parent()!
+                var spelling = "ptr<"
+                let inner = if element.nominal_name != null {
+                    element.nominal_name!.get_name()
+                } else {
+                    semantic_scalar_name(element.kind)
+                }
+                for byte in inner {
+                    spelling.push(byte)
+                }
+                spelling.push(62u8)
+                spelling
+            } else if current.kind is ScalarKind.Nullable {
                 var spelling = current.element.get_parent()!.nominal_name!.get_name()
                 spelling.push(63u8)
                 spelling

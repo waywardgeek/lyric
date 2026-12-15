@@ -4,8 +4,8 @@ alias std.relations as relations
 // Structured execution. A field Place resolves its storage at use, unlike an Address. Yield completes a region, not a function.
 enum IrKind {
     Region, If, While, Scope, Leave, Return, Yield,
-    Constant, Local, Global, Borrow, AddressOf, SelectIndex, SelectTuple, SelectStruct, SelectField, Load, Store, Call, CallInitializer, NewObject, DestroyObject, ReclaimObject,
-    Unary, Binary, Convert, NullHandle, WrapNullable, UnwrapNullable,
+    Constant, Local, Global, Borrow, AddressOf, SelectIndex, SelectNative, SelectTuple, SelectStruct, SelectField, Load, Store, Call, CallInitializer, NewObject, DestroyObject, ReclaimObject,
+    Unary, Binary, Convert, NullHandle, NullPointer, WrapNullable, UnwrapNullable,
     Copy, Move, Ref, Unref, MembershipRetain, MembershipRelease, NewTuple, NewStruct, EnumValue, EnumIs, EnumPayload,
     UnionValue, UnionIs, UnionPayload, DropRecord, DropEnum, DropUnion, NewArray, BytesEqual, FreeArray,
     ArrayLength, ArrayCapacity, ArrayReserve, ArrayResize, ArrayTruncate, ArrayPush

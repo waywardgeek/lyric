@@ -4,7 +4,7 @@ alias std.relations as relations
 // Type kinds, including canonical arrays and nominal identities. Element identity lives in the
 // maintained element relationship, not in a spelling or a numeric type ID.
 enum ScalarKind {
-    Unit; Bool; I8; I16; I32; I64; U8; U16; U32; U64; F32; F64; Array; Class; Tuple; Struct; Nullable; Enum; Union
+    Unit; Bool; I8; I16; I32; I64; U8; U16; U32; U64; F32; F64; Array; Class; Tuple; Struct; Nullable; Enum; Union; Opaque; NativePointer
 }
 
 // Value-only lookup key, computed before allocating a permanent type. The tag
@@ -56,6 +56,8 @@ relation relations.LinkedList<CanonicalTypes:compilations, Compilation:types> ow
 // Lookup compares the complete key and creates exactly once on a miss.
 func canonical_type(table: CanonicalTypes, kind: ScalarKind) -> SemanticType
 // Canonical arrays share element identity, including string == [u8].
+func canonical_pointer(analysis: SemanticAnalysis, element: SemanticType) -> SemanticType?
+
 func canonical_array(element: SemanticType) -> SemanticType
 // Reuse the identity saved on surviving declaration syntax. Only a new
 // declaration allocates a nominal identity; no syntax or symbol is retained.

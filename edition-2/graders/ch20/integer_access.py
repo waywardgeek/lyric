@@ -98,7 +98,7 @@ int32_t verify_selection(void) {
              "LYC321", "trusted ffi body"),
             ("ordinary-write", "func write(p:ptr<i32>) { p[0] = 1; }",
              "LYC321", "trusted ffi body"),
-            ("checked-reference", "ffi func borrow(p:ptr<i32>) { let r = ref p[0]; }",
+            ("checked-reference", "ffi func borrow(p:ptr<i32>) { take(p[0]); }\nfunc take(var slot:i32) {}",
              "LYC323", "native pointer"),
         ]
         for name, text, code, message in rejections:

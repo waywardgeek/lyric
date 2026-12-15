@@ -72,6 +72,7 @@ func syntax_kind_name(kind: SyntaxKind) -> [u8] {
         SyntaxKind.Modifier => { return "modifier"; }
         SyntaxKind.Name => { return "name"; }
         SyntaxKind.OptionalType => { return "optional-type"; }
+        SyntaxKind.Opaque => { return "opaque"; }
         SyntaxKind.Parameter => { return "parameter"; }
         SyntaxKind.Parameters => { return "parameters"; }
         SyntaxKind.PatternArguments => { return "pattern-arguments"; }

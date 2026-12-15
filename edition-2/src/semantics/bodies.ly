@@ -1195,9 +1195,12 @@ func semantic_function_body(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode) -> Result<unit> {
     let function = declaration.declared_symbol.get_parent()!
     let body = semantic_body(function)
+    if semantic_foreign(function) {
+        return Result<unit>.Ok(())
+    }
     if body == null {
         return Result<unit>.Err(semantic_error(analysis, source,
-            declaration.span.start, 342u32, "Missing function implementation."))
+            declaration.span.start, 342u32, "A callable declaration requires exactly one body."))
     }
     // Only a checked consumption supplies a consumer for the yield site.
     if semantic_generator(source, declaration) {
@@ -1236,20 +1239,37 @@ func semantic_function_body(analysis: SemanticAnalysis, source: SourceFile,
 
 // Early refusal can leave incomplete declarations. Clear marks in that case
 // without dereferencing their fields. Finish the sweep even on an audit error.
-func semantic_finish_unions(analysis: SemanticAnalysis, completed: bool) -> Result<unit> {
+func semantic_finish_types(analysis: SemanticAnalysis, completed: bool) -> Result<unit> {
     let compilation = analysis.compilation.get_parent()!
     let table = compilation.types.get_parent()!
     var pending = table.entries.get_first()
+    var bad_pointee: SemanticSymbol? = null
     var problem: SemanticType? = null
     while pending != null {
         let domain: SemanticType = pending!
         pending = domain.table.get_next()
+        // Forward declarations now have complete fields. A shared type table
+        // may also contain wrappers from a different or retired analysis.
+        if completed && bad_pointee == null && domain.kind is NativePointer {
+            let element = domain.element.get_parent()!
+            if (element.kind is Struct && canonical_pointer(analysis, element) == domain &&
+                !semantic_native_value(element)) {
+                bad_pointee = element.class_symbol.get_child()
+            }
+        }
         if domain.audit_union {
             domain.audit_union = false
             if completed && problem == null {
                 problem = semantic_union_problem(domain, true)
             }
         }
+    }
+    if bad_pointee != null {
+        let owner = bad_pointee!
+        let source = owner.declaring_source.get_parent()!
+        let site = owner.declaration.get_first()!
+        return Result<unit>.Err(semantic_error(analysis, source, site.span.start,
+            306u32, "A native pointer requires a plain-data record pointee."))
     }
     if problem != null {
         let declaration = problem!.class_symbol.get_child()
@@ -1268,7 +1288,7 @@ func semantic_finish_unions(analysis: SemanticAnalysis, completed: bool) -> Resu
 func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit> {
     let checked = semantic_check_sources(analysis, executable)
     let errors = semantic_finish_errors(analysis, checked is Ok)
-    semantic_finish_unions(analysis, checked is Ok)?
+    semantic_finish_types(analysis, checked is Ok)?
     errors?
     checked?
     ir_program(analysis)?

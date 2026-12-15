@@ -77,8 +77,8 @@ int32_t verify_packets(void) {
         cases = [
             ("ordinary-read", "func read(resource:ptr<Packet>) -> Packet { return resource[0]; }", "LYC321", "trusted ffi"),
             ("ordinary-field-write", "func write(resource:ptr<Packet>) { resource[0].tag = 1; }", "LYC321", "trusted ffi"),
-            ("whole-borrow", "ffi func borrow(resource:ptr<Packet>) { let location = ref resource[0]; }", "LYC323", "native"),
-            ("nested-borrow", "ffi func borrow(resource:ptr<Packet>) { let location = ref resource[0].pair.signed; }", "LYC323", "native"),
+            ("whole-borrow", "ffi func borrow(resource:ptr<Packet>) { take(resource[0]); }\nfunc take(var slot:Packet) {}", "LYC323", "native"),
+            ("nested-borrow", "ffi func borrow(resource:ptr<Packet>) { take(resource[0].pair.signed); }\nfunc take(var slot:i16) {}", "LYC323", "native"),
         ]
         for name, body, code, text in cases:
             source.write_text(declarations + body + "\n", encoding="utf-8")

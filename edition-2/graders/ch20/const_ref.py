@@ -11,78 +11,54 @@ import sys
 import tempfile
 
 
-POSITIVE = [
-    ("generic-const", "func inspect<T>(item:const ref T)->T { return item }\nfunc f()->u8 { let n:u8 = 7; return inspect(const ref n) }"),
-    ("split-const", "func inspect(item:const ref u8)->u8\nfunc inspect(item:const ref u8)->u8 { return item }\nfunc f()->u8 { let n:u8 = 7; return inspect(const ref n) }"),
-    ("immutable-array", """
-func first(bytes:const ref [u8])->u8 { return bytes[0]; }
-func exercise()->u8 {
-    let storage:[u8] = [65];
-    let bytes = const ref storage;
-    return first(const ref bytes);
-}
-"""),
-    ("const-forwarding", """
-func first(bytes:const ref [u8])->u8 { return bytes[0]; }
-func relay(bytes:const ref [u8])->u8 {
-    let view = const ref bytes;
-    return first(const ref view);
-}
-"""),
-    ("writable-to-const", """
-func first(bytes:const ref [u8])->u8 { return bytes[0]; }
-func relay(bytes:ref [u8])->u8 { return first(ref bytes); }
-"""),
-]
-
-
-# The parameter contract supplies permission for plain ref call arguments.
-# Keep the earlier explicit const-ref cases as compatibility checks.
-POSITIVE += [
-    (name + "-plain-ref", source.replace("(const ref ", "(ref "))
-    for name, source in list(POSITIVE)
-]
+# Keep the generic and split contracts ordinary. Only the final foreign
+# call uses a marker; both spellings borrow with the formal's permission.
+POSITIVE = []
+for marker, suffix in [("const ref", ""), ("ref", "-plain-ref")]:
+    for name, source in [
+        ("generic-const", "func inspect<T>(const item:T)->T { return item }\nfunc f()->u8 { let n:u8 = 7; return inspect(n) }"),
+        ("split-const", "func inspect(const item:u8)->u8\nfunc inspect(const item:u8)->u8 { return item }\nfunc f()->u8 { let n:u8 = 7; return inspect(n) }"),
+        ("immutable-array", "func f(const storage:[u8])->u8 { let bytes = storage; return first(bytes) }"),
+        ("const-forwarding", "func relay(const bytes:[u8])->u8 { let view = bytes; return first(view) }"),
+        ("writable-to-const", "func relay(var bytes:[u8])->u8 { return first(bytes) }"),
+    ]:
+        prefix = ('extern "C" func read_byte(input:const ref [u8])->u8\n'
+                  f'ffi func first(const bytes:[u8])->u8 {{ return read_byte({marker} bytes) }}\n')
+        POSITIVE.append((name + suffix, prefix + source))
 POSITIVE.append(("immutable-field", """
 struct Input { bytes:[u8] }
-func first(bytes:const ref [u8])->u8 { return bytes[0] }
-func f()->u8 {
-    let storage = Input { bytes:[65] };
-    let input = const ref storage;
-    return first(ref input.bytes);
+func first(const bytes:[u8])->u8 { return bytes[0] }
+func f(const storage:Input)->u8 {
+    let input = storage;
+    return first(input.bytes);
 }
 """))
 
-# Permission failures must be diagnosed, not accepted or reported as crashes.
-NEGATIVE = {
-    "const-field-deferred": ("struct View { item:const ref u8 }", "LYC306"),
-    "generic-split-mode": ("func inspect<T>(item:const ref T)->T\nfunc inspect<T>(item:T)->T { return item }", "LYC342"),
-    "later-growth": (
-        "func grow(bytes:ref [u8])->u8 { bytes.resize(9); return 0 }\n"
-        "func use(item:const ref u8, ignored:u8)->u8 { return item }\n"
-        "func f()->u8 { var bytes:[u8] = [7]; return use(const ref bytes[0], grow(ref bytes)) }", "LYC326"),
-    "plain-ref-later-growth": (
-        "func grow(bytes:ref [u8])->u8 { bytes.resize(9); return 0 }\n"
-        "func use(item:const ref u8, ignored:u8)->u8 { return item }\n"
-        "func f()->u8 { var bytes:[u8] = [7]; return use(ref bytes[0], grow(ref bytes)) }", "LYC326"),
-    "immutable-to-writable": (
-        "func sink(bytes:ref [u8]) {}\n"
-        "func f() { let storage:[u8] = [7]; let bytes = const ref storage; sink(ref bytes) }", "LYC308"),
-    "element-write": ("func f(bytes:const ref [u8]) { bytes[0] = 7 }", "LYC308"),
-    "resize": ("func f(bytes:const ref [u8]) { bytes.resize(2) }", "LYC308"),
-    "derived-writable-alias": (
-        "func f(bytes:const ref [u8]) { let item = ref bytes[0] }", "LYC308"),
-    "forward-const-as-writable": (
-        "func sink(bytes:ref [u8]) {}\n"
-        "func f(bytes:const ref [u8]) { sink(const ref bytes) }", "LYC325"),
-    "reacquire-writable": (
-        "func sink(bytes:ref [u8]) {}\n"
-        "func f(bytes:const ref [u8]) { sink(ref bytes) }", "LYC308"),
-    "annotated-escalation": (
-        "func f(bytes:const ref [u8]) { let alias:ref [u8] = const ref bytes }", "LYC325"),
-    "alias-write": (
-        "func f(bytes:const ref [u8]) { let alias = const ref bytes; alias[0] = 9 }", "LYC308"),
-}
+# A scalar const argument is now a snapshot, not a lease. Select the
+# actual byte backing before evaluating the argument which grows it.
+def growth(marker):
+    return ('extern "C" func use(item:const ref [u8], ignored:u8)->u8\n'
+            'func grow(var bytes:[u8])->u8 { bytes.resize(9); return 0 }\n'
+            'ffi func f()->u8 { var bytes:[u8] = [7]; return use(' + marker + ' bytes, grow(bytes)) }')
 
+
+WRITE = 'extern "C" func sink(bytes:ref [u8])\n'
+NEGATIVE = {
+    # Chapter 10 rejects the field alone with LYC343. It also disqualifies
+    # the entire record from use as a native value, before checking bodies.
+    "const-field-deferred": ('struct View { item:const ref u8 }\nextern "C" func send(view:View)', "LYC306"),
+    "generic-split-mode": ("func inspect<T>(const item:T)->T\nfunc inspect<T>(item:T)->T { return item }", "LYC342"),
+    "later-growth": (growth("const ref"), "LYC326"),
+    "plain-ref-later-growth": (growth("ref"), "LYC326"),
+    "immutable-to-writable": (WRITE + "ffi func f(const storage:[u8]) { let bytes = storage; sink(ref bytes) }", "LYC308"),
+    "element-write": ("func f(const bytes:[u8]) { bytes[0] = 7 }", "LYC308"),
+    "resize": ("func f(const bytes:[u8]) { bytes.resize(2) }", "LYC308"),
+    "derived-writable-alias": (WRITE + "ffi func f(const rows:[[u8]]) { sink(ref rows[0]) }", "LYC308"),
+    "forward-const-as-writable": (WRITE + "ffi func f(const bytes:[u8]) { sink(const ref bytes) }", "LYC325"),
+    "reacquire-writable": (WRITE + "ffi func f(const bytes:[u8]) { sink(ref bytes) }", "LYC308"),
+    "annotated-escalation": (WRITE + "ffi func f(const bytes:[u8]) { let alias:[u8] = bytes; sink(const ref alias) }", "LYC325"),
+    "alias-write": ("func f(const bytes:[u8]) { let alias = bytes; alias[0] = 9 }", "LYC308"),
+}
 
 
 # Const references observe original storage; explicit copies remain snapshots.
@@ -98,26 +74,26 @@ int32_t const_alias(const uint8_t *view, uint64_t view_count,
 
 EXECUTION = """
 extern "C" func const_alias(view:const ref [u8], writable:ref [u8])->i32
-ffi func native_view(view:const ref [u8], writable:ref [u8])->i32 {
+ffi func native_view(const view: [u8], var writable: [u8])->i32 {
     return const_alias(ref view, ref writable);
 }
-func inspect<T>(item:const ref T)->T { return item; }
-func observe(view:const ref [u8], writable:ref [u8])->u8 {
+func inspect<T>(const item: T)->T { return item; }
+func observe(const view: [u8], var writable: [u8])->u8 {
     writable[0] = 91;
-    let alias = const ref view;
+    let alias = view;
     return alias[0];
 }
-func snapshot(value:[u8], writable:ref [u8])->u8 {
+func snapshot(value:[u8], var writable: [u8])->u8 {
     writable[0] = 42;
     return value[0];
 }
 func main() {
     var bytes:[u8] = [65];
-    if observe(ref bytes, ref bytes) != 91 { println("bad borrow"); }
-    if snapshot(copy bytes, ref bytes) != 91 { println("bad snapshot"); }
+    if observe(bytes, bytes) != 91 { println("bad borrow"); }
+    if snapshot(copy bytes, bytes) != 91 { println("bad snapshot"); }
     if bytes[0] != 42 { println("bad write"); }
-    if inspect(ref bytes[0]) != 42 { println("bad generic"); }
-    if native_view(ref bytes, ref bytes) != 1 { println("bad native borrow"); }
+    if inspect(bytes[0]) != 42 { println("bad generic"); }
+    if native_view(bytes, bytes) != 1 { println("bad native borrow"); }
     println("const references");
 }
 """

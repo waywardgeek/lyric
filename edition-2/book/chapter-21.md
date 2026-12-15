@@ -8,11 +8,11 @@
 
 ## The shared vocabulary
 
-**`SemanticType`** remains the analysis-owned canonical description of a type.
-This chapter adds the `NativePointer` kind. Its `Element` is its pointee, and the
-pointee records its native-pointer dependents. Those are reciprocal semantic
-links, not runtime resource ownership. Retiring a pointee invalidates dependent
-pointer types; retiring a pointer type does not close a directory or free C memory.
+**`SemanticType`** is a permanent canonical identity. A `NativePointer` type
+links to its pointee through `element`; the reverse `wrappers` list includes
+arrays as well as pointers. These are type dependencies, not runtime ownership.
+An analysis owns the declaration symbol, not the type. Retiring that analysis
+detaches the nominal type’s `class_symbol` link. It never frees C memory.
 
 **An opaque declaration** names an incomplete native resource type. It has nominal
 identity and ordinary module visibility, but no Lyric value layout, fields, or
@@ -144,12 +144,27 @@ structs. Arrays, references, managed handles, empty structs, and pointer-bearing
 structs are not in this by-value subset. A type being legal in ordinary Lyric
 storage does not make it an ABI value.
 
-Generate a shared header from the same declarations used by C emission. Include
-only native-signature-reachable compatible definitions and prototypes; do not
-publish runtime array descriptors or private object layouts. Give shared structs
-unambiguous stable C names derived from package and declaration identity, escaping
-name bytes so distinct Lyric names cannot collide. Preserve field order and use
-the generated field names in adapters.
+A foreign struct argument is a **value at its turn**, unlike an ordinary
+borrowed struct parameter. Suppose `item.number` is 7 and `update(item)`
+changes it to 9 and returns 9. C must see 7 and 9 in `observe(item, update(item))`.
+Saving the address and passing `*address` by value at the final C call gave
+9 and 9. In `LowerStep.Input`, follow the formal's `parameter_function` link.
+For a foreign struct, keep an existing value or emit a typed `Load` now, before
+scheduling the next argument. No owned payload needs duplication. Use the same
+`ir_native_record_input` predicate in storage classification so call validation
+requires a value, not an address. During signature checking mark that formal
+read-only with respect to caller storage. Otherwise passing a `const` record
+fails the ordinary writable-borrow check before lowering can take its snapshot.
+Don't apply this rule to borrowed bytes.
+
+Generate a shared header from the same declarations used by C emission. Discover
+records from every native signature, including unused imports, before registering
+private storage. Use the existing type links and emit nested definitions before
+their users. Give the private C spelling a typedef for the public type, not a
+second lookalike definition. Start public names with `ly_native_`, separate
+package and declaration with `__`, and escape each nonalphanumeric UTF-8 byte
+(including underscore) as an underscore and two hex digits. Use `item0`, `item1`,
+… in field order. Don't publish runtime descriptors or private object layouts.
 
 The native build places `lyric_native.h` beside its generated C and makes that
 header available to additional C sources. An adapter includes it rather than
@@ -170,11 +185,18 @@ plain-data struct pointees, and declared opaque pointees. Do not infer array
 extent or lifetime from that type. An opaque pointee cannot be indexed or loaded:
 there is no known element size.
 
-Intern pointer types through the existing canonical-type machinery. Validate a
-live same-analysis pointee before mutation. Establish both `Element` and its
-reverse native-pointer dependency before publishing the new type. Roll back a
-failed construction without leaving partial membership. Retirement must cascade
-through dependent types and detach reciprocal links exactly once.
+Use `canonical_pointer(analysis, element)` to validate authority **before**
+looking up a wrapper. An integer must belong to the compilation’s type table.
+For a struct or opaque type, also follow its live symbol and scope to the
+requesting analysis. Even a cache hit cannot bypass that test. Check the
+plain-data condition later, after forward-declared structs have fields.
+
+Intern by kind and element identity. Establish reciprocal membership before
+publishing the key; refusal must not leave a partial link. As in Chapter 15,
+retiring an analysis leaves the array → pointer → nominal type chain intact.
+Its detached declaration can no longer authorize a request. A fresh parse of
+identically spelled source supplies a distinct nominal identity; a shared
+integer in the same table remains usable. Do not inspect a destroyed symbol.
 
 Do not use pointer transport as permission to dereference. Ordinary code may
 store, copy, pass, return, compare same-typed pointers for equality/inequality,
@@ -223,52 +245,44 @@ compiler integration failure, not a successful source rejection. Execution tests
 must observe C-visible writes and single evaluation order, not only semantic
 acceptance.
 
-## 21.5 Explicit read-only references
+## 21.5 Separate permission from acquisition
 
-Declare read-only parameters with `const ref`; at a call, use `ref` to borrow
-storage with the permission declared by the formal parameter:
+An ordinary parameter says what the callee may do. A foreign parameter also
+says whether the caller must explicitly expose storage. Keep these distinct:
 
 ```lyric
-func inspect(bytes:const ref [u8]) -> u64 {
-    return len(bytes)
+extern "C" func native_count(bytes: const ref [u8]) -> u64
+
+ffi func inspect(const bytes: [u8]) -> u64 {
+    return native_count(const ref bytes)
 }
 
 func example() {
-    let bytes:[u8] = [65, 0, 255]
-    let count = inspect(ref bytes)
+    let bytes: [u8] = [65, 0, 255]
+    let count = inspect(bytes)
 }
 ```
 
-The complete two-token prefix is contextual; standalone `const` remains an
-identifier. Named reference aliases keep a fixed target. A const alias accepts
-initialized immutable or mutable storage, but cannot replace it, write through
-it, resize through it, acquire a derived writable alias, or forward it to a
-writable parameter. Call-site `ref` uses the declared parameter's permission:
-immutable storage and read-only aliases may satisfy a `const ref` parameter,
-but not a writable `ref` parameter. Explicit `const ref` arguments remain
-accepted for compatibility; they are not required. Outside parameter-directed
-borrowing, `let view = ref storage` still requests a writable alias;
-`let view = const ref storage` creates a read-only alias. This contract must survive generic specialization and separate-body
-signature matching as well as direct calls.
+`const bytes` borrows read-only. Plain ordinary arrays borrow writable storage
+and can accept a fresh writable temporary. `var bytes` needs an existing
+writable slot, as for a read destination. All three ordinary calls are
+unmarked. A plain or `const` scalar takes a snapshot; `var` selects a slot.
+Preserve modes in generic calls and separate-body signature matching.
 
-Reuse the address representation and existing reference lifetime model. Write
-permission is not the same fact as being a reference. Thread that permission
-through acquisition, roots, inline fields, indices, aliases, and argument checking,
-including cached generic argument checks. Do not weaken ordinary mutation checks
-when adding read-only acquisition.
+In `parse_argument`, look ahead for **both** tokens of `const ref` and restore
+the cursor before committing: `inspect(const)` can refer to a name. Only a
+complete foreign argument can use the marker. In `semantic_acquire_input`,
+follow the formal to its callable before interpreting it. A foreign `const ref`
+formal accepts `ref bytes` too; that spelling cannot grant writes through a
+read-only view. Reject marked ordinary calls and mismatched foreign acquisition.
 
-Constness is not an immutable snapshot and does not freeze referenced class
-objects. Another valid alias can mutate the same storage in place, and a const
-view sees that change. An ordinary aggregate parameter also borrows its selected
-storage; only an explicit copy provides independent aggregate storage. Include
-these borrowed parameters in the existing origin and effect analysis rather than
-assuming that only parameters spelled `ref` can affect caller storage.
-
-The existing effect summaries describe storage invalidation, not all writes.
-Therefore an empty summary does not prove read-only behavior. This chapter uses
-explicit declarations; whole-program may-write inference and automatic copy
-elision are not prerequisites. Const reference fields and borrowed-pattern syntax
-are outside this increment.
+`let view = bytes` fixes the target, not its contents. An alias derived from a
+read-only array cannot write, resize, replace or forward it for writing. A
+second writable alias can still change a byte visible through the first view.
+Use `copy bytes` for an independent array. Constness doesn't freeze class
+objects. An empty invalidation summary doesn't prove read-only behavior either:
+an in-place byte write needn't invalidate any storage. Check permissions during
+admission and lifetime separately. Don't invent stored reference fields.
 
 ## 21.6 Borrow bytes across exactly one foreign call
 
@@ -292,6 +306,12 @@ replacement. Keep them separate from positional saved-reference bookkeeping so
 parameter indices remain correct. Computed owned temporaries stay alive until
 after the call.
 
+In native IR make a separate anonymous `Borrow` for each such argument, even
+when two arguments alias. Its sole user is the foreign call. `ir_buffer_lease`
+recognizes that shape through the reciprocal use link. Require it in call
+validation and use it to count the extra backing depth in lifetime analysis.
+A bare descriptor address has the right type but misses this protection.
+
 The IR validator must accept the intended borrowed storage forms, check exact
 buffer type, and exclude these operands from ordinary ownership consumption.
 Emission then derives pointer and count from the same captured selection. Test
@@ -312,8 +332,8 @@ use thin C adapters including the real platform headers and generated header.
 They validate ranges before conversion, capture `errno` immediately after failure,
 and return normalized plain-data outcomes. Lyric constructs `Status` values
 with Chapter 20's static factories, `Status.ok()` and
-`Status.error(code, message)`. Inspect an existing value with `(const ref status).is_ok()`,
-`(const ref status).code()`, or `(const ref status).message()`. These are ordinary struct methods, not
+`Status.error(code, message)`. Inspect an existing value with `status.is_ok()`,
+`status.code()`, or `status.message()`. These are ordinary struct methods, not
 compiler intrinsics or native calls.
 
 Paths are bytes. Reject embedded NUL, allocate room for a terminator with overflow
@@ -334,8 +354,8 @@ truncation. Only successful native opening constructs the owner. Exclusive
 creation uses `O_CREAT | O_EXCL`, requesting `0600` subject to umask; a separate
 existence check would introduce a race.
 
-`read(ref bytes)` returns the actual count. Zero means EOF only for a nonempty
-request. `write_once(ref bytes)` borrows its input and reports one attempt.
+`read(bytes)` returns the actual count. Zero means EOF only for a nonempty
+request. `write_once(bytes)` borrows its input and reports one attempt.
 Closed-owner operations return FailedPrecondition. Explicit close is idempotent:
 save the descriptor, mark the owner closed, then call the scalar close helper.
 Report the first failure without restoring the descriptor or attempting another
@@ -356,7 +376,7 @@ than the remainder before addition. On success, `written` equals input length.
 An open file accepts empty input without a native call; a closed file still fails.
 
 An ordinary progress struct does not inherit mandatory Status/Result handling.
-Callers must inspect `(const ref progress.status).is_ok()` and handle a failure. Do not resend the whole buffer after a
+Callers must inspect `progress.status.is_ok()` and handle a failure. Do not resend the whole buffer after a
 partial failure: the prefix already reached the destination. This example does
 not yet expose a public resume-at-offset operation.
 
@@ -368,7 +388,7 @@ error without a global last-error slot. On failure, release it rather than publi
 a live owner. Null state allocation reports ResourceExhausted.
 
 For each `next`, invalidate the saved view before advancing. Clear `errno` before
-`readdir`; on a null result, capture it immediately. Zero means EOF, nonzero means
+**every** `readdir` attempt, including retries after dot entries; on a null result, capture it immediately. Zero means EOF, nonzero means
 failure. Skip dot entries. Classify with `fstatat` and no symlink following rather
 than relying on `d_type`. A classification failure, including concurrent removal,
 is an error, not EOF.
@@ -393,17 +413,19 @@ example output is likewise not a general serialization for arbitrary byte names.
 
 ## 21.10 Keep compiler visitors in agreement
 
-The directory example exposed a checker defect: the expression scheduler visited
-binary expressions inside a record initializer, but hint discovery stopped after
-learning the record's nominal type. A later dictionary lookup crashed instead of
-checking the source.
+The historical C# directory regression involved missing expression hints inside
+an already typed record. Keep the nested initializer check, not a second hint
+dictionary. In Lyric, resolving the record name does not finish its initializer.
+Bind each supplied field to its declaration and check its value child against
+the field type. A binary expression there still needs its operand types. Hints
+must not execute the expression; lower its effects exactly once.
 
-Teach the repair where the visitors are built: discover record field-value hints
-bottom-up even when the record's own type is already known. Use the parser's actual
-field shape—its name is stored on the field node and its value is child zero.
-Do not infer child indices from the surface syntax. Hint discovery does not execute
-those expressions or duplicate their effects. Retain a nested-record regression
-and the earlier struct/enum checks.
+The native directory example exposed a different omission. `ptr<DirectoryState>`
+already worked in a struct, yet the later class layout check rejected the
+private state field of `Directory`. Admit `NativePointer` as a scalar slot there
+too. That neither makes pointers numeric nor permits ordinary object links in
+fields. Storing the pointer gives no implicit close operation: the wrapper's
+explicit close and finalizer share that responsibility.
 
 The same principle applies throughout this chapter: syntax, semantic permissions,
 lifetimes, IR contracts, and emitted behavior must agree on one operation. A build
@@ -428,11 +450,13 @@ answers. Do not edit their expected results to accommodate your implementation.
 3. **Represent pointers honestly.** Add canonical native-pointer types and their
    complete reciprocal dependency links. Implement transport, native null,
    defaults, and same-type equality separately from trusted memory access.
-   Retiring a pointer type must not retire its pointee. Retiring a pointee must
-   retire its dependent types. Neither operation closes a runtime resource.
-4. **Enforce permissions and storage lifetime.** Implement explicit `const ref`
-   acquisition, forwarding, generic specialization, and split-body agreement.
-   Preserve ordinary array value copies. Implement foreign byte buffers as
+   Retire the declaring analysis. Verify that its nominal link is detached,
+   another live analysis is unaffected, and permanent components remain linked.
+   Neither pointer copying nor analysis retirement closes a runtime resource.
+4. **Enforce permissions and storage lifetime.** Keep ordinary `var` and
+   `const` calls unmarked through forwarding, specialization and split bodies.
+   Distinguish borrowed arrays from explicit copies. Reserve `ref` and `const ref`
+   argument markers for foreign calls. Implement foreign byte buffers as
    synchronous pointer/count borrows, with backing-storage survival across later
    argument evaluation. Verify both no-copy alias observation and rejection of
    intervening invalidation; neither test replaces the other.
@@ -453,45 +477,36 @@ answers. Do not edit their expected results to accommodate your implementation.
 
 ### Chapter 21 checks
 
-Run from the candidate repository root. These commands require Python 3, a
-POSIX host, a C11 compiler and archiver on PATH, and an existing .NET 10 SDK with
-restored project assets. Set `DOTNET` to that SDK's executable when it is not on
-PATH. Use the existing pinned Node/Peggy setup described in Chapter 0 for the PEG
-check; these commands do not authorize installing or downloading dependencies.
-The compiler path is absolute because several graders deliberately change their
-working directory. `Lyric.dll` is case-sensitive even on a host that happens to
-accept other casing.
-
-The following .NET commands and C# source-observer paths are the historical
-Edition 1 recipe, not an Edition 2 build interface. At chapter entry, adapt
-invocation and observers to the accepted Lyric predecessor while preserving
-published test purposes, comparisons, and retained obligations. This prose pass
-does not establish a replacement invocation.
+Run from the Edition 2 root with the approved bootstrap environment from
+[Chapter 20](chapter-20.md), Python 3, POSIX, C11 `cc`, `ar`, and the existing
+Node/Peggy setup. Use an absolute compiler path: graders change directories.
+The grammar lives in the parent tree; the lexer must be the current candidate.
+The native model observer builds its own disposable entry, not a replacement CLI.
 
 ```sh
 set -eu
-: "${DOTNET:=dotnet}"
 root=$(pwd)
-for configuration in Debug Release; do
-  "$DOTNET" build compiler/Lyric.csproj -c "$configuration" --no-restore --nologo --tl:off
-  compiler="$root/compiler/bin/$configuration/net10.0/Lyric.dll"
+export LYRIC_CANDIDATE_ROOT=$(cd .. && pwd)
+export NODE_PATH="$LYRIC_CANDIDATE_ROOT/tools/peg/node_modules"
+for OPT in 0 2; do
+  export OPT
+  sh build.sh
+  compiler="$root/build/O$OPT/lyric"
+  export LYRIC_LEXER_COMMAND=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$compiler")
+  for fixture in syntax const_ref_syntax; do
+    cases="graders/ch20/$fixture.json"
+    python3 graders/ch03/recognition.py --fixtures "$cases" -- "$compiler"
+    node tools/peg/test.mjs "$cases"
+  done
+  python3 graders/ch20/pointer_native.py .
   for check in foreign_admission foreign_scalar byte_width native_link \
       foreign_struct opaque_admission foreign_opaque integer_pointer \
       integer_access struct_pointer struct_access borrowed_buffers const_ref; do
-    python3 "graders/ch20/$check.py" "$DOTNET" "$compiler"
+    python3 "graders/ch20/$check.py" "$compiler"
   done
   for check in posix_write posix_files write_all directories directory_errors; do
-    python3 "graders/ch20/$check.py" "$root" "$DOTNET" "$compiler"
+    python3 "graders/ch20/$check.py" "$root" "$compiler"
   done
-  python3 graders/ch20/pointer_model.py "$DOTNET" "$root" "$configuration"
-done
-for fixture in syntax const_ref_syntax; do
-  for configuration in Debug Release; do
-    python3 graders/ch03/recognition.py \
-      --fixtures "graders/ch20/$fixture.json" -- \
-      "$DOTNET" "$root/compiler/bin/$configuration/net10.0/Lyric.dll"
-  done
-  DOTNET="$DOTNET" node tools/peg/test.mjs "graders/ch20/$fixture.json"
 done
 ```
 
@@ -515,81 +530,12 @@ boundary; keep its evidence distinct from the real-filesystem directory grader.
 
 ### Retained checks through Chapter 20
 
-The commands in this subsection are also historical Edition 1 invocations.
-Their retained obligations remain; candidate invocation and source observers
-are adapted at Edition 2 chapter entry.
-
-Chapter completion also requires the retained earlier checks and structural
-review of the construction above. `make test` covers Chapters 1–15 in **both**
-Debug and Release internally. Do not wrap it in another configuration loop or
-assume that a `CONFIG` argument selects only one configuration.
-
-Run this first from the repository root, using the same prerequisites:
-
-```sh
-set -eu
-: "${DOTNET:=dotnet}"
-make test DOTNET="$DOTNET"
-```
-
-Then run the later retained checks below. The source-observer arguments are not
-interchangeable with the compiler-invocation arguments. `native_cli.py` needs the
-apphost and its runtime root; set `DOTNET_ROOT` to the directory containing your
-existing dotnet executable and runtime installation when it is not already set.
-These checks do not install a runtime.
-
-```sh
-set -eu
-: "${DOTNET:=dotnet}"
-: "${DOTNET_ROOT:?Set DOTNET_ROOT to the existing .NET runtime directory}"
-root=$(pwd)
-for configuration in Debug Release; do
-  compiler="$root/compiler/bin/$configuration/net10.0/Lyric.dll"
-  for check in generators array_iteration call_admission array_codegen inline_codegen; do
-    python3 "graders/ch16/$check.py" "$DOTNET" "$compiler"
-  done
-  for check in cli_check; do
-    python3 "graders/ch17/$check.py" "$DOTNET" "$compiler"
-  done
-  python3 graders/ch17/native_cli.py \
-    --compiler "$root/compiler/bin/$configuration/net10.0/lyric" \
-    --dotnet-root "$DOTNET_ROOT"
-  for check in global_declarations global_modules global_safety defaults globals; do
-    python3 "graders/ch18/$check.py" "$DOTNET" "$compiler"
-  done
-  for check in error_construction error_static fallible_returns library_contract \
-      library_loading mandatory_handling propagation propagation_admission \
-      propagation_safety status_layout status_values unit_payloads; do
-    python3 "graders/ch19/$check.py" "$DOTNET" "$compiler"
-  done
-  for chapter in 17 18; do
-    python3 graders/ch03/recognition.py \
-      --fixtures "graders/ch$chapter/syntax.json" -- "$DOTNET" "$compiler"
-  done
-done
-for check in expansion_model scope_ir; do
-  python3 "graders/ch16/$check.py" "$DOTNET" "$root"
-done
-for check in discovery package_check diagnostics module_model package_model; do
-  python3 "graders/ch17/$check.py" --dotnet "$DOTNET" --candidate-root "$root"
-done
-python3 graders/ch18/global_ir.py --dotnet "$DOTNET" --candidate-root "$root"
-for check in fallible_identity library_lifecycle; do
-  python3 "graders/ch19/$check.py" --dotnet "$DOTNET" --candidate-root "$root"
-done
-for chapter in 17 18; do
-  DOTNET="$DOTNET" node tools/peg/test.mjs "graders/ch$chapter/syntax.json"
-done
-```
-
-The source observers above select their own build configuration; running them
-once is not a claim of Debug/Release observer coverage.
-
-The Chapter 17 cross-implementation comparison is optional development evidence,
-not permission to expose an older target solution to a fresh student. The
-chapter-only historical checks are excluded according to their published
-inventories; do not silently reclassify a failing retained test. Do not treat a
-passing Chapter 21 matrix as cumulative language coverage.
+Retain the [Chapter 20 matrix and its predecessors](chapter-20.md), including
+source observers, independent grammar comparisons, lifetime refusals and real
+CLI builds. Keep each grader’s published configuration and chapter-only
+exclusions. Retry checking the compiler sources and record any remaining
+blocker separately. Running this chapter alone does not establish cumulative
+coverage, self-hosting or human acceptance.
 
 ## 21.12 Take it for a Spin
 
@@ -599,13 +545,10 @@ installation. It does not modify existing files outside its temporary directory.
 The directory example reports errors as text, so the final output comparison is
 part of the walkthrough rather than an optional check of an exit code.
 
-This is the historical Edition 1 walkthrough invocation. At Edition 2 chapter
-entry, supply the actual Lyric compiler invocation and candidate-owned example
-paths, retaining the same disposable setup and observations:
+Set `compiler` to the absolute path of the Edition 2 native executable.
 
 ```sh
 set -eu
-: "${DOTNET:=dotnet}"
 root=$(pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT HUP INT TERM
@@ -613,7 +556,7 @@ mkdir -p "$work/tree/sub"
 printf 'hello\n' > "$work/tree/plain"
 printf 'nested\n' > "$work/tree/sub/child"
 ln -s sub "$work/tree/link"
-"$DOTNET" "$root/compiler/bin/Debug/net10.0/Lyric.dll" \
+"$compiler" \
   "$root/examples/ch20/directories" \
   --c-source "$root/examples/ch20/directories/adapter.c" \
   -o "$work/walk"

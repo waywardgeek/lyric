@@ -195,6 +195,8 @@ relation relations.TailLinked<SemanticSymbol:declaration, SyntaxNode:declared_sy
 // A qualified implementation supplies syntax, never a second callable.
 relation relations.OneToOne<SemanticSymbol:implementation, SyntaxNode:implemented_symbol> refs
 // Resolve the nearest function, including a separately implemented method.
+func semantic_native_storage(node: SyntaxNode) -> bool
+func semantic_foreign(function: SemanticSymbol) -> bool
 func semantic_statement_function(statement: SyntaxNode) -> SemanticSymbol?
 func semantic_body(function: SemanticSymbol) -> SyntaxNode?
 func semantic_body_source(function: SemanticSymbol) -> SourceFile

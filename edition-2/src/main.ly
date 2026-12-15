@@ -64,7 +64,8 @@ ffi func main() {
     let ir_mode = same_bytes(option, "--inspect-ir")
     let library_mode = ir_mode || same_bytes(option, "--check-library")
     let native_mode = len(option) != 0u64 && option[0] != 45u8
-    let emit_mode = native_mode || same_bytes(option, "--emit-c")
+    let header_only = same_bytes(option, "--emit-c-header")
+    let emit_mode = native_mode || header_only || same_bytes(option, "--emit-c")
     let check_mode = emit_mode || library_mode || same_bytes(option, "--check")
     let parser_mode = expression_mode || inspect_file || same_bytes(option, "--parse") || check_mode
     var unsafe_mode = false
@@ -76,6 +77,9 @@ ffi func main() {
     // Inspection reserves the last argument for the source. Native mode
     // already has its input in argv[1] and consumes all remaining options.
     var destination: [u8] = []
+    // Preserve order within each group. Archive resolution needs objects first.
+    var inputs: [u8] = []
+    var libraries: [u8] = []
     var limit = count
     if !native_mode && count > 0u64 {
         limit -= 1u64
@@ -95,6 +99,20 @@ ffi func main() {
             if named != 0 || len(destination) == 0u64 {
                 valid_policy = false
             }
+        } else if (native_mode && path_index + 1u64 < limit &&
+            (same_bytes(policy, "--c-source") || same_bytes(policy, "--c-library") ||
+             same_bytes(policy, "-I") || same_bytes(policy, "-L") || same_bytes(policy, "-l"))) {
+            path_index += 1u64
+            var operand: [u8] = []
+            operand.resize(host_arg_size(path_index))
+            let received = host_arg_copy(path_index, ref operand)
+            if received != 0 || len(operand) == 0u64 {
+                valid_policy = false
+            } else if same_bytes(policy, "--c-source") || same_bytes(policy, "-I") {
+                append_native_argument(inputs, policy, operand)
+            } else {
+                append_native_argument(libraries, policy, operand)
+            }
         } else if same_bytes(policy, "--unsafe") && !unsafe_mode {
             unsafe_mode = true
         } else if emit_mode && !debug_mode && same_bytes(policy, "--debug") {
@@ -109,7 +127,7 @@ ffi func main() {
     }
     if native_mode {
         if !valid_policy {
-            let written = write_bytes(2u32, "usage: lyric INPUT [-o OUTPUT] [--soa] [--debug] [--unsafe]\n")
+            let written = write_bytes(2u32, "usage: lyric INPUT [-o OUTPUT] [--c-source FILE] [--c-library FILE] [-I DIR] [-L DIR] [-l NAME] [--soa] [--debug] [--unsafe]\n")
             let status = host_status(2)
             return
         }
@@ -130,7 +148,10 @@ ffi func main() {
     let types = CanonicalTypes()
     let compilation = Compilation(types, unsafe_mode, debug_mode, class_layout)
     if check_mode {
-        let success = compile_input(compilation, path, library_mode, ir_mode, emit_mode, native_mode, destination)
+        for byte in libraries {
+            inputs.push(byte)
+        }
+        let success = compile_input(compilation, path, library_mode, ir_mode, emit_mode, header_only, native_mode, destination, inputs)
         compilation.destroy()
         if !success {
             let status = host_status(1)
@@ -287,7 +308,7 @@ func report_analysis(analysis: SemanticAnalysis, fallback: [u8]) {
 
 // Only semantic modes discover imports. IR inspection does not require an entry.
 ffi func compile_input(compilation: Compilation, path: [u8], library_mode: bool,
-    ir_mode: bool, emit_mode: bool, native_mode: bool, destination: [u8]) -> bool {
+    ir_mode: bool, emit_mode: bool, header_only: bool, native_mode: bool, destination: [u8], inputs: [u8]) -> bool {
     var library: [u8] = []
     var count = 0i64
     while count == 0i64 {
@@ -318,15 +339,17 @@ ffi func compile_input(compilation: Compilation, path: [u8], library_mode: bool,
     match semantic_check(analysis, !library_mode) {
         Ok(value) => {}
         Err(error) => {
-            report_analysis(analysis, "error: IR construction or validation failed.\n")
+            let reason = error.message()
+            report_analysis(analysis, f"error: IR construction or validation failed: {reason}\n")
             return false
         }
     }
+    var header: [u8] = []
     var document: [u8] = []
     if ir_mode {
         ir_write_checked(analysis.ir.get_child()!, document)
     } else if emit_mode {
-        match emission_checked(compilation, document) {
+        match emission_native(compilation, document, header, header_only) {
             Ok(ignored) => {}
             Err(error) => {
                 report_analysis(analysis, "error: C emission failed.\n")
@@ -340,7 +363,7 @@ ffi func compile_input(compilation: Compilation, path: [u8], library_mode: bool,
         if len(destination) == 0u64 {
             destination = default_executable(path, compilation.directory_input)
         }
-        let result = publish_executable(compilation, destination, document)
+        let result = publish_executable(compilation, destination, document, header, inputs)
         if result == -2 {
             let written = write_bytes(2u32, "error LYC006: Cannot clean up temporary files.\n")
         } else if result != 0 {
@@ -348,7 +371,26 @@ ffi func compile_input(compilation: Compilation, path: [u8], library_mode: bool,
         }
         return result == 0
     }
+    if header_only {
+        return write_bytes(1u32, header)
+    }
     return write_bytes(1u32, document)
+}
+
+// One NUL per argv entry, never shell quoting. Join short switches to
+// their operands and protect file names from option and response-file parsing.
+func append_native_argument(var inputs: [u8], policy: [u8], operand: [u8]) {
+    if len(policy) == 2u64 {
+        inputs.push(policy[0])
+        inputs.push(policy[1])
+    } else if operand[0] == 45u8 || operand[0] == 64u8 {
+        inputs.push(46u8)
+        inputs.push(47u8)
+    }
+    for byte in operand {
+        inputs.push(byte)
+    }
+    inputs.push(0u8)
 }
 
 // Remove only the final suffix of the basename, never a dotted directory.
@@ -370,7 +412,7 @@ func default_executable(path: [u8], directory_input: bool) -> [u8] {
 }
 
 // Check the whole loaded closure, not just the spelling of the entry path.
-ffi func publish_executable(compilation: Compilation, destination: [u8], document: [u8]) -> i32 {
+ffi func publish_executable(compilation: Compilation, destination: [u8], document: [u8], header: [u8], inputs: [u8]) -> i32 {
     destination.push(0u8)
     var file = compilation.source_files.get_first()
     while file != null {
@@ -381,5 +423,5 @@ ffi func publish_executable(compilation: Compilation, destination: [u8], documen
         }
         file = file!.sources.get_next()
     }
-    return host_build_executable(destination, document)
+    return host_build_executable(destination, document, header, inputs)
 }

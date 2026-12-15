@@ -592,7 +592,14 @@ func semantic_value_step(analysis: SemanticAnalysis, source: SourceFile,
             context = boolean
         }
         if node.kind is SyntaxKind.Index {
-            if !(left.fact!.semantic_type.kind is ScalarKind.Array) {
+            let base = left.fact!.semantic_type
+            if base.kind is ScalarKind.NativePointer && !(base.element.get_parent()!.kind is ScalarKind.Opaque) {
+                if !semantic_trusted(source, node) {
+                    return Result<SyntaxNode?>.Err(semantic_error(analysis, source,
+                        semantic_position(source, left), 321u32,
+                        "Native pointer access requires a trusted ffi body."))
+                }
+            } else if !(base.kind is ScalarKind.Array) {
                 return Result<SyntaxNode?>.Err(semantic_error(analysis, source,
                     semantic_position(source, left), 321u32,
                     "Indexing requires an array value."))
@@ -600,7 +607,8 @@ func semantic_value_step(analysis: SemanticAnalysis, source: SourceFile,
             context = null
         }
         // A checked left operand may supply more than its preview did.
-        if semantic_comparison(source, node) && left.fact!.semantic_type.kind is ScalarKind.Nullable {
+        if semantic_comparison(source, node) && (left.fact!.semantic_type.kind is ScalarKind.Nullable ||
+            left.fact!.semantic_type.kind is ScalarKind.NativePointer) {
             context = left.fact!.semantic_type
         }
         right.semantic_expected = context
@@ -616,9 +624,12 @@ func semantic_value_step(analysis: SemanticAnalysis, source: SourceFile,
                     semantic_position(source, right), 322u32,
                     "Array index must be an integer."))
             }
+            // A native read takes a snapshot; assignment selects the address directly.
+            let native = semantic_native_storage(node)
+            let category = if native { ValueCategory.Value } else { ValueCategory.Place }
             node.fact = SemanticFact(left.fact!.semantic_type.element.get_parent()!,
-                ValueCategory.Place, IntegerConstant{present: false, negative: false, magnitude: 0u64})
-            node.fact!.read_only_storage = left.fact!.read_only_storage
+                category, IntegerConstant{present: false, negative: false, magnitude: 0u64})
+            node.fact!.read_only_storage = !native && left.fact!.read_only_storage
         } else if semantic_logical(source, node) {
             let boolean = canonical_type(table, ScalarKind.Bool)
             semantic_require_type(analysis, source, right, boolean, right.fact!.semantic_type)?
@@ -910,9 +921,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             if element == null {
                 element = item.semantic_type
             }
-            if !(semantic_integer_width(element!.kind) != 0u64 ||
-                element!.kind is ScalarKind.Bool || semantic_aggregate(element!.kind) ||
-                element!.kind is ScalarKind.Class || element!.kind is ScalarKind.Nullable) {
+            if !semantic_array_element(element!) {
                 return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, child!))
             }
             semantic_require_type(analysis, source, child!, element!, item.semantic_type)?
@@ -935,7 +944,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             canonical_type(table, ScalarKind.Unit), ValueCategory.Value, absent))
     }
     if node.kind is SyntaxKind.Literal && semantic_text(source, node, "null") {
-        if expected == null || !(expected!.kind is ScalarKind.Nullable) {
+        if expected == null || !(expected!.kind is ScalarKind.Nullable || expected!.kind is ScalarKind.NativePointer) {
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 semantic_position(source, node), 304u32, "Null requires a nullable class type."))
         }
@@ -1358,6 +1367,10 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     if !(function!.kind is SymbolKind.Function) {
         return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, callee))
     }
+    if semantic_foreign(function!) && !semantic_trusted(source, node) {
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            semantic_position(source, callee), 306u32, "A native call requires a trusted ffi function."))
+    }
     semantic_method_access(analysis, source, scope, callee, function!)?
     let count = node.children.get_count() - 1u64
     var required = function!.parameters.get_count()
@@ -1441,10 +1454,31 @@ func semantic_foreign_marker(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_acquire_input(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, value: SyntaxNode, target: SemanticSymbol, expected: SemanticType?) -> Result<SemanticFact> {
     let mode = semantic_acquisition(source, value)
+    let required_mode = target.acquisition
+    // Only marked native buffer formals require a marker. The formal, not
+    // the spelling at the call site, determines the permission requested.
+    if (!(required_mode is Acquisition.Value) && target.parameter_function.get_parent() != null &&
+        semantic_foreign(target.parameter_function.get_parent()!)) {
+        if (mode is Acquisition.Value || (required_mode is Acquisition.Ref && mode is Acquisition.ConstRef)) {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                value.span.start, 325u32, "Expected explicit ref argument for foreign buffer."))
+        }
+        let storage = semantic_acquired_node(source, value)
+        if required_mode is Acquisition.Ref {
+            semantic_existing_place(analysis, source, storage)?
+            let selected = semantic_expression(analysis, source, scope, storage, null)?
+            if selected.read_only_storage {
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    storage.span.start, 308u32, "Cannot expose immutable storage to a writable foreign buffer."))
+            }
+            semantic_reference_access(analysis, source, storage, selected, required_mode)?
+            return Result<SemanticFact>.Ok(selected)
+        }
+        return semantic_reference(analysis, source, scope, storage, required_mode)
+    }
     if !(mode is Acquisition.Value) {
         return semantic_foreign_marker(analysis, source, value)
     }
-    let required_mode = target.acquisition
     if required_mode is Acquisition.Ref {
         return semantic_reference(analysis, source, scope, value, required_mode)
     }

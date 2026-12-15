@@ -9,6 +9,8 @@ import "common"
 const EMISSION_RUNTIME: [u8] = """
 #include <stdbool.h>
 #include <stdint.h>
+#include <limits.h>
+_Static_assert(CHAR_BIT == 8, "Lyric requires eight-bit bytes");
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>

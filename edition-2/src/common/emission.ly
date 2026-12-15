@@ -43,4 +43,5 @@ func emission_prepare(compilation: Compilation)
 // output on failure and clear temporary labels before returning.
 func emission_program(compilation: Compilation, var output: [u8]) -> Result<unit>
 func emission_checked(compilation: Compilation, var output: [u8]) -> Result<unit>
+func emission_native(compilation: Compilation, var output: [u8], var header: [u8], header_only: bool) -> Result<unit>
 func emission_site(var output: [u8], source: SourceFile, node: SyntaxNode)

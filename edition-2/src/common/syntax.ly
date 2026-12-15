@@ -67,6 +67,7 @@ enum SyntaxKind {
     Modifier,
     Name,
     OptionalType,
+    Opaque,
     Parameter,
     Parameters,
     PatternArguments,

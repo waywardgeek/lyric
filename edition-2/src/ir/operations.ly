@@ -1,7 +1,19 @@
 package compiler
 import "common"
 
+// A C record parameter receives a snapshot, not a Lyric storage borrow.
+func ir_native_record_input(symbol: SemanticSymbol) -> bool {
+    if symbol.semantic_type == null || !(symbol.semantic_type!.kind is Struct) {
+        return false
+    }
+    let target = symbol.parameter_function.get_parent()
+    return target != null && semantic_foreign(target!)
+}
+
 func ir_borrowed_storage(symbol: SemanticSymbol) -> bool {
+    if ir_native_record_input(symbol) {
+        return false
+    }
     return !(symbol.acquisition is Value) || (semantic_aggregate(symbol.semantic_type!.kind) && !symbol.owns_aggregate)
 }
 
@@ -184,7 +196,7 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected IR result type"))
             }
         } else if (selected == null || selected!.table.get_parent() != table ||
-            !(semantic_aggregate(selected!.kind) || selected!.kind is Enum || selected!.kind is Union || selected!.kind is Class || selected!.kind is Nullable || selected!.kind is Bool || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
+            !(semantic_aggregate(selected!.kind) || selected!.kind is Enum || selected!.kind is Union || selected!.kind is Class || selected!.kind is Nullable || selected!.kind is Bool || selected!.kind is NativePointer || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR result type"))
         } else if semantic_aggregate(selected!.kind) || selected!.kind is Enum || selected!.kind is Union || selected!.kind is Class || selected!.kind is Nullable {
             // Even an empty array needs the live policy of every nominal leaf.
@@ -328,7 +340,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     if (selected != null && selected!.kind is Array &&
         !(ir_array_temporary(node) || kind is Borrow || kind is AddressOf || kind is Local || kind is Global ||
             kind is Move ||
-            kind is SelectIndex || kind is SelectTuple || kind is SelectStruct || kind is SelectField)) {
+            kind is SelectNative || kind is SelectIndex || kind is SelectTuple || kind is SelectStruct || kind is SelectField)) {
         return false
     }
     let symbol = node.symbol.get_parent()
@@ -574,11 +586,14 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
         return true
     }
+    if kind is NullPointer {
+        return count == 0u64 && node.result is Value && selected != null && selected!.kind is NativePointer
+    }
     if kind is NullHandle {
         return count == 0u64 && node.result is Value && selected != null && selected!.kind is Nullable
     }
     let mutation = kind is ArrayPush || kind is ArrayReserve || kind is ArrayResize || kind is ArrayTruncate
-    let pair = mutation || kind is Store || kind is Binary || kind is SelectIndex
+    let pair = mutation || kind is Store || kind is Binary || kind is SelectNative || kind is SelectIndex
     if count != (if pair { 2u64 } else { 1u64 }) {
         return false
     }
@@ -708,6 +723,11 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             }
             return semantic_integer_width(other.kind) != 0u64
         }
+        if kind is SelectNative {
+            return (node.result is Address && source.kind is NativePointer &&
+                input.result is Value && right.result is Value && selected == source.element.get_parent() &&
+                !(selected!.kind is Opaque) && semantic_integer_width(other.kind) != 0u64)
+        }
         if kind is SelectIndex {
             return (node.result is Address && source.kind is Array &&
                 (input.result is Address || input.result is Place || ir_array_temporary(input)) &&
@@ -777,7 +797,7 @@ func ir_writable(address: IrNode) -> bool {
             return symbol != null && !symbol!.read_only_storage && !semantic_single_assignment(symbol!)
         }
         if !(current.kind is Borrow || current.kind is SelectIndex || current.kind is SelectTuple || current.kind is SelectStruct) {
-            return current.kind is SelectField || current.kind is AddressOf || ir_array_temporary(current)
+            return current.kind is SelectNative || current.kind is SelectField || current.kind is AddressOf || ir_array_temporary(current)
         }
         let first = current.operands.get_first()
         if first == null {
@@ -849,13 +869,25 @@ func ir_participant_call(caller: IrFunction, formal: SemanticSymbol) -> bool {
         semantic_participant_slot(formal, target))
 }
 
-func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
-    let function: IrFunction = node.function.get_parent()!
-    if (!(target.kind is Function) || target.function_scope.get_child() == null ||
-        !ir_same_analysis(function.program.get_parent()!, target)) {
+// A plain descriptor address would not protect backing across later inputs.
+func ir_buffer_lease(node: IrNode) -> bool {
+    if (!(node.kind is Borrow) || node.symbol.get_parent() != null ||
+        node.uses.get_count() != 1u64 || !(node.semantic_type.get_parent()!.kind is ScalarKind.Array)) {
         return false
     }
-    if target.builtin is None && target.ir_body.get_child() == null {
+    let use: IrOperand = node.uses.get_first()!
+    let call: IrNode = use.consumer.get_parent()!
+    return call.kind is Call && semantic_foreign(call.symbol.get_parent()!)
+}
+
+func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
+    let function: IrFunction = node.function.get_parent()!
+    if (!(target.kind is Function) || !ir_same_analysis(function.program.get_parent()!, target)) {
+        return false
+    }
+    // An import has a checked parameter list, but no implementation scope or body.
+    if (!semantic_foreign(target) && (target.function_scope.get_child() == null ||
+        (target.builtin is None && target.ir_body.get_child() == null))) {
         return false
     }
     var input = node.operands.get_first()
@@ -878,6 +910,10 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
                 semantic_fragment_owner(target) == null)) {
                 return false
             }
+        }
+        if (formal.semantic_type!.kind is ScalarKind.Array && semantic_foreign(target) &&
+            !ir_buffer_lease(argument)) {
+            return false
         }
         // A Place resolves at use. A borrowed argument must already be fixed.
         if ir_borrowed_storage(formal) {
@@ -912,7 +948,7 @@ func ir_valid_constant(literal: IrLiteral, kind: ScalarKind) -> bool {
 func ir_valid_binary(tag: IrOperator, left: SemanticType, right: SemanticType, result: SemanticType) -> bool {
     let integers = semantic_integer_width(left.kind) != 0u64 && semantic_integer_width(right.kind) != 0u64
     if tag is Equal || tag is NotEqual {
-        return (result.kind is Bool && (integers || (left.kind is Bool && right == left) ||
+        return (result.kind is Bool && (integers || ((left.kind is Bool || left.kind is NativePointer) && right == left) ||
             semantic_same_class(left, right)))
     }
     if !integers {

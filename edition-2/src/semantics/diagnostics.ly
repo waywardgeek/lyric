@@ -75,6 +75,7 @@ func semantic_kind_name(kind: SyntaxKind) -> [u8] {
         Modifier => { "Modifier" }
         Name => { "Name" }
         OptionalType => { "OptionalType" }
+        Opaque => { "Opaque" }
         Parameter => { "Parameter" }
         Parameters => { "Parameters" }
         PatternArguments => { "PatternArguments" }

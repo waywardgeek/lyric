@@ -42,7 +42,7 @@ func parse_declaration(source: SourceFile, var state: ParseState) -> Result<Synt
         || parse_at(source, state, FUN_FFI)
         || parse_at(source, state, FUN_EXTERN)
         || parse_at(source, state, FUN_FINAL)) {
-        let function = parse_function(source, state, false)?
+        let function = parse_function(source, state, FunctionContext.Top)?
         if visibility != null {
             function.children.append(visibility!)
         }

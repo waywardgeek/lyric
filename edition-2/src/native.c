@@ -113,9 +113,8 @@ extern char **environ;
 
 // Both child streams flow directly to the diagnostic descriptor. No shell,
 // captured buffers or pipes that can fill while the parent waits.
-static int compile_c(char *source, char *binary)
+static int spawn_cc(char **argv)
 {
-    char *argv[] = {"cc", "-std=c11", source, "-lm", "-o", binary, NULL};
     posix_spawn_file_actions_t actions;
     if (posix_spawn_file_actions_init(&actions))
     {
@@ -141,12 +140,82 @@ static int compile_c(char *source, char *binary)
     return result == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
+// The caller lends a packed sequence of nonempty, terminated arguments.
+// Only the pointer vector needs allocating; spawn_cc does not retain it.
+static int compile_c(char *directory, char *source, char *binary, const uint8_t *output, uint64_t size,
+                     const uint8_t *inputs, uint64_t length)
+{
+    if (length > SIZE_MAX || (length && (!inputs || inputs[length - 1])))
+    {
+        return 0;
+    }
+    size_t count = 0;
+    for (size_t i = 0; i < length; ++i)
+    {
+        if (!inputs[i])
+        {
+            ++count;
+        }
+    }
+    if (count > SIZE_MAX / sizeof(char *) - 9)
+    {
+        return 0;
+    }
+    char **argv = malloc((count + 9) * sizeof *argv);
+    if (!argv)
+    {
+        return 0;
+    }
+    argv[0] = "cc";
+    argv[1] = "-std=c11";
+    argv[2] = "-I";
+    argv[3] = directory;
+    argv[4] = source;
+    size_t next = 5;
+    for (size_t offset = 0; offset < length; )
+    {
+        const uint8_t *arg = inputs + offset;
+        size_t span = strlen((const char *)arg) + 1;
+        if (*arg != '-' && !host_distinct_output(output, size, arg, span))
+        {
+            free(argv);
+            return 0;
+        }
+        argv[next++] = (char *)arg;
+        offset += span;
+    }
+    argv[next++] = "-lm";
+    argv[next++] = "-o";
+    argv[next++] = binary;
+    argv[next] = NULL;
+    int success = spawn_cc(argv);
+    free(argv);
+    return success;
+}
+
+static int stage_file(const char *path, const uint8_t *bytes, uint64_t length)
+{
+    if (!bytes || length > SIZE_MAX)
+    {
+        return 0;
+    }
+    FILE *file = fopen(path, "wb");
+    if (!file)
+    {
+        return 0;
+    }
+    size_t written = fwrite(bytes, 1, (size_t)length, file);
+    return !fclose(file) && written == length;
+}
+
 // Stage on the destination filesystem so rename is the only publication step.
 // A relative parent gets ./ so its spelling cannot become a cc option.
 int32_t host_build_executable(const uint8_t *output, uint64_t size,
-                              const uint8_t *document, uint64_t length)
+                              const uint8_t *document, uint64_t length,
+                              const uint8_t *header, uint64_t header_length,
+                              const uint8_t *inputs, uint64_t input_length)
 {
-    if (!valid_path(output, size) || size > PATH_MAX || !document || length > SIZE_MAX)
+    if (!valid_path(output, size) || size > PATH_MAX)
     {
         return -1;
     }
@@ -155,6 +224,7 @@ int32_t host_build_executable(const uint8_t *output, uint64_t size,
     int prefix = slash ? (int)(slash - path + 1) : 0;
     char directory[PATH_MAX + 32];
     char source[PATH_MAX + 48];
+    char contract[PATH_MAX + 64];
     char binary[PATH_MAX + 48];
     snprintf(directory, sizeof directory, "%s%.*s.lyric-XXXXXX", path[0] == '/' ? "" : "./", prefix, path);
     if (!mkdtemp(directory))
@@ -163,22 +233,22 @@ int32_t host_build_executable(const uint8_t *output, uint64_t size,
     }
     snprintf(source, sizeof source, "%s/input.c", directory);
     snprintf(binary, sizeof binary, "%s/program", directory);
+    snprintf(contract, sizeof contract, "%s/lyric_native.h", directory);
     int success = 0;
-    FILE *file = fopen(source, "wb");
-    if (file)
+    if (stage_file(source, document, length) && stage_file(contract, header, header_length) &&
+        compile_c(directory, source, binary, output, size, inputs, input_length))
     {
-        size_t written = fwrite(document, 1, (size_t)length, file);
-        int closed = fclose(file);
-        if (written == length && !closed && compile_c(source, binary))
+        struct stat info;
+        if (!lstat(binary, &info) && S_ISREG(info.st_mode) && !access(binary, X_OK))
         {
-            struct stat info;
-            if (!lstat(binary, &info) && S_ISREG(info.st_mode) && !access(binary, X_OK))
-            {
-                success = rename(binary, path) == 0;
-            }
+            success = rename(binary, path) == 0;
         }
     }
     int cleanup_failed = unlink(source) && errno != ENOENT;
+    if (unlink(contract) && errno != ENOENT)
+    {
+        cleanup_failed = 1;
+    }
     if (!success && unlink(binary) && errno != ENOENT)
     {
         cleanup_failed = 1;

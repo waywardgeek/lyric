@@ -48,12 +48,13 @@ func ir_validate_program(program: IrProgram) -> Result<unit> {
             // Only executable declarations require a lowered body.
             let producer = (symbol.kind is SymbolKind.Function &&
                 semantic_generator(source, symbol.declaration.get_first()!))
-            if producer && body != null {
-                return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected generator IR function"))
+            let external = semantic_foreign(symbol)
+            if (producer || external) && body != null {
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected generator or external IR function"))
             }
             if ((symbol.kind is SymbolKind.Function || symbol.kind is SymbolKind.Class ||
                 (symbol.kind is SymbolKind.Field && semantic_body(symbol) != null)) &&
-                !producer && symbol.expansion.get_parent() == null &&
+                !producer && !external && symbol.expansion.get_parent() == null &&
                 (body == null || body!.program.get_parent() != program)) {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing IR function"))
             }

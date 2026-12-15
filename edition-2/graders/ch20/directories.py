@@ -15,9 +15,9 @@ package main
 extern "C" func directory_test_fail() -> i32
 extern "C" func directory_test_count() -> i32
 ffi func descriptor_count() -> i32 { return directory_test_count() }
-func automatic_close(path: const ref [u8]) -> Status {
+func automatic_close(const path: [u8]) -> Status {
     let before = descriptor_count()
-    let opened = open_directory(const ref path)?
+    let opened = open_directory(path)?
     require(descriptor_count() == before + 1)
     let _ = opened.next()?
     return Status.ok()
@@ -32,7 +32,7 @@ func regression(value: i32) -> Box {
 func exercise() -> Status {
     let _ = regression(1)
     let path: [u8] = "tree"
-    let directory = open_directory(const ref path)?
+    let directory = open_directory(path)?
     let alias = directory
     var names: [[u8]] = []
     var kinds: [i32] = []
@@ -59,7 +59,7 @@ func exercise() -> Status {
     match alias.next() {
         Result.Ok(unexpected) => { fail("read after close") }
         Result.Err(error) => {
-            match (const ref error).code() {
+            match error.code() {
                 StatusCode.FailedPrecondition => { }
                 _ => { fail("wrong closed error") }
             }
@@ -75,20 +75,20 @@ func exercise() -> Status {
         index = index + 1
     }
     let missing: [u8] = "absent"
-    match open_directory(const ref missing) {
+    match open_directory(missing) {
         Result.Ok(unexpected) => { fail("opened missing directory") }
         Result.Err(error) => {
-            match (const ref error).code() {
+            match error.code() {
                 StatusCode.NotFound => { }
                 _ => { fail("wrong missing error") }
             }
         }
     }
     let invalid: [u8] = [116, 0, 114]
-    match open_directory(const ref invalid) {
+    match open_directory(invalid) {
         Result.Ok(unexpected) => { fail("accepted NUL") }
         Result.Err(error) => {
-            match (const ref error).code() {
+            match error.code() {
                 StatusCode.InvalidArgument => { }
                 _ => { fail("wrong NUL error") }
             }
@@ -99,20 +99,20 @@ func exercise() -> Status {
 func main() {
     let baseline = descriptor_count()
     let status = exercise()
-    require((const ref status).is_ok())
+    require(status.is_ok())
     require(descriptor_count() == baseline)
     let empty: [u8] = "empty"
-    let automatic = automatic_close(const ref empty)
-    require((const ref automatic).is_ok())
+    let automatic = automatic_close(empty)
+    require(automatic.is_ok())
     require(descriptor_count() == baseline)
     println("WALK")
     let root: [u8] = "tree"
-    let walked = walk_directory(const ref root, 4)
-    require((const ref walked).is_ok())
+    let walked = walk_directory(root, 4)
+    require(walked.is_ok())
     require(descriptor_count() == baseline)
     println("DEPTH")
-    let limited = walk_directory(const ref root, 0)
-    match (const ref limited).code() {
+    let limited = walk_directory(root, 0)
+    match limited.code() {
         StatusCode.OutOfRange => { }
         _ => { fail("wrong depth result") }
     }

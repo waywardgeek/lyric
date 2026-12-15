@@ -215,7 +215,8 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
         }
     }
     let binding = IdentifierBinding(node, field!)
-    let fact = SemanticFact(field!.semantic_type!, ValueCategory.Place,
+    let category = if semantic_native_storage(node) { ValueCategory.Value } else { ValueCategory.Place }
+    let fact = SemanticFact(field!.semantic_type!, category,
         IntegerConstant { present: false, negative: false, magnitude: 0u64 })
     semantic_observe_view(fact, field!.participant_view.get_parent())
     fact.read_only_storage = receiver_fact.read_only_storage

@@ -67,8 +67,26 @@ func semantic_existing_place(analysis: SemanticAnalysis, source: SourceFile,
     return Result<unit>.Ok(())
 }
 
+// Inline fields preserve the native address. A saved value does not.
+func semantic_native_storage(node: SyntaxNode) -> bool {
+    var current = semantic_unwrap(node)
+    while current.kind is SyntaxKind.Member {
+        current = semantic_unwrap(current.children.get_first()!)
+    }
+    if !(current.kind is SyntaxKind.Index) {
+        return false
+    }
+    let base: SyntaxNode = current.children.get_first()!
+    return base.fact!.semantic_type.kind is ScalarKind.NativePointer
+}
+
 func semantic_reference_access(analysis: SemanticAnalysis, source: SourceFile,
     plain: SyntaxNode, fact: SemanticFact, mode: Acquisition) -> Result<unit> {
+    if semantic_native_storage(plain) {
+        return Result<unit>.Err(semantic_error(analysis, source,
+            semantic_position(source, plain), 323u32,
+            "Cannot borrow native pointer storage as a Lyric reference."))
+    }
     // Permission follows the selected storage, even for a field whose receiver
     // is a computed expression rather than a named local.
     if mode is Acquisition.Ref && fact.read_only_storage {
@@ -122,6 +140,9 @@ func semantic_fresh_aggregate(source: SourceFile, node: SyntaxNode) -> bool {
         || plain.kind is SyntaxKind.Tuple || plain.kind is SyntaxKind.Record
         || plain.kind is SyntaxKind.Call || plain.kind is SyntaxKind.If
         || plain.kind is SyntaxKind.MatchType || plain.kind is SyntaxKind.Match) {
+        return true
+    }
+    if semantic_native_storage(plain) {
         return true
     }
     return plain.kind is SyntaxKind.Unary && semantic_text(source, plain, "copy")

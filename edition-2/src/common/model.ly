@@ -91,7 +91,7 @@ extern "C" func host_executable(buffer: ref [u8]) -> i64
 extern "C" func host_path_kind(path: [u8]) -> i32
 // Paths include a terminal zero. Build returns -2 for cleanup failure.
 extern "C" func host_distinct_output(output: [u8], source: [u8]) -> i32
-extern "C" func host_build_executable(output: [u8], document: [u8]) -> i32
+extern "C" func host_build_executable(output: [u8], document: [u8], header: [u8], inputs: [u8]) -> i32
 extern "C" func host_arg_count() -> u64
 extern "C" func host_arg_size(index: u64) -> u64
 extern "C" func host_arg_copy(index: u64, target: ref [u8]) -> i32

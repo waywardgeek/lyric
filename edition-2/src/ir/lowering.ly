@@ -20,7 +20,8 @@ func ir_define_storage(region: IrNode, symbol: SemanticSymbol, var owners: [IrNo
 
 func ir_declare_body(program: IrProgram, node: SyntaxNode) -> Result<unit> {
     let symbol = node.declared_symbol.get_parent()!
-    if symbol.kind is SymbolKind.Function && semantic_generator(symbol.declaring_source.get_parent()!, node) {
+    if (semantic_foreign(symbol) || (symbol.kind is SymbolKind.Function &&
+        semantic_generator(symbol.declaring_source.get_parent()!, node))) {
         return Result<unit>.Ok(())
     }
     ir_function(program, symbol)?
@@ -154,7 +155,17 @@ func schedule_input(var work: [LowerTask], region: IrNode, argument: SyntaxNode,
         schedule(work, LowerStep.Expression, region, argument.children.get_first()!)
         return
     }
-    schedule_actual(work, region, argument, formal)
+    if (formal != null && !(formal!.acquisition is Value) && consumer.kind is Call &&
+        semantic_foreign(consumer.symbol.get_parent()!)) {
+        var storage: SyntaxNode = argument
+        // Acquisition markers have no value fact; stop at the checked place.
+        while storage.fact == null {
+            storage = storage.children.get_first()!
+        }
+        schedule_actual(work, region, storage, formal)
+    } else {
+        schedule_actual(work, region, argument, formal)
+    }
 }
 
 func schedule_actual(var work: [LowerTask], region: IrNode, argument: SyntaxNode,
@@ -900,7 +911,9 @@ func ir_lower_address(function: IrFunction, source: SourceFile, region: IrNode,
         let receiver: SyntaxNode = place.children.get_first()!
         if receiver.fact!.semantic_type.kind is Tuple || receiver.fact!.semantic_type.kind is Struct {
             schedule(work, LowerStep.SelectInline, region, place)
-            let step = if receiver.fact!.category is Place { LowerStep.Address } else { LowerStep.Expression }
+            // Keep inline native projections on the original storage until the final load.
+            let address = receiver.fact!.category is Place || semantic_native_storage(receiver)
+            let step = if address { LowerStep.Address } else { LowerStep.Expression }
             schedule(work, step, region, receiver)
             return Result<unit>.Ok(())
         }
@@ -911,7 +924,8 @@ func ir_lower_address(function: IrFunction, source: SourceFile, region: IrNode,
         return Result<unit>.Ok(())
     }
     if place.kind is SyntaxKind.Index {
-        let selection = IrNode(function, IrKind.SelectIndex, IrRole.None,
+        let kind = if semantic_native_storage(place) { IrKind.SelectNative } else { IrKind.SelectIndex }
+        let selection = IrNode(function, kind, IrRole.None,
             IrResult.Address, place.fact!.semantic_type, place)
         schedule_input(work, region, place.children.get_first()!, selection, null)
         return Result<unit>.Ok(())
@@ -1050,8 +1064,9 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
         schedule_input(work, region, expression.children.get_first()!, unwrap, null)
         return
     }
-    if selected.kind is Nullable && expression.kind is SyntaxKind.Literal {
-        let empty = IrNode(function, IrKind.NullHandle, IrRole.None,
+    if (selected.kind is Nullable || selected.kind is NativePointer) && expression.kind is SyntaxKind.Literal {
+        let kind = if selected.kind is NativePointer { IrKind.NullPointer } else { IrKind.NullHandle }
+        let empty = IrNode(function, kind, IrRole.None,
             IrResult.Value, selected, expression)
         ir_complete(region, empty, owners)?
         value = empty
@@ -1907,7 +1922,24 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 }
                 if consumer.kind is IrKind.Call {
                     let parameter: SemanticSymbol = formal!
-                    if !(parameter.acquisition is Value) {
+                    if (parameter.semantic_type != null && parameter.semantic_type!.kind is ScalarKind.Array &&
+                        semantic_foreign(consumer.symbol.get_parent()!)) {
+                        // Capture backing before the next argument. Keep one operand
+                        // per formal; the caller still owns any computed temporary.
+                        ir_argument_address(region, node, value)?
+                        let lease = IrNode(function, IrKind.Borrow, IrRole.None,
+                            IrResult.Address, parameter.semantic_type, node)
+                        ir_operand(lease, value!)?
+                        ir_append(region, lease)?
+                        ir_operand(consumer, lease)?
+                    } else if ir_native_record_input(parameter) {
+                        // The next argument can mutate this record before C runs.
+                        if !(value!.result is Value) {
+                            ir_load(region, node, value!)?
+                            value = region.children.get_last()!
+                        }
+                        ir_operand(consumer, value!)?
+                    } else if !(parameter.acquisition is Value) {
                         ir_operand(consumer, value!)?
                     } else if parameter.semantic_type != null && semantic_aggregate(parameter.semantic_type!.kind) {
                         ir_argument_address(region, node, value)?

@@ -264,18 +264,16 @@ func parse_qualified_name(source: SourceFile, var state: ParseState) -> Result<S
 }
 
 // Foreign markers belong to the entire argument. Resolution decides whether
-// the selected declaration permits one. Neither word starts an expression.
+// the selected declaration permits one. A lone const remains an identifier.
 func parse_argument(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    let readonly = parse_at(source, state, "const")
+    let readonly = (parse_at(source, state, "const") &&
+        parse_followed_by(source, state, "ref"))
     if !readonly && !parse_at(source, state, "ref") {
         return parse_expression(source, state, 1u64)
     }
     let first = parse_current(source, state)
     if readonly {
         state.index = state.index + 1u64
-        if !parse_at(source, state, "ref") {
-            return Result<SyntaxNode>.Err(parse_failure(source, state))
-        }
     }
     let marker = parse_leaf(parse_current(source, state), SyntaxKind.Unary)
     state.index = state.index + 1u64
