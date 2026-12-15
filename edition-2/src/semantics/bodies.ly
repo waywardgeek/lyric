@@ -965,7 +965,9 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
                     if semantic_aggregate(return_type.kind) {
                         let returned = semantic_unwrap(value!)
                         if !semantic_transferable(source, returned) {
-                            return Result<bool>.Err(semantic_unsupported(analysis, source, returned))
+                            return Result<bool>.Err(semantic_error(analysis, source,
+                                semantic_position(source, returned), 306u32,
+                                "Existing aggregate storage requires explicit 'copy'."))
                         }
                     }
                 } else if !semantic_empty_return(return_type) {

@@ -16,30 +16,30 @@ spec.loader.exec_module(runner)
 
 CASES = [
     ("index-observes-in-place-mutation", '''
-func index(bytes:ref [u8])->u64 {
+func index(var bytes:[u8])->u64 {
     bytes[0] = 9
     return 0
 }
 func main() {
     let bytes:[u8] = [1]
-    assert(bytes[index(ref bytes)] == 9)
+    assert(bytes[index(bytes)] == 9)
     println("updated")
 }
 ''', b'updated\n'),
     ("index-observes-stable-descriptor-after-growth", '''
-func index(bytes:ref [u8])->u64 {
+func index(var bytes:[u8])->u64 {
     bytes.resize(9)
     bytes[0] = 7
     return 0
 }
 func main() {
     let bytes:[u8] = [1]
-    assert(bytes[index(ref bytes)] == 7)
+    assert(bytes[index(bytes)] == 7)
     println("grown")
 }
 ''', b'grown\n'),
     ("copy-readonly-storage-is-writable", '''
-func inspect(value:const ref [u8]) {
+func inspect(const value:[u8]) {
     let owned = copy value
     owned[0] = 9
     assert(value[0] == 1)
@@ -47,7 +47,7 @@ func inspect(value:const ref [u8]) {
 }
 func main() {
     let bytes:[u8] = [1]
-    inspect(ref bytes)
+    inspect(bytes)
     println("readonly copy")
 }
 ''', b'readonly copy\n'),

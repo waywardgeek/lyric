@@ -11,34 +11,36 @@ import subprocess
 import sys
 import tempfile
 
+# Borrow the projected slot for the duration of the call. A stored ref
+# would now fail at declaration, before the invalidation under test.
 CASES = {
     "nested-temporary-reference-later-argument": (
-        "struct View { cell:ref u32 }\n"
+        "struct View { cell:[u32] }\n"
         "struct Wrapper { view:View }\n"
-        "var values:[u32]\n"
+        "var values:[Wrapper]\n"
         "func grow()->u32 { values.resize(9); return 0 }\n"
-        "func consume(wrapper:Wrapper, marker:u32) { assert(wrapper.view.cell == 1) }\n"
-        "func f() { values = [1]; consume(Wrapper{view:View{cell:ref values[0]}}, grow()) }", "LYC326"),
+        "func consume(cell:[u32], marker:u32) { assert(cell[0] == 1) }\n"
+        "func f() { values = [Wrapper{view:View{cell:[1]}}]; consume(values[0].view.cell, grow()) }", "LYC326"),
     "callee-invalidates-temporary-contained-reference": (
-        "struct View { cell:ref u32 }\n"
-        "var values:[u32]\n"
-        "func consume(view:View) { values.resize(9); assert(view.cell == 1) }\n"
-        "func f() { values = [1]; consume(View{cell:ref values[0]}) }", "LYC326"),
+        "struct View { cell:[u32] }\n"
+        "var values:[View]\n"
+        "func consume(cell:[u32]) { values.resize(9); assert(cell[0] == 1) }\n"
+        "func f() { values = [View{cell:[1]}]; consume(values[0].cell) }", "LYC326"),
 
     "reference-bearing-wrapper-return-remains-forbidden": (
         "struct View { cell:ref u32 }\n"
         "func forward(view:View)->View { return copy view }", "LYC343"),
 
     "later-argument-invalidates-temporary-contained-reference": (
-        "struct View { cell:ref u32 }\n"
-        "var values:[u32]\n"
+        "struct View { cell:[u32] }\n"
+        "var values:[View]\n"
         "func grow()->u32 { values.resize(9); return 0 }\n"
-        "func consume(view:View, marker:u32) { assert(view.cell == 1) }\n"
-        "func f() { values = [1]; consume(View{cell:ref values[0]}, grow()) }", "LYC326"),
+        "func consume(cell:[u32], marker:u32) { assert(cell[0] == 1) }\n"
+        "func f() { values = [View{cell:[1]}]; consume(values[0].cell, grow()) }", "LYC326"),
 
     "call-readonly-parameter": (
         "func change(bytes:[u8]) { bytes[0] = 2 }\n"
-        "func f(bytes:const ref [u8]) { change(bytes) }", "LYC308"),
+        "func f(const bytes:[u8]) { change(bytes) }", "LYC308"),
     "call-static-constant": (
         "const bytes:[u8] = [1]\n"
         "func change(value:[u8]) { value[0] = 2 }\n"
@@ -46,17 +48,17 @@ CASES = {
     "call-readonly-field": (
         "struct Box { bytes:[u8] }\n"
         "func change(value:[u8]) { value[0] = 2 }\n"
-        "func f(box:const ref Box) { change(box.bytes) }", "LYC308"),
+        "func f(const box:Box) { change(box.bytes) }", "LYC308"),
     "later-argument-invalidates-borrowed-descriptor": (
         "var rows:[[u8]]\n"
         "func grow()->u32 { rows.resize(9); return 0 }\n"
         "func consume(bytes:[u8], marker:u32) { assert(bytes[0] == 1) }\n"
         "func f() { rows = [[1]]; consume(rows[0], grow()) }", "LYC326"),
     "generator-consumer-invalidates-producer-element": (
-        "func inspect(values:ref [u32])->gen u32 { "
-        "let element = ref values[0]; yield element; assert(element == 1u32) }\n"
-        "func main() { let values = [1u32]; "
-        "for number in inspect(ref values) { values.push(number) } }", "LYC326"),
+        "func inspect(var values:[[u32]])->gen u32 { "
+        "let element = values[0]; yield element[0]; assert(element[0] == 1u32) }\n"
+        "func main() { let values = [[1u32]]; "
+        "for number in inspect(values) { values.push([number]) } }", "LYC326"),
     "projected-descriptor-invalidated-during-index": (
         "struct Packet { bytes:[u8] }\n"
         "struct Envelope { packet:Packet }\n"
@@ -68,11 +70,11 @@ CASES = {
         "var rows:[[u8]]\n"
         "func index()->u64 { rows.resize(9); return 0 }\n"
         "func f() { rows = [[1]]; let value = rows[0][index()] }", "LYC326"),
-    "readonly-parameter": ("func f(value:const ref [u8]) { let alias = value }", "LYC308"),
-    "static-constant": ("const bytes:[u8] = [1]\nfunc f() { let alias = bytes }", "LYC308"),
+    "readonly-parameter": ("func f(const value:[u8]) { let alias = value; alias[0] = 2 }", "LYC308"),
+    "static-constant": ("const bytes:[u8] = [1]\nfunc f() { let alias = bytes; alias[0] = 2 }", "LYC308"),
     "readonly-field": (
         "struct Box { bytes:[u8] }\n"
-        "func f(value:const ref Box) { let alias = value.bytes }", "LYC308"),
+        "func f(const value:Box) { let alias = value.bytes; alias[0] = 2 }", "LYC308"),
     "element-invalidated-by-growth": (
         "func f() { let rows:[[u8]] = [[1]]; let alias = rows[0]; "
         "rows.resize(9); let item = alias[0] }", "LYC326"),

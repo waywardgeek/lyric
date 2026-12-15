@@ -1,17 +1,15 @@
 # Explicit copying and bounded borrowing: public checks
 
-These Python graders accept an independently supplied compiler. They do not use a
-reference implementation as a fallback. Run commands from the repository root.
-Prerequisites: Python 3, the .NET runtime needed by the supplied compiler, a working
-C compiler for execution/allocation checks, and the candidate's standard library
-beside its compiler output. Syntax recognition additionally uses the project's
-existing Node/Peggy setup; do not download tools merely to run these checks.
-
-Set these to absolute paths (the compiler may be invoked from temporary directories):
+Run from `edition-2` with each native compiler build, its adjacent library,
+Python 3, a C compiler and the existing Node/Peggy setup. The two-word drivers
+use `/usr/bin/env` as a transparent launcher. No .NET runtime is involved in
+these focused native checks.
 
 ```sh
-DOTNET=/absolute/path/to/dotnet
-COMPILER=/absolute/path/to/candidate/Lyric.dll
+COMPILER=/absolute/path/to/lyric
+export LYRIC_CANDIDATE_ROOT="$(cd .. && pwd)" NODE_PATH="$PWD/../tools/peg/node_modules"
+LYRIC_LEXER_COMMAND=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$COMPILER")
+export LYRIC_LEXER_COMMAND
 ```
 
 ## Retained inventory
@@ -25,7 +23,9 @@ public fixtures, not hidden requirements.
 - `local_borrow.py`: fixed-target aliases and write-through replacement, writable
   fresh/copied owners, cheap scalar observations, unchanged scalar value behavior.
 - `local_borrow_safety.py`: readonly admission and lifetime invalidation, including
-  references contained in temporary aggregates and callee effects.
+  temporary selections across argument evaluation, callee effects and yields.
+  The old stored-reference identifiers now select rows through record fields;
+  a separate forbidden field still checks `LYC343`.
 - `parameters.py`: ordinary/generic/split/method capture, evaluation order, fresh
   owners, call-end finalization, and survival of named caller-owned arguments.
 - `generator_borrow.py`: explicit/default aggregate captures, consumer effects,
@@ -46,14 +46,14 @@ public fixtures, not hidden requirements.
 ```sh
 set -e
 for grader in explicit_copy local_borrow local_borrow_safety parameters generator_borrow owned_boundaries; do
-    python3 "graders/fixit-copy/$grader.py" "$DOTNET" "$COMPILER"
+    python3 "graders/fixit-copy/$grader.py" /usr/bin/env "$COMPILER"
 done
-python3 graders/fixit-copy/local_allocations.py "$DOTNET" "$COMPILER"
-python3 graders/fixit-copy/local_allocations.py "$DOTNET" "$COMPILER" --soa
-python3 graders/fixit-copy/local_allocations.py "$DOTNET" "$COMPILER" --debug
-python3 graders/fixit-copy/local_allocations.py "$DOTNET" "$COMPILER" --soa --debug
-python3 graders/ch03/recognition.py --fixtures graders/fixit-copy/syntax.json -- "$DOTNET" "$COMPILER"
-LYRIC_CANDIDATE_ROOT="$CANDIDATE" DOTNET="$DOTNET" node tools/peg/test.mjs graders/fixit-copy/syntax.json
+python3 graders/fixit-copy/local_allocations.py /usr/bin/env "$COMPILER"
+python3 graders/fixit-copy/local_allocations.py /usr/bin/env "$COMPILER" --soa
+python3 graders/fixit-copy/local_allocations.py /usr/bin/env "$COMPILER" --debug
+python3 graders/fixit-copy/local_allocations.py /usr/bin/env "$COMPILER" --soa --debug
+python3 graders/ch03/recognition.py --fixtures graders/fixit-copy/syntax.json -- /usr/bin/env "$COMPILER"
+node tools/peg/test.mjs graders/fixit-copy/syntax.json
 ```
 
 Every command must exit 0 and complete all of its cases. The execution scripts use
@@ -78,15 +78,17 @@ Scripts create disposable temporary directories and clean them up. They compile
 and execute only their synthetic fixtures, with no network, credentials, or
 installation steps. Keep the compiler and grader inputs unchanged during a run.
 
-## Scope and remaining work
-
-This focused suite supplements, not replaces, retained earlier-chapter graders.
-The wider migration, construction teaching, independent reviews, fresh student
-trial, and human walkthrough are separate completion obligations. Historical
-construction chapters await absorption of the fix-it. Passing these commands is
-not a claim that those obligations are complete.
-
 ## Retained regression entry point
+
+For Edition 2 retain the complete predecessor campaign on both O0 and O2,
+including the chapter-specific native source observers instead of C# project
+probes. Compare by fixture, behavior and flags, not by number of processes.
+The focused commands above include PEG with each build’s lexer. Run the
+additional layouts listed below as part of the cumulative campaign; never
+execute invalid unsafe programs. Independent reconstruction and human use are
+separate evidence.
+
+### Historical .NET inventory (not a native launcher)
 
 `regressions.json` is the visible command inventory; `regressions.py` only expands
 paths and invokes those existing graders serially. It does not build the compiler

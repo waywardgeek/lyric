@@ -34,12 +34,16 @@ func main() {
 }
 """, b"ok"),
     ('temporary-contained-reference', """
-struct View { cell:ref u32 }
-func change(view:View) { view.cell = 9 }
+value class Cell {
+    number:u32
+    func Cell(self) { self.number = 1u32 }
+}
+struct View { cell:Cell }
+func change(view:View) { view.cell.number = 9 }
 func main() {
-    var number = 1u32
-    change(View{cell:ref number})
-    assert(number == 9)
+    let cell = Cell()
+    change(View{cell:cell})
+    assert(cell.number == 9)
     print("R")
 }
 """, b'R'),
@@ -85,12 +89,12 @@ func make()->[u8] {
     calls += 1
     return [1]
 }
-func update(bytes:ref [u8]) {
+func update(var bytes:[u8]) {
     bytes[0] = 9
 }
 func main() {
     let bytes = make()
-    update(ref bytes)
+    update(bytes)
     assert(calls == 1)
     assert(bytes[0] == 9)
     println("named temporary")
@@ -163,7 +167,7 @@ func main() {
 }
 ''', b'temporary\n'),
     ('later-argument-mutation-visible-through-borrow', '''
-func change(bytes:ref [u8])->u8 {
+func change(var bytes:[u8])->u8 {
     bytes[0] = 7
     return 3
 }
@@ -173,7 +177,7 @@ func inspect(bytes:[u8], marker:u8) {
 }
 func main() {
     let bytes:[u8] = [1]
-    inspect(bytes, change(ref bytes))
+    inspect(bytes, change(bytes))
     assert(bytes[0] == 7)
     println("later argument")
 }

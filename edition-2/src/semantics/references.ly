@@ -152,15 +152,29 @@ func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
 // produces a fresh owner even when its selected tail borrows existing storage;
 // lowering must copy that tail before its source scope is cleaned up.
 func semantic_fresh_aggregate(source: SourceFile, node: SyntaxNode) -> bool {
-    let plain = semantic_unwrap(node)
+    // Inline projections inherit the enclosing value's storage lifetime.
+    // A package qualification has no receiver, and object fields belong to
+    // the object even when a call produced the handle.
+    var plain = semantic_unwrap(node)
+    while plain.kind is SyntaxKind.Member || plain.kind is SyntaxKind.Index {
+        let base: SyntaxNode = plain.children.get_first()!
+        if base.fact == null {
+            return false
+        }
+        let kind = base.fact!.semantic_type.kind
+        if kind is ScalarKind.Class {
+            return false
+        }
+        if kind is ScalarKind.NativePointer {
+            return true
+        }
+        plain = semantic_unwrap(base)
+    }
     if (plain.kind is SyntaxKind.Array || plain.kind is SyntaxKind.String
         || plain.kind is SyntaxKind.InterpolatedString
         || plain.kind is SyntaxKind.Tuple || plain.kind is SyntaxKind.Record
         || plain.kind is SyntaxKind.Call || plain.kind is SyntaxKind.If
         || plain.kind is SyntaxKind.MatchType || plain.kind is SyntaxKind.Match) {
-        return true
-    }
-    if semantic_native_storage(plain) {
         return true
     }
     return plain.kind is SyntaxKind.Unary && semantic_text(source, plain, "copy")

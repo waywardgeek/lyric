@@ -67,13 +67,13 @@
   },
   {
     "name": "retained-scalar-ref",
-    "source": "func use(value: ref u64) {}\nfunc main() { var n = 1u64; use(ref n) }",
+    "source": "func use(var value: u64) {}\nfunc main() { var n = 1u64; use(n) }",
     "accept": true,
     "id": "retained-scalar-ref"
   },
   {
     "name": "retained-const-ref",
-    "source": "func use(value: const ref [u8]) {}",
+    "source": "func use(const value: [u8]) {}",
     "accept": true,
     "id": "retained-const-ref"
   }

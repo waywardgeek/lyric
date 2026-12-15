@@ -2389,6 +2389,9 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 value = region.children.get_last()!
             }
             SelectInline => {
+                // Address the enclosing temporary before projecting. The field
+                // borrows its storage; cleanup still belongs to the whole value.
+                ir_argument_address(region, node, value)?
                 let tuple = value!.semantic_type.get_parent()!
                 if tuple.kind is Struct {
                     let field = node.binding.get_child()!.symbol.get_parent()!

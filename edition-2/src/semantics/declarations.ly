@@ -519,8 +519,6 @@ func semantic_bind_body(analysis: SemanticAnalysis, source: SourceFile,
     return Result<bool>.Ok(false)
 }
 
-// typeof can reach a later declaration before its normal binding pass.
-// Resolve in the defining file. Defaultability must wait for all fields.
 // Visibility may follow the initializer on an exported constant.
 func semantic_initializer(node: SyntaxNode) -> SyntaxNode {
     let name: SyntaxNode = node.children.get_first()!
@@ -608,6 +606,8 @@ func semantic_static_path(analysis: SemanticAnalysis, root: SemanticSymbol) -> R
     return Result<unit>.Ok(())
 }
 
+// typeof can reach a later declaration before its normal binding pass.
+// Resolve in the defining file. Defaultability must wait for all fields.
 func semantic_global_type(analysis: SemanticAnalysis, symbol: SemanticSymbol) -> Result<unit> {
     if symbol.signature_state is SignatureState.Complete {
         return Result<unit>.Ok(())
@@ -764,7 +764,10 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                         return Result<unit>.Err(semantic_error(analysis, source, node.span.start,
                             306u32, "Expected a fixed-width integer foreign parameter."))
                     }
-                    if producer && (mode is Acquisition.Ref || !semantic_generator_value(parameter_type)) {
+                    // Aggregate inputs borrow storage throughout expansion.
+                    // They need not be admissible as copied yields.
+                    if (producer && !semantic_aggregate(parameter_type.kind) &&
+                        (mode is Acquisition.Ref || !semantic_generator_value(parameter_type))) {
                         return Result<unit>.Err(semantic_unsupported(analysis, source, node))
                     }
                     let parameter = SemanticSymbol(scope, node, name, SymbolKind.Parameter,

@@ -5,7 +5,7 @@ const KEYWORDS: [[u8]] = [
     "func", "class", "struct", "enum", "interface", "relation", "destructor",
     "import", "impl", "as", "is", "type", "typeof", "where", "owns", "refs", "ref", "self",
     "from", "true", "false", "null", "pub", "let", "var", "if", "else", "for",
-    "in", "do", "while", "match", "matchtype", "return", "break", "continue", "yield", "extends",
+    "in", "do", "while", "match", "matchtype", "return", "break", "continue", "copy", "yield", "extends",
 ]
 const SUFFIXES: [[u8]] = [
     "u16", "u32", "u64", "i16", "i32", "i64", "f32", "f64", "u8", "i8",

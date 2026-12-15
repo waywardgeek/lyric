@@ -49,11 +49,11 @@ parity.
 - Assignment through an aggregate alias replaces or modifies the original storage;
   it does not redirect the alias to another owner.
 - Ordinary declared aggregate parameters borrow for non-foreign functions. Scalar
-  and object-handle parameters retain their value behavior. Explicit `ref` and
-  `const ref` remain available, including explicit scalar-reference acquisition.
+  and object-handle parameters retain their value behavior. Use `var` for an existing writable
+  caller slot and `const` for a read-only parameter. Ordinary calls are unmarked.
 - `copy expression` requests the existing recursive independent aggregate copy.
-  Class-reference leaves and reference-valued fields still refer to their original
-  objects or storage; copying a wrapper does not prolong its referents' lifetimes.
+  A counted field retains the same object, not a clone. Records cannot store
+  borrowed slots.
 - Eligible whole-local aggregate owners transfer their holder on return or whole-
   global replacement. Borrowed or projected storage requires explicit `copy` to
   supply an independent owner. Fresh owned results need no extra keyword.
@@ -80,9 +80,8 @@ To obtain independent mutable storage, initialize the second local with an
 explicit copy instead. The copy recursively duplicates nested array, tuple, and
 struct storage according to the existing value-copy rules.
 
-A readonly path cannot silently become a mutable alias. Use `const ref` when the
-operation should observe protected storage, or explicitly copy it when independent
-writable storage is required. Readonly permission is not a snapshot, exclusivity,
+A readonly path cannot silently become a mutable alias. Bind a view to observe protected storage,
+or copy it for independent writes. Readonly permission is not a snapshot, exclusivity,
 or a lifetime extension: another permitted path may still mutate the referent.
 
 ## Choose the operation in semantic analysis
@@ -119,26 +118,14 @@ inner descriptor stored inside an outer array may itself become invalid when the
 outer array grows. That program must be rejected if the selected descriptor is
 used afterward. Recomputing its address would incorrectly hide invalidation.
 
-Reference-valued fields add another distinction: observing the wrapper is not
-sufficient when the scalar read dereferences a stored reference. The analysis must
-observe the selected referent as well. Recursive copies of such wrappers must
-preserve these dependencies, not discard them while duplicating the wrapper's
-value storage.
-
 ## Bound temporary arguments to the operation
 
-Capture argument addresses left-to-right. After all arguments have been evaluated,
-read the contained-reference slots used to map callee effects. A later argument
-may legally update a slot in place; it may not invalidate an earlier selected
-address and then have that invalidation forgotten.
-
-A fresh argument has a checker-local storage root keyed by its expression. Its
-optional cleanup holder remains a separate fact: even an integer array with no
-counted contents needs a storage identity. Reuse existing contained-reference
-slots and mutation/use propagation rather than creating a second lifetime model.
-Temporary-only roots must not be published as symbolic caller parameters or
-globals. When a dependency would escape through a summary, preserve its expired
-state rather than silently dropping it.
+Capture argument addresses from left to right. Consider `consume(rows[0].bytes,
+grow())`. If `grow` reallocates `rows`, the first address may already be stale
+before the callee starts. The same problem arises if `consume` grows `rows`
+before reading the bytes. Check both later operands and callee effects against
+the original selection. Storing a reference in a wrapper is neither necessary
+nor legal. A scalar saved from a row would be a snapshot, not this test.
 
 For an ordinary or method call, retain the fresh owner through argument evaluation,
 callee effects, and result capture. Release it before subsequent caller use.
@@ -181,11 +168,14 @@ work. Its checked result has the operand's type. Lower it through the existing
 owned-expression path: that path already performs recursive aggregate copying.
 Adding another `Copy` afterward would duplicate the work.
 
-Next decide whether an initializer denotes existing storage. `ExistingStorage`
-follows checked names and stored field/index projections, not source spelling.
-A field of an existing record is storage; a field of a freshly returned record has
-a temporary owner. Pair that classification with `AggregateStorage`, which covers
-arrays, tuples, and nominal structs rather than ordinary class handles. After
+Next decide whether an initializer denotes existing storage. In `semantic_fresh_aggregate`,
+walk through groups, inline fields and array indices to the enclosing value.
+Stop at a class field: the object owns it even when a call supplied the handle.
+A package qualifier has no receiver value; its member denotes package storage.
+A native indexed read is detached. A field of `make()` instead has a temporary
+owner. For `let bytes = make().bytes`, secure an owned value before cleaning up
+the record. An address into that record cannot serve as a lasting local alias.
+`semantic_aggregate` covers arrays, tuples and nominal structs, not handles. After
 ordinary type admission, require the initializer's type to equal the local's
 resolved type before selecting a default borrow. An admitted payload conversion,
 such as placing an array into an enum variant, constructs a new owned value; the
@@ -194,8 +184,7 @@ an IR `Borrow` type-preservation failure even though the conversion itself was
 valid. Retain a test that mutates the source array after wrapping and observes the
 independent payload. Native indexed reads are another boundary: they produce
 detached values under the native contract, including inline field projections.
-Exclude those paths with `NativeStorageIndex`; unchecked native addresses cannot
-become managed aliases through the default rule. Carry that distinction into
+Do not turn native addresses into managed aliases. Carry that distinction into
 lowering as well: when selecting a native indexed value for a borrowing call,
 evaluate its pointer and index once, read the value into typed temporary storage,
 and borrow that temporary. Continue nested inline projections from the detached
@@ -219,29 +208,20 @@ Lyric parameter defaults. Preserve exact aggregate types and readonly permission
 An ordinary type mismatch must not become an explicit-reference diagnostic merely
 because the parameter now borrows.
 
-Before admitting computed arguments, extend the existing lifetime paths to identify
-either a real symbol or a temporary expression. `AcquireTemporary` creates that
-analysis path and attaches the expression's contained-reference slots. It does not
-create a runtime owner. Existing cleanup holders remain authoritative where a
-value actually needs cleanup; a temporary integer array still needs storage
-identity even if that cleanup-holder mechanism does not track its contents.
-Copying a wrapper must snapshot its contained-reference dependencies as well as
-copying its runtime fields. Projecting a reference-valued field observes the
-referent, not merely the wrapper containing its address.
+In `SelectInline`, use `ir_argument_address` on the enclosing value **before**
+projecting a field. Keep an existing address unchanged; give a fresh record or
+tuple an `AddressOf` of its own type. That makes the projection writable without
+loosening `ir_writable` or creating another owner. It does not extend the
+owner’s lifetime. These are separate bugs: correcting the address alone allowed
+the call but left the local with an unavailable holder.
 
-In lowering, `SelectStorage` supplies the selected location. Its optional owner
-collector records a computed enclosing owner while traversing projections.
-`BorrowArgument` makes the selected storage addressable where necessary and passes
-the fixed address. Ordinary calls, methods, and constructors collect these owners
-separately from the argument addresses. Capture the result, then release computed
-owners in reverse order with the existing typed release-and-empty operation.
-Participant-specific cleanup remains separate; a constructor's exclusion from
-that cleanup must not exclude its temporary argument owners. Verify with a
-finalizer counter immediately after construction, not merely at scope exit.
-Analysis must apply the corresponding finalizer effects after registering the
-result too. Generator expansion retains its fresh argument
-owners until expansion exit instead; applying ordinary call cleanup at a yield
-would destroy live storage.
+Capture the result before dropping temporary owners in reverse order. Check the
+finalizer of a sibling field immediately after the call, including constructor
+calls. Named caller storage must survive. For a generator, keep the arguments
+until expansion exit. In `semantic_signature`, do not apply the copied-yield
+shape restriction to borrowed aggregate inputs. A generator may borrow nested
+rows, yield an integer, then resume. If it saved a row before yielding and the
+consumer grew the outer array, reject the stale use on resumption.
 
 Finally make cheap observations select storage rather than evaluate an owned
 container value. `len`, scalar array indexing, and scalar inline-field reads use
@@ -289,8 +269,7 @@ process memory, prove universal leak freedom, or establish a speed ratio.
    fresh and explicitly copied results as writable owners. Preserve readonly paths and
    scalar value behavior. Test replacement through an alias, not only element
    mutation: replacement must change the original storage.
-3. Check lifetime paths for checker-local temporary identities and preserve
-   contained-reference slots through construction, copying, and projection.
+3. Track the selected address separately from the enclosing owner.
    A temporary without a counted-content holder must still have a storage identity.
    Reject the published invalidation cases with their intended diagnostics; never
    execute a known unsafe negative fixture to see whether it happens to crash.
@@ -306,21 +285,9 @@ process memory, prove universal leak freedom, or establish a speed ratio.
    or projected sources needing ownership. Preserve escape diagnostics, fresh-result
    transfer, owned fields, and continuing-flow availability. There is no `move` keyword.
 
-The following is the historical Edition 1 execution recipe. At chapter entry,
-align the existing graders and invocation with the accepted Lyric predecessor;
-replace the superseded all-named-returns-require-copy expectations with the already
-accepted local-transfer contract. Preserve diagnostic and allocation-control
-purposes; do not add gates or treat the old commands as a ready Lyric launcher.
-
-Historically, run from the repository root with Python 3, the existing .NET runtime, a working
-C compiler, and the candidate's standard library adjacent to its compiler. Set
-`DOTNET` and `COMPILER` to absolute paths as described in the public grader README.
-After chapter-entry reconciliation, run its complete public **Commands and pass
-conditions** block. The
-existing Node/Peggy installation is required for the final grammar command; missing
-prerequisites are blocked checks, not passes. Every command must exit zero and
-complete every case. The block includes all retained focused checks introduced by
-this fix-it; none is chapter-only.
+Run the native commands in the grader guide with each compiler build and
+its adjacent library. Retain the earlier chapter campaigns, including the native
+model probes and independent PEG checks. Keep each command, exit and both streams.
 
 When migrating earlier fixtures, preserve their behavioral purpose and expected
 results. An independence fixture gains explicit `copy`; an actual readonly test
@@ -330,37 +297,18 @@ because parsing now fails. Investigate structural observer assumptions separatel
 a fresh call argument's cleanup boundary legitimately differs from the enclosing
 condition's cleanup boundary.
 
-Before this chapter is complete, run the four named suites in
-`graders/fixit-copy/README.md` under “Retained regression entry point” against the
-independently supplied candidate, plus the existing `make test` Chapters 1–15
-suite. The visible `regressions.json` inventory gives the exact later behavior,
-supplemental layout, source-model and syntax commands. Preserve each exit/log
-receipt; every required check must pass. Record independent review and
-reconstruction evidence separately. The copy/paste practical
-walkthrough below was executed successfully against the Edition 1 reference. A passing focused grader is not a substitute for
-those unfinished steps. Historical failures, corrections, and
-verification scope remain in the
-[development record](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/explicit-copy-fixit-plan.md).
+The four historical inventories in the grader guide identify the retained
+checks, not a .NET build prerequisite for the native candidate. Run the
+supplemental layouts too. Reconstruction and human use remain separate evidence.
 
 ## Take it for a Spin
 
-This is the historical Edition 1 walkthrough recipe, not an Edition 2 execution
-receipt. Its original fix-it compiler requirement is superseded by the borrowing
-behavior already constructed in the revised predecessor.
-It writes and executes only a disposable local program; it needs no credentials,
-network access, or installation. From the repository root, set the two absolute
-paths for your candidate and existing .NET runtime. The candidate's standard
-library must be adjacent to its DLL, and native compilation requires a C compiler.
-
-**Execution status: verified against the current Release build.** The block ran
-with only its two tool paths substituted, using a disposable copy of the built
-compiler and adjacent library. Its exact output comparison passed, and temporary
-files were cleaned up. This is agent-executed evidence, not human acceptance.
+Set `COMPILER` to the absolute native executable with its adjacent library.
+The shell block needs a C compiler and writes only in a disposable directory.
 
 ```sh
 set -eu
-DOTNET=/absolute/path/to/dotnet
-COMPILER=/absolute/path/to/candidate/compiler/bin/Release/net10.0/Lyric.dll
+COMPILER=/absolute/path/to/lyric
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/lyric-copy-spin.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 cat > "$WORK/main.ly" <<'LYRIC'
@@ -378,7 +326,7 @@ func main() {
     println(f"original-length={len(original)} snapshot-length={len(snapshot)}")
 }
 LYRIC
-"$DOTNET" "$COMPILER" "$WORK/main.ly" -o "$WORK/demo"
+"$COMPILER" "$WORK/main.ly" -o "$WORK/demo"
 "$WORK/demo" > "$WORK/actual.txt"
 printf 'original=9 snapshot=1\noriginal-length=3 snapshot-length=2\n' > "$WORK/expected.txt"
 cmp "$WORK/expected.txt" "$WORK/actual.txt"
