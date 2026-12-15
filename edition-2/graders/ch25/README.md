@@ -11,7 +11,9 @@ remains outside the candidate. No reference implementation fallback is provided.
 - `../ch18/transfers.py`: global replacement, explicit-copy preservation, reinitialization,
   branches, loops, aggregate shapes, qualification, and counted-leaf cleanup.
 - `return_rejections.py`: borrowed/partial/global sources and contained-reference
-  result restrictions.
+  result restrictions. A stored reference is now illegal at its field
+  declaration (`LYC343`), before the return is checked. A local alias of a
+  `const` parameter exercises the read-only return refusal.
 - `../ch18/global_rejections.py`: consumed reads, writes, calls and references; branch and
   backedge hazards; stale aliases; ineligible borrowed sources.
 - `cleanup_rejections.py`: compile-only finalizer lifetime hazards. Never execute
@@ -31,26 +33,18 @@ performance, or universal leak freedom.
 
 ## Run the focused matrix
 
-Prerequisites: Python 3, a C11 compiler (`cc`), .NET 10 SDK, restored offline build
-inputs, and candidate source with its standard library. Run from the public source
-root. Set `CANDIDATE` and `DOTNET` to absolute paths. No downloads are performed by
-these instructions; stop if prerequisites are missing. Build and test serially.
+Run from `edition-2` with Python 3, Bash, a C11 compiler and two built
+native compilers with their adjacent libraries. Supply absolute executable
+paths. The directory number predates the insertion of Chapter 16.
 
 ```bash
 set -euo pipefail
 PUBLIC="$PWD"
-CANDIDATE=/absolute/path/to/candidate
-DOTNET=/absolute/path/to/dotnet
-export DOTNET_GENERATE_ASPNET_CERTIFICATE=false
 export PYTHONDONTWRITEBYTECODE=1
-
-for configuration in Debug Release; do
-    "$DOTNET" build "$CANDIDATE/compiler/Lyric.csproj" \
-        -c "$configuration" --no-restore --nologo --tl:off
-    compiler="$CANDIDATE/compiler/bin/$configuration/net10.0/Lyric.dll"
-    python3 "$PUBLIC/graders/ch18/global_rejections.py" "$DOTNET" "$compiler"
+for compiler in /absolute/path/O0/lyric /absolute/path/O2/lyric; do
+    python3 "$PUBLIC/graders/ch18/global_rejections.py" "$compiler"
     for grader in return_rejections cleanup_rejections; do
-        python3 "$PUBLIC/graders/ch25/$grader.py" "$DOTNET" "$compiler"
+        python3 "$PUBLIC/graders/ch25/$grader.py" "$compiler"
     done
     for layout in default soa debug combined; do
         set --
@@ -60,19 +54,19 @@ for configuration in Debug Release; do
             combined) set -- --soa --debug ;;
         esac
         for grader in transfers global_allocations; do
-            python3 "$PUBLIC/graders/ch18/$grader.py" "$DOTNET" "$compiler" "$@"
+            python3 "$PUBLIC/graders/ch18/$grader.py" "$compiler" "$@"
         done
         for grader in returns return_allocations; do
             python3 "$PUBLIC/graders/ch25/$grader.py" \
-                "$DOTNET" "$compiler" "$@"
+                "$compiler" "$@"
         done
     done
-    python3 "$PUBLIC/graders/fixit-copy/owned_boundaries.py" "$DOTNET" "$compiler"
+    python3 "$PUBLIC/graders/fixit-copy/owned_boundaries.py" "$compiler"
 done
 ```
 
 Every command must exit zero. `--debug` here selects the generated runtime layout;
-it is distinct from the compiler's Debug build. The original block, before relocation of the global cases and borrow spelling changes, passed against
+it is distinct from the optimization level used to build the compiler. The original block, before relocation of the global cases and borrow spelling changes, passed against
 the Chapter 25 reference in both compiler configurations and all four runtime
 layouts. The allocation checks ran at C `-O0` and `-O2`; campaign source hashes
 were unchanged. The initial macOS Bash empty-array setup failure and corrected

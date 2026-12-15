@@ -74,16 +74,13 @@ results before reporting an explicit-copy requirement.
 
 ## Carry one checked decision into later phases
 
-`SemanticFact.TransfersOwnership` is value-like checked metadata on the outer
-boundary operand. It is not an owner registry or another symbol relationship.
-The operand already identifies its canonical symbol. Marking the outer fact keeps
-the decision visible for grouped operands such as `return (path)`.
-
-In the checker, both return admission and whole-global assignment distinguish:
-
-1. Fresh or explicitly copied values, which follow the existing owned-value path.
-2. Existing storage that is a whole eligible local owner, which receives the flag.
-3. Other existing aggregate storage, which retains the explicit-copy diagnostic.
+The C# checker records `SemanticFact.TransfersOwnership` on the outer
+operand. Edition 2 uses the ownership fact already on the bound symbol.
+After type checking, `semantic_transferable` in `src/semantics/bodies.ly`
+asks whether a name's symbol `owns_aggregate`. For other expressions it
+asks `semantic_fresh_aggregate`. A grouped name must identify the same
+holder. A borrowed alias has a name too, but not the ownership bit.
+Reject other existing storage with the explicit-copy diagnostic.
 
 Qualification does not change a global's identity. `state.saved` must resolve to
 the same canonical global symbol used by the ordinary assignment logic. Do not
@@ -107,17 +104,30 @@ The old lowering path read a named aggregate as an owned value, recursively
 copying it, and then moved that copy into the return result. Seeing an IR move was
 therefore not evidence of copy elimination.
 
-In lowering, a flagged return with owned contents selects the original
-storage and passes it to the existing `End` operation. A flagged global assignment
-selects the original holder and passes it to the existing `Store` callback.
-Unflagged expressions, including explicit copies, retain ordinary expression
-lowering. Inline aggregates with no owned contents retain the ordinary value read;
-there is no recursive backing allocation to eliminate in that case.
+In `src/ir/lowering.ly`, `ir_return_value` wraps and protects the result,
+then moves owned contents **before** `ir_cleanup` and `ir_end`. A field
+default supplied by address instead needs a staged copy. At a global store,
+skip the usual staged address copy only for a `Local` whose symbol owns the
+aggregate. Other address sources still need independent storage; even a
+self-assignment must secure the incoming contents before release. An explicit
+`copy` has already produced its own value. Plain inline values with no owned
+contents have no backing allocation to eliminate.
 
 The existing transfer empties the source before later cleanup can release it
 again. `Store` transfers the incoming value before releasing the destination's
 old contents. Preserve that ordering and preserve old-value finalizer effects.
 Do not add a parallel move emitter or bypass ordinary typed cleanup.
+
+### A fresh address is not an empty destination
+
+In `src/ir/effects.ly`, `ir_occupancy` must treat `Global` as potentially
+occupied even though it produces an address rather than a field place. A
+previous call may have left the last counted reference in that slot. Moving
+the incoming owner empties the source, not the old destination. Include the
+old value's possible release effects when checking the store: a finalizer can
+destroy an object whose handle the caller plans to use next. Missing this
+case made `global-replacement-cleanup` compile instead of reporting `LYC330`.
+Do not execute the invalid client.
 
 ## Keep unrelated storage contracts intact
 
@@ -159,20 +169,12 @@ weaken the old grader to accommodate the migration.
 
 ## Take it for a Spin
 
-The command block below is the historical Edition 1 C# invocation recipe. At
-chapter entry, supply the actual Lyric candidate invocation without changing the
-program or comparison contract; this prose pass has not run it.
-
-Use an already-built Chapter 26 compiler, its adjacent standard library, Bash,
-and the local C compiler. Substitute the two absolute paths below. Compilation
-creates only a temporary executable; execution writes one line to stdout, performs
-assertions, and clears its global. It needs no credentials or network access.
+Use a built native compiler with its adjacent library, Bash and the local C
+compiler. Substitute the absolute executable path. The program clears its global.
 
 ```bash
 set -euo pipefail
-CANDIDATE=/absolute/path/to/candidate
-DOTNET=/absolute/path/to/dotnet
-compiler="$CANDIDATE/compiler/bin/Release/net10.0/Lyric.dll"
+compiler=/absolute/path/to/lyric
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cat > "$work/main.ly" <<'LYRIC'
@@ -200,7 +202,7 @@ func main() {
     println("transfer, copy, and reinitialization passed")
 }
 LYRIC
-"$DOTNET" "$compiler" "$work/main.ly" -o "$work/demo"
+"$compiler" "$work/main.ly" -o "$work/demo"
 "$work/demo" > "$work/actual.txt"
 printf 'transfer, copy, and reinitialization passed\n' > "$work/expected.txt"
 cmp "$work/expected.txt" "$work/actual.txt"

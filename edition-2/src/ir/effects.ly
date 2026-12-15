@@ -503,8 +503,9 @@ func ir_occupancy(node: IrNode) {
         let source = node.operands.get_first()!.definition.get_parent()!
         node.occupied = ir_occupied(source)
         if node.kind is Move { source.occupied = false }
-    } else if node.result is Value || node.result is Place {
-        // A newly selected field can already hold counted leaves.
+    } else if node.kind is Global || node.result is Value || node.result is Place {
+        // A global address, like a field, can already hold counted leaves.
+        // A previous call may have populated it before this selection.
         node.occupied = true
     }
 }
