@@ -515,7 +515,8 @@ The compiler checks this even though you never write an address operator.
 
 Fresh aggregates own their storage. To return an independent value from a
 borrowed parameter, use `return copy items`. A record stores values, not
-borrowed slots. For persistent shared identity, use a class handle.
+borrowed slots. For persistent links to ordinary objects, use a maintained
+relationship. A field can hold a `value class` reference directly.
 
 ---
 
@@ -707,6 +708,23 @@ prove that the function cannot destroy any object of its own class, even
 indirectly through a helper or the release of a counted reference.
 
 ### How Lyric protects memory
+
+**A local handle is not a persistent link.** You can hold an ordinary object
+in a local variable, but the handle doesn't keep it alive. The lifetime checker
+rejects uses that might follow destruction. To link another object to it,
+use a maintained relationship, never a direct field (even a nullable one).
+
+| Link from one object to another | Ordinary target | `value class` target |
+| --- | --- | --- |
+| Direct field | Illegal | Holds one counted reference |
+| `owns` relationship | Destroying any owning parent destroys the child | Illegal |
+| `refs` relationship | Nonowning; neither end keeps the other alive | Each membership holds one counted reference |
+
+**Maintained links never dangle.** Destroying either endpoint detaches both
+ends automatically. A counted child stays alive while linked. Removing it
+or destroying its parent releases that membership's reference after unlinking.
+If that was the last reference, the child is destroyed. The structural
+backlink never retains the parent.
 
 Lyric checks that borrowed storage stays alive and stable through its last use.
 It generates cleanup for owned values, counts shared references, and detaches
