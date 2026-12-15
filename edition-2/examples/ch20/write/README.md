@@ -9,7 +9,7 @@ set -eu
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 example=examples/ch20/write
-"$compiler" "$example" --c-source "$example/adapter.c" -o "$work/demo"
+"$compiler" "$example" -o "$work/demo"
 "$work/demo" > "$work/observed"
 printf 'A\000\377' > "$work/expected"
 cmp "$work/expected" "$work/observed"

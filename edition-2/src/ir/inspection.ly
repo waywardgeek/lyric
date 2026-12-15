@@ -81,9 +81,11 @@ func ir_write_checked(program: IrProgram, var output: [u8]) {
             output.push(44u8)
         }
         let item = program.output_types.get_at(index)
-        // Structs have no destruction body to supply their declaration ID.
-        if item.kind is Struct {
-            ir_label(item.class_symbol.get_child()!, last, false)
+        // A nominal declaration need not have a body in the function list.
+        // Reuse its label if present, otherwise assign one before writing it.
+        let declaration = item.class_symbol.get_child()
+        if declaration != null {
+            ir_label(declaration!, last, false)
         }
         ir_write_type(output, program, item)
         index += 1u64

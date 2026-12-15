@@ -10,7 +10,7 @@ const TOKEN_NULL: [u8] = "null"
 const TOKEN_CLOSE: [u8] = "}\n"
 const TOKEN_KINDS: [[u8]] = [
     "identifier", "keyword", "integer", "float", "discard", "end", "punctuation", "newline",
-    "string", "byte", "symbol", "fstring-start", "string-text", "interpolation-start", "interpolation-end", "fstring-end", "tuple-index",
+    "string", "byte", "symbol", "fstring-start", "string-text", "interpolation-start", "interpolation-end", "fstring-end", "tuple-index", "format-options",
 ]
 
 // Category indices are explicit, not enum representation assumptions.
@@ -33,6 +33,7 @@ func token_kind_index(kind: TokenKind) -> u64 {
         TokenKind.InterpEnd => { return 14u64; }
         TokenKind.StringEnd => { return 15u64; }
         TokenKind.TupleIndex => { return 16u64; }
+        TokenKind.FormatOptions => { return 17u64; }
     }
 }
 

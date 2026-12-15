@@ -7,8 +7,8 @@
 #include <string.h>
 #include <sys/stat.h>
 
-typedef ly_native_main__NativeDirectory State;
-struct ly_native_main__NativeDirectory {
+typedef ly_native_std_2eio__NativeDirectory State;
+struct ly_native_std_2eio__NativeDirectory {
     DIR *stream;
     int error;
     const char *name; // Borrowed until the next read or close.
@@ -59,7 +59,7 @@ int32_t directory_error(State *state) {
 }
 
 // Kind zero means no entry. Only the captured error distinguishes EOF.
-ly_native_main__NativeEntry directory_next(State *state) {
+ly_native_std_2eio__NativeEntry directory_next(State *state) {
     state->name = NULL;
     state->error = 0;
     for (;;) {
@@ -67,7 +67,7 @@ ly_native_main__NativeEntry directory_next(State *state) {
         struct dirent *entry = readdir(state->stream);
         if (!entry) {
             state->error = errno;
-            return (ly_native_main__NativeEntry){0};
+            return (ly_native_std_2eio__NativeEntry){0};
         }
         const char *name = entry->d_name;
         if (!strcmp(name, ".") || !strcmp(name, "..")) {
@@ -77,12 +77,12 @@ ly_native_main__NativeEntry directory_next(State *state) {
         int fd = dirfd(state->stream);
         if (fd < 0 || fstatat(fd, name, &info, AT_SYMLINK_NOFOLLOW) < 0) {
             state->error = errno;
-            return (ly_native_main__NativeEntry){0};
+            return (ly_native_std_2eio__NativeEntry){0};
         }
         state->name = name;
         state->length = strlen(name);
         int32_t kind = S_ISDIR(info.st_mode) ? 2 : S_ISLNK(info.st_mode) ? 3 : 1;
-        return (ly_native_main__NativeEntry){state->length, kind};
+        return (ly_native_std_2eio__NativeEntry){state->length, kind};
     }
 }
 

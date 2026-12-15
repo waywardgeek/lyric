@@ -134,6 +134,8 @@ func lex_next(source: SourceFile, var state: LexState, previous_dot: bool,
         lex_word(source, state, scalars, decomposed, normalized)
     } else if scalar >= 48u32 && scalar <= 57u32 {
         lex_number(source, state, previous_dot)
+    } else if scalar == 58u32 && top == INTERPOLATION {
+        lex_options(source, state)
     } else if scalar == 125u32 && lex_top(state) == INTERPOLATION {
         lex_advance(source, state)
         lex_pop(state)
@@ -206,3 +208,66 @@ func tokenize(source: SourceFile) -> LexResult {
 }
 
 const TRIPLE_INTERPOLATION: [u8] = "Triple interpolated strings are not supported."
+
+// Options are ASCII. Zero is not an option byte, so it also marks EOF.
+func option_byte(source: SourceFile, const state: LexState) -> u8 {
+    if state.offset == len(source.bytes) {
+        return 0u8
+    }
+    return source.bytes[state.offset]
+}
+
+// Consume a positive decimal without computing its value: bounds are semantic.
+func option_decimal(source: SourceFile, var state: LexState) -> bool {
+    var digit = option_byte(source, state)
+    if digit < 49u8 || digit > 57u8 {
+        return false
+    }
+    do {
+        lex_advance(source, state)
+        digit = option_byte(source, state)
+    } while digit >= 48u8 && digit <= 57u8
+    return true
+}
+
+const BAD_OPTIONS: [u8] = "Malformed interpolation format options."
+
+// Only the outer interpolation mode enters here. Leave the closing brace
+// for lex_next so an inner f-string resumes its own text mode as usual.
+func lex_options(source: SourceFile, var state: LexState) {
+    let start = lex_position(state)
+    lex_advance(source, state)
+    // Alignment < or >, sign + or space, zero, width, then .precision.
+    let alignment = option_byte(source, state)
+    if alignment == 60u8 || alignment == 62u8 {
+        lex_advance(source, state)
+    }
+    let sign = option_byte(source, state)
+    if sign == 43u8 || sign == 32u8 {
+        lex_advance(source, state)
+    }
+    if option_byte(source, state) == 48u8 {
+        lex_advance(source, state)
+    }
+    let _ = option_decimal(source, state)
+    if option_byte(source, state) == 46u8 {
+        lex_advance(source, state)
+        if option_byte(source, state) == 48u8 {
+            lex_advance(source, state)
+        } else if !option_decimal(source, state) {
+            lex_fail(state, 104u32, start, BAD_OPTIONS)
+            return
+        }
+    }
+    // Presentation: s d x X o b f e g.
+    let kind = option_byte(source, state)
+    if (kind == 115u8 || kind == 100u8 || kind == 120u8 || kind == 88u8 ||
+        kind == 111u8 || kind == 98u8 || kind == 102u8 || kind == 101u8 || kind == 103u8) {
+        lex_advance(source, state)
+    }
+    if state.offset == start.offset + 1u64 || option_byte(source, state) != 125u8 {
+        lex_fail(state, 104u32, start, BAD_OPTIONS)
+        return
+    }
+    lex_publish(source, state, TokenKind.FormatOptions, start, false, 0u64, 0u64)
+}

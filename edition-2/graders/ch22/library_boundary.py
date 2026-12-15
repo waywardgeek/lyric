@@ -20,13 +20,16 @@ CASES = {
 
 
 def main() -> int:
-    require(len(sys.argv) == 3, "usage: library_boundary.py DOTNET COMPILER.dll")
-    dotnet = sys.argv[1]
-    compiler = pathlib.Path(sys.argv[2]).resolve()
+    require(len(sys.argv) in (2, 3), "usage: library_boundary.py [DOTNET] COMPILER")
+    compiler = pathlib.Path(sys.argv[-1]).resolve()
     with tempfile.TemporaryDirectory(prefix="lyric-format-library-") as temporary:
         root = pathlib.Path(temporary)
         installed = root / "installed"
-        shutil.copytree(compiler.parent, installed)
+        if len(sys.argv) == 3:
+            shutil.copytree(compiler.parent, installed)
+        else:
+            shutil.copytree(compiler.parent / "stdlib", installed / "stdlib")
+            shutil.copy2(compiler, installed / compiler.name)
         library = installed / "stdlib" / "format.ly"
         original = library.read_text()
         source = root / "case.ly"
@@ -40,7 +43,7 @@ def main() -> int:
                     replacement += f'\nfunc {helper}() -> [u8] {{ return "wrong contract"; }}\n'
                 library.write_text(replacement)
                 source.write_text(program + "\n")
-                result = run([dotnet, str(installed / compiler.name),
+                result = run([*sys.argv[1:-1], str(installed / compiler.name),
                               "--check-library", str(source)], root)
                 missing = ("String formatting requires the standard-library formatter."
                            if helper == "join_fields" else

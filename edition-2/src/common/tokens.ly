@@ -14,7 +14,7 @@ struct Span {
 
 enum TokenKind {
     Identifier, Keyword, Integer, Float, Discard, End, TupleIndex, Punctuation, Newline,
-    String, Byte, Symbol, StringStart, StringText, InterpStart,
+    String, Byte, Symbol, StringStart, StringText, InterpStart, FormatOptions,
     InterpEnd, StringEnd,
 }
 

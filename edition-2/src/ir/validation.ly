@@ -14,9 +14,9 @@ func ir_clear_types(program: IrProgram) {
     while index != 0u64 {
         index -= 1u64
         let item = program.output_types.get_at(index)
-        if item.kind is Struct {
-            let owner: SemanticSymbol = item.class_symbol.get_child()!
-            owner.output_id = 0u64
+        let declaration = item.class_symbol.get_child()
+        if declaration != null {
+            declaration!.output_id = 0u64
         }
         item.output_managed = false
         program.output_types.remove(item)

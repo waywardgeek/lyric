@@ -133,9 +133,13 @@ int32_t host_path_kind(const uint8_t *path, uint64_t length)
 {
     struct stat info;
     if (!path || length < 2 || length > SIZE_MAX || path[length - 1] != 0 ||
-        memchr(path, 0, (size_t)length - 1) || stat((const char *)path, &info))
+        memchr(path, 0, (size_t)length - 1))
     {
         return -1;
+    }
+    if (stat((const char *)path, &info))
+    {
+        return errno == ENOENT ? -2 : -1;
     }
     if (S_ISDIR(info.st_mode))
     {

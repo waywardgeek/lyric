@@ -92,7 +92,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // before the next task consumes its value. Earlier inputs already belong to
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
-    Block, InlineBlock, ArrayLoop, AdvanceArray, Generation, InitializeParameter, FinishParameter, Statement, Expression, Address, Input, Choice, MatchStart, MatchArm, MatchBranch, ResultValue, FinishResult, FinishBinding,
+    Block, InlineBlock, ArrayLoop, AdvanceArray, Generation, InitializeParameter, FinishParameter, Statement, Expression, Capture, Assemble, Address, Input, Choice, MatchStart, MatchArm, MatchBranch, ResultValue, FinishResult, FinishBinding,
     Source, Membership, BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, Propagate, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
 struct LowerTask {
@@ -940,6 +940,97 @@ func ir_lower_address(function: IrFunction, source: SourceFile, region: IrNode,
 
 // Resolve one expression now or schedule its operands and completion. Only a
 // completed value replaces the result slot shared with the next task.
+// Each option is a constant of the corresponding checked formal's type.
+func ir_format_option(region: IrNode, call: IrNode, formal: SemanticSymbol,
+    literal: IrLiteral) -> Result<unit> {
+    let option = IrNode(region.function.get_parent()!, IrKind.Constant, IrRole.None,
+        IrResult.Value, formal.semantic_type, call.origin)
+    option.literal = literal
+    ir_append(region, option)?
+    ir_operand(call, option)?
+}
+
+// The checker selected the exact signature. Both to_string and interpolation
+// use this path; the one-argument join borrows its input the same way as bytes.
+func ir_format_captured(region: IrNode, site: SyntaxNode, captured: IrNode,
+    var owners: [IrNode], var value: IrNode?) -> Result<unit> {
+    let selection = site.formatting.get_child()!
+    let target = selection.formatter.get_parent()!
+    let call = IrNode(region.function.get_parent()!, IrKind.Call, IrRole.None,
+        IrResult.Value, target.semantic_type, site)
+    ir_select(call, target)?
+    let first = target.parameters.get_first()!
+    let input = first.semantic_type!
+    if input.kind is ScalarKind.Array {
+        value = captured
+        ir_argument_address(region, site, value)?
+        ir_operand(call, value!)?
+    } else {
+        ir_value_input(region, call, captured, input)?
+    }
+    if !(site.kind is SyntaxKind.InterpolatedString) {
+        let options = selection.options
+        var width = first.parameter_function.get_next()!
+        let numeric = input.kind is ScalarKind.I64 || input.kind is ScalarKind.U64
+        if numeric {
+            let p = options.presentation
+            var radix = 10u64
+            if p == 120u8 || p == 88u8 {
+                radix = 16u64
+            } else if p == 111u8 {
+                radix = 8u64
+            } else if p == 98u8 {
+                radix = 2u64
+            }
+            let upper = width.parameter_function.get_next()!
+            let sign = upper.parameter_function.get_next()!
+            ir_format_option(region, call, width, IrLiteral.Integer(false, radix))?
+            ir_format_option(region, call, upper, IrLiteral.Boolean(p == 88u8))?
+            ir_format_option(region, call, sign, IrLiteral.Integer(false, options.sign))?
+            width = sign.parameter_function.get_next()!
+        }
+        let left = width.parameter_function.get_next()!
+        ir_format_option(region, call, width, IrLiteral.Integer(false, options.width))?
+        ir_format_option(region, call, left, IrLiteral.Boolean(options.left))?
+        if numeric {
+            let zero = left.parameter_function.get_next()!
+            ir_format_option(region, call, zero, IrLiteral.Boolean(options.zero))?
+        }
+    }
+    ir_finish_operation(region, call, owners, value)?
+}
+
+// Only enter assembly after every field has succeeded. A nested interpolation
+// consumes its own suffix of the lowering scratch stack, not the outer captures.
+func ir_assemble(source: SourceFile, region: IrNode, site: SyntaxNode,
+    var captures: [IrNode], depth: u64, var owners: [IrNode], var value: IrNode?) -> Result<unit> {
+    let function = region.function.get_parent()!
+    let bytes = site.fact!.semantic_type
+    let parts = IrNode(function, IrKind.NewArray, IrRole.None,
+        IrResult.Value, canonical_array(bytes), site)
+    var index = depth
+    var cursor: SyntaxNode? = site.children.get_first()
+    while cursor != null {
+        let segment: SyntaxNode = cursor!
+        if segment.kind is SyntaxKind.StringText {
+            let token = semantic_literal_token(source, segment)
+            let literal = IrNode(function, IrKind.NewArray, IrRole.None, IrResult.Value, bytes, segment)
+            literal.literal = IrLiteral.Bytes(std.sym(token.value))
+            ir_complete(region, literal, owners)?
+            value = literal
+        } else {
+            ir_format_captured(region, segment, captures[index], owners, value)?
+            index += 1u64
+        }
+        ir_operand(parts, value!)?
+        cursor = segment.parent.get_next()
+    }
+    captures.truncate(depth)
+    ir_transfer_inputs(region, parts)?
+    ir_complete(region, parts, owners)?
+    ir_format_captured(region, site, parts, owners, value)?
+}
+
 func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNode,
     node: SyntaxNode, var work: [LowerTask], var owners: [IrNode], var value: IrNode?) -> Result<unit> {
     let expression = semantic_acquired_node(source, node)
@@ -1242,6 +1333,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
     }
     let block = semantic_body(declaration)
     var work: [LowerTask] = []
+    var captures: [IrNode] = []
     if declaration.kind is Field {
         schedule(work, LowerStep.ReturnValue, body, block!)
         schedule(work, LowerStep.Expression, body, block!)
@@ -1922,7 +2014,41 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 value = region.children.get_last()!
             }
             Expression => {
-                ir_lower_expression(function, source, region, node, work, owners, value)?
+                if node.formatting.get_child() == null {
+                    ir_lower_expression(function, source, region, node, work, owners, value)?
+                } else {
+                    schedule_exit(work, LowerStep.FinishResult, region, node, len(owners))
+                    if node.kind is SyntaxKind.Call {
+                        schedule(work, LowerStep.Capture, region, node)
+                        schedule(work, LowerStep.Expression, region, node.children.get_last()!)
+                    } else {
+                        schedule_exit(work, LowerStep.Assemble, region, node, len(captures))
+                        var cursor: SyntaxNode? = node.children.get_last()
+                        while cursor != null {
+                            let segment: SyntaxNode = cursor!
+                            if segment.kind is SyntaxKind.Interpolation {
+                                schedule(work, LowerStep.Capture, region, segment)
+                                schedule(work, LowerStep.Expression, region, segment.children.get_first()!)
+                            }
+                            cursor = segment.parent.get_previous()
+                        }
+                    }
+                }
+            }
+            Capture => {
+                if node.kind is SyntaxKind.Call {
+                    // No sibling can mutate the input before to_string borrows it.
+                    ir_format_captured(region, node, value!, owners, value)?
+                } else {
+                    if value!.result is Address {
+                        ir_stage_copy(region, value!, node, owners)?
+                        value = region.children.get_last()!
+                    }
+                    captures.push(value!)
+                }
+            }
+            Assemble => {
+                ir_assemble(source, region, node, captures, task.depth, owners, value)?
             }
             Input => {
                 let consumer: IrNode = task.consumer!

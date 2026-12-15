@@ -21,6 +21,15 @@ class SemanticAnalysis {
     func create_package(self, name: Sym) -> SemanticPackage?
     // Detach only an empty package owned by this run.
     func remove_package(self, group: SemanticPackage) -> bool
+
+    // Explicit removal cannot strand a dependency outside its run.
+    func remove_formatting_fact(self, fact: FormattingFact) -> bool {
+        if fact.analysis.get_parent() != self || fact.formatter.get_parent() != null {
+            return false
+        }
+        self.formatting_facts.remove(fact)
+        return true
+    }
 }
 
 // The complete dotted spelling identifies one package per analysis. A file
@@ -77,7 +86,7 @@ func semantic_writable(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode, fact: SemanticFact) -> Result<unit>
 
 // Installed identity, independent of user spelling or declaration storage.
-enum BuiltinKind { None; Print; Println; Assert; Length; Capacity; }
+enum BuiltinKind { None; Print; Println; Assert; Length; Capacity; ToString; }
 
 // Value-only branch snapshot: no object handles or independent model lifetime.
 // Each active conditional frames all prepared locals in its enclosing scopes,
@@ -157,6 +166,27 @@ class SemanticSymbol {
         mutable_binding: bool)
     pub func get_hash(self) -> u64
     pub func key_equals(self, key: Sym) -> bool
+
+    // Publish both directions only for an unattached use in this run.
+    func add_formatter_use(self, fact: FormattingFact) -> bool {
+        let scope = self.scope.get_parent()
+        let analysis = fact.analysis.get_parent()
+        if (scope == null || analysis == null || scope!.analysis.get_parent() != analysis ||
+            fact.formatter.get_parent() != null) {
+            return false
+        }
+        self.formatter_uses.prepend(fact)
+        return true
+    }
+
+    // Detach without invalidating the site. Retirement instead destroys uses.
+    func remove_formatter_use(self, fact: FormattingFact) -> bool {
+        if fact.formatter.get_parent() != self {
+            return false
+        }
+        self.formatter_uses.remove(fact)
+        return true
+    }
 }
 
 // An identifier occurrence and its target are both prerequisites. Destroying
@@ -297,3 +327,21 @@ func semantic_self_use(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_status(value: SemanticType) -> bool
 // Return the canonical success type only for a live standard Result instance.
 func semantic_result_value(value: SemanticType) -> SemanticType?
+
+// A selection belongs to one syntax site, not the value knowledge shared
+// through grouping. Removing its target explicitly permits rebinding;
+// retiring the target instead invalidates every still-dependent selection.
+class FormattingFact {
+    options: FormattingOptions
+
+    func FormattingFact(self, analysis: SemanticAnalysis, site: SyntaxNode,
+        options: FormattingOptions) {
+        self.options = options
+        analysis.formatting_facts.prepend(self)
+        site.formatting.insert(self)
+    }
+}
+
+relation relations.DoublyLinkedList<SemanticAnalysis:formatting_facts, FormattingFact:analysis> owns
+relation relations.OneToOne<SyntaxNode:formatting, FormattingFact:site> owns
+relation relations.DoublyLinkedList<SemanticSymbol:formatter_uses, FormattingFact:formatter> owns

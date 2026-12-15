@@ -2,7 +2,7 @@ package main
 
 // Report entries at this level even when no further descent is permitted.
 func walk_directory(const path: [u8], remaining: u64) -> Status {
-    let directory = open_directory(path)?
+    let directory = std.io.open_directory(path)?
     do {
         let more = match directory.next()? {
             Entry(entry) => {

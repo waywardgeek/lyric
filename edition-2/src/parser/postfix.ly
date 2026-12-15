@@ -118,6 +118,7 @@ func parse_expression_generics(source: SourceFile, var state: ParseState) -> Res
 
 func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> Result<SyntaxNode> {
     let start = parse_position(source, state)
+    let formatting = state.checking && parse_at(source, state, "to_string")
     var expression = parse_primary(source, state, header)?
     while state.code == 0u32 {
         if parse_at(source, state, PARSE_LESS) {
@@ -138,7 +139,11 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
             call.children.append(expression)
             if !parse_at(source, state, PARSE_CLOSE_PAREN) {
                 do {
-                    let argument = parse_argument(source, state)?
+                    let argument = if formatting && expression.kind is SyntaxKind.Name {
+                        parse_format_operand(source, state, true)?
+                    } else {
+                        parse_argument(source, state)?
+                    }
                     call.children.append(argument)
                 } while (parse_take(source, state, PARSE_COMMA) &&
                     !parse_at(source, state, PARSE_CLOSE_PAREN))

@@ -1,3 +1,5 @@
+package std.io
+
 // Native results carry an immediate error category, never a borrowed errno.
 struct NativeOpen {
     descriptor: i32
@@ -42,9 +44,9 @@ func file_error(reason: i32) -> Status {
 }
 
 // A failure doesn't undo a prefix already accepted by the destination.
-struct WriteProgress {
-    written: u64
-    status: Status
+pub struct WriteProgress {
+    pub written: u64
+    pub status: Status
 }
 
 ffi func write_all_descriptor(fd: i32, const bytes: [u8]) -> WriteProgress {
@@ -76,14 +78,14 @@ ffi func close_descriptor(fd: i32) -> Status {
 }
 
 // All aliases share one close obligation. A negative slot means discharged.
-value class File {
+pub value class File {
     private descriptor: i32
 
     func File(self, fd: i32) {
         self.descriptor = fd
     }
 
-    ffi func read(self, var bytes: [u8]) -> Result<u64> {
+    pub ffi func read(self, var bytes: [u8]) -> Result<u64> {
         if self.descriptor < 0 {
             return file_error(7)
         }
@@ -94,7 +96,7 @@ value class File {
         return Result<u64>.Ok(step.count)
     }
 
-    ffi func write_once(self, const bytes: [u8]) -> Result<u64> {
+    pub ffi func write_once(self, const bytes: [u8]) -> Result<u64> {
         if self.descriptor < 0 {
             return file_error(7)
         }
@@ -105,14 +107,14 @@ value class File {
         return Result<u64>.Ok(step.count)
     }
 
-    func write_all(self, const bytes: [u8]) -> WriteProgress {
+    pub func write_all(self, const bytes: [u8]) -> WriteProgress {
         if self.descriptor < 0 {
             return WriteProgress { written: 0u64, status: file_error(7) }
         }
         return write_all_descriptor(self.descriptor, bytes)
     }
 
-    func close(self) -> Status {
+    pub func close(self) -> Status {
         let fd = self.descriptor
         if fd >= 0 {
             // Never retry: even after an error this number may have been reused.
@@ -138,10 +140,10 @@ ffi func acquire_file(const path: [u8], create: i32) -> Result<File> {
     return Result<File>.Ok(File(opened.descriptor))
 }
 
-func open_file(const path: [u8]) -> Result<File> {
+pub func open_file(const path: [u8]) -> Result<File> {
     return acquire_file(path, 0)
 }
 
-func create_file(const path: [u8]) -> Result<File> {
+pub func create_file(const path: [u8]) -> Result<File> {
     return acquire_file(path, 1)
 }

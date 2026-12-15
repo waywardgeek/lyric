@@ -363,7 +363,7 @@ ffi func compile_input(compilation: Compilation, path: [u8], library_mode: bool,
         if len(destination) == 0u64 {
             destination = default_executable(path, compilation.directory_input)
         }
-        let result = publish_executable(compilation, destination, document, header, inputs)
+        let result = publish_executable(compilation, destination, document, header, library, inputs)
         if result == -2 {
             let written = write_bytes(2u32, "error LYC006: Cannot clean up temporary files.\n")
         } else if result != 0 {
@@ -412,7 +412,7 @@ func default_executable(path: [u8], directory_input: bool) -> [u8] {
 }
 
 // Check the whole loaded closure, not just the spelling of the entry path.
-ffi func publish_executable(compilation: Compilation, destination: [u8], document: [u8], header: [u8], inputs: [u8]) -> i32 {
+ffi func publish_executable(compilation: Compilation, destination: [u8], document: [u8], header: [u8], library: [u8], inputs: [u8]) -> i32 {
     destination.push(0u8)
     var file = compilation.source_files.get_first()
     while file != null {
@@ -423,5 +423,12 @@ ffi func publish_executable(compilation: Compilation, destination: [u8], documen
         }
         file = file!.sources.get_next()
     }
-    return host_build_executable(destination, document, header, inputs)
+    var arguments: [u8] = []
+    if !source_adapters(library, arguments) {
+        return -1
+    }
+    for byte in inputs {
+        arguments.push(byte)
+    }
+    return host_build_executable(destination, document, header, arguments)
 }

@@ -1,8 +1,10 @@
+package std.io
+
 // The adapter returns a byte count or a negative, platform-independent reason.
 extern "C" func descriptor_write(fd: i32, bytes: const ref [u8]) -> i64
 
 // Borrow both descriptor and bytes. A short write is successful progress.
-ffi func write_once(fd: i32, const bytes: [u8]) -> Result<u64> {
+pub ffi func write_once(fd: i32, const bytes: [u8]) -> Result<u64> {
     let count = descriptor_write(fd, const ref bytes)
     if count >= 0 {
         return Result<u64>.Ok(count as u64)

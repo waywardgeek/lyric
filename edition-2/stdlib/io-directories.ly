@@ -1,4 +1,4 @@
-package main
+package std.io
 
 extern "C" opaque NativeDirectory
 struct NativeEntry {
@@ -11,12 +11,12 @@ extern "C" func directory_next(state: ptr<NativeDirectory>) -> NativeEntry
 extern "C" func directory_copy(state: ptr<NativeDirectory>, bytes: ref [u8]) -> i32
 extern "C" func directory_close(state: ptr<NativeDirectory>) -> i32
 
-struct DirectoryEntry {
-    name: [u8]
-    is_directory: bool
-    is_symlink: bool
+pub struct DirectoryEntry {
+    pub name: [u8]
+    pub is_directory: bool
+    pub is_symlink: bool
 }
-enum DirectoryStep {
+pub enum DirectoryStep {
     Entry(entry: DirectoryEntry)
     End
 }
@@ -45,7 +45,7 @@ ffi func release_directory(state: ptr<NativeDirectory>) -> Status {
     }
 }
 
-value class Directory {
+pub value class Directory {
     private state: ptr<NativeDirectory>
 
     // Take the single close obligation. Aliases share this slot.
@@ -53,7 +53,7 @@ value class Directory {
         self.state = state
     }
 
-    ffi func next(self) -> Result<DirectoryStep> {
+    pub ffi func next(self) -> Result<DirectoryStep> {
         let state = self.state
         if state == null {
             return Status.error(StatusCode.FailedPrecondition, "Directory is closed")
@@ -80,7 +80,7 @@ value class Directory {
         return Result<DirectoryStep>.Ok(DirectoryStep.Entry(entry))
     }
 
-    func close(self) -> Status {
+    pub func close(self) -> Status {
         let state = self.state
         if state != null {
             self.state = null
@@ -97,7 +97,7 @@ value class Directory {
     }
 }
 
-ffi func open_directory(const path: [u8]) -> Result<Directory> {
+pub ffi func open_directory(const path: [u8]) -> Result<Directory> {
     let state = directory_open(path)
     if state == null {
         return directory_failure(4)

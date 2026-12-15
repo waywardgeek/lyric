@@ -215,3 +215,15 @@ func semantic_unsupported(analysis: SemanticAnalysis, source: SourceFile,
 // mode additionally requires main(); library mode has no entry-point requirement.
 // Failure records one located diagnostic; success emits nothing.
 func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit>
+
+// Value-like metadata for a checked conversion. Width zero means absent;
+// precision zero, unlike width, can be supplied explicitly.
+struct FormattingOptions {
+    width: u32
+    precision: u32
+    has_precision: bool
+    left: bool
+    sign: u8
+    zero: bool
+    presentation: u8
+}

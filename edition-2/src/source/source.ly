@@ -448,14 +448,19 @@ func source_visit(work: ModuleDiscovery, root: [u8], owner: SourceModule, path: 
     return source_result(0u32)
 }
 
-func source_names(directory: [u8], var names: [[u8]]) -> Status {
+func source_names(directory: [u8], suffix: [u8], var names: [[u8]]) -> Status {
     let stream = std.io.open_directory(directory)?
     do {
         let more = match stream.next()? {
             Entry(entry) => {
                 let n = len(entry.name)
-                if (!entry.is_directory && n >= 3u64 && entry.name[n - 3u64] == 46u8
-                    && entry.name[n - 2u64] == 108u8 && entry.name[n - 1u64] == 121u8) {
+                var matches = !entry.is_directory && n >= len(suffix)
+                var i = 0u64
+                while matches && i < len(suffix) {
+                    matches = entry.name[n - len(suffix) + i] == suffix[i]
+                    i += 1u64
+                }
+                if matches {
                     names.push(copy entry.name)
                 }
                 true
@@ -486,12 +491,7 @@ func source_sift(names: [[u8]], order: [u64], start: u64, limit: u64) {
     order[parent_index] = saved
 }
 
-func source_directory(work: ModuleDiscovery, root: [u8], owner: SourceModule) -> Diagnostic {
-    var names: [[u8]] = []
-    let status = source_names(owner.directory, names)
-    if !status.is_ok() {
-        return source_result(4u32)
-    }
+func source_order(names: [[u8]]) -> [u64] {
     var order: [u64] = []
     while len(order) < len(names) {
         order.push(len(order))
@@ -509,7 +509,45 @@ func source_directory(work: ModuleDiscovery, root: [u8], owner: SourceModule) ->
         order[limit] = largest
         source_sift(names, order, 0u64, limit)
     }
-    for index in order {
+    return order
+}
+
+// Append absolute, NUL-delimited cc arguments. An alternate installation
+// without a native directory needs no adapters. Other failures stop linking.
+func source_adapters(library: [u8], var arguments: [u8]) -> bool {
+    let directory = source_path(library, "native")
+    let kind = source_kind(directory)
+    if kind == -2 {
+        return true
+    }
+    if kind != 1 {
+        return false
+    }
+    var names: [[u8]] = []
+    let status = source_names(directory, ".c", names)
+    if !status.is_ok() {
+        return false
+    }
+    for index in source_order(names) {
+        let path = source_path(directory, names[index])
+        if source_kind(path) != 0 {
+            return false
+        }
+        for byte in path {
+            arguments.push(byte)
+        }
+        arguments.push(0u8)
+    }
+    return true
+}
+
+func source_directory(work: ModuleDiscovery, root: [u8], owner: SourceModule) -> Diagnostic {
+    var names: [[u8]] = []
+    let status = source_names(owner.directory, ".ly", names)
+    if !status.is_ok() {
+        return source_result(4u32)
+    }
+    for index in source_order(names) {
         let path = source_path(owner.directory, names[index])
         let kind = source_kind(path)
         if kind < 0 {

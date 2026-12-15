@@ -402,7 +402,7 @@ func semantic_hint_step(source: SourceFile, scope: SemanticScope,
     } else if node.kind is SyntaxKind.If {
         let preview = semantic_preview_if(source, scope, table, node)
         node.semantic_hint = preview.semantic_type
-    } else if node.kind is SyntaxKind.String {
+    } else if node.kind is SyntaxKind.String || node.kind is SyntaxKind.InterpolatedString {
         node.semantic_hint = canonical_array(canonical_type(table, ScalarKind.U8))
     } else if node.kind is SyntaxKind.Unit {
         node.semantic_hint = canonical_type(table, ScalarKind.Unit)
@@ -949,7 +949,28 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
         return Result<SemanticFact>.Ok(SemanticFact(
             canonical_array(element!), ValueCategory.Value, absent))
     }
-    if node.kind is SyntaxKind.String {
+    if node.kind is SyntaxKind.InterpolatedString {
+        var segment: SyntaxNode? = node.children.get_first()
+        while segment != null {
+            let field: SyntaxNode = segment!
+            if field.kind is SyntaxKind.Interpolation {
+                let expression: SyntaxNode = field.children.get_first()!
+                if semantic_format_acquisition(source, expression) {
+                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                        expression.span.start, 306u32,
+                        "Interpolation cannot format a reference acquisition expression."))
+                }
+                let fact = semantic_expression(analysis, source, scope, expression, null)?
+                let options = semantic_format_options(analysis, source, field, fact.semantic_type)?
+                semantic_bind_format(analysis, source, field, fact.semantic_type, options)?
+            }
+            segment = field.parent.get_next()
+        }
+        let defaults = FormattingOptions { width: 0u32, precision: 0u32,
+            has_precision: false, left: false, sign: 0u8, zero: false, presentation: 0u8 }
+        semantic_bind_format(analysis, source, node, null, defaults)?
+    }
+    if node.kind is SyntaxKind.String || node.kind is SyntaxKind.InterpolatedString {
         return Result<SemanticFact>.Ok(SemanticFact(
             canonical_array(canonical_type(table, ScalarKind.U8)), ValueCategory.Value, absent))
     }
@@ -1400,6 +1421,20 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     if !inferred && !(callee.kind is SyntaxKind.Generic) {
         IdentifierBinding(callee, function!)
     }
+    if function!.builtin is BuiltinKind.ToString {
+        let argument: SyntaxNode = callee.parent.get_next()!
+        if semantic_format_acquisition(source, argument) {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                argument.span.start, 306u32,
+                "Formatting requires a value, not a reference acquisition."))
+        }
+        let fact = semantic_expression(analysis, source, scope, argument, null)?
+        let options = semantic_format_options(analysis, source, node, fact.semantic_type)?
+        semantic_bind_format(analysis, source, node, fact.semantic_type, options)?
+        let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+        return Result<SemanticFact>.Ok(SemanticFact(
+            function!.semantic_type!, ValueCategory.Value, absent))
+    }
     if function!.builtin is BuiltinKind.Length || function!.builtin is BuiltinKind.Capacity {
         let argument: SyntaxNode = callee.parent.get_next()!
         let fact = semantic_expression(analysis, source, scope, argument, null)?
@@ -1574,4 +1609,217 @@ func semantic_success_type(table: CanonicalTypes, operand: SemanticType) -> Sema
         return canonical_type(table, ScalarKind.Unit)
     }
     return semantic_result_value(operand)
+}
+
+// The lexer proved the grammar. Stop at the first overflow, even if the
+// remaining spelling would exceed the range of the accumulator itself.
+func semantic_format_number(source: SourceFile, var cursor: u64, end: u64) -> u64 {
+    var number = 0u64
+    while cursor < end {
+        let digit = source.bytes[cursor]
+        if digit < 48u8 || digit > 57u8 {
+            return number
+        }
+        number = number * 10u64 + ((digit - 48u8) as u64)
+        cursor += 1u64
+        if number > 4294967295u64 {
+            return number
+        }
+    }
+    return number
+}
+
+// Interpret a field suffix only after its expression has a checked type.
+// A to_string call has no suffix and uses the same presentation defaults.
+func semantic_format_options(analysis: SemanticAnalysis, source: SourceFile,
+    site: SyntaxNode, subject: SemanticType) -> Result<FormattingOptions> {
+    let bytes = semantic_byte_array_type(subject)
+    let boolean = subject.kind is ScalarKind.Bool
+    let text = bytes || boolean
+    let field = site.kind is SyntaxKind.Interpolation
+    if !text && !semantic_numeric_scalar(subject.kind) {
+        if field {
+            return Result<FormattingOptions>.Err(semantic_error(analysis, source,
+                site.span.start, 306u32, "Interpolation requires bytes, bool, an integer, or a floating-point value."))
+        }
+        return Result<FormattingOptions>.Err(semantic_error(analysis, source,
+            site.span.start, 306u32, "Formatting requires bytes, bool, or a numeric value."))
+    }
+    var options = FormattingOptions { width: 0u32, precision: 0u32,
+        has_precision: false, left: text, sign: 0u8, zero: false, presentation: 0u8 }
+    if field && site.has_text {
+        var cursor = site.text_offset
+        let end = cursor + site.text_length
+        let first = source.bytes[cursor]
+        let aligned = first == 60u8 || first == 62u8
+        if aligned {
+            options.left = first == 60u8
+            cursor += 1u64
+        }
+        if cursor < end && (source.bytes[cursor] == 43u8 || source.bytes[cursor] == 32u8) {
+            options.sign = source.bytes[cursor]
+            cursor += 1u64
+        }
+        if cursor < end && source.bytes[cursor] == 48u8 {
+            options.zero = true
+            cursor += 1u64
+        }
+        let width = semantic_format_number(source, cursor, end)
+        if width > 4294967295u64 {
+            return Result<FormattingOptions>.Err(semantic_error(analysis, source,
+                site.span.start, 306u32, "Format width exceeds u32."))
+        }
+        options.width = width as u32
+        if cursor < end && source.bytes[cursor] == 46u8 {
+            cursor += 1u64
+            let precision = semantic_format_number(source, cursor, end)
+            if precision > 4294967295u64 {
+                return Result<FormattingOptions>.Err(semantic_error(analysis, source,
+                    site.span.start, 306u32, "Format precision exceeds u32."))
+            }
+            options.precision = precision as u32
+            options.has_precision = true
+        }
+        if cursor < end {
+            options.presentation = source.bytes[cursor]
+        }
+        if options.zero && (aligned || width == 0u64) {
+            return Result<FormattingOptions>.Err(semantic_error(analysis, source,
+                site.span.start, 306u32, "Zero padding requires a width and no explicit alignment."))
+        }
+    }
+    let p = options.presentation
+    let floating = semantic_float(subject.kind)
+    var compatible = false
+    if text {
+        // Only bytes admit an explicit s. Neither text type truncates.
+        compatible = (!options.has_precision && !options.zero && options.sign == 0u8 &&
+            (p == 0u8 || (bytes && p == 115u8)))
+    } else if floating {
+        // Default with precision is general, just like g.
+        let general = p == 0u8 || p == 103u8
+        if general && options.has_precision && options.precision == 0u32 {
+            return Result<FormattingOptions>.Err(semantic_error(analysis, source,
+                site.span.start, 306u32, "General float precision must be at least one."))
+        }
+        compatible = general || p == 102u8 || p == 101u8
+    } else {
+        // Decimal, hexadecimal (either case), octal or binary.
+        compatible = (!options.has_precision && (p == 0u8 || p == 100u8 ||
+            p == 120u8 || p == 88u8 || p == 111u8 || p == 98u8))
+    }
+    if !compatible {
+        return Result<FormattingOptions>.Err(semantic_error(analysis, source,
+            site.span.start, 306u32, "Format options are incompatible with the interpolated type."))
+    }
+    if floating {
+        return Result<FormattingOptions>.Err(semantic_error(analysis, source,
+            site.span.start, 306u32, "Floating-point formatting is not implemented."))
+    }
+    return Result<FormattingOptions>.Ok(options)
+}
+
+func semantic_format_acquisition(source: SourceFile, operand: SyntaxNode) -> bool {
+    return (operand.kind is SyntaxKind.Unary &&
+        (semantic_text(source, operand, "const") || semantic_text(source, operand, "ref")))
+}
+
+// A null subject selects the join of already formatted pieces. Resolve
+// private helpers only in the installed package, never in caller scope.
+func semantic_bind_format(analysis: SemanticAnalysis, source: SourceFile,
+    site: SyntaxNode, subject: SemanticType?, options: FormattingOptions) -> Status {
+    var name = `join_fields`
+    if subject != null {
+        if semantic_byte_array_type(subject!) {
+            name = `format_bytes`
+        } else if subject!.kind is ScalarKind.Bool {
+            name = `format_bool`
+        } else if semantic_signed(subject!.kind) {
+            name = `format_signed`
+        } else {
+            name = `format_unsigned`
+        }
+    }
+    let group = analysis.packages.get(std.sym("std.format"))
+    var selected: SemanticSymbol? = null
+    if group != null {
+        selected = group!.declarations.get_child()!.symbols.get(name)
+    }
+    if selected == null {
+        if site.kind is SyntaxKind.Call {
+            return semantic_error(analysis, source, site.span.start, 306u32,
+                "Standard library formatting implementation is unavailable.")
+        }
+        return semantic_error(analysis, source, site.span.start, 306u32,
+            "String formatting requires the standard-library formatter.")
+    }
+    let target = selected!
+    let origin = target.declaring_source.get_parent()!
+    let module = origin.resident.get_parent()
+    let syntax: SyntaxNode = target.declaration.get_first()!
+    var valid = false
+    if (module != null && module!.library && target.kind is SymbolKind.Function &&
+        !semantic_foreign(target) && !semantic_generator(origin, syntax)) {
+        semantic_signature(analysis, origin, syntax)?
+        valid = semantic_formatter_signature(analysis, target)
+    }
+    if !valid {
+        let spelling = name.get_name()
+        return semantic_error(analysis, source, site.span.start, 306u32,
+            f"Standard-library formatting helper '{spelling}' has an incompatible signature.")
+    }
+    let choice = FormattingFact(analysis, site, options)
+    let attached = target.add_formatter_use(choice)
+    assert(attached)
+}
+
+func semantic_formatter_signature(analysis: SemanticAnalysis, target: SemanticSymbol) -> bool {
+    let table = analysis.compilation.get_parent()!.types.get_parent()!
+    let byte = canonical_type(table, ScalarKind.U8)
+    let bytes = canonical_array(byte)
+    let boolean = canonical_type(table, ScalarKind.Bool)
+    let width = canonical_type(table, ScalarKind.U32)
+    let wide = canonical_type(table, ScalarKind.U64)
+    let name = target.name
+    let number = name == `format_signed` || name == `format_unsigned`
+    var count = 3u64
+    var first = boolean
+    if number {
+        count = 7u64
+        first = wide
+        if name == `format_signed` {
+            first = canonical_type(table, ScalarKind.I64)
+        }
+    } else if name == `join_fields` {
+        count = 1u64
+        first = canonical_array(bytes)
+    } else if name == `format_bytes` {
+        first = bytes
+    }
+    if target.semantic_type != bytes || target.parameters.get_count() != count {
+        return false
+    }
+    var input = target.parameters.get_first()
+    var index = 0u64
+    while input != null {
+        let parameter = input!
+        var expected = boolean
+        if index == 0 {
+            expected = first
+        } else if index == 1 {
+            expected = if number { wide } else { width }
+        } else if index == 3 {
+            expected = byte
+        } else if index == 4 {
+            expected = width
+        }
+        let readonly = index == 0 && (name == `format_bytes` || name == `join_fields`)
+        if (parameter.semantic_type != expected || parameter.read_only_storage != readonly ||
+            !(parameter.acquisition is Acquisition.Value)) {
+            return false
+        }
+        input = parameter.parameter_function.get_next()
+        index += 1
+    }
+    return true
 }

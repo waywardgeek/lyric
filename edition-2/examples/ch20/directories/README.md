@@ -20,7 +20,6 @@ printf 'nested\n' > "$work/tree/sub/child"
 ln -s sub "$work/tree/link"
 "$compiler" \
   "$root/examples/ch20/directories" \
-  --c-source "$root/examples/ch20/directories/adapter.c" \
   -o "$work/walk"
 (cd "$work" && ./walk) > "$work/observed"
 python3 - "$work/observed" <<'PY'

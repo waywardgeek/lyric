@@ -23,4 +23,8 @@ mkdir -p "$OUT"
 # Deploy only the library slice understood by this compiler.
 mkdir -p "$OUT/stdlib"
 cp "$BOOT_DIR/stdlib/errors.ly" "$OUT/stdlib/errors.ly"
+# Disposable model observers may contain only the compiler sources.
+if [ -d "$ROOT/stdlib" ]; then
+    cp -R "$ROOT/stdlib/." "$OUT/stdlib/"
+fi
 printf '%s\n' "$OUT/lyric"

@@ -194,6 +194,9 @@ func semantic_builtin_function(analysis: SemanticAnalysis, scope: SemanticScope,
     let function = SemanticSymbol(scope, null, name, SymbolKind.Function,
         canonical_type(table, result_kind), false)
     function.builtin = builtin
+    if builtin is BuiltinKind.ToString {
+        function.semantic_type = canonical_array(canonical_type(table, ScalarKind.U8))
+    }
     let parameters = SemanticScope(analysis, scope, function)
     let parameter = SemanticSymbol(parameters, null, `value`, SymbolKind.Parameter,
         parameter_type, false)
@@ -227,8 +230,9 @@ func semantic_builtins(analysis: SemanticAnalysis) {
     semantic_builtin_function(analysis, scope, table, `print`, bytes, BuiltinKind.Print)
     semantic_builtin_function(analysis, scope, table, `println`, bytes, BuiltinKind.Println)
     semantic_builtin_function(analysis, scope, table, `assert`, canonical_type(table, ScalarKind.Bool), BuiltinKind.Assert)
-    // A null parameter type marks the intrinsic's any-array contract. Normal
-    // function parameters always have a concrete type before body checking.
+    // Null marks an intrinsic with a specially checked argument.
+    semantic_builtin_function(analysis, scope, table, `to_string`, null, BuiltinKind.ToString)
+    // Normal function parameters always have a concrete type before body checking.
     semantic_builtin_function(analysis, scope, table, `len`, null, BuiltinKind.Length)
     semantic_builtin_function(analysis, scope, table, `capacity`, null, BuiltinKind.Capacity)
 }

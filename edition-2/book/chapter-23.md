@@ -1,16 +1,17 @@
 # Chapter 23 — Typed byte-string formatting
 
-> **Formatting goal for debugging.** We want to format every object as a
-> string, not just basic values. Show field names alongside values for structs
-> and classes. Decide in this chapter how to display object references in
-> both AoS and SoA without following cycles forever.
+> **Debugging objects.** Use an explicit application conversion. Show field
+> names and values, but print a reference as a type and an application key
+> (or just the type if there is no key), not an address or storage index.
+> Print `null` for absence. Stop at that edge, even for a self-reference.
+> This works in both AoS and SoA. It doesn't make objects implicit format inputs.
 
 ![A call fact selects a library formatter through a semantic dependency.](figures/ch22-formatter.svg)
 
-This view shows one relationship in both reading directions, not two independent
-links. A call fact optionally selects one formatter symbol; that symbol tracks
-all facts selecting it. The link is non-owning during normal use, but retiring
-the symbol invalidates those dependent facts.
+Read the selection in both directions. A use selects one function; the
+function tracks all uses that depend on it. The function **owns its uses**,
+not the reverse. Removing a use preserves it. Retiring the function destroys
+all uses still attached to it.
 
 ## The shared vocabulary
 
@@ -19,16 +20,21 @@ sign policy, zero padding, optional width and precision, and presentation. Omitt
 options remain distinct from explicit zero precision. It has no object lifetime
 or holder back-pointers.
 
-**`SemanticFact`** remains relationship-bearing analysis state. Its existing type,
-syntax, symbol, and analysis relationships still apply. An interpolation field
-uses its ordinary symbol link for its selected library function. A `to_string`
-call instead retains its builtin identity in that link and records its selected
-function in the new optional `Formatter` link.
+**`SemanticFact`** holds counted value knowledge that a group can share with
+its expression. A formatter choice belongs to one syntax site. Don't put it
+on that shared value, or retain the value in a list on the selected symbol.
+Instead construct an ordinary **`FormattingFact`** only for an interpolation,
+a field or a `to_string` call. Its syntax node owns one such fact at most;
+the analysis owns all its formatting facts. Store the checked options here.
+Keep the builtin binding on the callee identifier, separate from the call's
+conversion. A field expression can itself be a call with its own conversion.
 
-**`SemanticSymbol`** gains the reciprocal formatter-use collection and complete
-add/remove operations. This is a dependency, not ownership of a library function
-by each call. Destroying a fact detaches its use; destroying the function destroys
-its dependent facts before the symbol leaves the analysis.
+**`SemanticSymbol`** supplies the third owning relationship. After checking
+the signature, attach the fact through `add_formatter_use`. Validate the
+symbol's scope against the fact's analysis before changing either endpoint.
+`remove_formatter_use` must check the actual parent. Generated teardown
+detaches the fact from all surviving parents. Observe retirement through
+those parents, never through a saved handle to the destroyed fact.
 
 The result remains an ordinary **byte array**. There is no new runtime string
 object, interpolation frame, writer interface, or formatting IR instruction.
@@ -79,8 +85,7 @@ across the package boundary.
 Use `stdlib/io-files.ly`, `stdlib/io-write.ly`, and
 `stdlib/io-directories.ly` for the promoted declarations, with adapters under
 `stdlib/native/` named `files.c`, `write.c`, and
-`directories.c`. Consolidate the identical native-write result declaration
-rather than admitting two declarations with one native identity. Adapt generated
+`directories.c`. Keep a single native-write result declaration shared by both wrappers. Adapt generated
 record names in the C sources from the former `main` package to `std.io`
 (`ly_native_std_2eio__...`). They still include `lyric_native.h`; do not cast
 between independently declared look-alike records.
@@ -107,6 +112,12 @@ all existing close, partial-write, error-versus-EOF, and symlink behavior. Test 
 copied compiler installation from an unrelated working directory: a normal build
 in the source checkout cannot prove relocation or candidate isolation.
 
+Check the IR inspector after promoting the library. Even a scalar program now
+sees several `Result` specializations. A declaration without a destruction
+body may never receive a label during the function walk. Follow each type's
+actual declaration link, assign a label if missing, and clear it on the same
+path at cleanup. Otherwise distinct nominal types can all report ID zero.
+
 ## Parse options without breaking expressions
 
 An interpolation field retains its original expression child. Store the suffix
@@ -130,7 +141,12 @@ checker failure during development.
 ## Check types, then select a real function
 
 Check field expressions in source order. Reject explicit `ref` and `const ref`
-acquisition as formatted values, including grouped acquisitions. Reading through
+acquisition as formatted values, including grouped acquisitions. For a located
+semantic diagnostic, recover a whole marker only when checking a field or a
+possible bare `to_string` argument. Save the cursor before skipping opening
+parentheses, restore it if there is no marker, and require matching closes
+if there is one. Do not extend the general expression grammar. Name resolution,
+not the parser's spelling test, identifies the builtin. Reading through
 an existing alias is different: it reads a value and is permitted.
 
 Direct fields are exact byte arrays, bool, or integers. Test the complete bool
@@ -195,14 +211,11 @@ piece alive through the join, registers the returned owner, and then cleans up
 its temporary pieces. The join does not destroy its borrowed input. Its result
 owns independent bytes, so it survives that cleanup.
 
-Use an ordinary index-controlled loop and acquire each selected piece with
-`let piece = const ref parts[index]`. Acquire selected bytes with the same
-local `const ref` form when copying them. This is the existing Chapter 21
-read-only acquisition syntax, not a new loop construct. `for ref` requests
-writable access and therefore cannot iterate by reference over this immutable
-parameter. Do not copy the whole parameter into a mutable local merely to use
-that loop. The caller keeps the borrowed parameter storage alive through the call; these
-local aliases remain nonowning and subject to the existing last-use lifetime rules.
+Use `let piece = parts[index]` in an index-controlled loop. It borrows a row
+from `const parts: [[u8]]`; selecting an individual byte reads a scalar value.
+Plain `for` would copy each row and `for ref` demands writable slots. Neither
+is the read-only traversal needed here. No acquisition marker belongs on an
+ordinary call or local binding.
 
 ### Grader-facing private helper contracts
 
@@ -213,7 +226,7 @@ test the actual digit and padding algorithms independently of compiler lowering:
 ```lyric
 func integer_digits(value: u64, radix: u64, upper: bool) -> [u8]
 func signed_digits(value: i64, radix: u64, upper: bool) -> [u8]
-func pad_field(value: const ref [u8], width: u32,
+func pad_field(const value: [u8], width: u32,
     left: bool, zero: bool) -> [u8]
 ```
 
@@ -230,14 +243,14 @@ internal contract between semantic checking, lowering, and the shipped library;
 they are not new public application APIs. All return a fresh owned `[u8]`:
 
 ```lyric
-func format_bytes(value: const ref [u8], width: u32,
+func format_bytes(const value: [u8], width: u32,
     left: bool) -> [u8]
 func format_bool(value: bool, width: u32, left: bool) -> [u8]
 func format_signed(value: i64, radix: u64, uppercase: bool,
     sign: u8, width: u32, left: bool, zero: bool) -> [u8]
 func format_unsigned(value: u64, radix: u64, uppercase: bool,
     sign: u8, width: u32, left: bool, zero: bool) -> [u8]
-func join_fields(parts: [[u8]]) -> [u8]
+func join_fields(const parts: [[u8]]) -> [u8]
 ```
 
 These are interface sketches; implement their bodies rather than add separate
@@ -252,10 +265,11 @@ respectively without changing their values.
 
 Resolve the admitted library function and check its signature before storing its
 selection on a fact. Require the exact parameter count and canonical types, an
-owned byte-array result, and an ordinary nonforeign function. Only the first
-parameter of `format_bytes` has an explicit reference annotation, and it must be
-read-only. The ordinary aggregate parameter of `join_fields` still borrows its
-selected storage under the existing aggregate parameter rule. Missing
+owned byte-array result, and an ordinary nonforeign function. Both `format_bytes` and `join_fields` borrow their first input read-only.
+Check that permission as well as the type: a plain array parameter would
+permit mutation. Neither input is a foreign `const ref`. Keep the selected
+entry points independent: share digit generation below them, so removing one
+helper doesn't first break another helper's body. Missing
 helpers and incompatible signatures are located semantic errors, not deferred C
 compiler failures. A function with the correct name alone is insufficient.
 
@@ -266,19 +280,24 @@ value, and schedule the next field. Do not call a formatter as soon as its field
 finishes. After every field succeeds, walk the original segment order and produce
 literal or formatted pieces.
 
-Explicit byte-array copies provide the owned interpolation snapshots. Ordinary
-aggregate reads borrow storage and cannot provide this guarantee. A later field
-may mutate the original storage without changing an earlier captured copy. A
-later `?` takes the ordinary return path before assembly; already registered
-temporary owners participate in that path's cleanup. Do not invent an
-interpolation cleanup stack.
+Schedule `Assemble` with the current capture count. Schedule expression and
+`Capture` pairs in reverse segment order so the stack executes them left to
+right. Captures and assembly agree on field order, so no lookup table is
+needed. A nested interpolation uses just the suffix above its saved count.
+Skip literal segments when indexing captures. Truncate the scratch stack
+back to that count after consuming the fields. Its handles refer to live IR
+nodes during lowering; they do not own any runtime values.
 
-A shared `FormatCaptured` lowering helper supplies the selected function's typed
-arguments. Widen signed and unsigned inputs through normal conversion operations.
-For bytes, create an anonymous local address and store the captured snapshot into
-it using the existing ownership transfer. Borrow that stable holder for the
-synchronous call. Scalar options come from checked metadata, not reparsed text.
-Each formatter call returns an ordinarily tracked owned byte array.
+A scalar is already a snapshot. Copy borrowed bytes at capture time, before
+the next field can mutate them. Keep a fresh owned result directly. A later
+`?` can return before assembly: the ordinary temporary-owner stack must already
+know about those captures. Don't invent a second cleanup path.
+
+`ir_format_captured` follows the checked selection, widens scalars through
+ordinary conversion and emits option literals at the formals' types. Borrow
+a stable byte owner directly for the synchronous call. `to_string` has no
+later field to evaluate and can even borrow its original input: the library
+returns independent bytes. Each result enters normal owner tracking.
 
 Transfer all pieces before constructing the nested array that consumes them.
 Keep that array in a caller-owned temporary and borrow it for the join call.
@@ -295,80 +314,43 @@ with omitted/default options after evaluating its one argument.
 
 ## Exercises
 
-The command recipes below are historical Edition 1 invocations. At chapter entry, adapt their invocation to the accepted Lyric predecessor while preserving the existing checks and comparison contracts.
-
-Start from the accepted Chapter 22 implementation. Build the standard-library
-promotion as part of this chapter: the prerequisite still contains the Chapter 21
-example implementations. Implement the packaging, syntax, semantic binding,
-formatter relationships, Lyric algorithms, and capture-before-assembly lowering
-taught above. Do not copy a completed Chapter 23 library or compiler into the
-candidate. Keep public graders outside the candidate, readable but not editable.
-
-Run commands from the public book/grader checkout root. `CANDIDATE_ROOT` is the
-absolute candidate implementation root, not that public checkout. Supply an
-installed .NET 10 SDK through `DOTNET`; Python 3 and the existing C11 toolchain
-are required. PEG checks additionally require the already-provisioned local
-Node/Peggy dependencies. These commands do not authorize downloads.
+Start from the accepted Chapter 22 compiler and the Chapter 21 example
+implementations, not a finished library. Keep the public graders independent.
+Run the following Bash block from Edition 2 for each native build. Set
+`COMPILER` to its absolute executable path and export the corresponding `OPT`
+(`0` or `2`). Use the existing verified bootstrap environment for the
+source observer (`DOTNET` fast launcher, `LYRIC_BOOTSTRAP`, `CC`). Supply Python
+3, C11, Node and the already provisioned Peggy dependencies. No downloads.
 
 ```sh
-set -eu
-DOTNET=${DOTNET:-dotnet}
-: "${CANDIDATE_ROOT:?set the absolute implementation root}"
-export CANDIDATE_ROOT
-for configuration in Debug Release; do
-    "$DOTNET" build "$CANDIDATE_ROOT/compiler/Lyric.csproj" \
-        -c "$configuration" --no-restore --nologo --tl:off
-    output="$CANDIDATE_ROOT/compiler/bin/$configuration/net10.0"
-    compiler="$output/Lyric.dll"
-    for test in stdlib_io syntax semantics \
-        library_boundary formatted_file; do
-        python3 "graders/ch22/$test.py" "$DOTNET" "$compiler"
-    done
-    for test in integer_digits formatting; do
-        python3 "graders/ch22/$test.py" "$DOTNET" "$compiler"
-        python3 "graders/ch22/$test.py" --soa \
-            "$DOTNET" "$compiler"
-        python3 "graders/ch22/$test.py" --debug \
-            "$DOTNET" "$compiler"
-        python3 "graders/ch22/$test.py" --soa --debug \
-            "$DOTNET" "$compiler"
-    done
-    python3 graders/ch22/formatter_model.py \
-        "$DOTNET" "$CANDIDATE_ROOT" "$configuration"
+set -euo pipefail
+: "${COMPILER:?}" "${OPT:?}"
+export OPT
+export LYRIC_CANDIDATE_ROOT="$(cd .. && pwd)"
+export NODE_PATH="$LYRIC_CANDIDATE_ROOT/tools/peg/node_modules"
+LYRIC_LEXER_COMMAND=$(python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "$COMPILER")
+export LYRIC_LEXER_COMMAND
+node tools/peg/test.mjs graders/ch22/syntax.json
+for test in stdlib_io syntax library_boundary formatted_file; do
+    python3 "graders/ch22/$test.py" "$COMPILER"
 done
+python3 graders/ch22/semantics.py --chapter=23 "$COMPILER"
+for layout in '' '--soa' '--debug' '--soa --debug'; do
+    python3 graders/ch22/integer_digits.py "$COMPILER" $layout
+    python3 graders/ch22/formatting.py --chapter=23 "$COMPILER" $layout
+done
+python3 graders/ch22/formatter_model.py .
 ```
 
-The model observer builds candidate source; run these commands sequentially,
-not concurrently with another build campaign. The relocation and file graders
-cover all four layouts internally. The execution graders check exact bytes at
-both C optimization levels. A negative case passes only with its specified exit,
-location, and diagnostic—not a crash or unrelated failure. See the
-[public comparison contracts and test inventory](../graders/ch22/README.md).
-
-Completion also requires the retained suite, not just these focused checks:
-
-1. Run `make test` in the candidate root, supplying `DOTNET` and an absolute
-   `GRADERS` path to the public grader directory. This covers Chapters 1–15 in
-   both configurations, not later chapters or PEG.
-2. Run both complete shell blocks in [Chapter 21's exercises](chapter-21.md#2111-exercises):
-   its focused native/I/O matrix and its retained Chapters 17–20 block. Export
-   `CANDIDATE_ROOT` as above so I/O checks use candidate-owned library/adapters.
-   Source observers choose their documented configurations; do not run them
-   concurrently against the same build tree.
-3. Run the focused shell block in [Chapter 22's exercises](chapter-22.md#exercises),
-   including its four float layouts, target checks, and unsafe-conversion checks
-   in each build. Do not execute undefined unsafe inputs.
-4. Run the four inherited PEG fixture sets listed in Chapter 21's exercise block, then
-   the Chapter 23 syntax suite below. The PEG harness locates the Release
-   compiler relative to its own module, not through `CANDIDATE_ROOT`. For a
-   separate candidate, use an authorized staging tree containing the unchanged
-   public harness and frozen candidate Release artifacts at those relative
-   paths; record that accommodation rather than testing the reference binary.
-
-```sh
-DOTNET="$DOTNET" node tools/peg/test.mjs \
-  graders/ch22/syntax.json
-```
+Run sequentially. The model observer builds a disposable entry from candidate
+source. The relocation and file graders cover all four layouts internally.
+The execution graders check exact bytes at both generated C optimization levels.
+Require the [named comparisons](../graders/ch22/README.md), not just a process
+exit. Continue running the complete retained Chapter 22 matrix in both builds,
+including inherited PEG fixtures, native observers, safe lifetime checks,
+float target and unsafe emission checks, and both compiler-source checks.
+Never execute invalid unsafe inputs. Run all five retained I/O suites with
+the candidate root and compiler so they exercise the promoted library.
 
 All applicable checks must pass. The four valid-float capability rejections in
 this chapter are explicitly chapter-only; the later float-formatting integration
@@ -380,27 +362,25 @@ the practical walkthrough below and report any human-only check still pending.
 
 ## Take it for a Spin
 
-The following walkthrough records the Edition 1 command interface and expected behavior. Its Lyric invocation remains to be established at chapter entry; it has not been run for this edition.
-
-Run from the candidate project root after an offline Release build. Set `DOTNET`
-to your .NET 10 host. Python 3 and a native C compiler must be available. This
+Set `COMPILER` to the absolute native executable with its adjacent `stdlib`.
+Use Python 3 and a native C compiler on the supported POSIX host. This
 creates a temporary directory and one binary file, then removes both, including
 on failure. It uses no network or credentials. Compilation does not run the client.
 
 ```sh
 (
   set -eu
-  compiler="$PWD/compiler/bin/Release/net10.0/Lyric.dll"
+  compiler=${COMPILER:?set the absolute native compiler path}
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
   cat > "$work/main.ly" <<'LYRIC'
 func write_report() -> Status {
     let path = "report.bin"
-    let file = std.io.create_file(ref path)?
+    let file = std.io.create_file(path)?
     let b = [65u8, 0u8, 255u8]
     let n = 42
     let report = f"bytes={b}; count={n:05d}; ready={true}\n"
-    let progress = file.write_all(ref report)
+    let progress = file.write_all(report)
     progress.status?
     assert(progress.written == len(report))
     file.close()?
@@ -408,10 +388,10 @@ func write_report() -> Status {
 }
 func main() {
     let status = write_report()
-    assert((const ref status).is_ok())
+    assert(status.is_ok())
 }
 LYRIC
-  "$DOTNET" "$compiler" "$work/main.ly" -o "$work/report"
+  (cd "$work" && "$compiler" main.ly -o report)
   test ! -e "$work/report.bin"
   (cd "$work" && ./report)
   python3 - "$work/report.bin" <<'PYTHON'
@@ -430,5 +410,4 @@ Expect `report written` followed by `exact binary report verified`. The bytes af
 Formatting constructs an independent byte array first. The subsequent write can
 fail or make partial progress; checking its status is essential.
 
-This block passed verbatim against the Release compiler, including the exact binary
-comparison and normal shell cleanup. Human walkthrough acceptance remains separate.
+Automated comparison and human walkthrough acceptance are separate.

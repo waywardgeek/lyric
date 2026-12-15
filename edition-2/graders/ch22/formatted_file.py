@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Retained eager formatting -> public std.io integration.
 
-Usage: python3 graders/ch22/formatted_file.py DOTNET CANDIDATE_LYRIC_DLL
+Usage: python3 graders/ch22/formatted_file.py [DOTNET] COMPILER
 Requires the candidate-supported POSIX host and native C compiler. Only the
 supplied installed output tree is used, copied to disposable storage.
 """
@@ -18,8 +18,8 @@ SOURCE = '''func exercise() -> Status {
     let number:i16 = -42
     let text = f"bytes={binary}|number={number:06d}|ready={true}|hex={255u8:X}\\n"
     let path = "formatted.bin"
-    let file = std.io.create_file(ref path)?
-    let progress = file.write_all(ref text)
+    let file = std.io.create_file(path)?
+    let progress = file.write_all(text)
     assert(progress.written == len(text))
     progress.status?
     file.close()?
@@ -27,7 +27,7 @@ SOURCE = '''func exercise() -> Status {
 }
 func main() {
     let status = exercise()
-    assert((const ref status).is_ok())
+    assert(status.is_ok())
     println("formatted file written")
 }
 '''
@@ -35,16 +35,21 @@ EXPECTED = b"bytes=A\x00\xff|number=-00042|ready=true|hex=FF\n"
 
 
 def main():
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: formatted_file.py DOTNET CANDIDATE_LYRIC_DLL")
-    assembly = pathlib.Path(sys.argv[2]).resolve(strict=True)
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("usage: formatted_file.py [DOTNET] COMPILER")
+    assembly = pathlib.Path(sys.argv[-1]).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="lyric formatted file ") as temporary:
         root = pathlib.Path(temporary)
         installed = root / "relocated compiler"
-        shutil.copytree(assembly.parent, installed)
+        if len(sys.argv) == 2:
+            installed.mkdir()
+            shutil.copy2(assembly, installed)
+            shutil.copytree(assembly.parent / "stdlib", installed / "stdlib")
+        else:
+            shutil.copytree(assembly.parent, installed)
         work = root / "unrelated cwd"
         work.mkdir()
-        compiler = [sys.argv[1], str(installed / assembly.name)]
+        compiler = sys.argv[1:-1] + [str(installed / assembly.name)]
         source = work / "main.ly"
         source.write_text(SOURCE)
         executable = work / "formatted client"

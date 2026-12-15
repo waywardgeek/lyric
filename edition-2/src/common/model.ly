@@ -72,6 +72,7 @@ func source_imports(source: SourceFile, destination: SourceModule) -> bool
 func load_program(program: Compilation, input: [u8]) -> Diagnostic
 // Load both roots atomically. Only the program determines entry selection.
 func load_with_library(program: Compilation, input: [u8], directory: [u8]) -> Diagnostic
+func source_adapters(library: [u8], var arguments: [u8]) -> bool
 
 // Value-like result: code zero means success. No source handle is retained.
 struct Diagnostic {
