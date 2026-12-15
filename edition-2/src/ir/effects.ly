@@ -1,12 +1,19 @@
 package compiler
 import "common"
 
+// The initial range is also the traversal's backing capture. The header
+// uses it on every attempt, but only the preheader acquires it. An ordinary
+// len expression just saves a number and never depends on later storage.
+func ir_traversal_range(node: IrNode) -> bool {
+    return (node.kind is ArrayLength && node.origin != null && node.origin!.kind is SyntaxKind.For)
+}
+
 // Follow storage, not snapshots. A parameter Borrow has no input. A local
 // Borrow aliases its only input; neither case creates independent backing.
 func ir_storage_root(address: IrNode, var depth: u64) -> IrNode {
     var node = address
     while true {
-        if node.kind is SelectIndex {
+        if node.kind is SelectIndex || ir_traversal_range(node) {
             depth += 1u64
         } else if !(node.kind is AddressOf || node.kind is SelectTuple || node.kind is SelectStruct || (node.kind is Borrow && node.operands.get_first() != null)) {
             return node
@@ -407,7 +414,7 @@ func ir_occupancy(node: IrNode) {
     if selected == null || !semantic_has_counted(selected!) { return }
     if node.kind is Local {
         let symbol = node.symbol.get_parent()
-        node.occupied = symbol == null || symbol!.parameter_function.get_parent() != null
+        node.occupied = symbol == null || ir_external_parameter(symbol!)
     } else if node.kind is Borrow {
         node.occupied = node.operands.get_first() == null
     } else if node.kind is NewArray || node.kind is NewTuple || node.kind is NewStruct || node.kind is EnumValue || node.kind is UnionValue {
@@ -700,7 +707,7 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
             }
             cursor = operand.consumer.get_next()
         }
-        if node.result is Address {
+        if node.result is Address || ir_traversal_range(node) {
             node.storage_active = local && ir_protected_capture(node)
             if local && !node.storage_seen && !(node.kind is Local) {
                 ir_track_selection(node)
@@ -711,7 +718,7 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
     if local {
         ir_object_inputs(function, node)?
         if ir_owner(node) {
-            node.unavailable = node.kind is Local && node.symbol.get_parent()!.parameter_function.get_parent() == null
+            node.unavailable = node.kind is Local && !ir_external_parameter(node.symbol.get_parent()!)
         }
         if node.kind is Call && ir_call_overlaps(node) {
             return ir_storage_error(function, node, null, false)
@@ -820,7 +827,7 @@ func ir_finish_region(function: IrFunction, tracking: bool, var frames: [IrLifet
         control.unavailable = false
         ir_occupancy(control)
     }
-    continuing = frames[top].continues || (control.kind is If && continuing)
+    continuing = frames[top].continues || (!(control.kind is While) && continuing)
     frames.truncate(top)
     region = control.parent.get_parent()!
     if continuing {
@@ -841,7 +848,7 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) 
         let selected = address.semantic_type.get_parent()
         var needed = selected != null && semantic_has_counted(selected!)
         if local || focus != null {
-            needed = needed || address.kind is Borrow || address.kind is SelectIndex || address.kind is SelectTuple || address.kind is SelectStruct
+            needed = needed || ir_traversal_range(address) || address.kind is Borrow || address.kind is SelectIndex || address.kind is SelectTuple || address.kind is SelectStruct
         }
         if local {
             needed = (needed || ir_owner(address) || leaf != null || address.kind is SelectField ||
@@ -861,11 +868,24 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) 
             cursor = ir_finish_region(function, tracking, frames, region, continuing)
         } else {
             let node: IrNode = cursor!
-            if node.kind is If || node.kind is While {
+            if node.kind is If || node.kind is While || node.kind is Scope {
                 if tracking { ir_storage_step(function, IrStorageStep.Enter, len(frames)) }
                 frames.push(IrLifetimeFrame { control: node, continues: false })
                 region = node.children.get_first()!
                 cursor = region.children.get_first()
+            } else if node.kind is Leave {
+                // Join here, before intermediate frames restore their own exits.
+                let target = node.target.get_parent()!
+                var depth = len(frames) - 1u64
+                while frames[depth].control != target {
+                    depth -= 1u64
+                }
+                if tracking {
+                    ir_storage_step(function, IrStorageStep.Join, depth)
+                }
+                frames[depth].continues = true
+                continuing = false
+                cursor = null
             } else if node.kind is Return || node.kind is Yield {
                 // Transfers consume saved operands after cleanup, including addresses.
                 ir_storage_effects(function, node, focus, local)?

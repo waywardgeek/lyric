@@ -1078,6 +1078,20 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
             semantic_position(source, callee), 301u32, f"Unknown name '{spelling}'."))
     }
+    // Inference checks arguments. Reject an ordinary producer call before that work.
+    if function!.kind is SymbolKind.Template || function!.kind is SymbolKind.Function {
+        let target = function!
+        // Built-ins are callable without a source declaration.
+        let origin = target.declaring_source.get_parent()
+        let syntax = target.declaration.get_child()
+        let parent = node.parent.get_parent()
+        let direct = parent != null && parent!.kind is SyntaxKind.Iterable
+        if !direct && origin != null && syntax != null && semantic_generator(origin!, syntax!) {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                semantic_position(source, callee), 306u32,
+                "Generators may only be consumed directly by a for loop."))
+        }
+    }
     let inferred = function!.kind is SymbolKind.Template && !(callee.kind is SyntaxKind.Generic)
     if inferred {
         semantic_infer(analysis, source, scope, callee, function!)?

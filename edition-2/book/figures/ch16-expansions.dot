@@ -9,10 +9,12 @@ digraph Expansions {
   declaration [label="SemanticSymbol\nfresh declaration"];
   syntax [label="SyntaxNode\ncloned producer syntax"];
   scopes [label="SemanticScope\nfresh checking scopes"];
-  analysis -> expansion [id="analysis-expansions", color="#164f86", penwidth=2, arrowhead=normal];
-  site -> expansion [id="site-expansion", color="#164f86", penwidth=2, arrowhead=onormal];
-  producer -> expansion [id="producer-uses", color="#704090", penwidth=1.2, style=dashed, arrowhead=normal, label="dependent uses"];
-  expansion -> declaration [id="expansion-declaration", color="#164f86", penwidth=2, arrowhead=onormal];
-  expansion -> syntax [id="expansion-syntax", color="#164f86", penwidth=2, arrowhead=normal];
-  expansion -> scopes [id="expansion-scopes", color="#164f86", penwidth=2, arrowhead=normal];
+  edge [penwidth=2, color="#164f86"];
+  analysis -> expansion [id="analysis-expansions", label="owns many"];
+  site -> expansion [id="site-expansion", label="owns one"];
+  producer -> expansion [id="producer-uses", label="owns many"];
+  expansion -> scopes [id="expansion-scopes", label="owns many"];
+  scopes -> declaration [id="scope-symbols", label="owns by name"];
+  expansion -> declaration [id="expansion-declaration", label="borrows", style=dashed];
+  declaration -> syntax [id="declaration-syntax", label="retains", style=dashed];
 }

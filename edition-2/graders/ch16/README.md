@@ -1,4 +1,6 @@
-# Chapter 16 development graders
+# Chapter 17 — generators and array iteration
+
+Run from `edition-2`. See [the full matrix](../../book/chapter-17.md#run-the-native-checks) for both native builds and all four layout/debug combinations. The directory retains its original number. The Debug/Release milestones below describe the C# reference, not the native candidate.
 
 ## Current contract and historical receipts
 
@@ -22,11 +24,10 @@ The reconstruction follow-up adds rejection of unused generic producers with zer
 ## Generator behavior (copied-value development slice)
 
 ```sh
-python3 graders/ch16/generators.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch16/generators.py build/O0/lyric
 ```
 
-Run from the candidate repository root, with `DOTNET` naming the installed .NET
-10 SDK executable. The current 45 positive and 20 negative fixtures cover scalar,
+Use `build/O2/lyric` for the optimized compiler. The current 45 positive and 20 negative fixtures cover scalar,
 class-handle, nullable-handle, scalar-array, counted-element-array, and supported-tuple direct expansion, argument order, lexical isolation, nested iteration, producer-local
 return, consumer transfers, cleanup, assignment flow, and lifetime rejection.
 They use the retained Chapter 10 harness and execute emitted C at `-O0` and
@@ -68,19 +69,10 @@ This is focused evidence, not a new cumulative run or performance measurement.
 ## Structured one-shot IR boundaries
 
 ```sh
-python3 graders/ch16/scope_ir.py "$DOTNET" /absolute/path/to/candidate
+OPT=0 python3 graders/ch16/scope_model.py "$PWD"
 ```
 
-Requires the installed .NET 10 SDK and Clang. The adapter compiles the candidate's
-actual compiler sources in a disposable directory, with package sources disabled.
-It parses, checks, and lowers a small program, then replaces checked loops with
-one-shot scopes using real IR relationship methods. No source generator admission
-is inferred from this lower-level probe. All temporary build/C artifacts are
-removed when the grader exits.
-
-Python compares 14 named raw observations, including exact exception diagnostics,
-and requires six emitted-C executions to exit zero with exact stdout and empty
-stderr. The three runtime cases, each at `-O0` and `-O2`, cover nested local leaves,
+Use the same `LYRIC_BOOTSTRAP` and `DOTNET` fast launcher as the compiler build. Repeat with `OPT=2`. The adapter builds a disposable compiler with `scope_probe.ly`, converts real nested loops to one-shot scopes and reports observations. Python compares 14 observations and requires six executions of emitted C with the expected output. The three runtime cases, each at `-O0` and `-O2`, cover nested local leaves,
 a leave targeting the outer scope, and natural completion. Wrong result values
 print a distinct failure string rather than sharing the expected fallback.
 
@@ -96,27 +88,19 @@ expansion, lifecycle, recursion rejection, combined borrow checking, or performa
 
 ## Per-consumption semantic ownership
 
-`python3 graders/ch16/expansion_model.py DOTNET CANDIDATE_ROOT` runs 41 retained
-lifecycle and declaration-classification observations. Supply the .NET 10 executable and independent candidate
-checkout root, as for `scope_ir.py`. The C# adapter constructs actual compiler
-objects and reports raw state; Python checks exact observations and exception
-messages, including boolean types. Missing or extra observations fail.
+```sh
+OPT=0 python3 graders/ch16/expansion_native.py "$PWD"
+```
 
-The probe checks distinct producer clones and declaration identities, original
-lexical lookup, scope ownership, duplicate-site refusal, immutable published
-syntax, and complete retirement through the expansion, declaration, scope, cloned
-syntax, producer, source site, and analysis. Its parsed `for` sites live in unused
-generic bodies. It does not admit or execute source generators and is not a
-substitute for the behavioral generator grader.
-
+Repeat with `OPT=2` in the same environment. The native judge checks 29 observations, including distinct checked identities, lexical isolation, atomic duplicate refusal, classification and teardown. Before publication, retire a draft through its owner and examine surviving memberships and retained syntax. After publication, refuse late expansion and retire the entire analysis. The 41 observations of the original C# `expansion_model.py` include queries on retired shells; native code must not dereference those handles. Neither model probe demonstrates executable consumption.
 
 ## Ordinary-call rejection
 
 ```sh
-python3 graders/ch16/call_admission.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch16/call_admission.py build/O0/lyric
 ```
 
-Run this retained compile-only grader with Debug and Release candidates. Three
+Run this retained compile-only grader with both native builds. Three
 cases cover explicit and inferred generic calls, including an invalid argument
 that must not be inspected before rejecting the ordinary call form. Each requires
 exit 1, empty stdout, and a located LYC306 diagnostic with the exact loop-only
@@ -134,13 +118,12 @@ nongeneric top-level scalar producers, scalar value parameters, and one immutabl
 copied name at consumption. Later milestones extended its value storage as described in the current contract above. Nested generators and lexical loops are covered.
 
 ```sh
-python3 graders/ch16/generators.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch16/inline_codegen.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch16/generators.py build/O0/lyric
+python3 graders/ch16/inline_codegen.py build/O0/lyric
 ```
 
-Both accept leading `--soa`, `--runtime-debug`, or both and the Release assembly
-in place of Debug. The generated-C grader is explicitly a current C-backend
-structural contract: `ly_sN` identifies source functions. Its numerical fixture
+Both accept leading `--soa`, `--runtime-debug`, or both before the executable. The generated-C grader is explicitly a current C-backend
+structural contract: `fN` identifies source functions. Its numerical fixture
 must emit only main, an inline loop, and the listed checked-arithmetic helpers and
 constant macro. No allocation/callback/producer call or runtime frame is needed.
 Runtime output/exit checks independently verify the numerical result. These are
@@ -152,47 +135,40 @@ for subsequent focused evidence and corrected failures.
 
 ### Generator/handwritten comparison (observational, not a timing gate)
 
-From the repository root, using the already-built Release compiler:
+From `edition-2`, use the native compiler and two fresh output directories:
 
 ```sh
-python3 graders/ch16/compare_expansion.py --scale 100 --samples 7 \
-  --output /tmp/lyric-generator-comparison-aos -- "$DOTNET" compiler/bin/Release/net10.0/Lyric.dll
-python3 graders/ch16/compare_expansion.py --soa --scale 100 --samples 7 \
-  --output /tmp/lyric-generator-comparison-soa -- "$DOTNET" compiler/bin/Release/net10.0/Lyric.dll
+out=$(mktemp -d)
+python3 graders/ch16/compare_expansion.py --scale 1 --samples 7 \
+  --output "$out/aos" -- build/O0/lyric
+python3 graders/ch16/compare_expansion.py --soa --scale 1 --samples 7 \
+  --output "$out/soa" -- build/O0/lyric
 ```
 
-Set `DOTNET` to the installed .NET host and, where needed, `SDKROOT` to the
-installed macOS SDK. Requires Python 3 and Clang, no downloads. Output directories
-must be empty. The script preserves paired Lyric sources, generated C, diagnostic
-and timed executables, and `report.json`. These disposable directories may be
-removed after preserving any desired report.
+Use Python 3 and Clang. Set `SDKROOT` if needed on macOS. Each directory keeps
+paired sources, generated C, diagnostic and timed executables, and `report.json`.
+Select layout with `--soa`, not the directory name. The earlier [C# comparison](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch16-generator-scope.md)
+includes scale-100 observations; its instrumentation targets different C.
 
-Both variants perform identical numeric accumulation or maintained ordinary-list
-traversal, and must print exactly `OK` with successful exit at C `-O0` and `-O2`.
-The list setup and teardown are identical. A separate instrumented binary counts
-executed malloc/realloc calls and source-function entries, including setup and
-teardown; timed binaries are not instrumented. The list is noncounted, so this
-comparison does not measure counted traversal retain/release traffic. Generated
-helper occurrences include declarations and are only an inspection inventory,
-not dynamic counters.
+Compare numeric accumulation, ordinary list traversal and counted-child `refs`
+traversal against handwritten loops with the same setup, binding and teardown.
+Require `OK` and successful exit at C `-O0` and `-O2`. Static helper occurrences
+include declarations. To count actual operations, instrument a separate copy of
+C: count `malloc`/`realloc` calls, entries to generated `fN` functions, and count
+changes **after** the null guards. Include the decrement to zero, but not initial
+ownership or restoration of the destruction hold. Check both `value->refs` and
+the compact layout’s indexed count. A zero count on the counted workload would
+signal broken instrumentation, not a free traversal.
 
-Seven warmed process samples are recorded by default. Medians include startup,
-construction, traversal, printing, and teardown. Ratios are observations, not
-pass/fail thresholds or universal performance claims. Layouts are selected by
-`--soa`, never inferred from directory names. The first small exploratory run
-named `soa-1` accidentally omitted that flag and was AoS; it is not SoA evidence.
-Scale-100 runs completed in both layouts with matching checksums and dynamic
-allocation/source-entry counts. Exact measured medians and limits are recorded in
-[book/notes/ch16-generator-scope.md](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch16-generator-scope.md); these observations are not timing gates.
+In the scale-1 native run the four counters matched within each pair in both
+layouts. Each counted program made 3,001,000 retains and 3,002,000 releases,
+including setup and teardown. Expansion added no measured ownership traffic
+relative to the handwritten copied binding. Both loops still paid for the copy.
 
-The comparison also includes a counted-child `refs` list. Its copied-C diagnostic
-execution counts actual `*references += 1` and `*references -= 1` operations,
-not empty-holder release calls, initial counts, or finalization-hold restoration.
-It requires nonzero ownership activity for this fixture. Timed binaries remain
-uninstrumented. At scale 1, both layouts' paired variants each performed
-3,001,000 retains and 3,002,000 releases, including setup/teardown. This is equal
-ownership traffic relative to the handwritten copied-binding loop, not zero
-reference-count overhead or a compiler-workload benchmark.
+Time uninstrumented processes separately. Seven samples after warmup include
+startup, construction, traversal, output and cleanup. Generator/handwritten
+median ratios ranged from 0.979 to 1.091 across these short runs. They are not
+thresholds, proof of equal speed, or a measure of compiler throughput.
 
 ## Nullable copied generator values
 
@@ -248,18 +224,16 @@ cumulative run, leak audit, or tuple performance measurement.
 From the repository root, supply the candidate compiler command:
 
 ```sh
-python3 graders/ch16/array_iteration.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch16/array_codegen.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch16/array_iteration.py build/O0/lyric
+python3 graders/ch16/array_codegen.py build/O0/lyric
 ```
 
-Set `DOTNET` to the installed .NET executable first and build the candidate using
-this README's prerequisites. Substitute Release for Debug when checking that
-configuration. Both runners accept leading `--soa` and/or `--runtime-debug`
+Use `build/O2/lyric` for the optimized compiler. Both runners accept leading `--soa` and/or `--runtime-debug`
 before the candidate command. They compile emitted C at both `-O0` and `-O2`.
 
 ### Current contracts
 
-`array_iteration.py` contains **18 execution cases and 15 specified rejections**.
+`array_iteration.py` contains **18 execution cases and 16 specified rejections**.
 Compile-only invalid lifetime fixtures are never executed. The suite covers:
 
 - Original storage selected once, with the initial length fixing the range.
@@ -274,8 +248,8 @@ Compile-only invalid lifetime fixtures are never executed. The suite covers:
 - Backing invalidation across the next iteration, including helper effects,
   indexed iterable sources, and object-field replacement or owner destruction.
 - Element-reference invalidation before its last use, independently of the
-  backedge. Grow/destroy-and-break controls distinguish ended traversal from a
-  still-needed reference.
+  backedge. Returning from the traversal helper after growth or destruction ends
+  traversal but cannot excuse a stale reference read before that return.
 
 Field selection preserves a logical place rather than manufacturing a fixed
 address to the descriptor. An indexed source acquires backing one depth below
@@ -290,7 +264,7 @@ checks, not timing measurements or a general optimization proof.
 
 ### Verification boundary
 
-The current focused campaign has passed all eight combinations of Debug/Release,
+The historical Edition 1 campaign has passed all eight combinations of Debug/Release,
 AoS/SoA, and runtime checks/debug identities: 18/15 behavior cases and both
 structural/runtime fixtures per combination. Default generator 44/17 and retained
 cross-call safety 18/18 also passed in both compiler configurations. The outer

@@ -1,7 +1,7 @@
 package compiler
 import "common"
 
-// One frame per open If or While, not one snapshot per path. For a choice,
+// One frame per open control, not one snapshot per path. For a choice,
 // continues records a yielding first arm. For a loop it records an exit and
 // exit_depth is the prefix guaranteed on the first such exit.
 struct ExecutionFrame {
@@ -56,12 +56,12 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
     var continuing = false
     while true {
         if !finished && cursor == null {
-            // Ordinary fallthrough is only the backedge of a loop body.
+            // Loop backedges and natural scope exits preserve the incoming moves.
             if region == root || !(region.role is Body) {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing IR return or yield"))
             }
             if local != 0u64 || pending != frames[len(frames) - 1u64].inherited {
-                return Result<unit>.Err(Status.error(StatusCode.Internal, "IR backedge changes transfers"))
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "IR body changes transfers"))
             }
             finished = true
             continuing = true
@@ -113,12 +113,9 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
                 if pending != frame.inherited {
                     return Result<unit>.Err(Status.error(StatusCode.Internal, "IR test consumes outer transfer"))
                 }
-                // A yielded test can be false. Keep its full prefix through
-                // the body even if an earlier break shortened the exit prefix.
-                if !frame.continues {
-                    frames[top].exit_depth = len(definitions)
-                    frames[top].continues = true
-                }
+                // The test can fail. Its definitions also reach the body.
+                frames[top].exit_depth = len(definitions)
+                frames[top].continues = true
                 region = control.children.get_last()!
                 cursor = region.children.get_first()
                 finished = false
@@ -127,7 +124,7 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
                 undo.truncate(frame.undo)
                 pending = frame.inherited
                 ir_forget(definitions, frame.exit_depth)
-                continuing = frame.continues
+                continuing = frame.continues || (control.kind is Scope && continuing)
             }
             // Switching to the second child keeps the frame open. Only a
             // completed control can publish a result in the parent region.
@@ -181,7 +178,7 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
                 }
                 input = slot.consumer.get_next()
             }
-            if node.kind is If || node.kind is While {
+            if node.kind is If || node.kind is While || node.kind is Scope {
                 frames.push(ExecutionFrame { control: node, entry_depth: len(definitions),
                     exit_depth: len(definitions), continues: false,
                     outer: local, inherited: pending, undo: len(undo), split: len(undo) })
@@ -196,7 +193,25 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
                 if (node.kind is Return && pending != 0u64) || (node.kind is Yield && local != 0u64) {
                     return Result<unit>.Err(Status.error(StatusCode.Internal, "IR exit abandons transfer"))
                 }
-                if node.kind is Return || node.kind is Yield {
+                if node.kind is Leave {
+                    // Nested regions save their parent's local count in outer.
+                    // No move from inside the scope may substitute for one
+                    // inherited at entry, even if the totals match.
+                    let target = node.target.get_parent()!
+                    var depth = len(frames) - 1u64
+                    while frames[depth].control != target {
+                        if frames[depth].outer != 0u64 {
+                            return Result<unit>.Err(Status.error(StatusCode.Internal, "IR leave abandons transfer"))
+                        }
+                        depth -= 1u64
+                    }
+                    if local != 0u64 || pending != frames[depth].inherited {
+                        return Result<unit>.Err(Status.error(StatusCode.Internal, "IR leave changes transfers"))
+                    }
+                    frames[depth].continues = true
+                    continuing = false
+                    finished = true
+                } else if node.kind is Return || node.kind is Yield {
                     continuing = node.kind is Yield
                     finished = true
                 } else if !(node.result is None) {

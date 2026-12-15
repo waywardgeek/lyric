@@ -6,9 +6,9 @@
 - **SemanticSymbol** represents both the original producer and the expansion's fresh function declaration. These are different identities even when their source names agree. Each consumption gets fresh parameter and local symbols.
 - **SyntaxNode** represents the original `for` site and the expansion's cloned producer syntax. The clone preserves source anchors, not old checking facts. The consumer body remains caller syntax.
 - **SemanticScope** supplies lexical lookup and owns symbols. Expansion scopes belong to the expansion as well as the analysis. Their lexical parent is a lookup relationship, not permission to share another consumption's locals.
-- **SemanticAnalysis** owns the checked model. Retiring checked identities invalidates IR before those identities disappear.
+- **SemanticAnalysis** owns the checked model. Retire published IR and checked identities together, not by editing individual declarations.
 
-The relationship inventory is in [the figure companion](figures/ch16-relationships.md). Existing syntax-tree, scope-symbol, and IR-target relationships are not redrawn here. Built-in array iteration adds no persistent expansion object: it uses existing checked symbols, storage selections, and structured IR.
+The relationship inventory is in [the figure companion](figures/ch16-relationships.md). Follow the solid arrows to find the owners. The two dashed links illustrate why the child type matters: the fresh declaration is borrowed, but its counted syntax is retained. Built-in array iteration adds no persistent expansion object: it uses existing checked symbols, storage selections, and structured IR.
 
 ## Introduction
 
@@ -16,7 +16,7 @@ A producer should let us name a useful traversal without buying a runtime iterat
 
 Arrays deserve a short spelling too. Strings are arrays of bytes, so an array of strings makes the choice visible: copying a string is different from borrowing its slot. We retain both operations explicitly rather than quietly changing the meaning of a value copy for iteration.
 
-This chapter grew from working examples and failures. In particular, a loop's dependence on backing storage and an element reference's dependence on that storage are separate obligations. Testing only the next iteration missed a reference used immediately before `break`. The construction below preserves both.
+This chapter grew from working examples and failures. In particular, a loop's dependence on backing storage and an element reference's dependence on that storage are separate obligations. Testing only the next iteration missed a reference used immediately before returning from the traversal helper. There is no next iteration on that path. The construction below preserves both.
 
 ## TL;DR
 
@@ -65,17 +65,23 @@ Ordinary generic specialization answers, “Which concrete producer is this?” 
 
 Clone the producer syntax with source locations intact. Do not copy semantic facts, declared symbols, or parameter storage. Attach the fresh declaration to the expansion before publishing its function scope. Hide that declaration from ordinary source lookup through its explicit expansion relationship, not a fabricated generic-specialization identity.
 
-The expansion function scope uses the producer's declaration environment as lexical parent. For a selected generic producer, restore the ordered canonical type bindings into this fresh scope; then check its signature to create fresh runtime parameter symbols. This ordering matters: checking a cloned `T` parameter in the wrong scope produces an unknown type, while sharing the old scope would silently share runtime locals.
+The expansion function scope uses the producer's declaration environment as lexical parent. For a selected generic producer, restore the ordered canonical type bindings into this fresh scope; the cloned body may still refer to `T`. Walk the selected producer's checked parameters and the clone's parameter syntax in parallel. Create a fresh symbol in the new scope for each pair, taking the name and location from the clone and the concrete type and acquisition rules from the checked parameter. Reuse the signature, not the storage.
 
-Check the producer in its own lexical and execution context. At `yield`, check the consumer in the caller's context and scope. Preserve the caller's outer loop frames beneath the synthetic consumer boundary: otherwise a write to an outer immutable binding could be incorrectly accepted even though the caller's enclosing loop repeats it.
+Check the cloned producer in its own scope. Check the operand of `yield` against the element type, but require a bare producer `return`. Then check the consumer in a child scope of the caller, with the caller's return type. Preserve the caller's outer loop frames beneath the consumer loop frame. A write that happens at most once per traversal can still repeat in an enclosing loop.
 
-**Copied generator bindings are immutable.** In `for item in producer()`, the single-name consumer binding is immutable (let-like). Copying the yielded value determines value ownership; it does not permit reassignment or mutation of array contents through that binding. Declare a separate `var working = copy item` when an independent mutable aggregate working copy is needed. As with other immutable object handles, the binding does not freeze the referenced object. Check this binding with the ordinary immutable-local rules, independently of its copy and cleanup behavior.
+It is lowering that inserts the consumer at `yield`. This distinction matters when the consumer destroys a list node. Name lookup in the two bodies stays separate, but lifetime checking sees the destruction before the producer's next read of the node's successor.
+
+**Copied generator bindings are immutable.** In `for item in producer()`, the single-name consumer binding is immutable (let-like). Copying the yielded value determines value ownership; it does not permit reassignment or mutation of array contents through that binding. Declare a separate `var working = copy item` when an independent mutable aggregate working copy is needed. As with other immutable object handles, the binding does not freeze the referenced object. An immutable name alone prevents rebinding, not an indexed write. In `semantic_for`, mark the copied aggregate's storage read-only and keep `owns_aggregate` set. The visit must still release its copy before production resumes. Accordingly, `FreeArray` accepts an owner even if it is not writable. Do not extend that permission to a resize or an element write.
 
 ### Retire identities before their storage disappears
 
-Expansion destruction first invalidates IR. It then marks the expansion retired, destroys its fresh declaration and owned scopes, destroys cloned syntax, and detaches from producer, site, and analysis through their reciprocal operations. Marking retirement before recursive cleanup prevents a scope or declaration from reentering the live owner’s destruction. This guard is valid only during live teardown; it never permits inspecting or calling an already destroyed Lyric object. Cleanup rereads surviving owner collections when cascades can remove other members.
+Build and roll back while the analysis is private. The analysis, producer and `For` site each own the expansion. Losing any one of them retires the expansion; the reverse links let it detach from the other two. Rolling back one expansion leaves the producer and sibling uses alone.
 
-The original producer and consumer syntax are not expansion-owned children. A producer's retirement cascades into dependent expansions; an expansion's retirement must not cascade backward into the producer. The lifecycle grader exercises these paths individually, including refusal and analysis teardown.
+Follow the ownership path before adding another field. The expansion owns its private scopes. The hidden declaration scope owns the fresh function symbol, and that symbol's declaration membership holds the counted syntax root. `expansion.declaration` gives direct access to the symbol but does not own it again. The root already keeps its descendants alive. Generated teardown does the detaching; there is no handwritten retirement flag or call back up to a dying parent.
+
+Try removing a draft `For` from its body's children while a helper still holds the site. The expansion is still there! Unlinking released one reference, not the last one. Return only the clone's syntax from the helper. Now the site's last holder is gone, the expansion disappears from the analysis and producer, and the surviving clone has no declared symbol. Check through those survivors, never through a saved handle to a destroyed expansion.
+
+Once IR exists, refuse new expansions. Treat published syntax and checked identities as fixed: retire the analysis as a unit and check the retained source tree afresh. This is a compiler phase rule, not a claim that every syntax list operation enforces immutability. Do not port the C# tests that destroy individual published objects and query their retired shells literally.
 
 ## 3. Add one-shot boundaries to existing IR
 
@@ -101,6 +107,8 @@ Give the producer a generation scope and the consumer a fresh cleanup frame at t
 - On normal consumer fallthrough, release the copied binding and consumer locals in reverse construction order, then resume immediately after `yield`. Filtering out an item still runs the producer's increment.
 - A consumer return protects the caller's result and cleans up the consumer, producer and enclosing caller scopes. Do not reconnect that path to the producer.
 - To stop a search and keep working afterward, put the traversal in a helper and return from that helper. Returning from a helper called *inside* the body only finishes that visit's helper call.
+
+Find the lexical function of a return before choosing its destination. `semantic_statement_function` stops at the nearest function node. Follow `declared_symbol` or, for a separate method body, `implemented_symbol`. A method can consume a producer without being one. Inside a nested traversal the innermost open generation may not be the lexical one: match the declaration's expansion site to the pending `Generation` task and use its scope and cleanup depth.
 
 Lower parameter initialization in source argument order into the fresh parameter bindings, preserving each parameter’s ordinary borrowing or owning role. The shared IR insertion path already registers owning locals; adding a second generator-specific ownership registration would double cleanup, while registering a borrowed aggregate as an owner would incorrectly release caller storage. Yield bindings deliberately use typed copy operations: arrays own independent storage, counted copies retain, and ordinary object handles do not become owners.
 
@@ -140,7 +148,7 @@ Give each visit a fresh cleanup frame. Release an owned element copy after the b
 
 ### Protect the right backing storage
 
-Use the existing no-copy array observation in the lifetime graph. If it yields a selected descriptor target, derive the traversal backing acquisition at **descriptor depth plus one**. Keep this same acquired target through each header/backedge; reconstructing it from a path would wrongly revive storage invalidated in the previous body.
+In `src/ir/effects.ly`, `ir_traversal_range` recognizes the `ArrayLength` whose origin is the `For` itself. Its result feeds each test, so the existing selection analysis can check the backing at every test without another runtime instruction. An ordinary saved `len` is just an integer and survives growth. If it yields a selected descriptor target, derive the traversal backing acquisition at **descriptor depth plus one**. Keep this same acquired target through each header/backedge; reconstructing it from a path would wrongly revive storage invalidated in the previous body.
 
 For `rows[0]`, the descriptor already has a nonzero depth. Hard-coding one protected the wrong storage and admitted growth of the selected row. The regression is compile-only and must reject before any unsafe execution.
 
@@ -166,32 +174,27 @@ The following is the original C# implementation map. Preserve these responsibili
 
 ### Build in checked increments
 
-1. Implement `Scope`/`Leave` and pass `scope_ir.py`, including the pending-transfer rejection. Do not emit malformed graphs.
-2. Implement expansion ownership and pass `expansion_model.py` before enabling executable producers. Prove independent consumptions and every retirement path.
+1. Implement `Scope`/`Leave` and pass `scope_model.py`, including the pending-transfer rejection. Do not emit malformed graphs.
+2. Implement expansion ownership and pass `expansion_native.py` before enabling executable producers. Prove independent consumptions and every retirement path.
 3. Add signature classification and loop-only call admission. Pass `call_admission.py`; invalid ordinary calls must not inspect their arguments first.
 4. Coordinate scalar producer checking, lifetime traversal, lowering, and emission exclusion. Add generic selection and supported copied values through the existing operations, retaining all earlier generator cases. Reject zero/two-yield generic declarations even when unused. Verify that copied consumer bindings reject reassignment while a separately declared mutable copy remains usable.
 5. Add the distinct built-in array path. Preserve storage categories and initial range, then prove both backing and element-reference lifetime obligations with `array_iteration.py`. Enforce the single-name boundary explicitly: indexed and destructuring bindings are not admitted by this increment.
 6. Pass the direct-C checks and cumulative suite. Inspect the source relationships independently of test output; no result authorizes a hidden frame, duplicate state, or runtime source expansion.
 
-Implement the model, one-shot IR, coordinated checking/graph/lowering, and array path in that order. Keep producer admission closed until all executable paths agree. Add the public positive and compile-only negative fixtures alongside each increment; do not defer safety checking until prose is complete.
+Start with the one-shot IR and ownership model before coordinating checking and lowering. Keep producer admission closed until all executable paths agree. Add the public positive and compile-only negative fixtures alongside each increment; do not defer safety checking until prose is complete.
 
-**Historical Edition 1 invocation recipe.** The commands below use the original C# compiler and prepared .NET workspace. At chapter entry, align their invocation and model adapters with the accepted Lyric predecessor while preserving the designated checks, comparison rules, and mode coverage; no Lyric launcher command is asserted here. Run commands from the candidate repository root. Prerequisites are the installed .NET 10 SDK, Python 3, Clang with a working C SDK, and the repository's existing parser-tool prerequisites. Set `DOTNET` to your installed SDK executable; these commands do not install packages. They assume a prepared workspace with existing .NET restore assets and parser dependencies; `--no-restore` does not bootstrap a fresh environment. Public graders and fixtures must remain separate from, and unmodified by, a reconstruction candidate.
+### Run the native checks
 
-Build both configurations and run the retained cumulative suite:
+From `edition-2`, use the prepared bootstrap environment and native builds at `build/O0/lyric` and `build/O2/lyric`. The grader directory keeps its original number. The model probes build disposable candidates from source; the other runners take the candidate executable. Run these checks in addition to the retained earlier chapters.
 
 ```sh
 set -eu
-: "${DOTNET:?Set DOTNET to the installed .NET 10 executable}"
-"$DOTNET" build compiler -c Debug --no-restore --nologo --tl:off
-"$DOTNET" build compiler -c Release --no-restore --nologo --tl:off
-make test DOTNET="$DOTNET" PYTHON=python3
-```
-
-The original cumulative target ended at Chapter 15. Run Chapter 17 separately; do not infer its coverage from `make test`:
-
-```sh
-for config in Debug Release; do
-    dll="compiler/bin/$config/net10.0/Lyric.dll"
+for opt in 0 2; do
+    exe="build/O$opt/lyric"
+    for probe in scope_model expansion_native; do
+        OPT="$opt" python3 "graders/ch16/$probe.py" "$PWD"
+    done
+    python3 graders/ch16/call_admission.py "$exe"
     for mode in default soa debug both; do
         case "$mode" in
             default) set -- ;;
@@ -199,15 +202,11 @@ for config in Debug Release; do
             debug) set -- --runtime-debug ;;
             both) set -- --soa --runtime-debug ;;
         esac
-        python3 graders/ch16/generators.py "$@" "$DOTNET" "$dll"
-        python3 graders/ch16/inline_codegen.py "$@" "$DOTNET" "$dll"
-        python3 graders/ch16/array_iteration.py "$@" "$DOTNET" "$dll"
-        python3 graders/ch16/array_codegen.py "$@" "$DOTNET" "$dll"
+        for suite in generators inline_codegen array_iteration array_codegen; do
+            python3 "graders/ch16/$suite.py" "$@" "$exe"
+        done
     done
-    python3 graders/ch16/call_admission.py "$DOTNET" "$dll"
 done
-python3 graders/ch16/scope_ir.py "$DOTNET" "$PWD"
-python3 graders/ch16/expansion_model.py "$DOTNET" "$PWD"
 ```
 
 All designated Chapter 17 contracts are retained. See [the public grader guide](../graders/ch16/README.md) for exact comparison rules, model observations, performance commands, and evidence limits. The behavior suites currently contain 45 generator executions/20 specified rejections and 18 array executions/16 specified rejections. Some positive helpers are checked but deliberately uncalled; they do not prove that helper's runtime path executed. Invalid lifetime fixtures must never be executed to demonstrate rejection.
@@ -216,7 +215,7 @@ The structural graders inspect generated C and execute their valid examples at `
 
 Model probes use candidate compiler objects and ordinary operations; Python owns the expected observations. A build, an arbitrary exception, or a C# adapter reporting success is not a substitute for the specified comparisons. Source review must independently check declarations, reciprocal relationships, cleanup, and forbidden runtime machinery.
 
-### Completion evidence
+### Edition 1 completion evidence
 
 The corrected array implementation passed all eight configuration/layout/runtime-debug combinations, with emitted C at both optimization levels. The same campaign passed default generator and cross-call regressions in both compiler configurations and the full retained cumulative suite through Chapter 15. Earlier generator all-mode, scope, lifecycle, and matched numeric/list measurements have separate receipts; do not relabel them as freshly rerun by the array campaign.
 
@@ -224,12 +223,11 @@ The original Edition 1 chapter was accepted; this receipt does not certify Editi
 
 ## Take it for a Spin
 
-The walkthrough below uses a disposable directory, no network or credentials, and writes only source, emitted C, and a local executable there. It demonstrates direct production, copied strings, and explicit slot references. It is not a benchmark. The original Edition 1 command block ran on the development host and printed `ZbZd`. The explicit-copy spelling below is the absorbed ownership rule; this revised walkthrough and its Lyric invocation remain to be exercised at chapter entry. Human walkthrough acceptance remains separate.
+The walkthrough below uses a disposable directory, no network or credentials, and writes only source, emitted C, and a local executable there. It demonstrates direct production, copied strings, and explicit slot references. It is not a benchmark. Run from `edition-2` after building the native compiler. `copy word` creates independent bytes. The second traversal instead selects the actual slots, so only its writes survive.
 
 ```sh
 set -eu
-: "${DOTNET:?Set DOTNET to the installed .NET 10 executable}"
-root="$PWD"
+compiler=${COMPILER:-build/O0/lyric}
 work=$(mktemp -d)
 cat > "$work/spin.ly" <<'LYRIC'
 func numbers() -> gen u32 {
@@ -252,7 +250,7 @@ func main() {
     for word in words { print(word) }
 }
 LYRIC
-"$DOTNET" "$root/compiler/bin/Debug/net10.0/Lyric.dll" \
+"$compiler" \
     --emit-c "$work/spin.ly" > "$work/spin.c"
 clang -std=c11 -O2 "$work/spin.c" -o "$work/spin"
 "$work/spin"

@@ -3,7 +3,7 @@ alias std.relations as relations
 
 // Structured execution. A field Place resolves its storage at use, unlike an Address. Yield completes a region, not a function.
 enum IrKind {
-    Region, If, While, Return, Yield,
+    Region, If, While, Scope, Leave, Return, Yield,
     Constant, Local, Borrow, AddressOf, SelectIndex, SelectTuple, SelectStruct, SelectField, Load, Store, Call, CallInitializer, NewObject, DestroyObject, ReclaimObject,
     Unary, Binary, Convert, NullHandle, WrapNullable, UnwrapNullable,
     Copy, Move, Ref, Unref, MembershipRetain, MembershipRelease, NewTuple, NewStruct, EnumValue, EnumIs, EnumPayload,
@@ -33,7 +33,7 @@ class IrFunction {
     writes_links: bool
     func IrFunction(self, program: IrProgram, declaration: SemanticSymbol)
 }
-// Per-address temporary history for open If and While regions. Incoming
+// Per-address temporary history for open control regions. Incoming
 // doubles as the growing loop header; joined collects arm or exit facts.
 struct IrStorageFrame {
     active: bool,
@@ -101,6 +101,8 @@ relation relations.DoublyLinkedList<IrFunction:nodes, IrNode:function> owns
 relation relations.DoublyLinkedList<IrFunction:in_flight, IrNode:pending_pass> refs
 relation relations.OneToOne<IrFunction:body, IrNode:body_owner> refs
 relation relations.DoublyLinkedList<IrNode:children, IrNode:parent> refs
+// A Leave exits its enclosing Scope. The function owns both endpoints.
+relation relations.LinkedList<IrNode:transfers, IrNode:target> refs
 // Temporary local lifetime analysis: a storage root has its still-valid
 // interior selections. Both participants remain owned by the function.
 relation relations.DoublyLinkedList<IrNode:selections, IrNode:storage_root> refs
@@ -127,6 +129,8 @@ func ir_program(analysis: SemanticAnalysis) -> Result<unit>
 func ir_function(program: IrProgram, declaration: SemanticSymbol) -> Result<unit>
 func ir_body(function: IrFunction, root: IrNode) -> Result<unit>
 func ir_append(parent: IrNode, child: IrNode) -> Result<unit>
+func ir_external_parameter(symbol: SemanticSymbol) -> bool
+func ir_target(leave: IrNode, scope: IrNode) -> Result<unit>
 func ir_select(node: IrNode, symbol: SemanticSymbol) -> Result<unit>
 func ir_operand(consumer: IrNode, definition: IrNode) -> Result<unit>
 // Redirect in place, including repair of an unresolved input.

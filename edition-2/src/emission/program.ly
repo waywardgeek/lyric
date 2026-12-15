@@ -152,11 +152,16 @@ func emission_const_scalar(symbol: SemanticSymbol) -> bool {
 }
 
 func emission_local(var output: [u8], node: IrNode) {
-    if node.result is None || node.kind is SelectField || (node.kind is Local && node.symbol.get_parent() == null) {
+    if node.result is None || node.kind is SelectField {
+        return
+    }
+    // Only the destructor receiver already has an incoming C declaration.
+    if (node.kind is Local && node.symbol.get_parent() == null &&
+        node.semantic_type.get_parent()!.kind is Class) {
         return
     }
     let symbol = node.symbol.get_parent()
-    if symbol != null && symbol!.kind is Parameter {
+    if symbol != null && ir_external_parameter(symbol!) {
         return
     }
     if node.kind is IrKind.Borrow && symbol != null && emission_const_scalar(symbol!) {
@@ -193,7 +198,7 @@ func emission_close_regions(var output: [u8], leaf: IrNode) -> IrNode? {
     var cursor: IrNode? = leaf
     while cursor != null {
         let current = cursor!
-        if current.kind is If {
+        if current.kind is If || current.kind is Scope {
             append_text(output, f"}}\ndone{current.output_id}: ;\n")
         } else if current.kind is While {
             append_text(output, f"goto test{current.output_id};\ndone{current.output_id}: ;\n")
@@ -215,13 +220,20 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
             append_text(output, "} else {\n")
         } else if node.role is Body && node.parent.get_parent() != null {
             let loop: IrNode = node.parent.get_parent()!
-            append_text(output, f"body{loop.output_id}: ;\n")
+            if loop.kind is While {
+                append_text(output, f"body{loop.output_id}: ;\n")
+            }
         }
+    } else if kind is Scope {
+        append_text(output, "{\n")
+    } else if kind is Leave {
+        let target = node.target.get_parent()!
+        append_text(output, f"goto done{target.output_id};\n")
     } else if kind is While {
         append_text(output, f"test{id}: ;\n")
     } else if kind is Local {
         let symbol = node.symbol.get_parent()
-        if symbol == null || symbol!.kind is Parameter {
+        if symbol == null || ir_external_parameter(symbol!) {
             return Result<unit>.Ok(())
         }
         if node.semantic_type.get_parent()!.kind is Class {

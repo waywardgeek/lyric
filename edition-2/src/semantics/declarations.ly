@@ -204,6 +204,23 @@ func semantic_builtins(analysis: SemanticAnalysis) {
 // All function names are collected before this pass: even a later function name
 // is visible when rejecting a shadowing parameter. Parameters are indexed by name
 // in their scope and linked in call order on their function, without duplication.
+func semantic_statement_function(statement: SyntaxNode) -> SemanticSymbol? {
+    var cursor: SyntaxNode? = statement.parent.get_parent()
+    while cursor != null {
+        let node: SyntaxNode = cursor!
+        if node.kind is SyntaxKind.Function {
+            // A separate body implements the original symbol rather than declaring another.
+            let declared = node.declared_symbol.get_parent()
+            if declared != null {
+                return declared
+            }
+            return node.implemented_symbol.get_parent()
+        }
+        cursor = node.parent.get_parent()
+    }
+    return null
+}
+
 func semantic_body(function: SemanticSymbol) -> SyntaxNode? {
     var syntax: SyntaxNode? = function.implementation.get_child()
     if syntax == null {
@@ -365,12 +382,37 @@ func semantic_private_method(source: SourceFile, declaration: SyntaxNode) -> boo
         semantic_text(source, marker!, METHOD_PRIVATE))
 }
 
+func semantic_generator_value(value: SemanticType) -> bool {
+    if value.kind is Tuple {
+        var index = 0u64
+        while index < value.components.get_length() {
+            let part = value.components.get_at(index).target.get_parent()!
+            if !semantic_generator_value(part) {
+                return false
+            }
+            index += 1u64
+        }
+        return true
+    }
+    if value.kind is Array {
+        let element = value.element.get_parent()!
+        return (element.kind is ScalarKind.Bool || semantic_integer_width(element.kind) != 0u64 ||
+            (element.kind is ScalarKind.Class && semantic_has_counted(element)))
+    }
+    return (value.kind is ScalarKind.Bool || semantic_integer_width(value.kind) != 0u64 ||
+        value.kind is ScalarKind.Class || value.kind is ScalarKind.Nullable)
+}
+
 func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode, function: SemanticSymbol) -> Result<unit> {
     var class_owner = function.scope.get_parent()!.class_owner.get_parent()
     let contributor = function.contributor.get_parent()
     if contributor != null {
         class_owner = contributor!.concrete.get_parent()
+    }
+    let producer = semantic_generator(source, declaration)
+    if producer && (class_owner != null || semantic_body(function) == null) {
+        return Result<unit>.Err(semantic_unsupported(analysis, source, declaration))
     }
     let instance_required = class_owner != null && class_owner!.kind is SymbolKind.Class
     // Qualified members do not enter lexical lookup. Method scopes see globals.
@@ -434,6 +476,9 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                         return Result<unit>.Err(semantic_error(analysis, source,
                             node.span.start, 304u32, "Receiver must be first and match the enclosing type."))
                     }
+                    if producer && (mode is Acquisition.Ref || !semantic_generator_value(parameter_type)) {
+                        return Result<unit>.Err(semantic_unsupported(analysis, source, node))
+                    }
                     let parameter = SemanticSymbol(scope, node, name, SymbolKind.Parameter,
                         parameter_type, false)
                     parameter.acquisition = mode
@@ -453,9 +498,17 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                 parameter_node = node.parent.get_next()
             }
         } else if (part.kind is SyntaxKind.ResultType) {
-            function.semantic_type = semantic_read_type(analysis, source, scope,
-                part.children.get_first()!)?
-            semantic_declare_view(function, semantic_annotation_view(part.children.get_first()!))
+            // A producer describes its element, not a first-class iterator value.
+            var annotation: SyntaxNode = part.children.get_first()!
+            if producer {
+                annotation = annotation.children.get_first()!
+            }
+            let result_type = semantic_read_type(analysis, source, scope, annotation)?
+            if producer && !semantic_generator_value(result_type) {
+                return Result<unit>.Err(semantic_unsupported(analysis, source, annotation))
+            }
+            function.semantic_type = result_type
+            semantic_declare_view(function, semantic_annotation_view(annotation))
         } else if (instance_required && part.kind is SyntaxKind.Modifier
             && semantic_text(source, part, "final")) {
             if contributor != null {
@@ -890,6 +943,32 @@ func semantic_declare_shell(analysis: SemanticAnalysis, file: SourceFile,
     return Result<unit>.Ok(())
 }
 
+// Count sites, not visits. A loop can reach a single yield many times.
+// Stay inside this body even when its declaration has a following sibling.
+func semantic_single_yield(function: SemanticSymbol) -> bool {
+    let body = semantic_body(function)
+    if body == null {
+        return false
+    }
+    var found = false
+    var cursor: SyntaxNode? = body
+    while cursor != null {
+        var part: SyntaxNode = cursor!
+        if part.kind is SyntaxKind.Yield {
+            if found {
+                return false
+            }
+            found = true
+        }
+        cursor = part.children.get_first()
+        while cursor == null && part != body! {
+            cursor = part.parent.get_next()
+            part = part.parent.get_parent()!
+        }
+    }
+    return found
+}
+
 func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     semantic_builtins(analysis)
     let compilation = analysis.compilation.get_parent()!
@@ -954,6 +1033,11 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                     member = part.parent.get_next()
                 }
             } else if node.kind is SyntaxKind.Function && node.declared_symbol.get_parent() != null {
+                // Even unused templates must have exactly one syntactic yield.
+                if semantic_generator(file, node) && !semantic_single_yield(node.declared_symbol.get_parent()!) {
+                    return Result<unit>.Err(semantic_error(analysis, file, node.span.start,
+                        306u32, "A generator requires exactly one syntactic yield."))
+                }
                 if node.declared_symbol.get_parent()!.kind is SymbolKind.Template {
                     semantic_template(analysis, file, node)?
                 } else {

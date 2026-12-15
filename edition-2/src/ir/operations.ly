@@ -51,8 +51,9 @@ func ir_owning_binding(symbol: SemanticSymbol, function: IrFunction) -> bool {
     if !ir_counted(symbol.semantic_type!) {
         return symbol.owns_aggregate && semantic_owned_contents(symbol.semantic_type!)
     }
-    // Caller-held handle snapshots are values, not writable slot aliases.
-    if !(symbol.acquisition is Value) || symbol.parameter_function.get_parent() != null {
+    // External parameters borrow the caller’s snapshot. In an expansion
+    // this local is the caller’s snapshot, held until generation ends.
+    if !(symbol.acquisition is Value) || ir_external_parameter(symbol) {
         return false
     }
     return !semantic_participant_slot(symbol, function.declaration.get_parent()!)
@@ -238,6 +239,16 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
     cursor = function.nodes.get_first()
     while cursor != null {
         let node: IrNode = cursor!
+        if node.kind is Leave {
+            let target = node.target.get_parent()
+            var ancestor = node.parent.get_parent()
+            while ancestor != null && ancestor != target {
+                ancestor = ancestor!.parent.get_parent()
+            }
+            if ancestor == null {
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "IR leave target does not enclose leave"))
+            }
+        }
         if !ir_valid_operation(node, declaration) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid scalar IR operation"))
         }
@@ -327,6 +338,12 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         return node.operands.get_first()!.definition.get_parent() == child.ir_users.get_first()
     }
     if kind is Local && symbol == null {
+        // A traversal counter is private IR storage, not a source binding.
+        if selected != null && selected!.kind is ScalarKind.U64 {
+            let site = node.origin
+            return (count == 0u64 && node.result is Address && site != null &&
+                site!.kind is SyntaxKind.For && site!.expansion.get_child() == null)
+        }
         return (declaration.kind is Class && count == 0u64 && node.result is Address &&
             selected == declaration.semantic_type &&
             node == node.function.get_parent()!.body.get_child()!.children.get_first())
@@ -479,7 +496,10 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     if symbol != null {
         return false
     }
-    if kind is Region || kind is While {
+    if kind is Leave {
+        return count == 0u64 && node.result is None
+    }
+    if kind is Region || kind is While || kind is Scope {
         return count == 0u64 && node.result is None
     }
     if kind is Constant {
@@ -638,7 +658,8 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return false
         }
         if kind is FreeArray {
-            return node.result is None && ir_writable(input)
+            // Read-only visit copies still own their backing and must release it.
+            return node.result is None && (ir_owner(input) || ir_writable(input))
         }
         if kind is Copy {
             return node.result is Value && selected == source
@@ -670,7 +691,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
         if kind is SelectIndex {
             return (node.result is Address && source.kind is Array &&
-                (input.result is Address || ir_array_temporary(input)) &&
+                (input.result is Address || input.result is Place || ir_array_temporary(input)) &&
                 selected == source.element.get_parent() && semantic_integer_width(other.kind) != 0u64)
         }
         if kind is Store {
@@ -749,6 +770,13 @@ func ir_writable(address: IrNode) -> bool {
     return false
 }
 
+// Only an emitted function receives its parameters already initialized.
+// An expanded producer has a signature too, but its inputs are local stores.
+func ir_external_parameter(symbol: SemanticSymbol) -> bool {
+    let function = symbol.parameter_function.get_parent()
+    return function != null && function!.expansion.get_parent() == null
+}
+
 func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: SemanticSymbol) -> bool {
     if symbol.ir_users.get_first() != node || symbol.ir_users.get_last() != node {
         return false
@@ -758,10 +786,10 @@ func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: Semanti
         return false
     }
     let count = node.operands.get_count()
-    if symbol.kind is Parameter {
+    if symbol.kind is Parameter && ir_external_parameter(symbol) {
         return count == 0u64 && symbol.parameter_function.get_parent() == declaration
     }
-    if !(symbol.kind is Local) || count != (if borrowed { 1u64 } else { 0u64 }) {
+    if (!(symbol.kind is Local) && !(symbol.kind is Parameter)) || count != (if borrowed { 1u64 } else { 0u64 }) {
         return false
     }
     if borrowed {
@@ -775,7 +803,25 @@ func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: Semanti
     while scope != null && scope!.function.get_parent() == null {
         scope = scope!.lexical_parent.get_parent()
     }
-    return scope != null && scope!.function.get_parent() == declaration
+    if scope == null {
+        return false
+    }
+    let owner = scope!.function.get_parent()!
+    if symbol.kind is Parameter && symbol.parameter_function.get_parent() != owner {
+        return false
+    }
+    let expansion = owner.expansion.get_parent()
+    if expansion == null {
+        return owner == declaration
+    }
+    var parent = node.parent.get_parent()
+    while parent != null {
+        if parent!.kind is Scope && parent!.origin == expansion!.site.get_parent() {
+            return true
+        }
+        parent = parent!.parent.get_parent()
+    }
+    return false
 }
 
 func ir_participant_call(caller: IrFunction, formal: SemanticSymbol) -> bool {

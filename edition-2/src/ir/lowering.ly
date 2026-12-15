@@ -20,6 +20,9 @@ func ir_define_storage(region: IrNode, symbol: SemanticSymbol, var owners: [IrNo
 
 func ir_declare_body(program: IrProgram, node: SyntaxNode) -> Result<unit> {
     let symbol = node.declared_symbol.get_parent()!
+    if symbol.kind is SymbolKind.Function && semantic_generator(symbol.declaring_source.get_parent()!, node) {
+        return Result<unit>.Ok(())
+    }
     ir_function(program, symbol)?
     let function: IrFunction = symbol.ir_body.get_child()!
     let body = IrNode(function, IrKind.Region, IrRole.Body, IrResult.None, null, node)
@@ -86,7 +89,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // before the next task consumes its value. Earlier inputs already belong to
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
-    Block, InlineBlock, Statement, Expression, Address, Input, Choice, MatchStart, MatchArm, MatchBranch, ResultValue, FinishResult, FinishBinding,
+    Block, InlineBlock, ArrayLoop, AdvanceArray, Generation, InitializeParameter, FinishParameter, Statement, Expression, Address, Input, Choice, MatchStart, MatchArm, MatchBranch, ResultValue, FinishResult, FinishBinding,
     Membership, BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
 struct LowerTask {
@@ -114,6 +117,31 @@ func schedule_statements(var work: [LowerTask], region: IrNode, block: SyntaxNod
     }
 }
 
+// A consumer can itself be producer code. Its yield and return refer to
+// the lexical declaration, not necessarily the innermost open generation.
+func ir_generation_site(statement: SyntaxNode) -> SyntaxNode? {
+    let caller = semantic_statement_function(statement)
+    if caller != null {
+        let expansion = caller!.expansion.get_parent()
+        if expansion != null {
+            return expansion!.site.get_parent()
+        }
+    }
+    return null
+}
+
+func schedule_initialization(var work: [LowerTask], region: IrNode, symbol: SemanticSymbol,
+    expression: SyntaxNode, var owners: [IrNode]) -> Result<unit> {
+    ir_define_storage(region, symbol, owners)?
+    let store = IrNode(region.function.get_parent()!, IrKind.Store, IrRole.None,
+        IrResult.None, null, expression)
+    ir_operand(store, symbol.ir_users.get_first()!)?
+    work.push(LowerTask { step: LowerStep.FinishStore, region: region,
+        syntax: expression, consumer: store, parameter: null, depth: 0u64 })
+    schedule(work, LowerStep.Expression, region, expression)
+    return Result<unit>.Ok(())
+}
+
 // The consumer decides whether to snapshot or forward an address. Keep the
 // original argument for sibling navigation even when acquisition is grouped.
 func schedule_input(var work: [LowerTask], region: IrNode, argument: SyntaxNode,
@@ -133,6 +161,20 @@ func schedule_actual(var work: [LowerTask], region: IrNode, argument: SyntaxNode
         (formal!.semantic_type != null && (formal!.semantic_type!.kind is Tuple || formal!.semantic_type!.kind is Struct) && argument.fact!.category is Place))
     let step = if address { LowerStep.Address } else { LowerStep.Expression }
     schedule(work, step, region, argument)
+}
+
+// Forward selected storage. A computed argument already has a caller-owned
+// temporary; borrow that holder rather than making another copy.
+func ir_argument_address(region: IrNode, node: SyntaxNode, var value: IrNode?) -> Result<unit> {
+    let argument = value!
+    if !(argument.result is Address) {
+        let address = IrNode(region.function.get_parent()!, IrKind.AddressOf, IrRole.None,
+            IrResult.Address, argument.semantic_type.get_parent(), node)
+        ir_operand(address, argument)?
+        ir_append(region, address)?
+        value = address
+    }
+    return Result<unit>.Ok(())
 }
 
 // Save the receiver once. Direct assignment keeps the logical Place across
@@ -1096,6 +1138,28 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
     }
 }
 
+// Initialize before the test, advance only after normal visit cleanup.
+func ir_counter_store(region: IrNode, site: SyntaxNode, counter: IrNode,
+    advance: bool) -> Result<unit> {
+    let function = region.function.get_parent()!
+    let size = counter.semantic_type.get_parent()!
+    let number = IrNode(function, IrKind.Constant, IrRole.None, IrResult.Value, size, site)
+    number.literal = IrLiteral.Integer(false, if advance { 1u64 } else { 0u64 })
+    ir_append(region, number)?
+    if advance {
+        ir_load(region, site, counter)?
+        let next = IrNode(function, IrKind.Binary, IrRole.None, IrResult.Value, size, site)
+        next.operation = IrOperator.Add
+        ir_operand(next, region.children.get_last()!)?
+        ir_operand(next, number)?
+        ir_append(region, next)?
+    }
+    let store = IrNode(function, IrKind.Store, IrRole.None, IrResult.None, null, site)
+    ir_operand(store, counter)?
+    ir_operand(store, region.children.get_last()!)?
+    return ir_append(region, store)
+}
+
 func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<unit> {
     let declaration = function.declaration.get_parent()!
     let source = declaration.declaring_source.get_parent()!
@@ -1205,6 +1269,70 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     statement = item.parent.get_previous()
                 }
             }
+            ArrayLoop => {
+                // Keep the descriptor and any computed owner outside the loop.
+                let array: IrNode = value!
+                let size = canonical_type(table, ScalarKind.U64)
+                let limit = IrNode(function, IrKind.ArrayLength, IrRole.None, IrResult.Value, size, node)
+                ir_operand(limit, array)?
+                ir_append(region, limit)?
+                let counter = IrNode(function, IrKind.Local, IrRole.None, IrResult.Address, size, node)
+                ir_append(region, counter)?
+                ir_counter_store(region, node, counter, false)?
+                let loop = IrNode(function, IrKind.While, IrRole.None, IrResult.None, null, node)
+                ir_append(region, loop)?
+                let test = IrNode(function, IrKind.Region, IrRole.Condition, IrResult.None, null, node)
+                ir_append(loop, test)?
+                ir_load(test, node, counter)?
+                let less = IrNode(function, IrKind.Binary, IrRole.None, IrResult.Value, boolean, node)
+                less.operation = IrOperator.Less
+                ir_operand(less, test.children.get_last()!)?
+                ir_operand(less, limit)?
+                ir_append(test, less)?
+                let result = IrNode(function, IrKind.Yield, IrRole.None, IrResult.None, null, node)
+                ir_operand(result, less)?
+                ir_append(test, result)?
+
+                let visit = IrNode(function, IrKind.Region, IrRole.Body, IrResult.None, null, node)
+                ir_append(loop, visit)?
+                let pattern: SyntaxNode = node.children.get_first()!
+                let binding = pattern.declared_symbol.get_parent()!
+                ir_load(visit, node, counter)?
+                let slot = IrNode(function, IrKind.SelectIndex, IrRole.None, IrResult.Address,
+                    binding.semantic_type, node)
+                ir_operand(slot, array)?
+                ir_operand(slot, visit.children.get_last()!)?
+                ir_append(visit, slot)?
+                let visit_body: SyntaxNode = node.children.get_last()!
+                work.push(LowerTask { step: LowerStep.AdvanceArray, region: visit,
+                    syntax: visit_body, consumer: counter, parameter: null, depth: len(owners) })
+                schedule(work, LowerStep.InlineBlock, visit, visit_body)
+                ir_define_storage(visit, binding, owners)?
+                let storage = binding.ir_users.get_first()!
+                if binding.acquisition is Ref {
+                    ir_operand(storage, slot)?
+                    value = null
+                } else {
+                    let store = IrNode(function, IrKind.Store, IrRole.None, IrResult.None, null, pattern)
+                    ir_operand(store, storage)?
+                    work.push(LowerTask { step: LowerStep.FinishStore, region: visit,
+                        syntax: pattern, consumer: store, parameter: null, depth: len(owners) })
+                    if semantic_aggregate(binding.semantic_type!.kind) {
+                        value = slot
+                    } else {
+                        ir_read(visit, pattern, slot, owners)?
+                        value = visit.children.get_last()
+                    }
+                }
+            }
+            AdvanceArray => {
+                if node.semantic_continues {
+                    ir_cleanup(region, owners, task.depth, null)?
+                    ir_counter_store(region, node, task.consumer!, true)?
+                }
+                owners.truncate(task.depth)
+                value = null
+            }
             FinishStatement => {
                 // A transfer emitted its own cleanup. Retire the construction
                 // suffix only after lowering every path through the statement.
@@ -1215,6 +1343,37 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 if node.kind is SyntaxKind.Block {
                     value = null
                 }
+            }
+            InitializeParameter => {
+                // Schedule only the successor. Both evaluation and registration
+                // then follow the forward-only formal list in source order.
+                let formal = task.parameter!
+                let next = formal.parameter_function.get_next()
+                if next != null {
+                    work.push(LowerTask { step: LowerStep.InitializeParameter, region: region,
+                        syntax: node.parent.get_next()!, consumer: null, parameter: next, depth: 0u64 })
+                }
+                if ir_borrowed_storage(formal) {
+                    work.push(LowerTask { step: LowerStep.FinishParameter, region: region,
+                        syntax: node, consumer: null, parameter: formal, depth: 0u64 })
+                    schedule_actual(work, region, node, formal)
+                } else {
+                    schedule_initialization(work, region, formal, node, owners)?
+                }
+            }
+            FinishParameter => {
+                let formal = task.parameter!
+                ir_argument_address(region, node, value)?
+                ir_define_storage(region, formal, owners)?
+                ir_operand(formal.ir_users.get_first()!, value!)?
+            }
+            Generation => {
+                let producer = node.expansion.get_child()!.declaration.get_child()!
+                if semantic_body(producer)!.semantic_continues {
+                    ir_cleanup(region, owners, task.depth, null)?
+                }
+                owners.truncate(task.depth)
+                value = null
             }
             Statement => {
                 // The empty slot belongs to the block. Save the statement depth
@@ -1237,13 +1396,69 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                         schedule(work, LowerStep.Expression, region, semantic_unwrap(node.children.get_first()!))
                     }
                     If => { schedule(work, LowerStep.Expression, region, node) }
-                    Return => {
-                        let returned = node.children.get_first()
-                        schedule(work, LowerStep.ReturnValue, region, node)
-                        if returned != null {
-                            schedule(work, LowerStep.Expression, region, returned!)
+                    For => {
+                        if node.expansion.get_child() == null {
+                            let pattern: SyntaxNode = node.children.get_first()!
+                            let iterable: SyntaxNode = pattern.parent.get_next()!
+                            schedule(work, LowerStep.ArrayLoop, region, node)
+                            // Keep the evaluated receiver, not a field address
+                            // that another allocation could relocate between visits.
+                            let array_source = semantic_acquired_node(source, iterable.children.get_first()!)
+                            if (array_source.kind is SyntaxKind.Member &&
+                                array_source.children.get_first()!.fact!.semantic_type.kind is Class) {
+                                schedule_field(work, region, array_source)
+                            } else {
+                                schedule(work, LowerStep.Expression, region, array_source)
+                            }
                         } else {
-                            value = null
+                            let producer = node.expansion.get_child()!.declaration.get_child()!
+                            let boundary = IrNode(function, IrKind.Scope, IrRole.None, IrResult.None, null, node)
+                            let inside = IrNode(function, IrKind.Region, IrRole.Body, IrResult.None, null, node)
+                            ir_append(region, boundary)?
+                            ir_append(boundary, inside)?
+                            schedule_exit(work, LowerStep.Generation, inside, node, len(owners))
+                            schedule_statements(work, inside, semantic_body(producer)!)
+                            let pattern: SyntaxNode = node.children.get_first()!
+                            let iterable: SyntaxNode = pattern.parent.get_next()!
+                            let first = producer.parameters.get_first()
+                            if first != null {
+                                let call: SyntaxNode = iterable.children.get_first()!
+                                let callee: SyntaxNode = call.children.get_first()!
+                                work.push(LowerTask { step: LowerStep.InitializeParameter, region: inside,
+                                    syntax: callee.parent.get_next()!, consumer: null, parameter: first, depth: 0u64 })
+                            }
+                        }
+                    }
+                    Yield => {
+                        let site: SyntaxNode = ir_generation_site(node)!
+                        let pattern: SyntaxNode = site.children.get_first()!
+                        let binding = pattern.declared_symbol.get_parent()!
+                        schedule(work, LowerStep.InlineBlock, region, site.children.get_last()!)
+                        schedule_initialization(work, region, binding, node.children.get_first()!, owners)?
+                    }
+                    Return => {
+                        let site = ir_generation_site(node)
+                        if site != null {
+                            var index = len(work)
+                            while index > 0u64 && !(work[index - 1u64].step is Generation && work[index - 1u64].syntax == site) {
+                                index -= 1u64
+                            }
+                            if index == 0u64 {
+                                return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing generation boundary"))
+                            }
+                            let generation = work[index - 1u64]
+                            ir_cleanup(region, owners, generation.depth, node)?
+                            let leave = IrNode(function, IrKind.Leave, IrRole.None, IrResult.None, null, node)
+                            ir_target(leave, generation.region.parent.get_parent()!)?
+                            ir_append(region, leave)?
+                        } else {
+                            let returned = node.children.get_first()
+                            schedule(work, LowerStep.ReturnValue, region, node)
+                            if returned != null {
+                                schedule(work, LowerStep.Expression, region, returned!)
+                            } else {
+                                value = null
+                            }
                         }
                     }
                     Binding => {
@@ -1646,16 +1861,8 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     if !(parameter.acquisition is Value) {
                         ir_operand(consumer, value!)?
                     } else if parameter.semantic_type != null && semantic_aggregate(parameter.semantic_type!.kind) {
-                        let argument: IrNode = value!
-                        if argument.result is Address {
-                            ir_operand(consumer, argument)?
-                        } else {
-                            let address = IrNode(function, IrKind.AddressOf, IrRole.None,
-                                IrResult.Address, parameter.semantic_type, node)
-                            ir_operand(address, argument)?
-                            ir_append(region, address)?
-                            ir_operand(consumer, address)?
-                        }
+                        ir_argument_address(region, node, value)?
+                        ir_operand(consumer, value!)?
                     } else if parameter.semantic_type != null {
                         ir_wrap(region, parameter.semantic_type!, value, owners)?
                         if (!ir_participant_call(function, parameter)) {

@@ -929,13 +929,28 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
         match statement.kind {
             Binding => { semantic_binding(analysis, source, scope, statement)? }
             Assignment => { semantic_assignment(analysis, source, scope, statement)? }
+            Yield => {
+                let value = statement.children.get_first()
+                if function == null || function!.expansion.get_parent() == null || value == null {
+                    return Result<bool>.Err(semantic_unsupported(analysis, source, statement))
+                }
+                let element = function!.semantic_type!
+                let fact = semantic_expression(analysis, source, scope, value!, element)?
+                semantic_require_type(analysis, source, value!, element, fact.semantic_type)?
+            }
             Return => {
                 let value: SyntaxNode? = statement.children.get_first()
                 if function == null {
                     return Result<bool>.Err(semantic_unsupported(analysis, source, statement))
                 }
                 let return_type = function!.semantic_type!
-                if value != null {
+                // A producer's result describes yield, not a return operand.
+                if function!.expansion.get_parent() != null {
+                    if value != null {
+                        return Result<bool>.Err(semantic_error(analysis, source, statement.span.start,
+                            304u32, "A generator return cannot supply a value."))
+                    }
+                } else if value != null {
                     let fact = semantic_expression(analysis, source, scope, value!, return_type)?
                     semantic_require_type(analysis, source, value!, return_type, fact.semantic_type)?
                     if semantic_aggregate(return_type.kind) {
@@ -958,6 +973,9 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
                 }
                 semantic_complete_constructor(analysis, source, function!, statement)?
                 continues = false
+            }
+            For => {
+                semantic_for(analysis, source, scope, function, statement)?
             }
             While => {
                 semantic_while(analysis, source, scope, function, statement)?
@@ -1001,6 +1019,111 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
         block.fact = SemanticFact(tail_type, ValueCategory.Value, IntegerConstant { present: false, negative: false, magnitude: 0u64 })
     }
     return Result<bool>.Ok(continues)
+}
+
+// Follow lexical expansion origins, not dynamically nested visits. Two
+// caller loops can independently use the very same concrete producer.
+func semantic_recursive_producer(function: SemanticSymbol?, producer: SemanticSymbol) -> bool {
+    var caller = function
+    while caller != null && caller!.expansion.get_parent() != null {
+        let expansion = caller!.expansion.get_parent()!
+        if expansion.producer.get_parent() == producer {
+            return true
+        }
+        caller = semantic_statement_function(expansion.site.get_parent()!)
+    }
+    return false
+}
+
+func semantic_check_producer(analysis: SemanticAnalysis, source: SourceFile,
+    function: SemanticSymbol?, node: SyntaxNode, call: SyntaxNode,
+    producer: SemanticSymbol) -> Result<unit> {
+    if node.has_text || semantic_recursive_producer(function, producer) {
+        return Result<unit>.Err(semantic_unsupported(analysis, source, call))
+    }
+    let origin = producer.declaring_source.get_parent()
+    let expansion = semantic_expand_producer(analysis, producer, node)
+    if expansion == null {
+        return Result<unit>.Err(semantic_unsupported(analysis, source, node))
+    }
+    semantic_expansion_parameters(expansion!)
+    let clone = expansion!.declaration.get_child()!
+    semantic_block(analysis, origin!, clone.function_scope.get_child()!, clone,
+        semantic_body(clone)!, null, false)?
+
+    return Result<unit>.Ok(())
+}
+
+func semantic_for(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
+    function: SemanticSymbol?, node: SyntaxNode) -> Result<unit> {
+    let pattern: SyntaxNode = node.children.get_first()!
+    let iterable: SyntaxNode = pattern.parent.get_next()!
+    if (!(pattern.kind is SyntaxKind.PatternName) ||
+        !(iterable.kind is SyntaxKind.Iterable)) {
+        return Result<unit>.Err(semantic_unsupported(analysis, source, node))
+    }
+    let input: SyntaxNode = iterable.children.get_first()!
+    let fact = semantic_expression(analysis, source, scope, input, null)?
+    // A producer may itself yield arrays. Resolve the call before looking
+    // at the type: only ordinary array iteration removes one array layer.
+    if input.kind is SyntaxKind.Call {
+        let callee: SyntaxNode = input.children.get_first()!
+        if callee.binding.get_child() != null {
+            let selected = callee.binding.get_child()!.symbol.get_parent()!
+            let origin = selected.declaring_source.get_parent()
+            let syntax = selected.declaration.get_child()
+            if origin != null && syntax != null && semantic_generator(origin!, syntax!) {
+                semantic_check_producer(analysis, source, function, node, input, selected)?
+            }
+        }
+    }
+    var element = fact.semantic_type
+    if node.expansion.get_child() == null {
+        if !(element.kind is ScalarKind.Array) {
+            return Result<unit>.Err(semantic_unsupported(analysis, source, input))
+        }
+        if node.has_text {
+            let place = semantic_unwrap(input)
+            if (!(place.kind is SyntaxKind.Name) && !(place.kind is SyntaxKind.Member) &&
+                !(place.kind is SyntaxKind.Index)) {
+                return Result<unit>.Err(semantic_unsupported(analysis, source, input))
+            }
+            semantic_writable(analysis, source, place, fact)?
+        }
+        element = element.element.get_parent()!
+    }
+
+    // The consumer may never run. Only its continuing paths can repeat.
+    let bindings = SemanticScope(analysis, scope, null)
+    semantic_prepare_pattern(source, bindings, pattern, pattern, node.has_text)
+    semantic_pattern(analysis, source, bindings, pattern, element, false)?
+    semantic_pattern(analysis, source, bindings, pattern, element, true)?
+    if node.has_text {
+        let alias = pattern.declared_symbol.get_parent()!
+        alias.acquisition = Acquisition.Ref
+        alias.owns_aggregate = false
+    } else if node.expansion.get_child() != null && semantic_aggregate(element.kind) {
+        // A visit owns its copy, but only an explicit working copy is writable.
+        pattern.declared_symbol.get_parent()!.read_only_storage = true
+    }
+    loop_step(scope, source, LoopStep.Begin)?
+    loop_step(scope, source, LoopStep.Condition)?
+    let body: SyntaxNode = node.children.get_last()!
+    var checked = Result<unit>.Ok(())
+    match semantic_block(analysis, source, bindings, function, body, null, false) {
+        Err(error) => { checked = Result<unit>.Err(error) }
+        Ok(repeats) => {
+            if repeats {
+                checked = loop_step(scope, source, LoopStep.Repeat)
+            } else {
+                checked = loop_step(scope, source, LoopStep.Finish)
+            }
+        }
+    }
+    if checked is Err {
+        loop_step(scope, source, LoopStep.Abort)?
+    }
+    return checked
 }
 
 func semantic_while(analysis: SemanticAnalysis, source: SourceFile,
@@ -1053,6 +1176,10 @@ func semantic_while_body(analysis: SemanticAnalysis, source: SourceFile,
 // prepared parameter scope supplies lexical lookup independently of membership.
 func semantic_function_body(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode) -> Result<unit> {
+    // Only a checked consumption supplies a consumer for the yield site.
+    if semantic_generator(source, declaration) {
+        return Result<unit>.Ok(())
+    }
     let function = declaration.declared_symbol.get_parent()!
     let body = semantic_body(function)
     if body == null {

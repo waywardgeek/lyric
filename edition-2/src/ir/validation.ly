@@ -46,8 +46,14 @@ func ir_validate_program(program: IrProgram) -> Result<unit> {
             let body = symbol.ir_body.get_child()
             // Source ownership also records templates and specialized enums.
             // Only executable declarations require a lowered body.
+            let producer = (symbol.kind is SymbolKind.Function &&
+                semantic_generator(source, symbol.declaration.get_child()!))
+            if producer && body != null {
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected generator IR function"))
+            }
             if ((symbol.kind is SymbolKind.Function || symbol.kind is SymbolKind.Class ||
                 symbol.kind is SymbolKind.Field) &&
+                !producer && symbol.expansion.get_parent() == null &&
                 (body == null || body!.program.get_parent() != program)) {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing IR function"))
             }
@@ -192,6 +198,23 @@ func ir_validate_structure(function: IrFunction) -> Result<unit> {
         if node.function.get_parent() != function || !ir_valid_shape(node) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR operation placement"))
         }
+        let target = node.target.get_parent()
+        if node.kind is Leave {
+            if target == null || !(target!.kind is Scope) || target!.function.get_parent() != function {
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR leave target"))
+            }
+        } else if target != null {
+            return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected IR transfer"))
+        }
+        var incoming = node.transfers.get_first()
+        while incoming != null {
+            let transfer: IrNode = incoming!
+            if (!(node.kind is Scope) || !(transfer.kind is Leave) || transfer.target.get_parent() != node ||
+                transfer.function.get_parent() != function) {
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid reverse IR transfer"))
+            }
+            incoming = transfer.target.get_next()
+        }
         visited += 1u64
         var input = node.operands.get_first()
         while input != null {
@@ -232,10 +255,17 @@ func ir_validate_structure(function: IrFunction) -> Result<unit> {
 func ir_valid_shape(node: IrNode) -> bool {
     let parent = node.parent.get_parent()
     if node.kind is Region {
-        return parent == null || parent!.kind is If || parent!.kind is While
+        return parent == null || parent!.kind is If || parent!.kind is While || parent!.kind is Scope
     }
     if parent == null || !(parent!.kind is Region) || !(node.role is None) || node.body_owner.get_parent() != null {
         return false
+    }
+    if node.kind is Scope {
+        if node.children.get_count() != 1u64 {
+            return false
+        }
+        let body = node.children.get_first()!
+        return body.kind is Region && body.role is Body && body.body_owner.get_parent() == null
     }
     if !(node.kind is If || node.kind is While) {
         return node.children.get_first() == null

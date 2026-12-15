@@ -49,6 +49,78 @@ func semantic_copy_template(root: SyntaxNode) -> SyntaxNode {
     return result
 }
 
+func semantic_expand_producer(analysis: SemanticAnalysis, producer: SemanticSymbol,
+    site: SyntaxNode) -> GeneratorExpansion? {
+    // A published analysis is frozen. Retire it as a whole before rechecking.
+    if (analysis.ir.get_child() != null || analysis.global_scope.get_child() == null ||
+        !(site.kind is SyntaxKind.For) || site.expansion.get_child() != null ||
+        !(producer.kind is SymbolKind.Function) || producer.expansion.get_parent() != null ||
+        producer.scope.get_parent() == null || producer.scope.get_parent()!.analysis.get_parent() != analysis ||
+        producer.declaration.get_child() == null || producer.declaring_source.get_parent() == null) {
+        return null
+    }
+    // The enclosing function can itself be a clone. Check its actual owner,
+    // not the file named in the copied source span.
+    let caller = semantic_statement_function(site)
+    if (caller == null || caller!.scope.get_parent() == null ||
+        caller!.scope.get_parent()!.analysis.get_parent() != analysis) {
+        return null
+    }
+    return GeneratorExpansion(analysis, producer, site)
+}
+
+func GeneratorExpansion.GeneratorExpansion(self, analysis: SemanticAnalysis, producer: SemanticSymbol, site: SyntaxNode) {
+    analysis.expansions.prepend(self)
+    producer.expansions.prepend(self)
+    site.expansion.insert(self)
+    let hidden = SemanticScope(analysis, null, null)
+    self.owned_scopes.append(hidden)
+    let root = semantic_copy_template(producer.declaration.get_child()!)
+    let function = SemanticSymbol(hidden, root, producer.name, SymbolKind.Function, producer.semantic_type, false)
+    self.declaration.insert(function)
+    let source = producer.declaring_source.get_parent()!
+    source.body_owners.prepend(function)
+
+    // Top-level producers resolve names in the global environment, never in
+    // the consuming block or in the private scope that hides this clone.
+    let inputs = SemanticScope(analysis, analysis.global_scope.get_child()!, function)
+    self.owned_scopes.append(inputs)
+    let instance = producer.specialization.get_parent()
+    if instance != null {
+        semantic_bind_arguments(instance!, source, inputs)
+    }
+}
+
+// Only a selected producer has a complete signature. Reuse its canonical
+// types, but associate each parameter with this clone's syntax and scope.
+func semantic_expansion_parameters(expansion: GeneratorExpansion) {
+    let function = expansion.declaration.get_child()!
+    let scope = function.function_scope.get_child()!
+    let producer = expansion.producer.get_parent()!
+    var formal = producer.parameters.get_first()
+    if formal == null {
+        return
+    }
+    let root: SyntaxNode = function.declaration.get_child()!
+    var part: SyntaxNode = root.children.get_first()!
+    while !(part.kind is SyntaxKind.Parameters) {
+        part = part.parent.get_next()!
+    }
+    var child: SyntaxNode? = part.children.get_first()
+    while child != null {
+        let node: SyntaxNode = child!
+        let original = formal!
+        let parameter = SemanticSymbol(scope, node, original.name, SymbolKind.Parameter,
+            original.semantic_type, false)
+        parameter.acquisition = original.acquisition
+        parameter.read_only_storage = original.read_only_storage
+        semantic_declare_view(parameter, original.participant_view.get_parent())
+        function.parameters.append(parameter)
+        formal = original.parameter_function.get_next()
+        child = node.parent.get_next()
+    }
+}
+
 func GenericSpecialization.GenericSpecialization(self, analysis: SemanticAnalysis, template: SemanticSymbol,
     key: TypeKey, depth: u64) {
     self.arguments = copy key.parts
@@ -200,7 +272,12 @@ func semantic_specialize(analysis: SemanticAnalysis, source: SourceFile, scope: 
     var found = template.instances.get(key)
     if found == null {
         var depth = 0u64
-        let requester = scope.instance.get_parent()
+        var requester = scope.instance.get_parent()
+        // A fresh execution scope must not reset generic discovery depth.
+        let expansion = scope.expansion.get_parent()
+        if requester == null && expansion != null {
+            requester = expansion!.producer.get_parent()!.specialization.get_parent()
+        }
         if requester != null {
             depth = requester!.depth + 1u64
         }
@@ -525,4 +602,18 @@ func semantic_match_type(analysis: SemanticAnalysis, source: SourceFile,
     }
     return Result<bool>.Err(semantic_error(analysis, source, semantic_position(source, node),
         346u32, "No matching type arm."))
+}
+
+// Classify even unused templates before resolving the yielded type.
+func semantic_generator(source: SourceFile, declaration: SyntaxNode) -> bool {
+    var current: SyntaxNode? = declaration.children.get_first()
+    while current != null {
+        let part: SyntaxNode = current!
+        if part.kind is SyntaxKind.ResultType {
+            let result: SyntaxNode = part.children.get_first()!
+            return result.kind is SyntaxKind.TypePrefix && semantic_text(source, result, "gen")
+        }
+        current = part.parent.get_next()
+    }
+    return false
 }

@@ -71,11 +71,11 @@ def sources(scale):
     for variant in traversal_loops:
         ordinary = result[('list', variant)]
         if ordinary.count('class Child {') != 1 or ordinary.count(
-                'impl DoublyLinkedList<Parent,Child> owns') != 1:
+                'relation DoublyLinkedList<Parent,Child> owns') != 1:
             raise RuntimeError('maintained-list fixture contract changed')
         counted = ordinary.replace('class Child {', 'value class Child {')
-        counted = counted.replace('impl DoublyLinkedList<Parent,Child> owns',
-                                  'impl DoublyLinkedList<Parent,Child> refs')
+        counted = counted.replace('relation DoublyLinkedList<Parent,Child> owns',
+                                  'relation DoublyLinkedList<Parent,Child> refs')
         result[('counted-list', variant)] = counted
     numeric_count = 1000000 * scale
     numeric_sum = (numeric_count // 7) * 21 + sum(range(numeric_count % 7))
@@ -100,11 +100,11 @@ def checked(command, **kwargs):
     return result
 
 
+SOURCE_FUNCTION = re.compile(r'^static [^\n;{}]+ f\d+\([^\n]*\) \{', re.MULTILINE)
+
+
 def inspect_c(text):
-    # Preserve exact helper names for inspection, rather than treating a regex
-    # category as proof of dynamic ownership behavior or abstraction overhead.
-    definitions = re.findall(r'^static [^\n;{}]+ (ly_s\d+)\([^\n]*\)\n\{',
-                             text, re.MULTILINE)
+    definitions = SOURCE_FUNCTION.findall(text)
     calls = re.findall(r'\b(ly_\w+)\s*\(', text)
     return {
         'source_function_definitions': len(definitions),
@@ -140,18 +140,18 @@ static void *counted_realloc(void *pointer, size_t size) {
 #define malloc counted_malloc
 #define realloc counted_realloc
 '''
-    text = re.sub(
-        r'(^static [^\n;{}]+ ly_s\d+\([^\n]*\)\n\{)',
-        r'\1\n    source_calls++;', text, flags=re.MULTILINE,
-    )
-    # Instrument the actual operations after null/overflow guards. Initial count
-    # and finalization hold restoration are not retain operations.
-    text = text.replace('*references += 1;',
-                        '*references += 1; retain_operations++;')
-    text = text.replace('*references -= 1;',
-                        '*references -= 1; release_operations++;')
+    text, entries = SOURCE_FUNCTION.subn(r'\g<0>\n    source_calls++;', text)
+    if not entries:
+        raise RuntimeError('expected generated source functions')
+    # Count only changes past the guards, including the decrement to zero.
+    # Neither initial ownership nor the destruction hold is a retain.
+    counter = r'(?:value->refs|\(\(uint64_t \*\)ly_c\d+_references\.data\)\[value\])'
+    text = re.sub(r'^    \+\+' + counter + ';$',
+                  r'\g<0>\n    retain_operations++;', text, flags=re.MULTILINE)
+    text = re.sub(r'^    if \(--' + counter + r'\) return;$',
+                  r'    release_operations++;\n\g<0>', text, flags=re.MULTILINE)
     # Register reporting at entry so it observes normal generated-main cleanup.
-    marker = 'int main(void)\n{'
+    marker = 'int main(void) {'
     if text.count(marker) != 1:
         raise RuntimeError('expected one generated main wrapper')
     reporter = '''static void comparison_report(void) {
@@ -210,6 +210,8 @@ def run():
             'retain_operations': int(counts[3]),
             'release_operations': int(counts[4]),
         }
+        if int(counts[2]) == 0:
+            raise RuntimeError('source entry counter did not run')
         if workload == 'counted-list' and (int(counts[3]) == 0 or int(counts[4]) == 0):
             raise RuntimeError('counted fixture did not exercise ownership counters')
         entry['optimization'] = {}

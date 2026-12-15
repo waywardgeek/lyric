@@ -92,6 +92,16 @@ func ir_append(parent: IrNode, child: IrNode) -> Result<unit> {
     return Result<unit>.Ok(())
 }
 
+// Permit assembly before nesting. Validate ancestry on the finished tree.
+func ir_target(leave: IrNode, scope: IrNode) -> Result<unit> {
+    if (!(leave.kind is Leave) || !(scope.kind is Scope) || leave.target.get_parent() != null ||
+        leave.function.get_parent() != scope.function.get_parent()) {
+        return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "Invalid IR transfer target"))
+    }
+    scope.transfers.prepend(leave)
+    return Result<unit>.Ok(())
+}
+
 func ir_select(node: IrNode, symbol: SemanticSymbol) -> Result<unit> {
     let program = node.function.get_parent()!.program.get_parent()!
     if node.symbol.get_parent() != null || !ir_same_analysis(program, symbol) {

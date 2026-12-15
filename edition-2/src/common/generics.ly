@@ -23,3 +23,24 @@ relation relations.HashIndex<SemanticSymbol:instances, GenericSpecialization:tem
 relation relations.TailLinked<SemanticAnalysis:instances, GenericSpecialization:discovery> owns
 relation relations.DoublyLinkedList<GenericSpecialization:owned_scopes, SemanticScope:instance> owns
 relation relations.OneToOne<GenericSpecialization:declaration, SemanticSymbol:specialization> refs
+
+// A concrete producer can be shared. Its checked local identities cannot.
+// Build only through semantic_expand_producer before publishing the analysis.
+class GeneratorExpansion {
+    func GeneratorExpansion(self, analysis: SemanticAnalysis, producer: SemanticSymbol, site: SyntaxNode)
+}
+
+// The private declaration scope owns the fresh symbol. That symbol's
+// declaration membership retains the cloned syntax, including its children.
+relation relations.LinkedList<SemanticAnalysis:expansions, GeneratorExpansion:analysis> owns
+relation relations.LinkedList<SemanticSymbol:expansions, GeneratorExpansion:producer> owns
+relation relations.OneToOne<SyntaxNode:expansion, GeneratorExpansion:site> owns
+relation relations.OneToOne<GeneratorExpansion:declaration, SemanticSymbol:expansion> refs
+relation relations.DoublyLinkedList<GeneratorExpansion:owned_scopes, SemanticScope:expansion> owns
+
+// Return null without mutation for an occupied site or mismatched inputs.
+func semantic_expand_producer(analysis: SemanticAnalysis, producer: SemanticSymbol,
+    site: SyntaxNode) -> GeneratorExpansion?
+
+// Classify even unused templates before resolving the yielded type.
+func semantic_generator(source: SourceFile, declaration: SyntaxNode) -> bool

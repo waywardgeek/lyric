@@ -47,6 +47,10 @@ func SemanticScope.SemanticScope(self, analysis: SemanticAnalysis, parent: Seman
         if instance != null {
             instance!.owned_scopes.append(self)
         }
+        let expansion = outer.expansion.get_parent()
+        if expansion != null {
+            expansion!.owned_scopes.append(self)
+        }
     }
     if owner != null {
         let symbol = owner!
@@ -120,7 +124,9 @@ func scope_lookup_at(scope: SemanticScope, name: Sym, offset: u64) -> SemanticSy
                 // starts only after the whole initializer, just as for a name.
                 var declaration: SyntaxNode = symbol.declaration.get_child()!
                 while (!(declaration.kind is SyntaxKind.Binding) &&
-                    !(declaration.kind is SyntaxKind.Patterns)) {
+                    !(declaration.kind is SyntaxKind.Patterns) &&
+                    // A loop binding is visible in the body, not in its own name.
+                    !(declaration.parent.get_parent()!.kind is SyntaxKind.For)) {
                     declaration = declaration.parent.get_parent()!
                 }
                 let end = declaration.span.start.offset + declaration.span.byte_length
