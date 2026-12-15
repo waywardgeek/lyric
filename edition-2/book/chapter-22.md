@@ -5,7 +5,7 @@
 There are no new ownership relationships in this chapter. We extend existing scalar types, the existing relationship-bearing semantic fact, and value-like IR literal data rather than build a second numeric pipeline.
 
 - **SemanticType** remains the canonical identity of a type. `f32` and `f64` already have distinct scalar kinds. These are the two floating-point type spellings; there is no built-in `float` alias.
-- **SemanticFact** is an existing relationship-bearing object attached to its analysis, syntax, symbol, and type. It records what checking knows about an expression; only the new floating payload is value-like data. Its optional `FloatingConstant` holds a known floating value for diagnostics. Absence means unknown, not zero. A known value does not imply permission to replace an expression with a literal.
+- **SemanticFact** is an existing relationship-bearing object attached to its analysis, syntax, symbol, and type. It records what checking knows about an expression; only the new floating payload is value-like data. `floating_known` says whether the `f64` field `floating` holds a diagnostic fact. Absence means unknown, not zero. A known value does not imply permission to replace an expression with a literal.
 - **IrLiteral** is value-like data attached to an existing IR constant. Add an explicit floating tag and an `f64` payload. Every binary32 value is exactly representable in that payload; the constant's canonical result type still determines its width. These scalar fields do not own objects or require holder back-pointers.
 
 The existing semantic, IR, and type relationships remain as drawn in their construction chapters. We do not draw duplicate arrows for them or turn primitive numeric facts into owned objects.
@@ -39,13 +39,17 @@ Keep the existing predefined names `f32` and `f64`, each bound to its canonical 
 
 In the float syntax branch, remove underscore separators and identify the optional f32/f64 suffix. Parse an f32 literal directly with the host's binary32 parser; parse f64 with its binary64 parser. Use invariant culture. Parsing first as f64 and then narrowing adds a double-rounding step that is not needed.
 
+For example, `1.00000005960464477539062500001f32` lies just above a midpoint. Direct binary32 parsing rounds up. Binary64 first rounds to the midpoint, then binary32 ties to even and gives exactly one. Share suffix recognition with hint discovery, but parse only during checking. Reserve a temporary byte array once, omit separators and the suffix, and terminate it without editing the source. Lend that span to `host_decimal`. The compiler owns one invariant numeric locale across `lyric_entry`; libc uses `strtof_l` or `strtod_l` with a per-call end pointer. Check full consumption. Do not reject `ERANGE` alone: subnormals can set it too.
+
 A finite decimal spelling that overflows its selected width is a compile-time error. A sufficiently small spelling may round to a subnormal value or zero. Record the rounded value and canonical type in the expression's semantic fact. The preliminary expression-hint pass must identify the same width: nested expressions still need operand type hints even when their enclosing result type is already known.
 
-Extend the shared IR literal declaration with a floating tag, payload, and matching constructor declaration. Implement the constructor in the IR module. Keep integer and floating construction unambiguous: the payload tag and canonical type must identify the intended numeric category. C# overload selection was an implementation detail, not a required Lyric interface.
+Add `Floating(value: f64)` to the shared `IrLiteral` enum. The variant supplies its own constructor. Keep integer and floating construction unambiguous: the payload tag and canonical type must identify the intended numeric category. C# overload selection was an implementation detail, not a required Lyric interface.
 
 Lower a float syntax node to the existing Constant operation carrying that payload. Validate that the tag and result type agree. Preserve the old boolean and integer validation rather than replacing it with a permissive fallback.
 
 Emit invariant scientific notation with enough significant digits to round-trip the selected width. An f32 constant needs the C `f` suffix. Scientific notation ensures that a whole-valued float is still a C floating literal rather than an integer literal. Update textual IR inspection too; inspection must reveal the new value without changing its ownership model.
+
+Use the same `append_scientific` for inspection and C, adding the C suffix only in emission. Let libc write into a bounded extension of the output array and publish only the written bytes. Precision for `%e` counts digits **after** the point: 8 and 16 give 9 and 17 significant digits. This is compiler output, not shortest user-facing formatting. The later Ryu port deliberately exercises Lyric so we can find and fix performance gaps against C. Calling C instead would defeat that experiment.
 
 ## Keep arithmetic categories separate
 
@@ -61,7 +65,7 @@ Compound assignment checks the operation and the store back into the destination
 
 ## Convert only after the range is safe
 
-Extend the existing Convert node and its string operation tags. Do not add a parallel cast registry or a second lowering pipeline. `!as` retains its integer wrapping meaning; it is not a floating conversion operator.
+Extend the existing Convert node and its existing operation tags. Do not add a parallel cast registry or a second lowering pipeline. `!as` retains its integer wrapping meaning; it is not a floating conversion operator.
 
 Integer-to-float casts and float-width conversions use ordinary numeric conversion to the destination C type. Narrowing f64 to f32 can lose precision or produce infinity. Widening f32 to f64 preserves the value, including signed zero.
 
@@ -85,6 +89,8 @@ Use the existing located conversion failure path in safe mode. Unsafe mode assum
 For a known constant, report an invalid safe cast during compilation. Propagate floating facts through grouping, unary minus, explicit numeric conversions, and constant arithmetic. Round each f32 operation or conversion at its own width; do not retain extra binary64 precision until the end of a binary32 expression.
 
 For a finite known float-to-integer cast, compare the exact truncated integer value with the destination bounds. Do not compare against floating representations of integer maxima that round out of range. The original C# implementation used BigInteger; the Lyric implementation must preserve exactness without being required or forbidden to use that representation. Reject NaN or infinity without trying to construct an integer from them. Unknown operands retain the runtime check in safe mode.
+
+In Lyric take the absolute magnitude and require it to be strictly below exactly 2⁶⁴. This single test also excludes NaN and infinity. Only then truncate to `u64`, restore a negative sign for a nonzero magnitude, and reuse the integer range predicate. The temporary integer needs its presence bit set. This avoids both an out-of-range cast inside the compiler and an arbitrary-precision dependency.
 
 The following rejection behavior describes safe mode; unsafe mode admits these casts without conversion diagnostics. Constant facts propagate through direct expression syntax: floating literals, grouping, unary minus, supported constant arithmetic, and numeric casts. They are not a general constant evaluator and do not propagate a local initializer through later name reads. Preserve this boundary so the published tests fail in the intended phase. For example, `let x = (127.0 + 1.0) as i8` is rejected during checking with LYC318. In contrast, `let value = 128.0; let x = value as i8` reaches the runtime guard and fails with LYR005. Both prevent an invalid C conversion; the second is deliberately not folded or diagnosed by tracing the local's initializer.
 
@@ -111,13 +117,15 @@ Then verify actual behavior:
 - Read and mutate counted-object float fields through ordinary methods.
 - Check inert zero defaults for scalar and record globals.
 
+A generic `return copy value` is an important control. After specialization, a scalar read already makes an independent snapshot. Do not ask the unary arithmetic operator table for an operator named `copy`. Schedule the explicit deep copy only when the aggregate needs one.
+
 No new ownership mechanism is required for these scalars. Passing these tests is evidence that the existing machinery handles them, not proof that every aggregate combination has been exhausted.
 
 ## Extend the native boundary
 
 The approved Edition 2 floating-point extension maps f32 to C float and f64 to C double in fixed parameters and returns, plain-data fields, and typed pointees. Apply Chapter 21’s completed-layout admission, trusted pointer access, lifetime checks, and storage leases to these types. Floating admission changes the allowed scalar vocabulary, not who owns native storage. Variadics, callbacks, and long double remain outside the extension.
 
-This extension was approved separately from the original integer-only FFI milestone; the historical Chapter 22 results below do not verify it. The maintained bootstrap now implements it. The public `graders/ch21/foreign_float.py` check links a real C adapter and exercises both widths, mixed arguments, nested record results, signed zero, subnormal round trips, and typed pointer reads/writes at native `-O0` and `-O2`. This is local ABI evidence, not proof for every target or an Edition 2 reconstruction. Migrate its invocation and applicable fixtures at chapter entry.
+The fixed-prototype ABI is part of the native matrix below. Test it with a real adapter, not only through type admission.
 
 ## Enforce the advertised C target
 
@@ -133,26 +141,20 @@ The target grader must first compile and execute an ordinary generated program a
 
 The retained [`foreign_float.py`](../graders/ch21/foreign_float.py) check covers the floating native extension through real generated headers and C calls; its invocation and exact output contract are in the [grader guide](../graders/ch21/README.md). It exercises both widths, mixed arguments, nested records, signed zero, subnormals, typed native pointer loads/stores, and cleanup of discarded results at O0 and O2.
 
-The .NET commands and C# source-observer mechanics below are historical Edition 1 recipes. Adapt their invocation to the accepted Lyric predecessor at chapter entry while preserving the existing test purposes. No candidate invocation is claimed here; the separate bootstrap floating-FFI evidence above does not replace candidate verification.
-
-Start from the accepted Chapter 21 implementation. Keep the public graders outside your candidate tree; they may be read but not edited to obtain a pass. Implement the literal, arithmetic, conversion, storage, and target checks above through the existing Common declarations and responsible modules.
-
-The focused commands below run from the book checkout root. `CANDIDATE_ROOT` is your implementation root, not the grader checkout. Supply an installed compatible .NET SDK through `DOTNET` when it is not named `dotnet`. Build Debug and Release using the project's offline configuration before running these commands. The C toolchain must support C11 and the checked-integer builtins already required by earlier chapters.
+Start from the accepted Chapter 21 implementation. Run from the Edition 2 root with Python 3, the configured offline bootstrap and C11 toolchain from Chapter 21. Use the current independent graders, read-only during reconstruction. Compiler optimization, generated C optimization, runtime layout and debugging are independent choices.
 
 ```sh
 set -eu
-DOTNET=${DOTNET:-dotnet}
-: "${CANDIDATE_ROOT:?set CANDIDATE_ROOT to your implementation root}"
-bin="$CANDIDATE_ROOT/compiler/bin"
-for configuration in Debug Release; do
-    compiler="$bin/$configuration/net10.0/Lyric.dll"
-    python3 graders/ch21/floats.py "$DOTNET" "$compiler"
-    python3 graders/ch21/floats.py --soa "$DOTNET" "$compiler"
-    python3 graders/ch21/floats.py --debug "$DOTNET" "$compiler"
-    python3 graders/ch21/floats.py --soa --debug \
-        "$DOTNET" "$compiler"
-    python3 graders/ch21/target.py "$DOTNET" "$compiler"
-    python3 graders/ch21/unsafe.py "$DOTNET" "$compiler"
+for opt in 0 2; do
+    OPT=$opt bash build.sh
+    compiler="$PWD/build/O$opt/lyric"
+    python3 graders/ch21/floats.py "$compiler"
+    python3 graders/ch21/floats.py --soa "$compiler"
+    python3 graders/ch21/floats.py --debug "$compiler"
+    python3 graders/ch21/floats.py --soa --debug "$compiler"
+    for test in target unsafe foreign_float; do
+        python3 "graders/ch21/$test.py" "$compiler"
+    done
 done
 ```
 
@@ -164,24 +166,7 @@ All Chapter 22 checks are retained; see the [grader guide](../graders/ch21/READM
 for the inventory and comparison contracts. Passing the focused block alone is not
 chapter completion.
 
-From the candidate repository root, run both exercise sections in
-[Chapter 21](chapter-21.md): **Chapter 21 checks** and **Retained checks through
-Chapter 20**, exactly as published. They remain required here. The first includes
-the native ABI and I/O graders, pointer observer, and both syntax recognizers.
-The second includes `make test` and the Chapter 17–20 block. `make test` already
-runs Debug and Release through Chapter 15; do not put it inside another
-configuration loop. Source observers retain their documented configuration scope.
-
-Set `DOTNET` to the installed SDK command and `CANDIDATE_ROOT` to the absolute
-candidate repository path. The five inherited I/O graders must read that candidate's
-examples, not a reference solution beside the graders. During independent
-reconstruction, public graders and fixtures remain read-only. The inherited PEG
-checks require the documented local Node/Peggy setup; unavailable tools mean a
-blocked check, not permission to download or silently omit it.
-
-For an isolated reconstruction, use the **current public grader revision**, not graders archived with the Chapter 21 prerequisite. The candidate owns compiler, standard-library, and example implementation files. The orchestrator supplies current `graders/` at `candidate/graders` through a read-only mount or equivalent enforced boundary; directory separation alone is not sufficient. Run this chapter's block and the inherited Chapter 21 blocks from that candidate root. Their relative `graders/...` paths then select current fixtures, and their compiler/example paths select the candidate. The inherited blocks compute their root from `$PWD`; setting `CANDIDATE_ROOT` does not redirect them.
-
-The Makefile additionally supports an explicit external grader directory: from the candidate root, use `make test GRADERS=/absolute/path/to/current/public/graders`. Do not let this fall back to the prerequisite's older diagnostic expectations. PEG has a different constraint: its harness derives the compiler location from its own filesystem root. A symlink to an external harness can therefore select the wrong compiler. Supply the current read-only PEG inputs in the documented candidate-relative layout, or have the orchestrator run them in a separate staging root against frozen, hashed student Release artifacts and report that accommodation explicitly. Never substitute the reference compiler.
+Retain [Chapter 21](chapter-21.md) and its cumulative checks for both native builds, including the pointer observer, real native adapters and candidate I/O examples. Use the current PEG inputs and the candidate lexer, never a reference executable. Preserve native lifetime refusals as compile-only tests. Retry checking the compiler sources and record the actual stopping point separately from successful parses. Missing prerequisites are not passes or permission to download tools.
 
 The shared Chapter 5 C runner used by `floats.py` currently compiles C without an explicit `-lm`. Its execution evidence here is on arm64 macOS, where those math functions link through the system library. This is not a verified Linux grader command: on a host requiring a separate math library, ask the orchestrator to align the public harness and rerun it rather than change candidate semantics or treat a linker failure as a numerical rejection. The native CLI and `target.py` already link with `-lm`.
 
@@ -192,23 +177,14 @@ human acceptance.
 
 ## Take it for a Spin
 
-The following commands and observations are the original Edition 1 walkthrough. Adapt invocation for the Lyric candidate at chapter entry; this prose pass has not rerun the demonstration.
-
-From the repository root, run:
+With the native builds above, run from the Edition 2 root:
 
 ```sh
-make spin21
+python3 tools/spin21.py "$PWD/build/O0/lyric"
+python3 tools/spin21.py "$PWD/build/O2/lyric"
 ```
 
-You need Python 3, the installed .NET 10 SDK, and the same local C compiler used
-throughout the book. The target builds Release with `--no-restore`: it downloads
-nothing, so the repository's ordinary offline build setup must already be ready.
-If `dotnet` is not on PATH, supply `DOTNET=/absolute/path/to/dotnet` to `make`.
-To exercise another implementation, add `CANDIDATE_ROOT=/absolute/path/to/candidate`;
-the helper and Makefile stay in this checkout, and the compiler comes from that
-candidate.
-
-After the build output, expect:
+For each run expect:
 
 ```text
 binary32 rounds at its own width

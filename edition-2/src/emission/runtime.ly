@@ -10,7 +10,18 @@ const EMISSION_RUNTIME: [u8] = """
 #include <stdbool.h>
 #include <stdint.h>
 #include <limits.h>
+#include <float.h>
+#include <math.h>
 _Static_assert(CHAR_BIT == 8, "Lyric requires eight-bit bytes");
+_Static_assert(FLT_RADIX == 2 && sizeof(float) == 4 && FLT_MANT_DIG == 24 &&
+    FLT_MIN_EXP == -125 && FLT_MAX_EXP == 128 && FLT_HAS_SUBNORM == 1,
+    "Lyric requires binary32 float with subnormals");
+_Static_assert(sizeof(double) == 8 && DBL_MANT_DIG == 53 &&
+    DBL_MIN_EXP == -1021 && DBL_MAX_EXP == 1024 && DBL_HAS_SUBNORM == 1,
+    "Lyric requires binary64 double with subnormals");
+#if defined(__FAST_MATH__) || (defined(__FINITE_MATH_ONLY__) && __FINITE_MATH_ONLY__ != 0)
+#error "Lyric requires IEEE floating behavior; fast-math and finite-math-only are unsupported"
+#endif
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -262,6 +273,11 @@ static inline uint64_t ly_shift(uint64_t value, uint64_t count, int negative_cou
         result |= mask ^ (mask >> count);
     }
     return result;
+}
+static inline void ly_conversion(const char *type, ly_site site) {
+    char message[96];
+    snprintf(message, sizeof message, "integer conversion outside %s range", type);
+    ly_fail("LYR005", site, message);
 }
 /* Unsigned negation obtains magnitude even for INT64_MIN. The checked path
    validates the mathematical value before masking and signed reconstruction. */

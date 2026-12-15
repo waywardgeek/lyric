@@ -412,6 +412,13 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         append_text(output, f"t{id} = ")
         match node.literal {
             None => { append_text(output, "(ly_unit){0}") }
+            Floating(value) => {
+                let width = node.semantic_type.get_parent()!.kind
+                append_scientific(output, value, width)
+                if width is ScalarKind.F32 {
+                    output.push(102u8)
+                }
+            }
             Boolean(value) => { append_text(output, if value { "true" } else { "false" }) }
             Integer(negative, magnitude) => {
                 let number = IntegerConstant { present: true, negative: negative, magnitude: magnitude }
@@ -569,9 +576,27 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
             append_text(output, f"t{id} = (ly_unit){{0}};\n")
         }
     } else if kind is Unary || kind is Binary || kind is Convert {
-        append_text(output, f"t{id} = ")
-        emission_numeric(output, source, node)?
-        append_text(output, ";\n")
+        let destination = node.semantic_type.get_parent()!.kind
+        let input: IrNode = node.operands.get_first()!.definition.get_parent()!
+        if (kind is Convert && semantic_float(input.semantic_type.get_parent()!.kind) &&
+            semantic_integer_width(destination) != 0u64 && !source.sources.get_parent()!.unsafe_mode) {
+            // Check the truncated value, never a rounded integer maximum.
+            let width = semantic_integer_width(destination)
+            let signed = semantic_signed(destination)
+            let power = if signed { width - 1u64 } else { width }
+            let lower = if signed { f"-0x1p{power}" } else { "0.0" }
+            append_text(output, f"double whole{id} = trunc((double)t{input.output_id});\n")
+            append_text(output, f"if (!(whole{id} >= {lower} && whole{id} < 0x1p{power}))\n")
+            append_text(output, "        ly_conversion(")
+            emission_quote(output, semantic_scalar_name(destination))
+            append_text(output, ", ")
+            emission_site(output, source, node.origin!)
+            append_text(output, f");\nt{id} = whole{id};\n")
+        } else {
+            append_text(output, f"t{id} = ")
+            emission_numeric(output, source, node)?
+            append_text(output, ";\n")
+        }
     } else if (kind is If || kind is Return || kind is Yield || kind is Store ||
         kind is Load || kind is AddressOf || kind is Borrow) {
         // A parameter Borrow already is the incoming pointer.

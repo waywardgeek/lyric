@@ -155,7 +155,7 @@ func canonical_pointer(analysis: SemanticAnalysis, element: SemanticType) -> Sem
         if scope == null || scope!.analysis.get_parent() != analysis {
             return null
         }
-    } else if semantic_integer_width(element.kind) == 0u64 {
+    } else if !semantic_numeric_scalar(element.kind) {
         return null
     }
     // Field compatibility is checked after all forward declarations bind.
@@ -286,6 +286,8 @@ func SemanticFact.SemanticFact(self, semantic_type: SemanticType,
     self.semantic_type = semantic_type
     self.category = category
     self.integer = copy integer
+    self.floating = 0.0
+    self.floating_known = false
     self.boolean_pattern = false
     self.read_only_storage = false
     self.array_operation = ArrayOperation.None
@@ -312,7 +314,7 @@ func semantic_native_value(t: SemanticType) -> bool {
     if t.kind is Struct {
         return !semantic_contents(t, ContentQuery.NonNative, null, [])
     }
-    return semantic_integer_width(t.kind) != 0u64
+    return semantic_numeric_scalar(t.kind)
 }
 
 // A tuple lacks a default if any inline component lacks one. Walk distinct
@@ -336,7 +338,7 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
         let current = table.query_types.get_at(cursor)
         cursor += 1u64
         if query is NonNative && !(current.kind is Struct) {
-            found = semantic_integer_width(current.kind) == 0u64
+            found = !semantic_numeric_scalar(current.kind)
         } else if query is NonNative && semantic_part_count(current) == 0u64 {
             found = true
         } else if query is MissingDefault && (current.kind is Class || current.kind is Union) {
@@ -623,7 +625,7 @@ func semantic_union_problem(domain: SemanticType, completed: bool) -> SemanticTy
             if current.kind is Array {
                 leaf = current.element.get_parent()!
             }
-            if !(leaf.kind is Bool) && semantic_integer_width(leaf.kind) == 0u64 {
+            if !(leaf.kind is Bool) && !semantic_numeric_scalar(leaf.kind) {
                 problem = current
             }
         }
@@ -880,4 +882,9 @@ func semantic_result_value(value: SemanticType) -> SemanticType? {
         return null
     }
     return instance!.arguments[0]
+}
+
+// Storage and fixed C signatures share these widths, not their operators.
+func semantic_numeric_scalar(kind: ScalarKind) -> bool {
+    return semantic_integer_width(kind) != 0u64 || semantic_float(kind)
 }

@@ -242,8 +242,9 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     let value: SyntaxNode = node.children.get_last()!
     let fact = semantic_expression(analysis, source, scope, value, symbol.semantic_type)?
     if compound {
-        if (semantic_integer_width(symbol.semantic_type!.kind) == 0u64 ||
-            semantic_integer_width(fact.semantic_type.kind) == 0u64) {
+        let floats = semantic_float(symbol.semantic_type!.kind) && semantic_float(fact.semantic_type.kind)
+        if (!floats && (semantic_integer_width(symbol.semantic_type!.kind) == 0u64 ||
+            semantic_integer_width(fact.semantic_type.kind) == 0u64)) {
             return Result<unit>.Err(semantic_error(analysis, source,
                 semantic_position(source, node), 312u32,
                 "Compound arithmetic requires compatible numeric operands."))

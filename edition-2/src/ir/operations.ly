@@ -196,7 +196,8 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected IR result type"))
             }
         } else if (selected == null || selected!.table.get_parent() != table ||
-            !(semantic_aggregate(selected!.kind) || selected!.kind is Enum || selected!.kind is Union || selected!.kind is Class || selected!.kind is Nullable || selected!.kind is Bool || selected!.kind is NativePointer || selected!.kind is Unit || semantic_integer_width(selected!.kind) != 0u64)) {
+            !(semantic_aggregate(selected!.kind) || selected!.kind is Enum || selected!.kind is Union || selected!.kind is Class || selected!.kind is Nullable || selected!.kind is Bool || selected!.kind is NativePointer || selected!.kind is Unit ||
+            semantic_float(selected!.kind) || semantic_integer_width(selected!.kind) != 0u64)) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR result type"))
         } else if semantic_aggregate(selected!.kind) || selected!.kind is Enum || selected!.kind is Union || selected!.kind is Class || selected!.kind is Nullable {
             // Even an empty array needs the live policy of every nominal leaf.
@@ -773,13 +774,20 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         if tag is Not {
             return source.kind is Bool
         }
+        if semantic_float(source.kind) {
+            return tag is Subtract
+        }
         return (tag is Subtract || tag is WrapSubtract) && semantic_integer_width(source.kind) != 0u64
     }
     if kind is Convert {
         if tag is Widen {
             return !(selected!.kind is Nullable) && semantic_can_widen(source, selected!)
         }
-        return ((tag is Cast || tag is WrapCast) && semantic_integer_width(source.kind) != 0u64 &&
+        if tag is Cast {
+            return ((semantic_float(source.kind) || semantic_integer_width(source.kind) != 0u64) &&
+                (semantic_float(selected!.kind) || semantic_integer_width(selected!.kind) != 0u64))
+        }
+        return (tag is WrapCast && semantic_integer_width(source.kind) != 0u64 &&
             semantic_integer_width(selected!.kind) != 0u64)
     }
     return false
@@ -938,6 +946,13 @@ func ir_valid_constant(literal: IrLiteral, kind: ScalarKind) -> bool {
         Bytes(spelling) => { return false }
         None => { return kind is Unit }
         Boolean(value) => { return kind is Bool }
+        Floating(value) => {
+            // The wide payload must already be rounded at the declared width.
+            if !semantic_float(kind) || value - value != 0.0 {
+                return false
+            }
+            return kind is F64 || (value as f32) == value
+        }
         Integer(negative, magnitude) => {
             return semantic_represents(kind, IntegerConstant {
                 present: true, negative: negative, magnitude: magnitude })
@@ -947,6 +962,13 @@ func ir_valid_constant(literal: IrLiteral, kind: ScalarKind) -> bool {
 
 func ir_valid_binary(tag: IrOperator, left: SemanticType, right: SemanticType, result: SemanticType) -> bool {
     let integers = semantic_integer_width(left.kind) != 0u64 && semantic_integer_width(right.kind) != 0u64
+    if semantic_float(left.kind) && semantic_float(right.kind) {
+        if tag is Add || tag is Subtract || tag is Multiply || tag is Divide {
+            return semantic_arithmetic_type(left, right) == result
+        }
+        return (result.kind is Bool && (tag is Equal || tag is NotEqual ||
+            tag is Less || tag is LessEqual || tag is Greater || tag is GreaterEqual))
+    }
     if tag is Equal || tag is NotEqual {
         return (result.kind is Bool && (integers || ((left.kind is Bool || left.kind is NativePointer) && right == left) ||
             semantic_same_class(left, right)))

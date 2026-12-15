@@ -412,6 +412,11 @@ func ir_write_node(var output: [u8], program: IrProgram, source: SourceFile, nod
                 append_text(output, "\"false\"")
             }
         }
+        Floating(value) => {
+            output.push(34u8)
+            append_scientific(output, value, node.semantic_type.get_parent()!.kind)
+            output.push(34u8)
+        }
         Integer(negative, magnitude) => {
             output.push(34u8)
             if negative {

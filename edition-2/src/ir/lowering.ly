@@ -1023,9 +1023,10 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
     }
     // Enum reads already make independent values, including owned
     // payloads. Explicit copy must not copy that snapshot again.
-    // Plain aggregate reads likewise snapshot their scalar fields.
-    if ((selected.kind is Enum || selected.kind is Union || (semantic_aggregate(selected.kind) && !semantic_owned_contents(selected))) &&
-        expression.kind is SyntaxKind.Unary && semantic_text(source, expression, "copy")) {
+    // Scalars and plain records also read as snapshots. Only a managed
+    // aggregate needs a separate deep copy after specialization.
+    if (expression.kind is SyntaxKind.Unary && semantic_text(source, expression, "copy") &&
+        (!semantic_aggregate(selected.kind) || !semantic_owned_contents(selected))) {
         schedule(work, LowerStep.Expression, region, expression.children.get_first()!)
         return
     }
@@ -1076,6 +1077,16 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
         (selected.kind is Array && !(expression.kind is SyntaxKind.Array ||
         expression.kind is SyntaxKind.Call || expression.kind is SyntaxKind.Unary))) {
         return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar expression"))
+    }
+    // Known arithmetic facts can include infinity or NaN. Only source
+    // literals supply finite floating constants to the C emitter.
+    if expression.kind is SyntaxKind.Float {
+        let constant = IrNode(function, IrKind.Constant, IrRole.None,
+            IrResult.Value, selected, expression)
+        constant.literal = IrLiteral.Floating(fact.floating)
+        ir_append(region, constant)?
+        value = constant
+        return
     }
     if fact.integer.present || expression.kind is SyntaxKind.Literal || expression.kind is SyntaxKind.Unit {
         let constant = IrNode(function, IrKind.Constant, IrRole.None,

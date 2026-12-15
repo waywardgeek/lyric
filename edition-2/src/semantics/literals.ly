@@ -3,6 +3,52 @@ package compiler
 // Source validation and lexing have already checked spelling and separators.
 import "common"
 
+// Lexing has checked both suffixes. Only an explicit f32 selects binary32.
+func semantic_float_kind(source: SourceFile, node: SyntaxNode) -> ScalarKind {
+    let end = node.text_offset + node.text_length
+    if (node.text_length >= 3u64 && source.bytes[end - 3u64] == 102u8
+        && source.bytes[end - 1u64] == 50u8) {
+        return ScalarKind.F32
+    }
+    return ScalarKind.F64
+}
+
+// In IEEE arithmetic infinity minus itself and NaN minus itself are NaN.
+func semantic_finite_float(value: f64) -> bool {
+    return value - value == 0.0
+}
+
+ffi func semantic_float_literal(analysis: SemanticAnalysis, source: SourceFile,
+    node: SyntaxNode, selected: SemanticType) -> Result<SemanticFact> {
+    var width = 64u32
+    if selected.kind is ScalarKind.F32 {
+        width = 32u32
+    }
+    var decimal: [u8] = []
+    decimal.reserve(node.text_length + 1u64)
+    var offset = node.text_offset
+    let end = offset + node.text_length
+    while offset < end && source.bytes[offset] != 102u8 {
+        let byte = source.bytes[offset]
+        if byte != 95u8 {
+            decimal.push(byte)
+        }
+        offset += 1u64
+    }
+    decimal.push(0u8)
+    let value = host_decimal(decimal, width)
+    if !semantic_finite_float(value) {
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            semantic_position(source, node), 307u32,
+            "Floating literal is outside its type range."))
+    }
+    let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+    let fact = SemanticFact(selected, ValueCategory.Value, absent)
+    fact.floating = value
+    fact.floating_known = true
+    return Result<SemanticFact>.Ok(fact)
+}
+
 func semantic_integer(analysis: SemanticAnalysis, source: SourceFile,
     location: SyntaxNode, literal: SyntaxNode, negative: bool,
     expected: SemanticType?) -> Result<SemanticFact> {

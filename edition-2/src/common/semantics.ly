@@ -105,6 +105,9 @@ value class SemanticFact {
     semantic_type: SemanticType
     category: ValueCategory
     integer: IntegerConstant
+    // Diagnostic knowledge, not permission to fold the expression.
+    floating: f64
+    floating_known: bool
     // Checked truth value for a boolean pattern literal.
     boolean_pattern: bool
     // Selected storage permission, independent of type and ownership.

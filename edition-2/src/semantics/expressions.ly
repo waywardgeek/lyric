@@ -390,6 +390,8 @@ func semantic_hint_step(source: SourceFile, scope: SemanticScope,
             declaration = child_declaration
             node.semantic_hint = child.semantic_hint
         }
+    } else if node.kind is SyntaxKind.Float {
+        node.semantic_hint = canonical_type(table, semantic_float_kind(source, node))
     } else if node.kind is SyntaxKind.Integer {
         node.semantic_hint = semantic_integer_hint(table, source, node)
     } else if (node.kind is SyntaxKind.Unary) && semantic_text(source, node, "-") {
@@ -678,6 +680,14 @@ func semantic_value_step(analysis: SemanticAnalysis, source: SourceFile,
         } else if node.kind is SyntaxKind.Cast {
             let target = semantic_read_type(analysis, source, scope, node.children.get_last()!)?
             node.fact = semantic_cast_fact(analysis, source, node, child.fact!, target)?
+        } else if (node.kind is SyntaxKind.Unary && semantic_text(source, node, "-") &&
+            semantic_float(child.fact!.semantic_type.kind)) {
+            // Subtracting from positive zero would lose the sign of -0.0.
+            let operand = child.fact!
+            let result = SemanticFact(operand.semantic_type, ValueCategory.Value, operand.integer)
+            result.floating_known = operand.floating_known
+            result.floating = -operand.floating
+            node.fact = result
         } else if (node.kind is SyntaxKind.Unary) && (semantic_text(source, node, "-") || semantic_text(source, node, "!-")) {
             // Computed negation is subtraction from zero at the operand width.
             // This is not the direct negative-literal representability rule.
@@ -811,6 +821,10 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
     if (node.kind is SyntaxKind.If || node.kind is SyntaxKind.MatchType ||
         node.kind is SyntaxKind.Match) {
         return semantic_value_choice(analysis, source, scope, node, expected)
+    }
+    if node.kind is SyntaxKind.Float {
+        let selected = canonical_type(table, semantic_float_kind(source, node))
+        return semantic_float_literal(analysis, source, node, selected)
     }
     if node.kind is SyntaxKind.Integer {
         return semantic_integer(analysis, source, node, node, false, expected)

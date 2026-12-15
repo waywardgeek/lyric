@@ -60,9 +60,57 @@ func semantic_from_bits(bits: u64, kind: ScalarKind) -> IntegerConstant {
     return IntegerConstant { present: true, negative: negative, magnitude: magnitude }
 }
 
-// Convert only after integer typing. Unsafe invalid constants remain unfolded.
+// Explicit numeric conversions. Wrapping stays integer-only.
 func semantic_cast_fact(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode, operand: SemanticFact, target: SemanticType) -> Result<SemanticFact> {
+    let from_float = semantic_float(operand.semantic_type.kind)
+    let to_float = semantic_float(target.kind)
+    if (semantic_operator(source, node, "as") && to_float &&
+        (from_float || semantic_integer_width(operand.semantic_type.kind) != 0u64)) {
+        let unknown = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+        let result = SemanticFact(target, ValueCategory.Value, unknown)
+        result.floating_known = operand.floating_known || operand.integer.present
+        if operand.integer.present {
+            // Convert the magnitude directly to the chosen width. Going through
+            // binary64 first could round a large integer twice.
+            if target.kind is F32 {
+                result.floating = operand.integer.magnitude as f32
+            } else {
+                result.floating = operand.integer.magnitude as f64
+            }
+            if operand.integer.negative {
+                result.floating = -result.floating
+            }
+        } else if target.kind is F32 {
+            result.floating = operand.floating as f32
+        } else {
+            result.floating = operand.floating
+        }
+        return Result<SemanticFact>.Ok(result)
+    }
+    if from_float && semantic_integer_width(target.kind) != 0u64 && semantic_operator(source, node, "as") {
+        // Range proof only: publishing an integer constant here would let
+        // lowering discard the floating expression and the conversion.
+        if operand.floating_known && !analysis.compilation.get_parent()!.unsafe_mode {
+            let value = operand.floating
+            let magnitude = if value < 0.0 { -value } else { value }
+            // The exact bound 2^64 also excludes infinity and NaN before
+            // the compiler itself attempts a truncating conversion.
+            var valid = false
+            if magnitude < 18446744073709551616.0 {
+                let whole = magnitude as u64
+                let truncated = IntegerConstant {
+                    present: true, negative: value < 0.0 && whole != 0u64, magnitude: whole }
+                valid = semantic_represents(target.kind, truncated)
+            }
+            if !valid {
+                let name = semantic_type_name(target)
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    semantic_position(source, node), 318u32, f"Integer conversion is outside {name} range."))
+            }
+        }
+        return Result<SemanticFact>.Ok(SemanticFact(target, ValueCategory.Value, operand.integer))
+    }
     if semantic_integer_width(operand.semantic_type.kind) == 0u64 || semantic_integer_width(target.kind) == 0u64 {
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
             semantic_position(source, node), 307u32, "Invalid cast."))
@@ -97,7 +145,8 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
             semantic_integer_width(right_type.kind) != 0u64)
         let identity = equality && (semantic_same_class(left_type, right_type) ||
             (left_type.kind is ScalarKind.NativePointer && left_type == right_type))
-        if !(integers || (equality && booleans) || identity) {
+        let floats = semantic_float(left_type.kind) && semantic_float(right_type.kind)
+        if !(integers || floats || (equality && booleans) || identity) {
             if (left_type.kind is ScalarKind.Class || left_type.kind is ScalarKind.Nullable ||
                 right_type.kind is ScalarKind.Class || right_type.kind is ScalarKind.Nullable) {
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -149,6 +198,38 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
             result = semantic_from_bits(shifted, kind)
         }
         return Result<SemanticFact>.Ok(SemanticFact(left.semantic_type, ValueCategory.Value, result))
+    }
+    if (semantic_float(left_type.kind) && semantic_float(right_type.kind) &&
+        (semantic_operator(source, node, "+") || semantic_operator(source, node, "-") ||
+        semantic_operator(source, node, "*") || semantic_operator(source, node, "/"))) {
+        let width = semantic_arithmetic_type(left_type, right_type)!
+        let result = SemanticFact(width, ValueCategory.Value, left.integer)
+        if left.floating_known && right.floating_known {
+            // The payload is wide, but each operation rounds at its own width.
+            result.floating_known = true
+            if width.kind is F32 {
+                let a = left.floating as f32
+                let b = right.floating as f32
+                if semantic_operator(source, node, "+") {
+                    result.floating = a + b
+                } else if semantic_operator(source, node, "-") {
+                    result.floating = a - b
+                } else if semantic_operator(source, node, "*") {
+                    result.floating = a * b
+                } else {
+                    result.floating = a / b
+                }
+            } else if semantic_operator(source, node, "+") {
+                result.floating = left.floating + right.floating
+            } else if semantic_operator(source, node, "-") {
+                result.floating = left.floating - right.floating
+            } else if semantic_operator(source, node, "*") {
+                result.floating = left.floating * right.floating
+            } else {
+                result.floating = left.floating / right.floating
+            }
+        }
+        return Result<SemanticFact>.Ok(result)
     }
     let bitwise = (semantic_operator(source, node, "&") ||
         semantic_operator(source, node, "|") || semantic_operator(source, node, "^"))

@@ -85,7 +85,11 @@ struct Diagnostic {
     scalar: u32,
 }
 
-// OS boundary only: counted bytes, no Unicode or diagnostic interpretation.
+// Direct libc conversion at the requested width; bytes include the terminal zero.
+extern "C" func host_scientific(bytes: ref [u8], start: u64, value: f64, precision: u32) -> u32
+extern "C" func host_decimal(bytes: [u8], width: u32) -> f64
+
+// OS boundary: counted bytes, no Unicode or diagnostic interpretation.
 extern "C" func host_working_directory(buffer: ref [u8]) -> i64
 extern "C" func host_executable(buffer: ref [u8]) -> i64
 extern "C" func host_path_kind(path: [u8]) -> i32
@@ -105,6 +109,7 @@ struct DecodedScalar {
 }
 func decode(bytes: [u8], offset: u64) -> DecodedScalar
 func forbidden(value: u32) -> bool
+func append_scientific(var target: [u8], value: f64, kind: ScalarKind)
 func append_number(var target: [u8], value: u64)
 func append_text(var target: [u8], const text: [u8])
 func append_json(var target: [u8], text: [u8])

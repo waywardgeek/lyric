@@ -23,14 +23,15 @@ func emission_numeric(var output: [u8], source: SourceFile, node: IrNode) -> Res
     let left_kind = first.semantic_type.get_parent()!.kind
     let right_kind = last.semantic_type.get_parent()!.kind
     let unary = node.kind is Unary
-    if tag is Widen || tag is Not {
+    if (tag is Widen || tag is Not ||
+        tag is Cast && (semantic_float(left_kind) || semantic_float(kind))) {
         if tag is Not { output.push(33u8) }
         append_text(output, f"t{left}")
         return Result<unit>.Ok(())
     }
     if kind is Bool {
         // Never promote a negative operand to unsigned before choosing its sign group.
-        let direct = left_kind is Bool || left_kind is Class || left_kind is Nullable
+        let direct = semantic_float(left_kind) || left_kind is Bool || left_kind is Class || left_kind is Nullable
         if direct {
             append_text(output, f"t{left}")
         } else {
@@ -50,6 +51,20 @@ func emission_numeric(var output: [u8], source: SourceFile, node: IrNode) -> Res
             _ => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR comparison")) }
         }
         append_text(output, if direct { f"t{right}" } else { "0" })
+        return Result<unit>.Ok(())
+    }
+    if semantic_float(kind) && !(node.kind is Convert) {
+        if unary {
+            append_text(output, f"-t{left}")
+        } else {
+            match tag {
+                Add => { append_text(output, f"t{left} + t{right}") }
+                Subtract => { append_text(output, f"t{left} - t{right}") }
+                Multiply => { append_text(output, f"t{left} * t{right}") }
+                Divide => { append_text(output, f"t{left} / t{right}") }
+                _ => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid float operation")) }
+            }
+        }
         return Result<unit>.Ok(())
     }
     if node.origin == null {

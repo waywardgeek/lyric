@@ -40,7 +40,7 @@ func semantic_query(analysis: SemanticAnalysis, source: SourceFile,
 }
 
 func semantic_array_element(element: SemanticType) -> bool {
-    return (semantic_integer_width(element.kind) != 0u64 ||
+    return (semantic_numeric_scalar(element.kind) ||
         element.kind is ScalarKind.Bool || semantic_aggregate(element.kind) ||
         element.kind is ScalarKind.Class || element.kind is ScalarKind.Nullable ||
         element.kind is ScalarKind.Struct || element.kind is ScalarKind.NativePointer)
@@ -580,10 +580,10 @@ func semantic_generator_value(value: SemanticType) -> bool {
     }
     if value.kind is Array {
         let element = value.element.get_parent()!
-        return (element.kind is ScalarKind.Bool || semantic_integer_width(element.kind) != 0u64 ||
+        return (element.kind is ScalarKind.Bool || semantic_numeric_scalar(element.kind) ||
             (element.kind is ScalarKind.Class && semantic_has_counted(element)))
     }
-    return (value.kind is ScalarKind.Bool || semantic_integer_width(value.kind) != 0u64 ||
+    return (value.kind is ScalarKind.Bool || semantic_numeric_scalar(value.kind) ||
         value.kind is ScalarKind.Class || value.kind is ScalarKind.Nullable)
 }
 
@@ -1074,7 +1074,7 @@ func semantic_check_layouts(analysis: SemanticAnalysis) -> Result<unit> {
                     }
                     let handle = (member.semantic_type == leaf && (leaf.kind is Class || leaf.kind is Nullable))
                     if (!record && !handle && !(leaf.kind is Bool) &&
-                            !(leaf.kind is NativePointer) && semantic_integer_width(leaf.kind) == 0u64) {
+                            !(leaf.kind is NativePointer) && !semantic_numeric_scalar(leaf.kind)) {
                         return Result<unit>.Err(semantic_error(analysis, file,
                             field.span.start, 306u32, "Unsupported semantic construct: Field."))
                     }

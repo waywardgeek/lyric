@@ -8,6 +8,18 @@ const offset_key: [u8] = ",\"byteOffset\":"
 const line_key: [u8] = ",\"line\":"
 const column_key: [u8] = ",\"column\":"
 
+// Nine or seventeen significant digits round-trip a finite literal. The
+// leading digit precedes the point. Even a signed three-digit exponent
+// fits in this suffix together with libc's temporary terminator.
+ffi func append_scientific(var target: [u8], value: f64, kind: ScalarKind) {
+    let precision = if kind is ScalarKind.F32 { 8u32 } else { 16u32 }
+    let start = len(target)
+    target.resize(start + 32u64)
+    let count = host_scientific(ref target, start, value, precision)
+    assert(count != 0u32)
+    target.truncate(start + (count as u64))
+}
+
 // Formatting is byte-oriented. UTF-8 source text is preserved, not re-encoded.
 func append_number(var target: [u8], value: u64) {
     var divisor = 1u64

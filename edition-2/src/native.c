@@ -1,12 +1,18 @@
-/* OS boundary only. Source decoding and all output formatting belong to Lyric.
+/* OS and libc boundary. Lyric owns source syntax and output policy.
  * Compile generated C with -Dmain=lyric_entry, not this translation unit. */
 #ifdef __APPLE__
 #define _DARWIN_C_SOURCE
 #else
+#define _GNU_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include <errno.h>
 #include <limits.h>
+#include <locale.h>
+#include <math.h>
+#ifdef __APPLE__
+#include <xlocale.h>
+#endif
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +25,62 @@
 #ifdef __APPLE__
 #include <mach-o/dyld.h>
 #endif
+
+// Immutable during lyric_entry. No process-wide setlocale or shared scratch.
+static locale_t numeric_locale;
+
+// Lyric supplies a normalized, terminated decimal. A malformed span returns
+// NaN; overflow returns infinity. ERANGE alone can mean valid underflow.
+double host_decimal(const uint8_t *bytes, uint64_t length, uint32_t width)
+{
+    if (length < 2 || length > SIZE_MAX || !bytes || bytes[length - 1] != 0)
+    {
+        return NAN;
+    }
+    const char *text = (const char *)bytes;
+    char *end;
+    double value;
+    if (width == 32)
+    {
+        value = strtof_l(text, &end, numeric_locale);
+    }
+    else if (width == 64)
+    {
+        value = strtod_l(text, &end, numeric_locale);
+    }
+    else
+    {
+        return NAN;
+    }
+    return end == text + length - 1 ? value : NAN;
+}
+
+// Write only into the caller's reserved suffix. The count excludes the NUL.
+uint32_t host_scientific(uint8_t *bytes, uint64_t length, uint64_t start,
+                         double value, uint32_t precision)
+{
+    if (!bytes || length > SIZE_MAX || start >= length || precision > 16)
+    {
+        return 0;
+    }
+    char *out = (char *)bytes + start;
+    size_t available = length - start;
+#ifdef __APPLE__
+    int count = snprintf_l(out, available, numeric_locale, "%.*e", (int)precision, value);
+#else
+    locale_t previous = uselocale(numeric_locale);
+    if (!previous)
+    {
+        return 0;
+    }
+    int count = snprintf(out, available, "%.*e", (int)precision, value);
+    if (!uselocale(previous))
+    {
+        abort();
+    }
+#endif
+    return count > 0 && (size_t)count < available ? (uint32_t)count : 0;
+}
 
 // Return the physical executable path, not a possibly PATH-relative argv[0].
 int64_t host_executable(uint8_t *buffer, uint64_t capacity)
@@ -327,7 +389,14 @@ int main(int argc, char **argv)
 {
     argument_count = argc;
     arguments = argv;
+    numeric_locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+    if (!numeric_locale)
+    {
+        perror("newlocale");
+        return 1;
+    }
     int runtime_status = lyric_entry();
+    freelocale(numeric_locale);
     if (runtime_status != 0)
     {
         return runtime_status;

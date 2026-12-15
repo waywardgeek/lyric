@@ -196,7 +196,7 @@ not exhaustive enumeration of every UTF-8 byte sequence.
 
 Common declares shared vocabulary; Source implements construction, loading and
 scanning; Output handles formatting; Driver orchestrates them. A pass-through Model
-module is unnecessary. Native code handles only OS boundaries, not UTF-8 or JSON.
+module is unnecessary. In this chapter native code handles OS boundaries, not UTF-8 or JSON. Later chapters can also adapt existing libc services, such as width-specific decimal conversion. Keep language policy and compiler algorithms in Lyric.
 
 The loader reads 64-KiB chunks and pushes their bytes into source-owned storage.
 Bill accepted this bounded extra copying/append cost compared with File.ReadAllBytes.
