@@ -4,6 +4,21 @@ namespace Lyric;
 
 internal sealed partial class SemanticScope
 {
+    // Relationship aliases belong to the method, not the enclosing class.
+    // Share canonical types and lookup views, never parameter or local storage.
+    internal void BindRelationshipTypes(SemanticScope producer)
+    {
+        foreach (SemanticSymbol source in producer.Symbols)
+        {
+            if (source.Kind == SymbolKind.Type)
+            {
+                SemanticSymbol binding = new(this, null, source.Name, SymbolKind.Type,
+                    source.Type, false);
+                source.ParticipantView?.AddViewSymbol(binding);
+            }
+        }
+    }
+
     internal partial SemanticScope(SemanticSymbol function)
     {
         bool initializer = function.Kind == SymbolKind.Field;

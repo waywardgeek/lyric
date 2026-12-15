@@ -49,6 +49,22 @@ internal sealed partial class GeneratorExpansion
 
     internal partial SyntaxNode Root() => Nodes[0];
 
+    internal partial SyntaxNode ArgumentAt(int index)
+    {
+        SyntaxNode call = Site!.ChildAt(1).ChildAt(0);
+        if (Producer!.Scope!.MemberOwner is null)
+        {
+            return call.ChildAt(index + 1);
+        }
+        // Member calls omit self from the explicit arguments. The receiver
+        // precedes them, even when a role label qualifies the method.
+        if (index == 0)
+        {
+            return call.ChildAt(0).ChildAt(0);
+        }
+        return call.ChildAt(index);
+    }
+
     internal partial void AddSyntaxNode(SyntaxNode node, SourceFile source)
     {
         // This is construction admission, not ownership transfer. An existing

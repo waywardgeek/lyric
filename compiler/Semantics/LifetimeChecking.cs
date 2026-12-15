@@ -511,6 +511,23 @@ internal sealed partial class Compilation
                         {
                             continue;
                         }
+                        // Relationship traversal borrows the child class for the
+                        // whole consumer, even if an indexed producer never reads
+                        // the child again. Follow nested producers to their sites.
+                        if (diagnose)
+                        {
+                            for (SyntaxNode? source = step.Node; source is not null;
+                                source = source.Parent ?? source.ExpansionOwner?.Site)
+                            {
+                                if (source.Parent?.Expansion?.Producer is SemanticSymbol producer
+                                    && producer.MultiClass is not null
+                                    && source == source.Parent.ChildAt(2)
+                                    && producer.Type!.Class == current)
+                                {
+                                    Fail(step.Node, "LYC330", "Relationship traversal cannot destroy an instance of the iterated class.");
+                                }
+                            }
+                        }
                         summaryChanged |= classEffects[function].Add(current);
                         ApplyMutation(NamedPath((current, classDestruction, -1)));
                         // Generated destruction invokes these actual checked
@@ -2127,7 +2144,12 @@ internal sealed partial class Compilation
                 if (node.Fact is SemanticFact aggregateFact
                     && (aggregateFact.Type.Kind is SemanticTypeKind.Array or SemanticTypeKind.Tuple
                         || aggregateFact.Type.Declaration?.Kind is SymbolKind.Struct or SymbolKind.Enum)
-                    && HasCountedContents(aggregateFact.Type) && node.Kind != SyntaxKind.Group)
+                    && HasCountedContents(aggregateFact.Type) && node.Kind != SyntaxKind.Group
+                    // Managed buffers admit only direct operations. Reading the field
+                    // never copies the membership references into a temporary owner.
+                    && !(node.Kind == SyntaxKind.Member
+                        && aggregateFact.Symbol?.ContributingParticipant?.Instantiation is MultiClassInstantiation binding
+                        && aggregateFact.Type.IsParticipantHandleArray(binding)))
                 {
                     work.Push(() =>
                     {
@@ -2959,7 +2981,8 @@ internal sealed partial class Compilation
                 SemanticSymbol local = binding.Fact!.Symbol!;
                 SemanticType bindingType = local.Type!;
                 cleanupFrames[^1].Storage.Add(local);
-                int holder = RegisterHolder(binding, bindingType, true);
+                int holder = function.BorrowsParticipantLocal(local)
+                    ? -1 : RegisterHolder(binding, bindingType, true);
                 if (holder >= 0)
                 {
                     localHolders.Add(local, holder);
@@ -3021,11 +3044,10 @@ internal sealed partial class Compilation
                 // formals. Owned captures join this cleanup frame; reference
                 // captures keep the caller's path without owning its storage.
                 SemanticScope parameters = entryExpansion.Declaration!.FunctionScope!;
-                SyntaxNode call = entryExpansion.Site!.ChildAt(1).ChildAt(0);
                 for (int index = 0; index < parameters.ParameterCount(); index += 1)
                 {
                     SemanticSymbol parameter = parameters.ParameterAt(index);
-                    SyntaxNode argument = call.ChildAt(index + 1);
+                    SyntaxNode argument = entryExpansion.ArgumentAt(index);
                     if (parameter.IsReference)
                     {
                         // Expanded reference parameters share the caller's
@@ -3196,8 +3218,10 @@ internal sealed partial class Compilation
                         if (!symbol.IsReference && symbol.Type is SemanticType ownedLocal)
                         {
                             cleanupFrames[^1].Storage.Add(symbol);
-                            int localHolder = RegisterHolder(statement, ownedLocal,
-                                initializer.Fact is not null && !KnownEmptyArray(initializer));
+                            // A relationship cursor has storage but no reference to release.
+                            int localHolder = function.BorrowsParticipantLocal(symbol) ? -1
+                                : RegisterHolder(statement, ownedLocal,
+                                    initializer.Fact is not null && !KnownEmptyArray(initializer));
                             if (localHolder >= 0)
                             {
                                 localHolders.Add(symbol, localHolder);

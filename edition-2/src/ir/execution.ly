@@ -151,9 +151,7 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
         } else {
             let node: IrNode = cursor!
             cursor = node.parent.get_next()
-            var input = node.operands.get_first()
-            while input != null {
-                let slot: IrOperand = input!
+            for slot in node.operands() {
                 let definition: IrNode = slot.definition.get_parent()!
                 if !definition.execution_available {
                     return Result<unit>.Err(Status.error(StatusCode.Internal, "IR definition has not executed"))
@@ -176,7 +174,6 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
                     }
                     pending -= 1u64
                 }
-                input = slot.consumer.get_next()
             }
             if node.kind is If || node.kind is While || node.kind is Scope {
                 frames.push(ExecutionFrame { control: node, entry_depth: len(definitions),

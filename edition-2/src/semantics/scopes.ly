@@ -140,9 +140,7 @@ func semantic_available(source: SourceFile, symbol: SemanticSymbol) -> bool {
 
 // One and the same header must satisfy both availability and export.
 func semantic_class_visible(source: SourceFile, symbol: SemanticSymbol, require_export: bool) -> bool {
-    var part: SyntaxNode? = symbol.declaration.get_first()
-    while part != null {
-        let header: SyntaxNode = part!
+    for header in symbol.declaration() {
         let root: SyntaxNode? = header.parent.get_parent()
         if root != null {
             let owner = root!.root_source.get_parent()
@@ -153,7 +151,6 @@ func semantic_class_visible(source: SourceFile, symbol: SemanticSymbol, require_
                 }
             }
         }
-        part = header.declared_symbol.get_next()
     }
     return false
 }

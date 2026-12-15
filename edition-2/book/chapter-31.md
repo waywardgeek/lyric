@@ -51,9 +51,9 @@ cannot express that policy, so whole-buffer aliases, copies and helper arguments
 are prohibited. Direct slot operations, `len`, and storage management remain
 available to the trusted relationship implementation.
 
-Sorting and member-generator traversal are not part of this chapter. Use public
-navigation for read-only traversal. Do not assume that saving the next child makes
-arbitrary deletion or finalizer cascades safe.
+Use a parent generator to visit children. Keep explicit cursors for destructive
+drains and for algorithms whose choice of when to fetch the successor matters.
+Sorting and deletion-tolerant iteration are not part of this chapter.
 
 ## Put the implementation in the library
 
@@ -201,6 +201,54 @@ This is a bounded storage contract, not a proof of arbitrary relationship code.
 The implementation must still clear occupied slots before shrinking and preserve
 reciprocal links. The compiler does not derive the correctness of a list algorithm
 from its `add` or `remove` annotation.
+
+## Borrow a child for one visit
+
+For the labeled binding above, write `for node in graph.nodes() { node.visited = true }`
+when `Node` has a writable `visited` field. Give each many-child parent a public
+`each(self) -> gen C` function. On a linked parent its body is:
+
+```lyric
+var current = self.first
+while current != null {
+    yield current!
+    current = current!.next
+}
+```
+
+Read the successor **after** the consumer finishes. For ArrayList yield the
+current dense slot unwrapped, then advance the index. The later HashIndex walks
+occupied slots in unspecified order, costing time proportional to capacity.
+No snapshot, saved successor or defensive retain is needed. Do not change the
+traversed membership. A destructive drain instead reacquires from the survivor.
+
+Resolve the actual member, not a list of library names. Only at the iterable
+root may a role namespace select its accessible `each` generator. Check the
+explicit `graph.nodes.each()` and unlabeled `graph.each()` forms too. If a
+method returns an array, reuse its checked result for ordinary array iteration.
+Pass the receiver once as parameter zero to both lowering and lifetime analysis.
+Do not emit a standalone method for an expanded producer.
+
+Build fresh scopes as in Chapter 17. Restore the contribution's local type
+bindings and participant views. Follow the original producer for private access,
+never giving that access to the consumer. Require the parent receiver and the
+nonnullable child result of the same binding: in a self-relationship both can
+have the same class. To detect recursion follow the producer's lexical callers.
+Two nested walks of the same list have independent cursors; the outer producer
+is suspended, not calling itself.
+
+Keep the suspended visit active for destruction checks. At a possible class
+destruction, follow enclosing consumer bodies, crossing cloned producer roots
+back to their sites. Reject a match by **class** with LYC330, even for another
+parent's child or a helper followed by immediate return. Include cascades and
+counted releases. Receiver evaluation is not that loop's consumer. Indexed
+traversal shows why waiting for a stale read of `current.next` is insufficient.
+
+The structural cursor and visit borrow. Keep storage observations but give
+neither an owning cleanup holder. Reading the managed buffer's length creates
+no owning array temporary either. In contrast, returning a counted child must
+secure a reference before cleanup. Try destroying the parent after the return:
+the returned child must remain usable and finalize once its last holder ends.
 
 ## Destroy while membership is visible
 

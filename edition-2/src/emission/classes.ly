@@ -31,10 +31,7 @@ func emission_class_storage(var output: [u8], object_class: SemanticSymbol,
             append_text(output, f"static ly_array ly_c{id}_states;\n")
         }
     }
-    var index = 0u64
-    while index < members.fields.get_length() {
-        let field = members.fields.get_at(index)
-        index += 1u64
+    for field in members.fields() {
         if aos {
             append_text(output, "    ")
             append_text(output, emission_storage_type(field.semantic_type!))
@@ -137,10 +134,7 @@ func emission_identity(var output: [u8], id: u64, aos: bool) {
 
 // New indices need capacity; both new and recycled slots need clean storage.
 func emission_columns(var output: [u8], members: SemanticScope, reserve: bool) {
-    var index = 0u64
-    while index < members.fields.get_length() {
-        let field = members.fields.get_at(index)
-        index += 1u64
+    for field in members.fields() {
         let name = emission_storage_type(field.semantic_type!)
         let id = field.output_id
         if reserve {

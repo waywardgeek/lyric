@@ -20,6 +20,8 @@ internal sealed partial class GeneratorExpansion
     // membership created so far without destroying either original endpoint.
     internal partial GeneratorExpansion(SyntaxNode site, SemanticSymbol producer);
     internal partial SyntaxNode Root();
+    // Original caller expression for each cloned formal, including implicit self.
+    internal partial SyntaxNode ArgumentAt(int index);
     internal partial void AddSyntaxNode(SyntaxNode node, SourceFile source);
     internal partial void RemoveSyntaxNode(SyntaxNode node);
     internal partial void AddScope(SemanticScope scope);

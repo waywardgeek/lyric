@@ -182,10 +182,7 @@ func semantic_unique_variant(source: SourceFile, name: Sym,
     ambiguous = false
     var selected: SemanticSymbol? = null
     let global = semantic_package_scope(source)
-    var current = global.symbols.get_first()
-    while current != null {
-        let candidate: SemanticSymbol = current!
-        current = candidate.scope.get_next()
+    for candidate in global.symbols() {
         if ((candidate.kind is SymbolKind.Enum || candidate.kind is SymbolKind.EnumTemplate) &&
             semantic_available(source, candidate)) {
             let variant = candidate.member_scope.get_child()!.symbols.get(name)
@@ -897,9 +894,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
     }
     if node.kind is SyntaxKind.Tuple {
         var key = semantic_type_key(ScalarKind.Tuple)
-        var child = node.children.get_first()
-        while child != null {
-            let part: SyntaxNode = child!
+        for part in node.children() {
             var context: SemanticType? = null
             if expected != null && expected!.kind is Tuple {
                 let tuple: SemanticType = expected!
@@ -917,7 +912,6 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             } else {
                 key.parts.push(actual)
             }
-            child = part.parent.get_next()
         }
         let result = canonical_tuple(table, key)!
         return Result<SemanticFact>.Ok(SemanticFact(result, ValueCategory.Value, absent))
@@ -950,9 +944,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             canonical_array(element!), ValueCategory.Value, absent))
     }
     if node.kind is SyntaxKind.InterpolatedString {
-        var segment: SyntaxNode? = node.children.get_first()
-        while segment != null {
-            let field: SyntaxNode = segment!
+        for field in node.children() {
             if field.kind is SyntaxKind.Interpolation {
                 let expression: SyntaxNode = field.children.get_first()!
                 if semantic_format_acquisition(source, expression) {
@@ -964,7 +956,6 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
                 let options = semantic_format_options(analysis, source, field, fact.semantic_type)?
                 semantic_bind_format(analysis, source, field, fact.semantic_type, options)?
             }
-            segment = field.parent.get_next()
         }
         let defaults = FormattingOptions { width: 0u32, precision: 0u32,
             has_precision: false, left: false, sign: 0u8, zero: false, presentation: 0u8 }
@@ -1168,13 +1159,10 @@ func semantic_variant_call(analysis: SemanticAnalysis, source: SourceFile,
 // An unavailable package must not shadow an ordinary receiver. Finding an
 // available source here does not authorize members from other modules.
 func semantic_package_visible(source: SourceFile, group: SemanticPackage) -> bool {
-    var member = group.members.get_first()
-    while member != null {
-        let file: SourceFile = member!
+    for file in group.members() {
         if semantic_file_available(source, file) {
             return true
         }
-        member = file.logical_package.get_next()
     }
     return false
 }
@@ -1366,12 +1354,9 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         }
         var key = TypeKey { tag: 0u64, element: null, nominal: null, parts: [] }
         let arguments: SyntaxNode = named.parent.get_next()!
-        var current = arguments.children.get_first()
-        while current != null {
-            let part: SyntaxNode = current!
+        for part in arguments.children() {
             let argument_type = semantic_read_type(analysis, source, scope, part)?
             key.parts.push(argument_type)
-            current = part.parent.get_next()
         }
         semantic_specialize(analysis, source, scope, callee, function!, key, null)?
         function = callee.binding.get_child()!.symbol.get_parent()
@@ -1799,10 +1784,8 @@ func semantic_formatter_signature(analysis: SemanticAnalysis, target: SemanticSy
     if target.semantic_type != bytes || target.parameters.get_count() != count {
         return false
     }
-    var input = target.parameters.get_first()
     var index = 0u64
-    while input != null {
-        let parameter = input!
+    for parameter in target.parameters() {
         var expected = boolean
         if index == 0 {
             expected = first
@@ -1818,7 +1801,6 @@ func semantic_formatter_signature(analysis: SemanticAnalysis, target: SemanticSy
             !(parameter.acquisition is Acquisition.Value)) {
             return false
         }
-        input = parameter.parameter_function.get_next()
         index += 1
     }
     return true

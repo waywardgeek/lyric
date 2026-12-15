@@ -37,12 +37,8 @@ func ir_validate_program(program: IrProgram) -> Result<unit> {
     // Check even uncalled declarations. A deleted body cannot disappear from
     // inspection simply because no Call happens to select it.
     let compilation = analysis!.compilation.get_parent()!
-    var file = compilation.source_files.get_first()
-    while file != null {
-        let source: SourceFile = file!
-        var selected = source.body_owners.get_first()
-        while selected != null {
-            let symbol: SemanticSymbol = selected!
+    for source in compilation.source_files() {
+        for symbol in source.body_owners() {
             let body = symbol.ir_body.get_child()
             // Source ownership also records templates and specialized enums.
             // Only executable declarations require a lowered body.
@@ -58,13 +54,9 @@ func ir_validate_program(program: IrProgram) -> Result<unit> {
                 (body == null || body!.program.get_parent() != program)) {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing IR function"))
             }
-            selected = symbol.declaring_source.get_next()
         }
-        file = source.sources.get_next()
     }
-    var current = program.functions.get_first()
-    while current != null {
-        let function: IrFunction = current!
+    for function in program.functions() {
         let declaration = function.declaration.get_parent()
         if (declaration == null || !ir_same_analysis(program, declaration!) ||
             declaration!.declaring_source.get_parent() == null) {
@@ -85,7 +77,6 @@ func ir_validate_program(program: IrProgram) -> Result<unit> {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Incomplete destruction body"))
         }
         ir_validate_execution(function)?
-        current = function.program.get_next()
     }
     return Result<unit>.Ok(())
 }
@@ -98,9 +89,7 @@ func ir_cleanup_matches(next: IrNode?, method: SemanticSymbol, receiver: IrNode)
 }
 
 func ir_match_cleanup_roles(owner: SemanticSymbol, receiver: IrNode, var next: IrNode?, detach: bool) -> bool {
-    var current = owner.roles.get_first()
-    while current != null {
-        let endpoint = current!
+    for endpoint in owner.roles() {
         if (endpoint.role is ParticipantRole.Child) == detach {
             let fragment = semantic_fragment(endpoint)
             if fragment != null {
@@ -111,7 +100,6 @@ func ir_match_cleanup_roles(owner: SemanticSymbol, receiver: IrNode, var next: I
                 next = call.parent.get_next()
             }
         }
-        current = endpoint.concrete.get_next()
     }
     return true
 }
@@ -207,24 +195,18 @@ func ir_validate_structure(function: IrFunction) -> Result<unit> {
         } else if target != null {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected IR transfer"))
         }
-        var incoming = node.transfers.get_first()
-        while incoming != null {
-            let transfer: IrNode = incoming!
+        for transfer in node.transfers() {
             if (!(node.kind is Scope) || !(transfer.kind is Leave) || transfer.target.get_parent() != node ||
                 transfer.function.get_parent() != function) {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid reverse IR transfer"))
             }
-            incoming = transfer.target.get_next()
         }
         visited += 1u64
-        var input = node.operands.get_first()
-        while input != null {
-            let slot: IrOperand = input!
+        for slot in node.operands() {
             let producer = slot.definition.get_parent()
             if slot.consumer.get_parent() != node || producer == null || !ir_input_allowed(node, producer!) {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Unresolved or foreign IR operand"))
             }
-            input = slot.consumer.get_next()
         }
         var use = node.uses.get_first()
         while use != null {

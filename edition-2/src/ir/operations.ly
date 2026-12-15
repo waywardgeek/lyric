@@ -214,10 +214,7 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                     // Validate every alternative, not only the constructed tag.
                     // Payload scopes are the authority for field order and types.
                     let owner = record.class_symbol.get_child()!
-                    var variant_cursor = owner.declaration.get_first()!.children.get_first()
-                    while variant_cursor != null {
-                        let syntax: SyntaxNode = variant_cursor!
-                        variant_cursor = syntax.parent.get_next()
+                    for syntax in owner.declaration.get_first()!.children() {
                         if syntax.kind is SyntaxKind.Variant {
                             let variant = syntax.declared_symbol.get_parent()
                             if (variant == null || !(variant!.kind is Variant) ||
@@ -511,9 +508,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return false
         }
         var position = 0u64
-        var cursor = node.operands.get_first()
-        while cursor != null {
-            let slot: IrOperand = cursor!
+        for slot in node.operands() {
             let item: IrNode = slot.definition.get_parent()!
             let component = fields.fields.get_at(position).semantic_type!
             if (!(item.result is Value) || item.semantic_type.get_parent() != component ||
@@ -521,7 +516,6 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
                 return false
             }
             position += 1u64
-            cursor = slot.consumer.get_next()
         }
         return true
     }
@@ -544,9 +538,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return false
         }
         var index = 0u64
-        var cursor = node.operands.get_first()
-        while cursor != null {
-            let slot: IrOperand = cursor!
+        for slot in node.operands() {
             let item: IrNode = slot.definition.get_parent()!
             let component = semantic_part(record, index)
             if (!(item.result is Value) || item.semantic_type.get_parent() != component ||
@@ -554,7 +546,6 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
                 return false
             }
             index += 1u64
-            cursor = slot.consumer.get_next()
         }
         return true
     }
@@ -575,15 +566,12 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         if !(node.literal is None) {
             return node.literal is Bytes && element.kind is ScalarKind.U8 && count == 0u64
         }
-        var cursor = node.operands.get_first()
-        while cursor != null {
-            let slot: IrOperand = cursor!
+        for slot in node.operands() {
             let item: IrNode = slot.definition.get_parent()!
             if (!(item.result is Value) || item.semantic_type.get_parent() != element ||
                 (semantic_owned_contents(element) && !(item.kind is Move))) {
                 return false
             }
-            cursor = slot.consumer.get_next()
         }
         return true
     }
@@ -1025,14 +1013,9 @@ func ir_simplify_ref(holder: IrNode) {
 }
 
 func ir_simplify(program: IrProgram) {
-    var current = program.functions.get_first()
-    while current != null {
-        let function: IrFunction = current!
-        var cursor = function.nodes.get_first()
-        while cursor != null {
-            let node: IrNode = cursor!
+    for function in program.functions() {
+        for node in function.nodes() {
             function.in_flight.append(node)
-            cursor = node.function.get_next()
         }
         // Never carry a successor across a rewrite that may delete it.
         while function.in_flight.get_first() != null {
@@ -1042,6 +1025,5 @@ func ir_simplify(program: IrProgram) {
                 ir_simplify_ref(pending)
             }
         }
-        current = function.program.get_next()
     }
 }

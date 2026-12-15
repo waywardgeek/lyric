@@ -632,11 +632,8 @@ func ir_object_input(function: IrFunction, node: IrNode, input: IrOperand) -> Re
 }
 
 func ir_object_inputs(function: IrFunction, node: IrNode) -> Result<unit> {
-    var current = node.operands.get_first()
-    while current != null {
-        let input: IrOperand = current!
+    for input in node.operands() {
         ir_object_input(function, node, input)?
-        current = input.consumer.get_next()
     }
     if node.kind is Return {
         let declaration = function.declaration.get_parent()!
@@ -791,9 +788,7 @@ func ir_grants_link_write(node: IrNode) -> bool {
 
 func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect?, local: bool) -> Result<unit> {
     if focus != null || local {
-        var cursor = node.operands.get_first()
-        while cursor != null {
-            let operand: IrOperand = cursor!
+        for operand in node.operands() {
             let address = operand.definition.get_parent()!
             if address.storage_invalid {
                 if local {
@@ -801,7 +796,6 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
                 }
                 ir_require_path(focus!, address, 0u64)
             }
-            cursor = operand.consumer.get_next()
         }
         if node.result is Address || ir_traversal_range(node) {
             node.storage_active = local && ir_protected_capture(node)

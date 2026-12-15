@@ -106,9 +106,7 @@ func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
         let members = SemanticScope(analysis, null, role!)
         var has_owns = false
         var has_refs = false
-        var item = block.children.get_first()
-        while item != null {
-            let member: SyntaxNode = item!
+        for member in block.children() {
             var identifier = member
             var kind = SymbolKind.Field
             var fragment = false
@@ -149,7 +147,6 @@ func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_unique(analysis, source, members, identifier, name)?
                 let symbol = SemanticSymbol(members, member, name, kind, null, false)
             }
-            item = member.parent.get_next()
         }
         cursor = block.parent.get_next()
     }
@@ -317,9 +314,7 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
             303u32, "Wrong number of interface participants."))
     }
     var key = ApplicationKey { policy: policy, parts: [] }
-    var cursor = arguments.children.get_first()
-    while cursor != null {
-        let argument: SyntaxNode = cursor!
+    for argument in arguments.children() {
         var annotation = argument
         var label: Sym? = null
         if argument.kind is SyntaxKind.RoleBinding {
@@ -332,7 +327,6 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
                 304u32, "A participant requires a concrete class."))
         }
         key.parts.push(EndpointKey { concrete: concrete, label: label })
-        cursor = argument.parent.get_next()
     }
     if template.applications.get(key) != null {
         return Result<unit>.Err(semantic_error(analysis, source, name.span.start,

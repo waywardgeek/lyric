@@ -100,6 +100,9 @@ internal sealed partial class Compilation
         bool drainingRelationshipTypes = false;
         // Temporary context for constructor initialization, never model ownership.
         SemanticSymbol? checkingFunction = null;
+        // Expansion locals belong to the clone, but access belongs to its declaration.
+        SemanticSymbol? CheckingDeclaration() => checkingFunction?.ExpansionOwner?.Producer
+            ?? checkingFunction;
         // Early field reads establish identities before forward layouts exist.
         bool nativePointeeLayoutsReady = false;
         // A type query checks operations but never reads runtime storage.
@@ -429,10 +432,10 @@ internal sealed partial class Compilation
             }
             if (method.ContributingParticipant?.Instantiation is MultiClassInstantiation binding)
             {
-                return checkingFunction?.ContributingParticipant?.Instantiation == binding;
+                return CheckingDeclaration()?.ContributingParticipant?.Instantiation == binding;
             }
             return method.Scope?.MemberOwner is SemanticSymbol owner
-                && checkingFunction?.ContributingParticipant is null
+                && CheckingDeclaration()?.ContributingParticipant is null
                 && checkingFunction?.Scope?.MemberOwner == owner;
         }
 
@@ -767,14 +770,15 @@ internal sealed partial class Compilation
                         RefuseDuplicate(scope, parameter, name);
                         SemanticSymbol parameterSymbol = new(scope, parameter, name, SymbolKind.Parameter,
                             signature.Type, signature.Reference && !signature.ReadOnly, isReference: signature.Reference);
+                        SemanticSymbol contributor = function.ExpansionOwner?.Producer ?? function;
                         ParticipantBinding? parameterView = parameter.ChildCount() == 0
-                            ? function.ContributingParticipant
+                            ? contributor.ContributingParticipant
                             : TypeView(parameter.ChildAt(0), scope);
                         parameterView?.AddViewSymbol(parameterSymbol);
                         if (signature.Reference && !signature.ReadOnly
                             && parameterView?.Instantiation is MultiClassInstantiation binding
                             && binding.Policy != RelationshipPolicy.None
-                            && function.ContributingParticipant?.Instantiation == binding
+                            && contributor.ContributingParticipant?.Instantiation == binding
                             && parameterView.AcceptsViewType(parameterSymbol.Type)
                             && !IsPrivateMethod(function))
                         {
@@ -789,10 +793,24 @@ internal sealed partial class Compilation
                     TypeView(resultSyntax, declarationScope)?.AddViewSymbol(function);
                     if (function.GeneratorYieldSyntax() is not null)
                     {
-                        if (!GeneratorValue(function.Type!) || function.Scope!.MemberOwner is not null
+                        SemanticSymbol original = function.ExpansionOwner?.Producer ?? function;
+                        // A borrowed visit requires the two roles of this exact binding.
+                        // Parent and child may even have the same concrete class.
+                        if (function.Scope!.MemberOwner is not null
+                            && (original.MultiClass is not { } binding
+                                || original.ContributingParticipant is not { } parentRole
+                                || function.ParticipantView is not { } childRole
+                                || parentRole.Instantiation != binding || childRole.Instantiation != binding
+                                || binding.Template!.ParticipantRoleAt(parentRole.Position) != ParticipantRole.Parent
+                                || binding.Template.ParticipantRoleAt(childRole.Position) != ParticipantRole.Child
+                                || function.Type != analysis.ClassType(childRole.ConcreteClass!)))
+                        {
+                            Fail(child, "LYC306", "A member generator must traverse from parent to nonnullable child of the same relationship.");
+                        }
+                        if (!GeneratorValue(function.Type!)
                             || function.Implementation is not null || function.Name == "main")
                         {
-                            Fail(child, "LYC306", "This generator slice requires a top-level scalar, scalar/counted-element array, or class-handle producer with an inline body.");
+                            Fail(child, "LYC306", "A generator requires a supported yield type and an inline top-level or relationship body.");
                         }
 
                     }
@@ -2053,55 +2071,56 @@ internal sealed partial class Compilation
 
         void CheckGeneratorFor(SyntaxNode node, SemanticScope scope, SemanticSymbol caller)
         {
-            if (node.ChildCount() == 3)
-            {
-                SyntaxNode iterable = node.ChildAt(1).ChildAt(0);
-                SyntaxNode? arrayCallee = iterable.Kind == SyntaxKind.Call ? iterable.ChildAt(0) : null;
-                SyntaxNode? arrayName = arrayCallee?.Kind == SyntaxKind.Generic ? arrayCallee.ChildAt(0) : arrayCallee;
-                SemanticSymbol? arrayProducer = arrayName?.Kind == SyntaxKind.Name ? scope.LookupVisible(Text(arrayName), arrayName.Source) : null;
-                if (arrayProducer?.GeneratorYieldSyntax() is null)
-                {
-                    CheckArrayFor(node, scope, caller);
-                    return;
-                }
-            }
-            // User-written producers currently yield copied values. Do not silently
-            // turn an explicit request for an alias into a copied binding.
-            if (node.TextOffset >= 0 && Text(node) == "ref")
-            {
-                Fail(node, "LYC306", "Reference iteration requires an array; reference-yielding generators are unsupported.");
-            }
             if (node.ChildCount() != 3 || node.ChildAt(0).Kind != SyntaxKind.PatternName)
             {
                 Unsupported(node);
             }
             SyntaxNode call = node.ChildAt(1).ChildAt(0);
-            if (call.Kind != SyntaxKind.Call)
+            SyntaxNode? callee = call.Kind == SyntaxKind.Call ? call.ChildAt(0) : null;
+            SyntaxNode? name = callee?.Kind == SyntaxKind.Generic ? callee.ChildAt(0) : callee;
+            SemanticSymbol? producer = null;
+            bool member = callee?.Kind == SyntaxKind.Member;
+            if (member)
             {
-                Unsupported(call);
+                // Resolve the receiver once. An ordinary method returning an array
+                // keeps this same checked expression, including argument effects.
+                SemanticType result = CheckExpression(call, scope, iterable: true);
+                producer = call.Fact!.Symbol;
+                if (producer?.GeneratorYieldSyntax() is null)
+                {
+                    CheckArrayFor(node, scope, caller, result);
+                    return;
+                }
             }
-            SyntaxNode callee = call.ChildAt(0);
-            SyntaxNode name = callee.Kind == SyntaxKind.Generic ? callee.ChildAt(0) : callee;
-            if (name.Kind != SyntaxKind.Name)
+            else
             {
-                Unsupported(callee);
+                if (name?.Kind == SyntaxKind.Name)
+                {
+                    producer = scope.LookupVisible(Text(name), name.Source);
+                }
+                if (producer?.GeneratorYieldSyntax() is null)
+                {
+                    CheckArrayFor(node, scope, caller);
+                    return;
+                }
             }
-            SemanticSymbol? producer = scope.LookupVisible(Text(name), name.Source);
-            if (producer is null || producer.Kind != SymbolKind.Function
-                || producer.GeneratorYieldSyntax() is null)
+            if (node.TextOffset >= 0 && Text(node) == "ref")
             {
-                Fail(call, "LYC306", "Iteration requires a direct generator call.");
+                Fail(node, "LYC306", "Reference iteration requires an array; reference-yielding generators are unsupported.");
             }
             List<SemanticType>? checkedArguments = null;
             if (producer!.GenericParameters() is not null)
             {
                 producer = Specialize(call, producer, scope, out checkedArguments);
             }
-            else if (callee.Kind == SyntaxKind.Generic)
+            else if (callee!.Kind == SyntaxKind.Generic)
             {
                 Unsupported(callee);
             }
-            foreach (GeneratorExpansion active in generatorContexts.Keys)
+            // A consumer may start another finite traversal of the same role.
+            // Only calls inside producer bodies extend the expansion chain.
+            for (SemanticSymbol origin = caller; origin.ExpansionOwner is GeneratorExpansion active;
+                 origin = generatorContexts[active].Function)
             {
                 if (active.Producer == producer)
                 {
@@ -2126,8 +2145,11 @@ internal sealed partial class Compilation
                     Fail(call, "LYC306", "This generator parameter type or reference mode is unsupported.");
                 }
             }
-            CheckArguments(call, producer, scope, 0, checkedArguments, generatorConsumption: true);
-            _ = new SemanticFact(analysis, call, producer.Type!, producer);
+            if (!member)
+            {
+                CheckArguments(call, producer, scope, 0, checkedArguments, generatorConsumption: true);
+                _ = new SemanticFact(analysis, call, producer.Type!, producer);
+            }
             HashSet<SemanticSymbol> incomingDefinite = new(definitelyAssigned);
             HashSet<SemanticSymbol> incomingPossible = new(possiblyAssigned);
             GeneratorExpansion expansion = new(node, producer);
@@ -2146,6 +2168,11 @@ internal sealed partial class Compilation
                     _ = new SemanticSymbol(instanceScope, null, typeName, SymbolKind.Type,
                         selected.BindingAt(index), false);
                 }
+            }
+            else if (producer.MultiClass is not null)
+            {
+                SemanticScope instanceScope = new(instance);
+                instanceScope.BindRelationshipTypes(producer.FunctionScope!);
             }
             CheckSignature(instance);
             for (int index = 0; index < instance.FunctionScope!.ParameterCount(); index += 1)
@@ -2392,7 +2419,7 @@ internal sealed partial class Compilation
         }
         // Array loops select storage once. The body binding is fresh on every
         // iteration; no body assignment is definite on the zero-iteration path.
-        void CheckArrayFor(SyntaxNode node, SemanticScope scope, SemanticSymbol function)
+        void CheckArrayFor(SyntaxNode node, SemanticScope scope, SemanticSymbol function, SemanticType? checkedArray = null)
         {
             SyntaxNode pattern = node.ChildAt(0);
             if (pattern.Kind != SyntaxKind.PatternName)
@@ -2401,7 +2428,7 @@ internal sealed partial class Compilation
             }
             SyntaxNode iterable = node.ChildAt(1).ChildAt(0);
             bool reference = node.TextOffset >= 0 && Text(node) == "ref";
-            SemanticType array = CheckExpression(iterable, scope);
+            SemanticType array = checkedArray ?? CheckExpression(iterable, scope);
             if (array.Kind != SemanticTypeKind.Array)
             {
                 Fail(iterable, "LYC306", "Array iteration requires a rank-one array.");
@@ -4747,7 +4774,7 @@ internal sealed partial class Compilation
                 Fail(root, "LYC308", $"Cannot modify immutable binding '{symbol.Name}'.");
             }
             if (writableRequired && symbol!.IsManagedLink()
-                && checkingFunction?.ContributingParticipant?.Instantiation
+                && CheckingDeclaration()?.ContributingParticipant?.Instantiation
                     != symbol.ContributingParticipant!.Instantiation)
             {
                 Fail(root, "LYC308", "Managed links are writable only inside their relationship implementation.");
@@ -6399,7 +6426,7 @@ internal sealed partial class Compilation
             }
             _ = new SemanticFact(analysis, node.ChildAt(0), type, null);
         }
-        SemanticType CheckExpression(SyntaxNode root, SemanticScope scope, SemanticType? expectedType = null)
+        SemanticType CheckExpression(SyntaxNode root, SemanticScope scope, SemanticType? expectedType = null, bool iterable = false)
         {
             Dictionary<SyntaxNode, SemanticType?> hints = DiscoverHints(root, scope);
 
@@ -6572,7 +6599,7 @@ internal sealed partial class Compilation
                 }
                 else
                 {
-                    CheckExpressionNode(node, scope, item.Expected);
+                    CheckExpressionNode(node, scope, item.Expected, iterable && node == root);
                     if (skipped.Remove(node, out var skipState))
                     {
                         // The right operand may not execute: only assignments
@@ -7107,7 +7134,7 @@ internal sealed partial class Compilation
             }
         }
 
-        SemanticType CheckExpressionNode(SyntaxNode node, SemanticScope scope, SemanticType? expectedType)
+        SemanticType CheckExpressionNode(SyntaxNode node, SemanticScope scope, SemanticType? expectedType, bool iterable = false)
         {
             if (node.Kind is SyntaxKind.Name or SyntaxKind.Member)
             {
@@ -8006,6 +8033,15 @@ internal sealed partial class Compilation
                                 ? methodScope.LookupMember(Text(callee))
                                 : receiverNode.Fact?.ParticipantView?.FindMember(Text(callee))
                                     ?? methodScope.LookupMember(Text(callee));
+                            if (iterable && method?.Kind == SymbolKind.MemberNamespace)
+                            {
+                                // A role is a namespace, not a runtime iterator object.
+                                method = method.MemberScope!.LookupMember("each");
+                                if (method?.GeneratorYieldSyntax() is null)
+                                {
+                                    Fail(callee, "LYC306", "This role has no iteration generator.");
+                                }
+                            }
                             if (method?.Kind != SymbolKind.Function || method.Name == actualReceiver.Class!.Name)
                             {
                                 Fail(callee, "LYC329", $"No instance method '{Text(callee)}' exists on {SemanticTypes.Name(actualReceiver)}.");
@@ -8018,7 +8054,7 @@ internal sealed partial class Compilation
                             {
                                 Fail(callee, "LYC301", $"Unknown or inaccessible method: {Text(callee)}");
                             }
-                            CheckArguments(node, method!, scope, 1);
+                            CheckArguments(node, method!, scope, 1, generatorConsumption: iterable);
                             SemanticFact callFact = new(analysis, node, method!.Type!, method);
                             method.ParticipantView?.AddViewFact(callFact);
                             return method.Type!;

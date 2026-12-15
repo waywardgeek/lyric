@@ -1287,13 +1287,21 @@ The compiler directly expands the generator and consumer into the caller. This i
 
 Recursive expansion cycles between concrete generator instances, including mutual recursion, are unsupported and diagnosed. Ordinary recursive helper calls inside a generator remain ordinary calls. Finite nested generator expansion is supported; generic specialization remains subject to the existing expansion bound.
 
+### Relationship visits
+
+A relationship may contribute a generator to its parent participant. Its result must be the nonnullable child participant of that same binding, not merely the same concrete class. This is an exception to the ordinary copied-yield rule. The immutable visit binding borrows the child; it neither freezes the child nor acquires a counted reference. Saving an owning copy or returning a counted handle still requires an independent reference.
+
+In the iterable position of `for`, `graph.nodes()` on a parent role namespace abbreviates `graph.nodes.each()` when that accessible generator exists. An unlabeled contribution uses `graph.each()`. Evaluate the actual receiver (`graph`) once, before explicit arguments. The role does not denote another object. Nested consumers may traverse the same role independently.
+
+The consumer must not potentially destroy **any** instance of the visited class, even through helpers, releases or ownership cascades, even on an immediate return. This is stronger than a check for later use of the current child. Keep membership stable during traversal; the destruction check alone does not enforce that precondition. Changing ordinary child data is allowed.
+
 ### No deletion-tolerant generator modifier
 
 Generators have no `safe` modifier. Ordinary generators must preserve the normal memory-safety and lifetime rules across suspension, consumer execution, resumption, and early-exit cleanup. They grant no special permission to destroy the current item or other traversal elements. Invalidating consumer effects, including helper calls, cascades, final hooks, and counted releases, must be rejected when they violate active traversal obligations.
 
 Deletion-tolerant traversal is deferred. A future design would need to tolerate arbitrary deletion of traversal elements, including cascades, rather than only direct destruction of the current item. No syntax or implementation mechanism is committed here. Representation-specific destructor fragments do not depend on application generators.
 
-In `for item in producer()`, the single-name consumer binding is immutable (let-like). Copying the yielded value determines value ownership; it does not permit reassignment or mutation of array contents through that binding. Declare a separate `var working = copy item` for independent mutable aggregate storage; `var working = item` would only borrow the existing storage. As with other immutable object handles, the binding does not freeze the referenced object.
+In `for item in producer()`, the single-name consumer binding is immutable (let-like). An ordinary producer copies the yielded value; a relationship visit borrows its child. Neither permits reassignment of the binding. A copied array cannot be mutated through that binding. Declare a separate `var working = copy item` for independent mutable aggregate storage; `var working = item` would only borrow the existing storage. As with other immutable object handles, the binding does not freeze the referenced object.
 
 ### Consumer control flow
 

@@ -187,9 +187,7 @@ func ir_labels(program: IrProgram, clear: bool) -> u64 {
         ir_clear_types(program)
     }
     var last = 0u64
-    var current = program.functions.get_first()
-    while current != null {
-        let function: IrFunction = current!
+    for function in program.functions() {
         let owner = function.declaration.get_parent()!
         ir_label(owner, last, clear)
         // Layout includes unused fields too. Give each its own spelling.
@@ -202,9 +200,7 @@ func ir_labels(program: IrProgram, clear: bool) -> u64 {
             }
         }
         var number = 0u64
-        var item = function.nodes.get_first()
-        while item != null {
-            let node: IrNode = item!
+        for node in function.nodes() {
             if !clear {
                 number = number + 1u64
             }
@@ -213,9 +209,7 @@ func ir_labels(program: IrProgram, clear: bool) -> u64 {
             if symbol != null {
                 ir_label(symbol!, last, clear)
             }
-            item = node.function.get_next()
         }
-        current = function.program.get_next()
     }
     return last
 }

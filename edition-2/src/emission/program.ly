@@ -117,14 +117,8 @@ func emission_external_type(var header: [u8], t: SemanticType) -> [u8] {
 
 func emission_externals(compilation: Compilation, var header: [u8], var output: [u8]) {
     let program = compilation.analysis.get_child()!.ir.get_child()!
-    var current = compilation.source_files.get_first()
-    while current != null {
-        let source: SourceFile = current!
-        current = source.sources.get_next()
-        var selected = source.body_owners.get_first()
-        while selected != null {
-            let symbol: SemanticSymbol = selected!
-            selected = symbol.declaring_source.get_next()
+    for source in compilation.source_files() {
+        for symbol in source.body_owners() {
             if semantic_foreign(symbol) {
                 emission_record(program, symbol.semantic_type!)
                 let result = emission_external_type(header, symbol.semantic_type!)
@@ -161,14 +155,11 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
     append_text(output, header)
     emission_prepare(compilation)
     emission_runtime(output, compilation.unsafe_mode)
-    var constant: EmissionConstant? = compilation.constants.get_first()
-    while constant != null {
-        let item = constant!
+    for item in compilation.constants() {
         let bytes = item.spelling.get_name()
         append_text(output, f"static const unsigned char c{item.ordinal}[] = ")
         emission_quote(output, bytes)
         append_text(output, ";\n")
-        constant = item.compilation.get_next()
     }
     // Two passes: every signature precedes every body, including forward calls.
     let analysis = compilation.analysis.get_child()!
@@ -209,10 +200,7 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
     emission_record_helpers(program, output)
     var pass = 0u64
     while pass < 2u64 {
-        var current = program.functions.get_first()
-        while current != null {
-            let body_ir: IrFunction = current!
-            current = body_ir.program.get_next()
+        for body_ir in program.functions() {
             emission_function(output, body_ir, entry, pass == 0u64)?
         }
         pass += 1u64
@@ -498,13 +486,10 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         // Inputs already ran in source order. Initialize the payload before
         // publishing its tag; zero remains the internal empty-holder state.
         var position = 0u64
-        var input = node.operands.get_first()
-        while input != null {
-            let slot: IrOperand = input!
+        for slot in node.operands() {
             let item: IrNode = slot.definition.get_parent()!
             append_text(output, f"t{id}.payload.v{tag}.f{position} = t{item.output_id};\n")
             position += 1u64
-            input = slot.consumer.get_next()
         }
         append_text(output, f"t{id}.tag = {tag};\n")
     } else if kind is NewStruct || kind is NewTuple {
@@ -513,13 +498,10 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         }
         // All component expressions have already executed in source order.
         var index = 0u64
-        var input = node.operands.get_first()
-        while input != null {
-            let slot: IrOperand = input!
+        for slot in node.operands() {
             let item: IrNode = slot.definition.get_parent()!
             append_text(output, f"t{id}.item{index} = t{item.output_id};\n")
             index += 1u64
-            input = slot.consumer.get_next()
         }
     } else if kind is Call || kind is CallInitializer {
         let target = node.symbol.get_parent()!
@@ -535,9 +517,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
             } else {
                 append_text(output, f"f{target.output_id}(")
             }
-            var input = node.operands.get_first()
-            while input != null {
-                let slot: IrOperand = input!
+            for slot in node.operands() {
                 let argument: IrNode = slot.definition.get_parent()!
                 if slot != node.operands.get_first() {
                     append_text(output, ", ")
@@ -555,7 +535,6 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
                     }
                     append_text(output, f"t{argument.output_id}")
                 }
-                input = slot.consumer.get_next()
             }
         } else {
             if node.origin == null {

@@ -25,6 +25,16 @@ pub interface HashIndex<parent P, child C, K> {
         // Enumeration is unordered and scans capacity, not just live length.
         // Do not change membership, keys, or object lifetimes during a traversal.
         // Non-key child payloads may change; traversal allocates no snapshot.
+        pub func each(self) -> gen C {
+            var index = 0u64
+            while index < len(self.controls) {
+                if self.controls[index] >= 128u8 {
+                    yield self.slots[index]!
+                }
+                index += 1u64
+            }
+        }
+
         pub func get_first(self) -> C? {
             return self.find_from(0u64)
         }

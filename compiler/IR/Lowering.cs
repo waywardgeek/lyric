@@ -84,6 +84,11 @@ internal sealed partial class Compilation
                 }
                 foreach (SemanticSymbol method in nominal.MemberScope!.Methods())
                 {
+                    // A relationship producer runs only inside its consuming loop.
+                    if (method.GeneratorYieldSyntax() is not null)
+                    {
+                        continue;
+                    }
                     _ = new IrFunction(program, method);
                 }
             }

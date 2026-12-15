@@ -34,13 +34,8 @@ func ir_declare_body(program: IrProgram, node: SyntaxNode) -> Result<unit> {
 // from syntax, not the reverse order of the source's body owners.
 func ir_declare_bodies(program: IrProgram) -> Result<unit> {
     let compilation = program.analysis.get_parent()!.compilation.get_parent()!
-    var current: SourceFile? = compilation.source_files.get_first()
-    while current != null {
-        let source = current!
-        var declaration: SyntaxNode? = source.syntax_root.get_child()!.children.get_first()
-        while declaration != null {
-            let node: SyntaxNode = declaration!
-            declaration = node.parent.get_next()
+    for source in compilation.source_files() {
+        for node in source.syntax_root.get_child()!.children() {
             if (node.kind is SyntaxKind.Function && node.declared_symbol.get_parent() != null &&
                 node.declared_symbol.get_parent()!.kind is SymbolKind.Function) {
                 ir_declare_body(program, node)?
@@ -50,40 +45,27 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
                     node.declared_symbol.get_parent()!.declaration.get_first() == node) {
                     ir_declare_body(program, node)?
                 }
-                var member: SyntaxNode? = node.children.get_first()
-                while member != null {
-                    let part: SyntaxNode = member!
+                for part in node.children() {
                     if (part.kind is SyntaxKind.Function || (part.kind is SyntaxKind.Field &&
                         part.declared_symbol.get_parent()!.function_scope.get_child() != null)) {
                         ir_declare_body(program, part)?
                     }
-                    member = part.parent.get_next()
                 }
             }
         }
-        current = source.sources.get_next()
     }
-    var active = program.analysis.get_parent()!.applications.get_first()
-    while active != null {
-        let application = active!
-        var entry = application.contributions.get_first()
-        while entry != null {
-            let method = entry!
+    for application in program.analysis.get_parent()!.applications() {
+        for method in application.contributions() {
             if method.kind is SymbolKind.Function {
                 ir_declare_body(program, method.declaration.get_first()!)?
             }
-            entry = method.application.get_next()
         }
-        active = application.analysis.get_next()
     }
-    var pending = program.analysis.get_parent()!.instances.get_first()
-    while pending != null {
-        let instance = pending!
+    for instance in program.analysis.get_parent()!.instances() {
         let concrete = instance.declaration.get_child()!
         if concrete.kind is SymbolKind.Function {
             ir_declare_body(program, concrete.declaration.get_first()!)?
         }
-        pending = instance.discovery.get_next()
     }
     return Result<unit>.Ok(())
 }
@@ -208,13 +190,10 @@ func schedule_exit(var work: [LowerTask], step: LowerStep, region: IrNode, synta
 func ir_lower(program: IrProgram) -> Result<unit> {
     var owners: [IrNode] = []
     ir_declare_bodies(program)?
-    var current = program.functions.get_first()
-    while current != null {
-        let function: IrFunction = current!
+    for function in program.functions() {
         let lowered = ir_lower_function(function, owners)
         owners.truncate(0u64)
         lowered?
-        current = function.program.get_next()
     }
     return Result<unit>.Ok(())
 }
@@ -278,15 +257,12 @@ func ir_select_tuple(region: IrNode, origin: SyntaxNode, receiver: IrNode, index
 // Named slots live in the enclosing block. Reserve them before recording
 // the temporary cleanup depth, even if evaluation can exit the block early.
 func ir_pattern_storage(region: IrNode, pattern: SyntaxNode, var owners: [IrNode]) -> Result<unit> {
-    var child = pattern.children.get_first()
-    while child != null {
-        let part: SyntaxNode = child!
+    for part in pattern.children() {
         if part.kind is SyntaxKind.PatternTuple {
             ir_pattern_storage(region, part, owners)?
         } else if part.kind is SyntaxKind.PatternName {
             ir_define_storage(region, part.declared_symbol.get_parent()!, owners)?
         }
-        child = part.parent.get_next()
     }
     return Result<unit>.Ok(())
 }
@@ -304,10 +280,8 @@ func ir_pattern_value(region: IrNode, part: SyntaxNode, selection: IrNode, var o
 // A wildcard skips its destination, never the evaluation of the snapshot.
 func ir_pattern(region: IrNode, pattern: SyntaxNode, snapshot: IrNode, var owners: [IrNode]) -> Result<unit> {
     let function = region.function.get_parent()!
-    var child = pattern.children.get_first()
     var index = 0u64
-    while child != null {
-        let part: SyntaxNode = child!
+    for part in pattern.children() {
         if !(part.kind is SyntaxKind.Wildcard) {
             ir_select_tuple(region, part, snapshot, index)?
             let selection: IrNode = region.children.get_last()!
@@ -326,7 +300,6 @@ func ir_pattern(region: IrNode, pattern: SyntaxNode, snapshot: IrNode, var owner
                 ir_append(region, store)?
             }
         }
-        child = part.parent.get_next()
         index += 1
     }
     return Result<unit>.Ok(())
@@ -702,10 +675,8 @@ func ir_match_copy(region: IrNode, pattern: SyntaxNode, subject: IrNode, var own
         }
         arguments = pattern.children.get_last()!
     }
-    var child = arguments.children.get_first()
     var index = 0u64
-    while child != null {
-        let part: SyntaxNode = child!
+    for part in arguments.children() {
         if !(part.kind is SyntaxKind.Wildcard || part.kind is SyntaxKind.PatternLiteral ||
             part.kind is SyntaxKind.PatternNegative) {
             ir_match_component(region, subject, pattern, part, index, owners)?
@@ -716,7 +687,6 @@ func ir_match_copy(region: IrNode, pattern: SyntaxNode, subject: IrNode, var own
                 ir_match_copy(region, part, payload, owners)?
             }
         }
-        child = part.parent.get_next()
         index += 1
     }
     return Result<unit>.Ok(())
@@ -779,10 +749,8 @@ func ir_match_children(region: IrNode, pattern: SyntaxNode, subject: IrNode,
     if !(pattern.kind is SyntaxKind.PatternTuple) {
         arguments = pattern.children.get_last()!
     }
-    var child = arguments.children.get_first()
     var index = 0u64
-    while child != null {
-        let part: SyntaxNode = child!
+    for part in arguments.children() {
         if !(part.kind is SyntaxKind.Wildcard) && !ir_whole_pattern(part) {
             let previous = region.children.get_last()!
             let choice = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, boolean, part)
@@ -802,7 +770,6 @@ func ir_match_children(region: IrNode, pattern: SyntaxNode, subject: IrNode,
             ir_end(yes, part, IrKind.Yield, result, boolean)?
             ir_end(no, part, IrKind.Yield, previous, boolean)?
         }
-        child = part.parent.get_next()
         index += 1
     }
     return Result<unit>.Ok(())
@@ -1009,9 +976,7 @@ func ir_assemble(source: SourceFile, region: IrNode, site: SyntaxNode,
     let parts = IrNode(function, IrKind.NewArray, IrRole.None,
         IrResult.Value, canonical_array(bytes), site)
     var index = depth
-    var cursor: SyntaxNode? = site.children.get_first()
-    while cursor != null {
-        let segment: SyntaxNode = cursor!
+    for segment in site.children() {
         if segment.kind is SyntaxKind.StringText {
             let token = semantic_literal_token(source, segment)
             let literal = IrNode(function, IrKind.NewArray, IrRole.None, IrResult.Value, bytes, segment)
@@ -1023,7 +988,6 @@ func ir_assemble(source: SourceFile, region: IrNode, site: SyntaxNode,
             index += 1u64
         }
         ir_operand(parts, value!)?
-        cursor = segment.parent.get_next()
     }
     captures.truncate(depth)
     ir_transfer_inputs(region, parts)?
@@ -2190,9 +2154,7 @@ func ir_order_fields(region: IrNode, record: IrNode, members: SemanticScope,
     var owners: [IrNode]) -> Result<unit> {
     // All explicit inputs are saved. Fill the holes in declaration order
     // before redirecting any slots or moving any earlier owners.
-    var index = 0u64
-    while index < members.fields.get_length() {
-        let field = members.fields.get_at(index)
+    for field in members.fields() {
         if field.saved_input.get_parent() == null {
             let call = IrNode(region.function.get_parent()!, IrKind.CallInitializer,
                 IrRole.None, IrResult.Value, field.semantic_type, record.origin)
@@ -2201,15 +2163,11 @@ func ir_order_fields(region: IrNode, record: IrNode, members: SemanticScope,
             ir_operand(record, call)?
             call.supplied_fields.prepend(field)
         }
-        index += 1u64
     }
-    index = 0u64
-    var cursor = record.operands.get_first()
-    while cursor != null {
-        let slot: IrOperand = cursor!
+    var index = 0u64
+    for slot in record.operands() {
         let field = members.fields.get_at(index)
         ir_redirect(slot, field.saved_input.get_parent()!)?
-        cursor = slot.consumer.get_next()
         index += 1u64
     }
     return Result<unit>.Ok(())
@@ -2217,10 +2175,7 @@ func ir_order_fields(region: IrNode, record: IrNode, members: SemanticScope,
 
 // Only aggregate construction consumes the saved inputs. Calls observe them.
 func ir_transfer_inputs(region: IrNode, consumer: IrNode) -> Result<unit> {
-    var cursor = consumer.operands.get_first()
-    while cursor != null {
-        let slot: IrOperand = cursor!
-        cursor = slot.consumer.get_next()
+    for slot in consumer.operands() {
         let holder: IrNode = slot.definition.get_parent()!
         if semantic_owned_contents(holder.semantic_type.get_parent()!) {
             ir_move(region, holder, holder.origin!)?

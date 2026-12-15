@@ -448,17 +448,14 @@ func semantic_release_classes(t: SemanticType, classes: [SemanticSymbol]) {
 
 func semantic_variant_tag(variant: SemanticSymbol) -> u64 {
     let owner = variant.scope.get_parent()!.class_owner.get_parent()!
-    var current = owner.declaration.get_first()!.children.get_first()
     var tag = 0u64
-    while current != null {
-        let syntax: SyntaxNode = current!
+    for syntax in owner.declaration.get_first()!.children() {
         if syntax.kind is SyntaxKind.Variant {
             tag += 1u64
             if syntax.declared_symbol.get_parent() == variant {
                 return tag
             }
         }
-        current = syntax.parent.get_next()
     }
     // Callers supply an attached variant of this nominal declaration.
     assert(false)
@@ -655,10 +652,7 @@ func semantic_injection_variant(actual: SemanticType, expected: SemanticType) ->
     }
     let owner = expected.class_symbol.get_child()!
     var selected: SemanticSymbol? = null
-    var current = owner.declaration.get_first()!.children.get_first()
-    while current != null {
-        let syntax: SyntaxNode = current!
-        current = syntax.parent.get_next()
+    for syntax in owner.declaration.get_first()!.children() {
         if syntax.kind is SyntaxKind.Variant && semantic_variant_arity(syntax) == 1u64 {
             // During typeof even a later candidate may still be unresolved.
             // Until every eligible type is known we cannot establish uniqueness.

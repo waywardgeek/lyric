@@ -261,7 +261,7 @@ second block for a simple post-test loop. Lyric reserves `break` and `continue`
 but has neither statement. Use `if` to filter work or return a search result
 from a helper.
 
-A plain `for` copies each element into an immutable binding. `for ref` aliases
+On arrays, a plain `for` copies each element into an immutable binding. `for ref` aliases
 the actual slots, so you can mutate in place. (There's no `for const ref`.)
 Don't resize or replace the array's backing while you're iterating over it.
 Use manual indexing when each iteration needs to reacquire storage after
@@ -434,6 +434,19 @@ retains after `prepare`; `remove func` releases after unlinking.
 Inside the relationship, structural links (including parent backlinks) and
 scalar participant parameters and locals borrow. Relationship authors must
 not use a borrowed child after its last reference is released.
+
+### Visiting children
+
+Write `for item in group.items() { inspect(item) }`. The role `items` comes
+from `Group:items`, not from the list implementation. This is shorthand for
+`group.items.each()`; without a label use `group.each()`.
+
+Unlike a copied array element, the visit **borrows** the child. You can change
+ordinary data through it. The visit adds no reference count. Keep membership
+stable: a linked traversal reads `next` **after** your body. The checker rejects
+possible destruction of any instance of the child class during a visit, even
+through a helper, even in another group. For deletion, reacquire a child from
+the surviving parent on each pass instead.
 
 ### Relationship Families
 
@@ -919,7 +932,7 @@ And here's what Lyric deliberately doesn't have:
 - Async or concurrency primitives
 - General slice syntax
 - Fallible constructors
-- Method generators
+- General method generators (relationship parents can yield their children)
 - Ordered hash collections
 
 These aren't oversights — they're boundaries. Consult the assigned chapter

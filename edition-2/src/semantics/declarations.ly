@@ -143,12 +143,9 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
         }
         let union_type = node.kind is SyntaxKind.UnionType
         var key = semantic_type_key(if union_type { ScalarKind.Union } else { ScalarKind.Tuple })
-        var child = node.children.get_first()
-        while child != null {
-            let part: SyntaxNode = child!
+        for part in node.children() {
             let component = semantic_read_type(analysis, source, scope, part)?
             key.parts.push(component)
-            child = part.parent.get_next()
         }
         let initial: SemanticType = key.parts[0]
         let table = initial.table.get_parent()!
@@ -446,9 +443,7 @@ func semantic_bind_body(analysis: SemanticAnalysis, source: SourceFile,
         let part: SyntaxNode = next!
         next = part.parent.get_next()
         if part.kind is SyntaxKind.Parameters {
-            var input: SyntaxNode? = part.children.get_first()
-            while input != null {
-                let node: SyntaxNode = input!
+            for node in part.children() {
                 if formal == null || formal!.name != semantic_name(source, node) {
                     return Result<bool>.Ok(false)
                 }
@@ -483,7 +478,6 @@ func semantic_bind_body(analysis: SemanticAnalysis, source: SourceFile,
                 local.acquisition = parameter.acquisition
                 local.read_only_storage = parameter.read_only_storage
                 formal = parameter.parameter_function.get_next()
-                input = node.parent.get_next()
             }
         } else if part.kind is SyntaxKind.ResultType {
             var annotation: SyntaxNode = part.children.get_first()!
@@ -866,10 +860,7 @@ func semantic_status_layout(members: SemanticScope) -> bool {
 // Only variants consume tags. Check concrete field types after substitution.
 func semantic_result_layout(declaration: SyntaxNode, success: SemanticType) -> bool {
     var count = 0
-    var current = declaration.children.get_first()
-    while current != null {
-        let node: SyntaxNode = current!
-        current = node.parent.get_next()
+    for node in declaration.children() {
         if node.kind is SyntaxKind.Variant {
             let variant = node.declared_symbol.get_parent()!
             let members = variant.member_scope.get_child()!
@@ -908,9 +899,7 @@ func semantic_declare_variant(analysis: SemanticAnalysis, source: SourceFile,
     if payload == null {
         return Result<unit>.Ok(())
     }
-    var field_node = payload!.children.get_first()
-    while field_node != null {
-        let field: SyntaxNode = field_node!
+    for field in payload!.children() {
         let field_name = semantic_name(source, field)
         semantic_unique(analysis, source, fields, field, field_name)?
         var field_type: SemanticType? = null
@@ -920,7 +909,6 @@ func semantic_declare_variant(analysis: SemanticAnalysis, source: SourceFile,
         let symbol = SemanticSymbol(fields, field, field_name, SymbolKind.Field,
             field_type, false)
         fields.fields.append(symbol)
-        field_node = field.parent.get_next()
     }
     return Result<unit>.Ok(())
 }
@@ -936,16 +924,11 @@ func semantic_enum_members(analysis: SemanticAnalysis, source: SourceFile,
         inputs = members
     }
     var has_variant = false
-    var current = declaration.children.get_first()
-    while current != null {
-        let node: SyntaxNode = current!
-        current = node.parent.get_next()
+    for node in declaration.children() {
         // Validate even unused headers. Type names share the variant namespace,
         // but unlike variants must not shadow a visible type or function.
         if node.kind is SyntaxKind.TypeParameters {
-            var parameter = node.children.get_first()
-            while parameter != null {
-                let binder: SyntaxNode = parameter!
+            for binder in node.children() {
                 if binder.children.get_count() != 0 {
                     return Result<unit>.Err(semantic_unsupported(analysis, source, binder))
                 }
@@ -953,7 +936,6 @@ func semantic_enum_members(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_unique(analysis, source, global, binder, key)?
                 semantic_unique(analysis, source, members, binder, key)?
                 let binding = SemanticSymbol(members, binder, key, SymbolKind.Type, null, false)
-                parameter = binder.parent.get_next()
             }
         } else if node.kind is SyntaxKind.Variant {
             has_variant = true
@@ -990,9 +972,7 @@ func semantic_layout_children(current: SemanticType, work: [LayoutStep]) {
     if current.kind is Enum {
         // Every alternative occupies inline storage, even if it is never selected.
         let owner = current.class_symbol.get_child()!
-        var variant = owner.declaration.get_first()!.children.get_first()
-        while variant != null {
-            let syntax: SyntaxNode = variant!
+        for syntax in owner.declaration.get_first()!.children() {
             if syntax.kind is SyntaxKind.Variant {
                 let fields = syntax.declared_symbol.get_parent()!.member_scope.get_child()!
                 var position = fields.fields.get_length()
@@ -1002,7 +982,6 @@ func semantic_layout_children(current: SemanticType, work: [LayoutStep]) {
                     work.push(LayoutStep{target:field.semantic_type!, leaving:false})
                 }
             }
-            variant = syntax.parent.get_next()
         }
     } else {
         var index = semantic_part_count(current)
@@ -1364,9 +1343,7 @@ func semantic_alias(analysis: SemanticAnalysis, file: SourceFile, node: SyntaxNo
             302u32, "Duplicate package alias."))
     }
     // A single identifier can conflict only with the first component.
-    var current = analysis.packages.get_first()
-    while current != null {
-        let group: SemanticPackage = current!
+    for group in analysis.packages() {
         let member: SourceFile = group.members.get_first()!
         let header = member.syntax_root.get_child()!.children.get_first()
         if (group.name == name || (header != null && header!.kind is SyntaxKind.Package &&
@@ -1374,7 +1351,6 @@ func semantic_alias(analysis: SemanticAnalysis, file: SourceFile, node: SyntaxNo
             return Result<unit>.Err(semantic_error(analysis, file, local.span.start,
                 302u32, "Package alias conflicts with a package qualifier."))
         }
-        current = group.run.get_next()
     }
     let target = analysis.packages.get(semantic_package_path(file, node, local))
     if target == null {
@@ -1465,13 +1441,10 @@ func semantic_contract(node: SyntaxNode) -> bool {
         semantic_external(node)) {
         return false
     }
-    var part = node.children.get_first()
-    while part != null {
-        let child: SyntaxNode = part!
+    for child in node.children() {
         if child.kind is SyntaxKind.Block {
             return false
         }
-        part = child.parent.get_next()
     }
     return true
 }
@@ -1505,13 +1478,10 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
         let added = group!.add_source(file)
         assert(added)
         // Collect contracts before any definitions, even in earlier files.
-        var item = file.syntax_root.get_child()!.children.get_first()
-        while item != null {
-            let contract: SyntaxNode = item!
+        for contract in file.syntax_root.get_child()!.children() {
             if semantic_contract(contract) {
                 semantic_declare_shell(analysis, file, semantic_package_scope(file), table, contract)?
             }
-            item = contract.parent.get_next()
         }
         source = file.sources.get_next()
     }
@@ -1519,9 +1489,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     source = compilation.source_files.get_first()
     while source != null {
         let file = source!
-        var declaration: SyntaxNode? = file.syntax_root.get_child()!.children.get_first()
-        while declaration != null {
-            let node: SyntaxNode = declaration!
+        for node in file.syntax_root.get_child()!.children() {
             // Contracts were preclaimed before ordinary library exports existed.
             if semantic_contract(node) {
                 let claimed = node.declared_symbol.get_parent()!
@@ -1534,16 +1502,13 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
             } else if !(node.kind is SyntaxKind.Package) && node.declared_symbol.get_parent() == null {
                 semantic_declare_shell(analysis, file, semantic_package_scope(file), table, node)?
             }
-            declaration = node.parent.get_next()
         }
         source = file.sources.get_next()
     }
     source = compilation.source_files.get_first()
     while source != null {
         let file = source!
-        var declaration: SyntaxNode? = file.syntax_root.get_child()!.children.get_first()
-        while declaration != null {
-            let node: SyntaxNode = declaration!
+        for node in file.syntax_root.get_child()!.children() {
             if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
                 semantic_members(analysis, file, node, borrowed_field)?
             } else if node.kind is SyntaxKind.Enum {
@@ -1562,7 +1527,6 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                         "Standard-library Status requires one nullable counted-class field."))
                 }
             }
-            declaration = node.parent.get_next()
         }
         source = file.sources.get_next()
     }
@@ -1570,9 +1534,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     source = compilation.source_files.get_first()
     while source != null {
         let file = source!
-        var binding = file.syntax_root.get_child()!.children.get_first()
-        while binding != null {
-            let node: SyntaxNode = binding!
+        for node in file.syntax_root.get_child()!.children() {
             if node.kind is SyntaxKind.Impl {
                 semantic_bind_interface(analysis, file, node)?
             } else if node.kind is SyntaxKind.Global {
@@ -1588,7 +1550,6 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                 symbol.definitely_assigned = true
                 symbol.possibly_assigned = true
             }
-            binding = node.parent.get_next()
         }
         source = file.sources.get_next()
     }
@@ -1596,17 +1557,12 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     source = compilation.source_files.get_first()
     while source != null {
         let file = source!
-        var declaration: SyntaxNode? = file.syntax_root.get_child()!.children.get_first()
-        while declaration != null {
-            let node: SyntaxNode = declaration!
+        for node in file.syntax_root.get_child()!.children() {
             if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
-                var member: SyntaxNode? = node.children.get_first()
-                while member != null {
-                    let part: SyntaxNode = member!
+                for part in node.children() {
                     if part.kind is SyntaxKind.Function {
                         semantic_signature(analysis, file, part)?
                     }
-                    member = part.parent.get_next()
                 }
             } else if node.kind is SyntaxKind.Function && node.declared_symbol.get_parent() != null {
                 if node.declared_symbol.get_parent()!.kind is SymbolKind.Template {
@@ -1615,7 +1571,6 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                     semantic_signature(analysis, file, node)?
                 }
             }
-            declaration = node.parent.get_next()
         }
         source = file.sources.get_next()
     }
@@ -1643,9 +1598,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     source = compilation.source_files.get_first()
     while source != null {
         let file = source!
-        var item: SyntaxNode? = file.syntax_root.get_child()!.children.get_first()
-        while item != null {
-            let node: SyntaxNode = item!
+        for node in file.syntax_root.get_child()!.children() {
             if (node.kind is SyntaxKind.Function && node.declared_symbol.get_parent() == null &&
                 node.implemented_symbol.get_parent() == null) {
                 let matched = semantic_implementation(analysis, file, node)?
@@ -1671,7 +1624,6 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                     }
                 }
             }
-            item = node.parent.get_next()
         }
         source = file.sources.get_next()
     }

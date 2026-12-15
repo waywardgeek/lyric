@@ -121,14 +121,11 @@ func semantic_pattern(analysis: SemanticAnalysis, source: SourceFile, scope: Sem
             return Result<unit>.Err(semantic_error(analysis, source, semantic_position(source, pattern),
                 304u32, "Tuple pattern must match the initializer shape."))
         }
-        var child = pattern.children.get_first()
         var index = 0u64
-        while child != null {
-            let part: SyntaxNode = child!
+        for part in pattern.children() {
             let position = component.components.get_at(index)
             semantic_pattern(analysis, source, scope, part, position.target.get_parent()!, publish)?
             index += 1
-            child = part.parent.get_next()
         }
     } else if publish {
         let symbol = pattern.declared_symbol.get_parent()!
@@ -424,13 +421,10 @@ func semantic_match_pattern(analysis: SemanticAnalysis, source: SourceFile,
             return Result<unit>.Err(semantic_error(analysis, source, pattern.span.start,
                 304u32, "Tuple pattern does not match the subject shape."))
         }
-        var child = pattern.children.get_first()
         var position = 0u64
-        while child != null {
-            let component: SyntaxNode = child!
+        for component in pattern.children() {
             let target = subject.components.get_at(position).target.get_parent()!
             semantic_match_pattern(analysis, source, scope, bindings, root, component, target)?
-            child = component.parent.get_next()
             position += 1
         }
         return Result<unit>.Ok(())
@@ -499,13 +493,10 @@ func semantic_match_pattern(analysis: SemanticAnalysis, source: SourceFile,
     }
     if count != 0u32 {
         let arguments: SyntaxNode = pattern.children.get_last()!
-        var argument = arguments.children.get_first()
         var index = 0u64
-        while argument != null {
-            let part: SyntaxNode = argument!
+        for part in arguments.children() {
             let field = variant.member_scope.get_child()!.fields.get_at(index)
             semantic_match_pattern(analysis, source, scope, bindings, root, part, field.semantic_type!)?
-            argument = part.parent.get_next()
             index = index + 1u64
         }
     }
@@ -663,11 +654,8 @@ func semantic_product_rows(rows: [SyntaxNode?], width: u64, column: u64,
                 if variant != null {
                     arguments = test.children.get_last()!
                 }
-                var child = arguments.children.get_first()
-                while child != null {
-                    let part: SyntaxNode = child!
+                for part in arguments.children() {
                     split.push(semantic_constraint(part))
-                    child = part.parent.get_next()
                 }
             }
             matched = true
@@ -733,10 +721,7 @@ func semantic_covered(rows: [SyntaxNode?], width: u64) -> bool {
         return semantic_product_rows(rows, width, column, null, selected.children.get_count() as u64, split)
     }
     let scope = selected.binding.get_child()!.symbol.get_parent()!.scope.get_parent()!
-    var member = scope.symbols.get_first()
-    while member != null {
-        let variant = member!
-        member = variant.scope.get_next()
+    for variant in scope.symbols() {
         if variant.kind is SymbolKind.Variant {
             split.truncate(0u64)
             let arity = variant.member_scope.get_child()!.fields.get_length()
@@ -830,9 +815,7 @@ func semantic_match(analysis: SemanticAnalysis, source: SourceFile,
         let bindings = SemanticScope(analysis, scope, null)
         bindings.block.insert(arm)
         let patterns: SyntaxNode = arm.children.get_first()!
-        var entry = patterns.children.get_first()
-        while entry != null {
-            let pattern: SyntaxNode = entry!
+        for pattern in patterns.children() {
             semantic_match_pattern(analysis, source, scope, bindings, pattern, pattern, fact.semantic_type)?
             if arm.children.get_count() == 2u32 {
                 rows.push(semantic_constraint(pattern))
@@ -847,7 +830,6 @@ func semantic_match(analysis: SemanticAnalysis, source: SourceFile,
                     local = local!.scope.get_next()
                 }
             }
-            entry = pattern.parent.get_next()
         }
         let guard: SyntaxNode = patterns.parent.get_next()!
         if guard.kind is SyntaxKind.Guard {
@@ -1343,13 +1325,9 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
     var current_source: SourceFile? = compilation.source_files.get_first()
     while current_source != null {
         let source = current_source!
-        var current: SyntaxNode? = source.syntax_root.get_child()!.children.get_first()
-        while current != null {
-            let declaration: SyntaxNode = current!
+        for declaration in source.syntax_root.get_child()!.children() {
             if declaration.kind is SyntaxKind.Class || declaration.kind is SyntaxKind.Struct {
-                var next_member: SyntaxNode? = declaration.children.get_first()
-                while next_member != null {
-                    let member: SyntaxNode = next_member!
+                for member in declaration.children() {
                     if member.kind is SyntaxKind.Function {
                         semantic_function_body(analysis, source, member)?
                     } else if member.kind is SyntaxKind.Field {
@@ -1361,13 +1339,11 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
                             semantic_require_type(analysis, source, expression, field.semantic_type!, value.semantic_type)?
                         }
                     }
-                    next_member = member.parent.get_next()
                 }
             } else if (declaration.declared_symbol.get_parent() != null &&
                 declaration.declared_symbol.get_parent()!.kind is SymbolKind.Function) {
                 semantic_function_body(analysis, source, declaration)?
             }
-            current = declaration.parent.get_next()
         }
         current_source = source.sources.get_next()
     }
@@ -1427,16 +1403,13 @@ func semantic_discard_error(analysis: SemanticAnalysis, source: SourceFile, node
 
 // Binding the left side of '=' identifies a slot, not a read of its contents.
 func semantic_has_read(source: SourceFile, symbol: SemanticSymbol) -> bool {
-    var current = symbol.uses.get_first()
-    while current != null {
-        let use = current!
+    for use in symbol.uses() {
         let name = use.identifier.get_parent()!
         let parent = name.parent.get_parent()!
         if (!(parent.kind is SyntaxKind.Assignment) || parent.children.get_first() != name ||
                 !semantic_text(source, parent, "=")) {
             return true
         }
-        current = use.symbol.get_next()
     }
     return false
 }

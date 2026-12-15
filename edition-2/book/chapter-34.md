@@ -94,6 +94,28 @@ Symbol tests exercise runtime/literal identity, independent names, empty and zer
 
 These checks do not prove universal memory safety, concurrency, OS reclamation, or a performance advantage. A prior full-suite pass on Chapter 33 is not a cumulative pass on this changed compiler. The development notes retain the focused receipts and setup failures. The original code and text reviews completed, and their justified corrections were incorporated. Human walkthrough acceptance remained deferred; no student reconstruction was performed. These are Edition 1 receipts, not verification of the Lyric implementation.
 
+### Edition 2 bootstrap note — relationship visits after Chapter 23
+
+The C# bootstrap rejected even an unused parent generator with LYC306.
+A library-only change therefore could not support `graph.nodes()`. A separate
+Release build added Chapter 31's participant-aware expansion and borrowed
+visits, with `each` in all five many-child families. Checking every suspended
+expansion for recursion falsely rejected nested syntax-child walks. Follow the
+lexical producer chain for recursion, but retain enclosing visits for lifetime
+checks. A two-child nested traversal produced the pairs 22, 21, 12, 11 at both
+C optimization levels. The parent generator suite retained 45 executions and
+20 refusals. Earlier full-check probes rejected direct, helper and cascade
+destruction and verified that returning a counted child directly from the visit
+kept it alive after its parent was destroyed. Compiler source builds use
+`--fast` and do not establish those lifetime results.
+
+The full checker was conservative in a separate ArrayList probe. With a local
+`saved: Node?` initialized to `null` before the loop, `saved = child` followed
+by `return saved` gave LYC330 at assignment. Recognizing an empty initial
+holder in a disposable build moved the refusal to return: securing a result
+reference does not disarm the local's cleanup. That experiment was not adopted.
+Do not exempt arbitrary local releases from the class-wide destruction check.
+
 ### Edition 2 bootstrap library note — Chapter 18
 
 The compiler reads a file, closes it and checks `closed.is_ok()`. Removing

@@ -11,6 +11,14 @@ pub interface DoublyLinkedList<parent P, child C> {
         last: C?
 
         // Observe navigation without granting callers direct link writes.
+        pub func each(self) -> gen C {
+            var child = self.first
+            while child != null {
+                yield child!
+                child = child!.next
+            }
+        }
+
         pub func get_first(self) -> C? {
             return self.first
         }

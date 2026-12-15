@@ -6,6 +6,14 @@ pub interface ArrayList<parent P, child C> {
     class P {
         children:[C?]
 
+        pub func each(self) -> gen C {
+            var index = 0u64
+            while index < len(self.children) {
+                yield self.children[index]!
+                index += 1u64
+            }
+        }
+
         pub func get_length(self) -> u64 {
             return len(self.children)
         }

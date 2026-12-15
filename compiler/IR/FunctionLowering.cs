@@ -990,7 +990,7 @@ internal sealed partial class Compilation
                             SemanticSymbol? field = selected.Symbol;
                             bool borrowed = field?.IsManagedHandle() == true
                                 && field.ParticipantView is ParticipantBinding participant
-                                && participant.Instantiation == declaration.ContributingParticipant?.Instantiation
+                                && participant.Instantiation == (node.ExpansionOwner?.Producer ?? declaration).ContributingParticipant?.Instantiation
                                 && participant.AcceptsViewType(fact.Type);
                             IrKind read = borrowed ? IrKind.Load : ReadKind(fact.Type);
                             IrNode value = Add(region, read,
@@ -2358,14 +2358,14 @@ internal sealed partial class Compilation
                             producerBody = producerSyntax.ChildAt(index);
                         }
                     }
-                    SyntaxNode call = node.ChildAt(1).ChildAt(0);
+                    SemanticScope parameters = expansion.Declaration.FunctionScope!;
                     work.Push(() => Cleanup(producerRegion, producerRegion, node));
                     BlockStatements(producerBody!, producerRegion, generation);
                     // Work is LIFO: reverse scheduling preserves source argument order.
-                    for (int index = call.ChildCount() - 1; index >= 1; index -= 1)
+                    for (int index = parameters.ParameterCount() - 1; index >= 0; index -= 1)
                     {
-                        SyntaxNode argument = call.ChildAt(index);
-                        SemanticSymbol parameter = expansion.Declaration.FunctionScope!.ParameterAt(index - 1);
+                        SyntaxNode argument = expansion.ArgumentAt(index);
+                        SemanticSymbol parameter = parameters.ParameterAt(index);
                         Action<IrNode> capture = value =>
                         {
                             IrNode local = Add(producerRegion,

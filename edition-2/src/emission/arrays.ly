@@ -46,14 +46,11 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
                 append_text(output, f"{count}, sizeof({c_type}), ")
                 emission_site(output, source, node.origin!)
                 append_text(output, ");\n")
-                var cursor = node.operands.get_first()
                 var index = 0u64
-                while cursor != null {
-                    let slot: IrOperand = cursor!
+                for slot in node.operands() {
                     let value = slot.definition.get_parent()!.output_id
                     append_text(output, f"(({c_type} *)t{id}.data)[{index}] = t{value};\n")
                     index += 1u64
-                    cursor = slot.consumer.get_next()
                 }
                 // No calls between installation of transferred elements and publication.
                 append_text(output, f"t{id}.length = {count};\n")

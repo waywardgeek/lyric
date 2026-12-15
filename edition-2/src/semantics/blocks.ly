@@ -6,11 +6,8 @@ import "common"
 func semantic_prepare_pattern(source: SourceFile, scope: SemanticScope,
     pattern: SyntaxNode, declaration: SyntaxNode, mutable_binding: bool) {
     if pattern.kind is SyntaxKind.PatternTuple {
-        var child = pattern.children.get_first()
-        while child != null {
-            let part: SyntaxNode = child!
+        for part in pattern.children() {
             semantic_prepare_pattern(source, scope, part, part, mutable_binding)
-            child = part.parent.get_next()
         }
     } else if pattern.kind is SyntaxKind.PatternName && pattern.children.get_count() == 1u64 {
         let leaf: SyntaxNode = pattern.children.get_first()!

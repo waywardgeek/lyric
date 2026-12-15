@@ -255,7 +255,21 @@ internal sealed partial class SemanticSymbol
 
     internal partial bool BorrowsParticipantLocal(SemanticSymbol? local)
     {
-        MultiClassInstantiation? instance = ContributingParticipant?.Instantiation;
+        // Only the visit binding borrows. An ordinary local initialized
+        // from that binding still owns its independent counted reference.
+        if (!Destroyed && local is { Destroyed: false, Kind: SymbolKind.Local }
+            && local.Declaration?.Parent?.Expansion?.Producer is SemanticSymbol producer
+            && producer.ContributingParticipant?.Instantiation?.Policy is RelationshipPolicy.Refs
+            && local.Declaration == local.Declaration.Parent.ChildAt(0)
+            && local.Type?.Class is not null)
+        {
+            return true;
+        }
+        // The caller emits the expansion, but the cursor is local to the
+        // fresh declaration and derives its view from the original method.
+        GeneratorExpansion? expansion = local?.Declaration?.ExpansionOwner;
+        SemanticSymbol owner = expansion?.Declaration ?? this;
+        MultiClassInstantiation? instance = (expansion?.Producer ?? this).ContributingParticipant?.Instantiation;
         if (Destroyed || instance is null || instance.Policy == RelationshipPolicy.None
             || local is null || local.Destroyed || local.Kind != SymbolKind.Local
             || local.IsReference || local.ParticipantView is not ParticipantBinding participant
@@ -269,7 +283,7 @@ internal sealed partial class SemanticSymbol
         {
             if (scope.Function is not null)
             {
-                return scope.Function == this && scope == FunctionScope;
+                return scope.Function == owner && scope == owner.FunctionScope;
             }
         }
         return false;

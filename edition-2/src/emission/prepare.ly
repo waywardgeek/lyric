@@ -125,10 +125,7 @@ func emission_tagged_cases(var output: [u8], record: SemanticType, dropping: boo
     }
     let owner = record.class_symbol.get_child()!
     var tag = 0u64
-    var variant = owner.declaration.get_first()!.children.get_first()
-    while variant != null {
-        let syntax: SyntaxNode = variant!
-        variant = syntax.parent.get_next()
+    for syntax in owner.declaration.get_first()!.children() {
         if syntax.kind is SyntaxKind.Variant {
             let symbol = syntax.declared_symbol.get_parent()!
             tag += 1u64
@@ -175,10 +172,7 @@ func emission_records(program: IrProgram, var output: [u8], shared: u64) {
         append_text(output, f"typedef struct ly_t{index} ly_t{index};\n")
         if record.kind is Enum {
             let owner = record.class_symbol.get_child()!
-            var variant = owner.declaration.get_first()!.children.get_first()
-            while variant != null {
-                let syntax: SyntaxNode = variant!
-                variant = syntax.parent.get_next()
+            for syntax in owner.declaration.get_first()!.children() {
                 if syntax.kind is SyntaxKind.Variant {
                     let fields = syntax.declared_symbol.get_parent()!.member_scope.get_child()!
                     var field = 0u64
@@ -216,10 +210,7 @@ func emission_define_record(record: SemanticType, var output: [u8]) {
         append_text(output, "    uint64_t tag;\n    union {\n")
         let owner = record.class_symbol.get_child()!
         var tag = 0u64
-        var variant = owner.declaration.get_first()!.children.get_first()
-        while variant != null {
-            let syntax: SyntaxNode = variant!
-            variant = syntax.parent.get_next()
+        for syntax in owner.declaration.get_first()!.children() {
             if syntax.kind is SyntaxKind.Variant {
                 let symbol = syntax.declared_symbol.get_parent()!
                 tag += 1u64
@@ -359,14 +350,8 @@ func emission_record_helpers(program: IrProgram, var output: [u8]) {
 // Visit every global in source order, including unused storage.
 func emission_globals(program: IrProgram) -> gen SemanticSymbol {
     let compilation = program.analysis.get_parent()!.compilation.get_parent()!
-    var current = compilation.source_files.get_first()
-    while current != null {
-        let source: SourceFile = current!
-        current = source.sources.get_next()
-        var declaration = source.syntax_root.get_child()!.children.get_first()
-        while declaration != null {
-            let node: SyntaxNode = declaration!
-            declaration = node.parent.get_next()
+    for source in compilation.source_files() {
+        for node in source.syntax_root.get_child()!.children() {
             if node.kind is SyntaxKind.Global {
                 let symbol = node.declared_symbol.get_parent()!
                 if symbol.kind is SymbolKind.Global {
@@ -390,9 +375,7 @@ func emission_prepare(compilation: Compilation) {
         binding.output_id = global_id
         emission_record(program, binding.semantic_type!)
     }
-    var current = program.functions.get_first()
-    while current != null {
-        let function: IrFunction = current!
+    for function in program.functions() {
         let owner = function.declaration.get_parent()!
         if owner.kind is Class {
             // Even a field never selected by a body needs a complete C type.
@@ -404,9 +387,7 @@ func emission_prepare(compilation: Compilation) {
                 slot += 1u64
             }
         }
-        var item = function.nodes.get_first()
-        while item != null {
-            let node: IrNode = item!
+        for node in function.nodes() {
             let selected = node.semantic_type.get_parent()
             if selected != null && (semantic_aggregate(selected!.kind) || selected!.kind is Enum || selected!.kind is Union) {
                 emission_record(program, selected!)
@@ -417,8 +398,6 @@ func emission_prepare(compilation: Compilation) {
                 }
                 _ => {}
             }
-            item = node.function.get_next()
         }
-        current = function.program.get_next()
     }
 }

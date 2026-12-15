@@ -39,9 +39,7 @@ func token_kind_index(kind: TokenKind) -> u64 {
 
 ffi func inspect_tokens(source: SourceFile) -> bool {
     var output: [u8] = []
-    var index = 0u64
-    while index < source.tokens.get_length() {
-        let token = source.tokens.get_at(index)
+    for token in source.tokens() {
         output.truncate(0u64)
         append_text(output, TOKEN_HEAD)
         // Kind spellings are immutable; copy only their few bytes to JSON output.
@@ -79,7 +77,6 @@ ffi func inspect_tokens(source: SourceFile) -> bool {
         if !write_bytes(1u32, output) {
             return false
         }
-        index = index + 1u64
     }
     return true
 }

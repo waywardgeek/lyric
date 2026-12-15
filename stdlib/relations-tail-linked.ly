@@ -7,6 +7,14 @@ pub interface TailLinked<parent P, child C> {
         first:C?
         last:C?
 
+        pub func each(self) -> gen C {
+            var child = self.first
+            while child != null {
+                yield child!
+                child = child!.next
+            }
+        }
+
         pub func get_first(self) -> C? {
             return self.first
         }
