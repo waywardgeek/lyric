@@ -740,14 +740,33 @@ func semantic_covered(rows: [SyntaxNode?], width: u64) -> bool {
 
 // An ordered match is a chain of branch joins. Balance each frame on failure;
 // only continuing arms contribute definite-assignment and result-type facts.
+// Check a guard on the selected path, after bindings but before the body.
+// The caller balances the assignment frame on either kind of failure.
+func semantic_selected_arm(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, function: SemanticSymbol?, arm: SyntaxNode,
+    expected: SemanticType?, value_mode: bool) -> Result<bool> {
+    let bindings = arm.block_scope.get_parent()!
+    let patterns: SyntaxNode = arm.children.get_first()!
+    let guard: SyntaxNode = patterns.parent.get_next()!
+    if guard.kind is SyntaxKind.Guard {
+        let condition: SyntaxNode = guard.children.get_first()!
+        let table = analysis.compilation.get_parent()!.types.get_parent()!
+        let boolean = canonical_type(table, ScalarKind.Bool)
+        let tested = semantic_expression(analysis, source, bindings, condition, boolean)?
+        semantic_require_type(analysis, source, condition, boolean, tested.semantic_type)?
+        assignment_step(scope, AssignmentStep.Guard, false, false)
+    }
+    let block: SyntaxNode = arm.children.get_last()!
+    return semantic_block(analysis, source, bindings, function, block, expected, value_mode)
+}
+
 func semantic_match_arms(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, function: SemanticSymbol?, arm: SyntaxNode,
     expected: SemanticType?, value_mode: bool) -> Result<bool> {
     let block: SyntaxNode = arm.children.get_last()!
     let next: SyntaxNode? = arm.parent.get_next()
     assignment_step(scope, AssignmentStep.Begin, false, false)
-    let parent = arm.block_scope.get_parent()!
-    let checked = semantic_block(analysis, source, parent, function, block, expected, value_mode)
+    let checked = semantic_selected_arm(analysis, source, scope, function, arm, expected, value_mode)
     var left = false
     match checked {
         Ok(continues) => { left = continues }
@@ -835,14 +854,6 @@ func semantic_match(analysis: SemanticAnalysis, source: SourceFile,
                     local = local!.scope.get_next()
                 }
             }
-        }
-        let guard: SyntaxNode = patterns.parent.get_next()!
-        if guard.kind is SyntaxKind.Guard {
-            let condition: SyntaxNode = guard.children.get_first()!
-            let table = analysis.compilation.get_parent()!.types.get_parent()!
-            let boolean = canonical_type(table, ScalarKind.Bool)
-            let tested = semantic_expression(analysis, source, bindings, condition, boolean)?
-            semantic_require_type(analysis, source, condition, boolean, tested.semantic_type)?
         }
         current = arm.parent.get_next()
     }

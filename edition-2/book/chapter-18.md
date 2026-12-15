@@ -289,6 +289,13 @@ exposed a failure that successful binding did not: a checked arithmetic site
 in Worker indexed Common's shorter source. A longer file could instead have
 silently supplied the wrong operator.
 
+Lifetime diagnostics follow the same rule. In `ir_object_error` resolve
+`semantic_body_source` from the callable, then `semantic_site_source` from
+the offending instruction’s origin. Use that file for both the position and
+the reported path. Put a one-line declaration in one file and a use after
+`destroy` on line five in another: LYC330 must identify the use in the second
+file. Check the program without executing it.
+
 `gen T` and `T` describe different callable kinds even on an unused template.
 Compare that fact early. Count syntactic yields on the bound definition, not
 the empty header. Diagnose a bad count at the contract; a missing implementation

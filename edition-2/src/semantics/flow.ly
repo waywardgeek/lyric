@@ -47,16 +47,24 @@ func assignment_step(scope: SemanticScope, step: AssignmentStep,
                         symbol.assignment_frames.push(AssignmentFrame {
                             incoming_definite: symbol.definitely_assigned,
                             incoming_possible: symbol.possibly_assigned,
+                            guard_possible: false,
                             then_definite: false,
                             then_possible: false
                         })
+                    }
+                    Guard => {
+                        // A failed guard can write even when its body returns.
+                        let index = len(symbol.assignment_frames) - 1
+                        symbol.assignment_frames[index].guard_possible = symbol.possibly_assigned
                     }
                     Else => {
                         let index = len(symbol.assignment_frames) - 1
                         symbol.assignment_frames[index].then_definite = symbol.definitely_assigned
                         symbol.assignment_frames[index].then_possible = symbol.possibly_assigned
                         symbol.definitely_assigned = symbol.assignment_frames[index].incoming_definite
-                        symbol.possibly_assigned = symbol.assignment_frames[index].incoming_possible
+                        // A skipped pattern never ran the guard.
+                        let incoming = symbol.assignment_frames[index].incoming_possible
+                        symbol.possibly_assigned = incoming || symbol.assignment_frames[index].guard_possible
                     }
                     Finish => {
                         let index = len(symbol.assignment_frames) - 1

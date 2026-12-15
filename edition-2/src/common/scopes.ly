@@ -99,13 +99,14 @@ enum BuiltinKind { None; Print; Println; Assert; Length; Capacity; ToString; F32
 struct AssignmentFrame {
     incoming_definite: bool
     incoming_possible: bool
+    guard_possible: bool
     then_definite: bool
     then_possible: bool
 }
 
 enum SignatureState { Pending; Active; Complete; }
 
-enum AssignmentStep { Begin; Else; Finish; }
+enum AssignmentStep { Begin; Guard; Else; Finish; }
 
 // Temporary per-symbol loop extension. Plain values, not saved symbol sets.
 // One frame per enclosing loop outside this declaration's lifetime. The mandatory

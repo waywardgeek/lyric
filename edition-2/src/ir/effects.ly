@@ -562,7 +562,8 @@ func ir_object_error(function: IrFunction, node: IrNode) -> Result<unit> {
     if node.origin == null {
         return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing object diagnostic origin"))
     }
-    let source = function.declaration.get_parent()!.declaring_source.get_parent()!
+    let body = semantic_body_source(function.declaration.get_parent()!)
+    let source = semantic_site_source(body, node.origin!)
     let analysis = function.program.get_parent()!.analysis.get_parent()!
     let position = semantic_position(source, node.origin!)
     return Result<unit>.Err(semantic_error(analysis, source, position, 330u32,

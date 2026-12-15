@@ -254,6 +254,19 @@ handle, not a hardcoded pointer or index sentinel. String leaves match decoded
 do not use C string functions or descriptor identity. No comparison-literal array
 is needed, though selection of an owning payload may itself make a copy.
 
+Check each guard inside its arm’s assignment frame, after establishing
+bindings and before checking the body. Checking all guards during pattern
+collection lets a later guard initialize a local for an earlier arm, even
+though selecting that arm skips the later guard entirely.
+
+There are two ways to reach the next arm. A pattern miss preserves the
+incoming state. A false guard may already have assigned a local. Save the
+possible writes at the guard boundary, before the body can add more or
+return. For the next arm restore incoming definite assignment and include
+those guard writes in possible assignment. This prevents both an uninitialized
+read and a second assignment to a `let`. Only the selected body receives the
+full post-guard state. On a checking error unwind the original frame.
+
 ### Prove coverage with correlated rows
 
 Represent unguarded pattern alternatives as rows and the current product of types
