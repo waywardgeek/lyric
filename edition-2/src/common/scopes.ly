@@ -290,3 +290,8 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
 // Whole-self uses require completion; direct field selections check individual fields instead.
 func semantic_self_use(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode) -> Result<unit>
+
+// Permanent types lose their nominal declaration when analysis retires.
+func semantic_status(value: SemanticType) -> bool
+// Return the canonical success type only for a live standard Result instance.
+func semantic_result_value(value: SemanticType) -> SemanticType?

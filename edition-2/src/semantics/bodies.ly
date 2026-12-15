@@ -8,6 +8,15 @@ import "common"
 func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<unit> {
     let pattern: SyntaxNode = node.children.get_first()!
+    if pattern.kind is SyntaxKind.Wildcard {
+        // A visible discard still checks and evaluates its initializer.
+        if !semantic_text(source, node, "let") || node.children.get_count() != 2u64 {
+            return Result<unit>.Err(semantic_unsupported(analysis, source, pattern))
+        }
+        let initializer: SyntaxNode = pattern.parent.get_next()!
+        let _ = semantic_expression(analysis, source, scope, initializer, null)?
+        return Result<unit>.Ok(())
+    }
     if !(pattern.kind is SyntaxKind.PatternTuple) {
         if !(pattern.kind is SyntaxKind.PatternName) || pattern.children.get_count() != 1u64 {
             return Result<unit>.Err(semantic_unsupported(analysis, source, pattern))
@@ -971,8 +980,7 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
                             return Result<bool>.Err(semantic_unsupported(analysis, source, returned))
                         }
                     }
-                } else if !(return_type.kind is ScalarKind.Unit) {
-                    // No expression means no operand to inject into a tagged result.
+                } else if !semantic_empty_return(return_type) {
                     let wanted = semantic_type_name(return_type)
                     return Result<bool>.Err(semantic_error(analysis, source,
                         semantic_position(source, function!.declaration.get_first()!),
@@ -1006,6 +1014,9 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
                 } else {
                     let context: SemanticType? = if tail { expected } else { null }
                     let fact = semantic_expression(analysis, source, scope, expression, context)?
+                    if !tail && semantic_fallible(fact.semantic_type) {
+                        return Result<bool>.Err(semantic_discard_error(analysis, source, expression))
+                    }
                     if tail {
                         tail_type = fact.semantic_type
                         if expected != null {
@@ -1055,10 +1066,9 @@ func semantic_check_producer(analysis: SemanticAnalysis, source: SourceFile,
     }
     semantic_expansion_parameters(expansion!)
     let clone = expansion!.declaration.get_child()!
-    semantic_block(analysis, origin, clone.function_scope.get_child()!, clone,
-        semantic_body(clone)!, null, false)?
-
-    return Result<unit>.Ok(())
+    let body = semantic_body(clone)!
+    semantic_block(analysis, origin, clone.function_scope.get_child()!, clone, body, null, false)?
+    return semantic_check_reads(analysis, origin, body)
 }
 
 func semantic_for(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
@@ -1214,14 +1224,14 @@ func semantic_function_body(analysis: SemanticAnalysis, source: SourceFile,
     }
     let continues = checked?
     completion?
-    if continues && !(function.semantic_type!.kind is ScalarKind.Unit) {
+    if continues && !semantic_empty_return(function.semantic_type!) {
         let name = function.name.get_name()
         let result_name = semantic_type_name(function.semantic_type!)
         return Result<unit>.Err(semantic_error(analysis, source,
             semantic_position(source, declaration), 309u32,
             f"Function '{name}' may finish without returning {result_name}."))
     }
-    return Result<unit>.Ok(())
+    return semantic_check_reads(analysis, semantic_body_source(function), body!)
 }
 
 // Early refusal can leave incomplete declarations. Clear marks in that case
@@ -1257,7 +1267,9 @@ func semantic_finish_unions(analysis: SemanticAnalysis, completed: bool) -> Resu
 
 func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit> {
     let checked = semantic_check_sources(analysis, executable)
+    let errors = semantic_finish_errors(analysis, checked is Ok)
     semantic_finish_unions(analysis, checked is Ok)?
+    errors?
     checked?
     ir_program(analysis)?
     let program = analysis.ir.get_child()!
@@ -1271,7 +1283,10 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
     semantic_declarations(analysis)?
     let compilation = analysis.compilation.get_parent()!
     if executable {
-        let first = compilation.source_files.get_first()
+        var first: SourceFile? = compilation.source_files.get_first()
+        while first != null && first!.resident.get_parent() != null && first!.resident.get_parent()!.library {
+            first = first!.sources.get_next()
+        }
         if first == null {
             analysis.diagnostic = ParseResult {
                 code: 305u32,
@@ -1369,4 +1384,60 @@ func semantic_transferable(source: SourceFile, value: SyntaxNode) -> bool {
         return symbol.owns_aggregate
     }
     return semantic_fresh_aggregate(source, value)
+}
+
+// Both explicit bare returns and a reachable end of the function body.
+func semantic_empty_return(value: SemanticType) -> bool {
+    if value.kind is ScalarKind.Unit || semantic_status(value) {
+        return true
+    }
+    let success = semantic_result_value(value)
+    return success != null && success!.kind is ScalarKind.Unit
+}
+
+func semantic_fallible(value: SemanticType) -> bool {
+    return semantic_status(value) || semantic_result_value(value) != null
+}
+
+func semantic_discard_error(analysis: SemanticAnalysis, source: SourceFile, node: SyntaxNode) -> Status {
+    return semantic_error(analysis, source, semantic_position(source, node), 304u32,
+        "Fallible value must be used or explicitly discarded with let _.")
+}
+
+// Binding the left side of '=' identifies a slot, not a read of its contents.
+func semantic_has_read(source: SourceFile, symbol: SemanticSymbol) -> bool {
+    var current = symbol.uses.get_first()
+    while current != null {
+        let use = current!
+        let name = use.identifier.get_parent()!
+        let parent = name.parent.get_parent()!
+        if (!(parent.kind is SyntaxKind.Assignment) || parent.children.get_first() != name ||
+                !semantic_text(source, parent, "=")) {
+            return true
+        }
+        current = use.symbol.get_next()
+    }
+    return false
+}
+
+// Check after the entire body: a do-prefix binding can be used by the test.
+// Predeclared names in unchecked branches have no checked type.
+func semantic_check_reads(analysis: SemanticAnalysis, source: SourceFile, body: SyntaxNode) -> Result<unit> {
+    var current = body.children.get_first()
+    while current != null {
+        var node: SyntaxNode = current!
+        if node.kind is SyntaxKind.Binding {
+            let symbol = node.declared_symbol.get_parent()
+            if (symbol != null && symbol!.semantic_type != null &&
+                    semantic_fallible(symbol!.semantic_type!) && !semantic_has_read(source, symbol!)) {
+                return Result<unit>.Err(semantic_discard_error(analysis, source, node))
+            }
+        }
+        current = node.children.get_first()
+        while current == null && node != body {
+            current = node.parent.get_next()
+            node = node.parent.get_parent()!
+        }
+    }
+    return Result<unit>.Ok(())
 }

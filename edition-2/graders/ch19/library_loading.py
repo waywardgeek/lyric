@@ -14,15 +14,15 @@ import tempfile
 
 
 def main():
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: library_loading.py DOTNET Lyric.dll")
-    dotnet = str(Path(sys.argv[1]).resolve())
-    assembly = Path(sys.argv[2]).resolve()
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("usage: library_loading.py COMPILER | DOTNET Lyric.dll")
+    prefix = [str(Path(arg).resolve()) for arg in sys.argv[1:-1]]
+    assembly = Path(sys.argv[-1]).resolve()
     with tempfile.TemporaryDirectory(prefix="lyric-library-") as temporary:
         root = Path(temporary)
         deploy = root / "deploy"
         deploy.mkdir()
-        for source in assembly.parent.iterdir():
+        for source in (assembly.parent.iterdir() if prefix else [assembly]):
             if source.is_file():
                 shutil.copy2(source, deploy / source.name)
         program = root / "program"
@@ -31,7 +31,7 @@ def main():
         elsewhere.mkdir()
         source = program / "main.ly"
         source.write_text("func main() {}\n")
-        command = [dotnet, str(deploy / assembly.name)]
+        command = prefix + [str(deploy / assembly.name)]
         count = 0
 
         def check(label, arguments, code=0, output=b"", error=b""):

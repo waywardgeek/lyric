@@ -771,3 +771,54 @@ func semantic_type_name(semantic_type: SemanticType) -> [u8] {
     }
     return result
 }
+
+// Package scopes own unique bindings. Follow that ownership rather than
+// running caller-relative lookup (which behaves differently inside std).
+func semantic_library_binding(symbol: SemanticSymbol, name: Sym) -> bool {
+    if symbol.name != name {
+        return false
+    }
+    let scope = symbol.scope.get_parent()
+    if scope == null {
+        return false
+    }
+    let group = scope!.logical_package.get_parent()
+    if group == null || group!.name != std.sym("std") {
+        return false
+    }
+    let source = symbol.declaring_source.get_parent()
+    if source == null {
+        return false
+    }
+    let module = source!.resident.get_parent()
+    let last = symbol.declaration.get_first()!.children.get_last()
+    return (module != null && module!.library &&
+        last != null && last!.kind is SyntaxKind.Visibility)
+}
+
+func semantic_status(value: SemanticType) -> bool {
+    if !(value.kind is Struct) {
+        return false
+    }
+    let symbol = value.class_symbol.get_child()
+    return symbol != null && semantic_library_binding(symbol!, std.sym("Status"))
+}
+
+func semantic_result_value(value: SemanticType) -> SemanticType? {
+    if !(value.kind is Enum) {
+        return null
+    }
+    let symbol = value.class_symbol.get_child()
+    if symbol == null {
+        return null
+    }
+    let instance = symbol!.specialization.get_parent()
+    if instance == null || len(instance!.arguments) != 1 {
+        return null
+    }
+    let template = instance!.template.get_parent()
+    if template == null || !semantic_library_binding(template!, std.sym("Result")) {
+        return null
+    }
+    return instance!.arguments[0]
+}

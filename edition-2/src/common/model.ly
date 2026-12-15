@@ -38,6 +38,8 @@ relation relations.DoublyLinkedList<Compilation:source_files, SourceFile:sources
 class SourceModule {
     final func retire_analysis(self)
     directory: string
+    // Directory role fixed at admission; imports inherit it.
+    library: bool
     pub func get_hash(self) -> u64
     pub func key_equals(self, key: [u8]) -> bool
     func SourceModule(self, parent: Compilation, directory: string)
@@ -68,6 +70,8 @@ func source_imports(source: SourceFile, destination: SourceModule) -> bool
 
 // Discover into an empty compilation. A failed attempt leaves it empty.
 func load_program(program: Compilation, input: [u8]) -> Diagnostic
+// Load both roots atomically. Only the program determines entry selection.
+func load_with_library(program: Compilation, input: [u8], directory: [u8]) -> Diagnostic
 
 // Value-like result: code zero means success. No source handle is retained.
 struct Diagnostic {
@@ -83,6 +87,7 @@ struct Diagnostic {
 
 // OS boundary only: counted bytes, no Unicode or diagnostic interpretation.
 extern "C" func host_working_directory(buffer: ref [u8]) -> i64
+extern "C" func host_executable(buffer: ref [u8]) -> i64
 extern "C" func host_path_kind(path: [u8]) -> i32
 // Paths include a terminal zero. Build returns -2 for cleanup failure.
 extern "C" func host_distinct_output(output: [u8], source: [u8]) -> i32
@@ -112,3 +117,6 @@ func append_json_span(var target: [u8], text: [u8], start: u64, length: u64)
 
 // The root retains no file; a top-level declaration reaches its source through it.
 relation relations.OneToOne<SourceFile:syntax_root, SyntaxNode:root_source> refs
+// Temporary during semantic checking. Keep checked Err inputs with the
+// file owning their offsets until all factory bodies have been bound.
+relation relations.TailLinked<SourceFile:pending_errors, SyntaxNode:error_site> refs

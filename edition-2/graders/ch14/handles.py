@@ -49,8 +49,12 @@ def main():
                 # This single-class fixture has one allocator. Check its actual
                 # nominal typedef rather than relying on a fixed class number.
                 names = re.findall(r'static (ly_c\d+) \1_new\(ly_site site\) \{', text)
-                assert len(names) == 1, names
-                name = names[0]
+                # The adjacent library may contribute other allocators. Both
+                # Box constructions must use the same unique definition.
+                sites = re.findall(r'= (ly_c\d+)_new\(.*handles\.ly', text)
+                assert len(sites) == 2 and sites[0] == sites[1], sites
+                name = sites[0]
+                assert names.count(name) == 1, names
                 if soa:
                     assert f"typedef uint32_t {name};" in text, "SoA handle type"
                     assert f"static ly_array {name}_next_free;" in text, "missing separate free-link array"

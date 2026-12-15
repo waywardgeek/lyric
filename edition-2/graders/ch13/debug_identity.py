@@ -52,9 +52,10 @@ def main():
             emitted = run(compiler + ['--emit-c', '--debug', *layout, str(source)])
             assert emitted.returncode == 0 and not emitted.stderr, emitted.stderr
             text = emitted.stdout.decode()
-            # One class in this fixture. Require debug resolution before injecting
-            # invalid calls. The generated destructor alone takes a second site.
-            owner = one(r'static ly_unit f\d+\((ly_c\d+) t\d+, ly_site site\) \{', text)
+            # The deployed library contributes its own destructor. Require the
+            # destructor of the class allocated at the fixture's only new site.
+            owner = one(r'= (ly_c\d+)_new\(.*case\.ly', text)
+            one(r'static ly_unit (f\d+)\(' + owner + r' t\d+, ly_site site\) \{', text)
             assert f'static uint64_t {owner}_resolve(' in text
             assert f'typedef uint64_t {owner};' in text
             read = one(r'static uint32_t (f\d+)\(' + owner + r' t\d+\) \{', text)

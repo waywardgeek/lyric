@@ -346,6 +346,15 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
     } else if kind is EnumValue {
         let variant = node.symbol.get_parent()!
         let tag = semantic_variant_tag(variant)
+        // Both implicit injection and explicit Err arrive here. The validated
+        // Status has one nullable counted handle; null would mean success.
+        if (tag == 2 && !source.sources.get_parent()!.unsafe_mode &&
+            semantic_result_value(node.semantic_type.get_parent()!) != null) {
+            let status: IrNode = node.operands.get_first()!.definition.get_parent()!
+            var site: [u8] = []
+            emission_site(site, source, node.origin!)
+            append_text(output, f"if (!t{status.output_id}.f0) ly_fail(\"LYR015\", {site}, \"Result.Err requires a non-OK status\");\n")
+        }
         // Inputs already ran in source order. Initialize the payload before
         // publishing its tag; zero remains the internal empty-holder state.
         var position = 0u64

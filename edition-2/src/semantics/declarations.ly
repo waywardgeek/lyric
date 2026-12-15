@@ -17,9 +17,10 @@ func semantic_error(analysis: SemanticAnalysis, source: SourceFile,
 
 func semantic_unique(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, name: Sym) -> Result<unit> {
-    if scope_lookup_at(null, scope, name, node.span.start.offset) != null {
+    if (scope_lookup_at(null, scope, name, node.span.start.offset) != null ||
+        semantic_standard(analysis, source, name) != null) {
         let spelling = name.get_name()
-        return Result<unit>.Err(semantic_error(analysis, source, node.span.start,
+        return Result<unit>.Err(semantic_error(analysis, source, semantic_position(source, node),
             302u32, f"Name '{spelling}' is already visible."))
     }
     return Result<unit>.Ok(())
@@ -689,6 +690,46 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
     return Result<unit>.Ok(())
 }
 
+// Test the physical field, not its private spelling. Nullable wraps a class.
+func semantic_status_layout(members: SemanticScope) -> bool {
+    if members.fields.get_length() != 1u64 {
+        return false
+    }
+    let field = members.fields.get_at(0u64).semantic_type!
+    if !(field.kind is Nullable) {
+        return false
+    }
+    let target = field.element.get_parent()!
+    return target.class_symbol.get_child()!.counted_class
+}
+
+// Only variants consume tags. Check concrete field types after substitution.
+func semantic_result_layout(declaration: SyntaxNode, success: SemanticType) -> bool {
+    var count = 0
+    var current = declaration.children.get_first()
+    while current != null {
+        let node: SyntaxNode = current!
+        current = node.parent.get_next()
+        if node.kind is SyntaxKind.Variant {
+            let variant = node.declared_symbol.get_parent()!
+            let members = variant.member_scope.get_child()!
+            if members.fields.get_length() != 1u64 {
+                return false
+            }
+            let field = members.fields.get_at(0u64).semantic_type!
+            if count == 0 {
+                if variant.name != std.sym("Ok") || field != success {
+                    return false
+                }
+            } else if count != 1 || variant.name != std.sym("Err") || !semantic_status(field) {
+                return false
+            }
+            count += 1
+        }
+    }
+    return count == 2
+}
+
 // Variants belong only to the enum namespace. Payload fields belong to the
 // variant namespace and retain declaration order in the ordinary field relation.
 func semantic_declare_variant(analysis: SemanticAnalysis, source: SourceFile,
@@ -759,6 +800,14 @@ func semantic_enum_members(analysis: SemanticAnalysis, source: SourceFile,
             semantic_declare_variant(analysis, source, owner, members, inputs, node)?
         } else if !(node.kind is SyntaxKind.DiscardResult || node.kind is SyntaxKind.Visibility) {
             return Result<unit>.Err(semantic_unsupported(analysis, source, node))
+        }
+    }
+    if owner.specialization.get_parent() != null {
+        let success = semantic_result_value(owner.semantic_type!)
+        if success != null && !semantic_result_layout(declaration, success!) {
+            return Result<unit>.Err(semantic_error(analysis, source,
+                declaration.span.start, 304u32,
+                "Standard-library Result requires ordered Ok(T) and Err(Status) payloads."))
         }
     }
     // An internal empty cleanup tag is not a source alternative. A nominal
@@ -862,7 +911,7 @@ func semantic_check_layouts(analysis: SemanticAnalysis) -> Result<unit> {
                     index += 1u64
                     let field = member.declaration.get_first()!
                     let leaf = semantic_array_leaf(member.semantic_type!)
-                    let record = leaf.kind is Tuple || leaf.kind is Struct
+                    let record = leaf.kind is Tuple || leaf.kind is Struct || leaf.kind is Enum
                     if semantic_ordinary_handle(leaf, null) && !semantic_managed_handle(member) {
                         return Result<unit>.Err(semantic_error(analysis, file,
                             field.span.start, 304u32, "Unmanaged ordinary handles cannot be stored in fields."))
@@ -1249,6 +1298,16 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     var source: SourceFile? = compilation.source_files.get_first()
     while source != null {
         let file = source!
+        let header = file.syntax_root.get_child()!.children.get_first()
+        let module = file.resident.get_parent()
+        if (header != null && header!.kind is SyntaxKind.Package &&
+            (module == null || !module!.library)) {
+            let component: SyntaxNode = header!.children.get_first()!
+            if semantic_text(file, component, "std") {
+                return Result<unit>.Err(semantic_error(analysis, file, component.span.start,
+                    302u32, "The std package family is reserved for the standard library."))
+            }
+        }
         let name = semantic_package_name(file)
         var group: SemanticPackage? = analysis.packages.get(name)
         if group == null {
@@ -1277,7 +1336,14 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
         var declaration: SyntaxNode? = file.syntax_root.get_child()!.children.get_first()
         while declaration != null {
             let node: SyntaxNode = declaration!
-            if node.kind is SyntaxKind.PackageAlias {
+            // Contracts were preclaimed before ordinary library exports existed.
+            if semantic_contract(node) {
+                let claimed = node.declared_symbol.get_parent()!
+                if semantic_standard(analysis, file, claimed.name) != null {
+                    return Result<unit>.Err(semantic_error(analysis, file, semantic_position(file, node),
+                        302u32, "Declaration shadows a public standard-library name."))
+                }
+            } else if node.kind is SyntaxKind.PackageAlias {
                 semantic_alias(analysis, file, node)?
             } else if !(node.kind is SyntaxKind.Package) && node.declared_symbol.get_parent() == null {
                 semantic_declare_shell(analysis, file, semantic_package_scope(file), table, node)?
@@ -1298,6 +1364,17 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                 semantic_enum_members(analysis, file, node)?
             } else if node.kind is SyntaxKind.Interface {
                 semantic_interface(analysis, file, node)?
+            }
+            // A wrong-kind public Status never enters the struct binder.
+            // Check here, after collecting fields but before checking bodies.
+            let declared = node.declared_symbol.get_parent()
+            if declared != null && semantic_library_binding(declared!, std.sym("Status")) {
+                let symbol = declared!
+                if !(symbol.kind is Struct && semantic_status_layout(symbol.member_scope.get_child()!)) {
+                    return Result<unit>.Err(semantic_error(analysis, file,
+                        node.span.start, 304u32,
+                        "Standard-library Status requires one nullable counted-class field."))
+                }
             }
             declaration = node.parent.get_next()
         }

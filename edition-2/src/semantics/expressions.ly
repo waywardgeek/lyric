@@ -66,14 +66,83 @@ func semantic_union_accepts(expected: SemanticType, actual: SemanticType) -> boo
 
 func semantic_require_type(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode, expected: SemanticType, actual: SemanticType) -> Result<unit> {
-    if (semantic_can_widen(actual, expected) || semantic_injection_variant(actual, expected) != null ||
-        semantic_union_accepts(expected, actual)) {
+    if semantic_can_widen(actual, expected) {
+        return Result<unit>.Ok(())
+    }
+    let variant = semantic_injection_variant(actual, expected)
+    if variant != null {
+        semantic_queue_error(source, variant!, node)
+        return Result<unit>.Ok(())
+    }
+    if semantic_union_accepts(expected, actual) {
         return Result<unit>.Ok(())
     }
     let wanted = semantic_type_name(expected)
     let found = semantic_type_name(actual)
     return Result<unit>.Err(semantic_error(analysis, source,
         semantic_position(source, node), 304u32, f"Expected {wanted}, got {found}."))
+}
+
+func semantic_queue_error(source: SourceFile, variant: SemanticSymbol, input: SyntaxNode) {
+    if variant.name == `Err` && semantic_result_value(variant.semantic_type!) != null {
+        if input.error_site.get_parent() == null {
+            source.pending_errors.append(input)
+        }
+    }
+}
+
+// Prove only an explicitly null-backed record, directly or in the sole
+// return of a zero-argument factory. Never interpret a second call.
+func semantic_known_ok(source: SourceFile, input: SyntaxNode) -> bool {
+    var record: SyntaxNode = semantic_unwrap(input)
+    var origin = source
+    if record.kind is SyntaxKind.Call && record.children.get_count() == 1u64 {
+        let callee: SyntaxNode = record.children.get_first()!
+        let binding = callee.binding.get_child()
+        if binding == null {
+            return false
+        }
+        let function = binding!.symbol.get_parent()!
+        if !(function.kind is SymbolKind.Function) {
+            return false
+        }
+        let body = semantic_body(function)
+        if body == null || body!.children.get_count() != 1u64 {
+            return false
+        }
+        let statement: SyntaxNode = body!.children.get_first()!
+        if !(statement.kind is SyntaxKind.Return) || statement.children.get_first() == null {
+            return false
+        }
+        record = semantic_unwrap(statement.children.get_first()!)
+        origin = semantic_body_source(function)
+    }
+    if (!(record.kind is SyntaxKind.Record) || record.children.get_count() != 2u64 ||
+        record.fact == null || !semantic_status(record.fact!.semantic_type)) {
+        return false
+    }
+    let name: SyntaxNode = record.children.get_first()!
+    let field: SyntaxNode = name.parent.get_next()!
+    let value = semantic_unwrap(field.children.get_first()!)
+    return value.kind is SyntaxKind.Literal && semantic_text(origin, value, "null")
+}
+
+func semantic_finish_errors(analysis: SemanticAnalysis, check: bool) -> Result<unit> {
+    var result = Result<unit>.Ok(())
+    var current = analysis.compilation.get_parent()!.source_files.get_first()
+    while current != null {
+        let file: SourceFile = current!
+        while file.pending_errors.get_first() != null {
+            let input: SyntaxNode = file.pending_errors.get_first()!
+            if check && result is Ok && semantic_known_ok(file, input) {
+                result = Result<unit>.Err(semantic_error(analysis, file,
+                    semantic_position(file, input), 304u32, "Result.Err requires a non-OK status."))
+            }
+            file.pending_errors.remove(input)
+        }
+        current = file.sources.get_next()
+    }
+    return result
 }
 
 func semantic_logical(source: SourceFile, node: SyntaxNode) -> bool {
@@ -96,7 +165,7 @@ func semantic_binary(source: SourceFile, node: SyntaxNode) -> bool {
 
 func semantic_group(source: SourceFile, node: SyntaxNode) -> bool {
     return ((node.kind is SyntaxKind.Group) || (node.kind is SyntaxKind.Expression) ||
-        (node.kind is SyntaxKind.Postfix && semantic_text(source, node, "!")) ||
+        node.kind is SyntaxKind.Postfix ||
         (node.kind is SyntaxKind.Member) || node.kind is SyntaxKind.Cast ||
         node.kind is SyntaxKind.VariantTest ||
         ((node.kind is SyntaxKind.Unary) &&
@@ -307,7 +376,11 @@ func semantic_hint_step(source: SourceFile, scope: SemanticScope,
     } else if group {
         let child: SyntaxNode = node.children.get_first()!
         if node.kind is SyntaxKind.Postfix {
-            if child.semantic_hint != null && child.semantic_hint!.kind is ScalarKind.Nullable {
+            if semantic_text(source, node, "?") {
+                if child.semantic_hint != null {
+                    node.semantic_hint = semantic_success_type(table, child.semantic_hint!)
+                }
+            } else if child.semantic_hint != null && child.semantic_hint!.kind is ScalarKind.Nullable {
                 declaration = child_declaration
                 node.semantic_hint = child.semantic_hint!.element.get_parent()
             }
@@ -564,6 +637,20 @@ func semantic_value_step(analysis: SemanticAnalysis, source: SourceFile,
             semantic_test_variant(analysis, source, scope, node, child.fact!.semantic_type)?
             node.fact = SemanticFact(canonical_type(table, ScalarKind.Bool),
                 ValueCategory.Value, IntegerConstant { present: false, negative: false, magnitude: 0u64 })
+        } else if node.kind is SyntaxKind.Postfix && semantic_text(source, node, "?") {
+            let success = semantic_success_type(table, child.fact!.semantic_type)
+            if success == null {
+                return Result<SyntaxNode?>.Err(semantic_error(analysis, source,
+                    semantic_position(source, node), 304u32, "Propagation requires Status or Result<T>."))
+            }
+            let target = semantic_statement_function(node)
+            if (target == null || target!.semantic_type == null ||
+                    semantic_success_type(table, target!.semantic_type!) == null) {
+                return Result<SyntaxNode?>.Err(semantic_error(analysis, source,
+                    semantic_position(source, node), 304u32, "Propagation requires a Status or Result<T> function result."))
+            }
+            let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+            node.fact = SemanticFact(success!, ValueCategory.Value, absent)
         } else if node.kind is SyntaxKind.Postfix {
             let wrapper = child.fact!.semantic_type
             if !(wrapper.kind is ScalarKind.Nullable) {
@@ -1028,6 +1115,9 @@ func semantic_variant_call(analysis: SemanticAnalysis, source: SourceFile,
         index += 1u64
     }
     let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+    if count == 1u64 {
+        semantic_queue_error(source, variant, callee.parent.get_next()!)
+    }
     return Result<SemanticFact>.Ok(SemanticFact(variant.semantic_type!, ValueCategory.Value, absent))
 }
 
@@ -1062,10 +1152,12 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,
                     prefix.span.start, 302u32, "Ambiguous package qualifier."))
             }
-            qualified = semantic_package_member(source, group!, semantic_name(source, named))
+            let member_name = semantic_name(source, named)
+            qualified = semantic_package_member(source, group!, member_name)
             if qualified == null {
+                let spelling = member_name.get_name()
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                    semantic_position(source, named), 301u32, "Unavailable package member."))
+                    semantic_position(source, named), 301u32, f"Unknown name '{spelling}'."))
             }
         }
     }
@@ -1081,22 +1173,36 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     // Type selection has no runtime receiver, not even a synthetic empty value.
     if qualified == null && callee.kind is SyntaxKind.Member {
         let base: SyntaxNode = callee.children.get_first()!
+        var symbol: SemanticSymbol? = null
         if base.kind is SyntaxKind.Name {
-            let symbol = scope_lookup_at(source, scope, semantic_name(source, base), base.span.start.offset)
-            if symbol != null && symbol!.kind is SymbolKind.Struct {
-                let member = symbol!.member_scope.get_child()!.symbols.get(semantic_name(source, callee))
-                if member != null && member!.kind is SymbolKind.Function {
-                    semantic_signature(analysis, member!.declaring_source.get_parent()!,
-                        member!.declaration.get_first()!)?
+            symbol = scope_lookup_at(source, scope, semantic_name(source, base), base.span.start.offset)
+        } else if base.kind is SyntaxKind.Member {
+            let prefix: SyntaxNode = base.children.get_first()!
+            let group = semantic_qualifier(analysis, source, prefix)
+            if group != null && semantic_package_visible(source, group!) {
+                symbol = semantic_package_member(source, group!, semantic_name(source, base))
+                if symbol != null && symbol!.kind is SymbolKind.Struct {
+                    let first = semantic_qualifier_base(prefix)
+                    if scope_lookup_at(source, scope, semantic_name(source, first), first.span.start.offset) != null {
+                        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                            prefix.span.start, 302u32, "Ambiguous package qualifier."))
+                    }
                 }
-                if (member == null || !(member!.kind is SymbolKind.Function) ||
-                    semantic_has_receiver(member!)) {
-                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                        semantic_position(source, callee), 304u32, "Expected a static struct method."))
-                }
-                IdentifierBinding(base, symbol!)
-                selected_method = member
             }
+        }
+        if symbol != null && symbol!.kind is SymbolKind.Struct {
+            let member = symbol!.member_scope.get_child()!.symbols.get(semantic_name(source, callee))
+            if member != null && member!.kind is SymbolKind.Function {
+                semantic_signature(analysis, member!.declaring_source.get_parent()!,
+                    member!.declaration.get_first()!)?
+            }
+            if (member == null || !(member!.kind is SymbolKind.Function) ||
+                semantic_has_receiver(member!)) {
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    semantic_position(source, callee), 304u32, "Expected a static struct method."))
+            }
+            IdentifierBinding(base, symbol!)
+            selected_method = member
         }
     }
     if qualified == null && callee.kind is SyntaxKind.Member && selected_method == null {
@@ -1412,4 +1518,12 @@ func semantic_array_method(analysis: SemanticAnalysis, source: SourceFile,
         ValueCategory.Value, IntegerConstant { present: false, negative: false, magnitude: 0u64 })
     fact.array_operation = operation
     return Result<SemanticFact>.Ok(fact)
+}
+
+// Propagation forwards the error, not the success type, to the caller.
+func semantic_success_type(table: CanonicalTypes, operand: SemanticType) -> SemanticType? {
+    if semantic_status(operand) {
+        return canonical_type(table, ScalarKind.Unit)
+    }
+    return semantic_result_value(operand)
 }

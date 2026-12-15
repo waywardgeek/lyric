@@ -11,9 +11,9 @@ import tempfile
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("dotnet")
-    parser.add_argument("assembly", type=Path)
+    parser.add_argument("assembly", nargs="?", type=Path)
     args = parser.parse_args()
-    assembly = args.assembly.resolve()
+    assembly = (args.assembly or Path(args.dotnet)).resolve()
     original = (assembly.parent / "stdlib/errors.ly").read_text()
     status_error = "LYC304: Standard-library Status requires one nullable counted-class field."
     result_error = "LYC304: Standard-library Result requires ordered Ok(T) and Err(Status) payloads."
@@ -21,14 +21,19 @@ def main():
         ("valid", None, None, None),
         ("status_extra_field", "details: ErrorDetails?", "details: ErrorDetails?\n    extra: i32", status_error),
         ("status_scalar", "details: ErrorDetails?", "details: i32", status_error),
-        ("result_reordered", "Ok(value:T);\n    Err(error:Status);", "Err(error:Status);\n    Ok(value:T);", result_error),
-        ("result_wrong_success", "Ok(value:T);", "Ok(value:bool);", result_error),
-        ("result_wrong_error", "Err(error:Status);", "Err(error:i32);", result_error),
+        ("result_reordered", "Ok(value:T)\n    Err(error:Status)", "Err(error:Status)\n    Ok(value:T)", result_error),
+        ("result_wrong_success", "Ok(value:T)", "Ok(value:bool)", result_error),
+        ("result_wrong_error", "Err(error:Status)", "Err(error:i32)", result_error),
     ]
     with tempfile.TemporaryDirectory(prefix="lyric-ch19-contract-") as temporary:
         root = Path(temporary)
         deployed = root / "compiler"
-        shutil.copytree(assembly.parent, deployed)
+        if args.assembly:
+            shutil.copytree(assembly.parent, deployed)
+            command = [args.dotnet, str(deployed / assembly.name)]
+        else:
+            shutil.copytree(assembly.parent / "stdlib", deployed / "stdlib")
+            command = [str(shutil.copy2(assembly, deployed))]
         source = root / "source.ly"
         source.write_text("func consume(value: Result<i32>) {}\nfunc main() {}\n")
         for name, old, new, diagnostic in cases:
@@ -38,7 +43,7 @@ def main():
                 library = library.replace(old, new)
             (deployed / "stdlib/errors.ly").write_text(library)
             result = subprocess.run(
-                [args.dotnet, str(deployed / assembly.name), "--check", str(source)],
+                [*command, "--check", str(source)],
                 capture_output=True, text=True, timeout=60,
             )
             if diagnostic is None:
@@ -59,7 +64,7 @@ def main():
                 original.replace("details", "payload"),
                 "func success() -> Status {}\n"
                 "func forward() -> Status { success()?; return }\n"
-                'func main() { let status = forward(); assert((const ref status).is_ok()); println("ok") }\n',
+                'func main() { let status = forward(); assert(status.is_ok()); println("ok") }\n',
             ),
             (
                 "renamed-result-fields",
@@ -72,8 +77,8 @@ def main():
                 'func main() {\n'
                 '    match extract() { Ok(n) => { assert(n == 7) }\nErr(e) => { assert(false) } }\n'
                 '    match forward() { Ok(n) => { assert(false) }\nErr(e) => {\n'
-                '        match (const ref e).code() { StatusCode.NotFound => {}\n_ => { assert(false) } }\n'
-                '        println((const ref e).message())\n'
+                '        match e.code() { StatusCode.NotFound => {}\n_ => { assert(false) } }\n'
+                '        println(e.message())\n'
                 '    } }\n'
                 '    println("ok")\n'
                 '}\n',
@@ -83,7 +88,7 @@ def main():
             (deployed / "stdlib/errors.ly").write_text(library)
             source.write_text(program)
             emitted = subprocess.run(
-                [args.dotnet, str(deployed / assembly.name), "--emit-c", str(source)],
+                [*command, "--emit-c", str(source)],
                 capture_output=True, text=True, timeout=60,
             )
             assert emitted.returncode == 0 and emitted.stderr == "", (name, emitted)

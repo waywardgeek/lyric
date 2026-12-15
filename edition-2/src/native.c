@@ -16,6 +16,41 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
+
+// Return the physical executable path, not a possibly PATH-relative argv[0].
+int64_t host_executable(uint8_t *buffer, uint64_t capacity)
+{
+    if (!buffer || !capacity || capacity > UINT32_MAX)
+    {
+        return -1;
+    }
+#ifdef __APPLE__
+    uint32_t size = (uint32_t)capacity;
+    if (_NSGetExecutablePath((char *)buffer, &size))
+    {
+        return 0;
+    }
+    char *path = realpath((char *)buffer, NULL);
+    if (!path)
+    {
+        return -1;
+    }
+    size_t length = strlen(path);
+    if (length <= capacity)
+    {
+        memcpy(buffer, path, length);
+    }
+    free(path);
+    return length <= capacity ? (int64_t)length : 0;
+#else
+    ssize_t length = readlink("/proc/self/exe", (char *)buffer, capacity);
+    return length == (ssize_t)capacity ? 0 : length;
+#endif
+}
+
 // A zero result asks the caller for a larger buffer. A directory name
 // returned by getcwd is absolute and therefore never empty.
 int64_t host_working_directory(uint8_t *buffer, uint64_t capacity)

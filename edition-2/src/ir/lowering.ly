@@ -92,7 +92,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
     Block, InlineBlock, ArrayLoop, AdvanceArray, Generation, InitializeParameter, FinishParameter, Statement, Expression, Address, Input, Choice, MatchStart, MatchArm, MatchBranch, ResultValue, FinishResult, FinishBinding,
-    Source, Membership, BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
+    Source, Membership, BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, Propagate, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
 struct LowerTask {
     step: LowerStep,
@@ -439,7 +439,13 @@ func ir_wrap(region: IrNode, expected: SemanticType, var value: IrNode?,
     if variant == null {
         return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing unique enum injection"))
     }
-    let payload = variant!.member_scope.get_child()!.fields.get_at(0u64).semantic_type!
+    return ir_inject_variant(region, expected, variant!, value, owners)
+}
+
+// Propagation knows the exact variant even when both payload types match.
+func ir_inject_variant(region: IrNode, expected: SemanticType, variant: SemanticSymbol,
+        var value: IrNode?, var owners: [IrNode]) -> Result<unit> {
+    let payload = variant.member_scope.get_child()!.fields.get_at(0u64).semantic_type!
     let origin: SyntaxNode = value!.origin!
     ir_wrap_nullable(region, payload, value, owners)?
     ir_protect(region, value, owners)?
@@ -451,7 +457,7 @@ func ir_wrap(region: IrNode, expected: SemanticType, var value: IrNode?,
     // evaluates another argument that might change the source storage.
     let constructed = IrNode(region.function.get_parent()!, IrKind.EnumValue,
         IrRole.None, IrResult.Value, expected, origin)
-    ir_select(constructed, variant!)?
+    ir_select(constructed, variant)?
     ir_value_input(region, constructed, value!, payload)?
     ir_transfer_inputs(region, constructed)?
     return ir_finish_operation(region, constructed, owners, value)
@@ -1033,6 +1039,12 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
         return
     }
     if expression.kind is SyntaxKind.Postfix {
+        let input: SyntaxNode = expression.children.get_first()!
+        if !(input.fact!.semantic_type.kind is Nullable) {
+            schedule(work, LowerStep.Propagate, region, expression)
+            schedule(work, LowerStep.Expression, region, input)
+            return
+        }
         let unwrap = IrNode(function, IrKind.UnwrapNullable, IrRole.None,
             IrResult.Value, selected, expression)
         schedule_input(work, region, expression.children.get_first()!, unwrap, null)
@@ -1505,7 +1517,10 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                                 initializer = next.parent.get_next()
                             }
                         }
-                        if pattern.kind is SyntaxKind.PatternTuple {
+                        if pattern.kind is SyntaxKind.Wildcard {
+                            // FinishStatement drops the temporary; no local owns it.
+                            schedule(work, LowerStep.Expression, region, initializer!)
+                        } else if pattern.kind is SyntaxKind.PatternTuple {
                             schedule(work, LowerStep.FinishBinding, region, node)
                             schedule(work, LowerStep.Expression, region, initializer!)
                         } else {
@@ -1632,19 +1647,14 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 let step = if region == body { LowerStep.ReturnValue } else { LowerStep.YieldValue }
                 schedule_exit(work, step, region, node, task.depth)
             }
+            Propagate => {
+                ir_propagate(region, node, declaration, owners, value)?
+            }
             ReturnValue => {
-                ir_wrap(region, declaration.semantic_type!, value, owners)?
-                if semantic_owned_contents(declaration.semantic_type!) {
-                    ir_protect(region, value, owners)?
-                    if declaration.kind is Field && value!.result is Address {
-                        ir_stage_copy(region, value!, node, owners)?
-                        value = region.children.get_last()!
-                    }
-                    ir_move(region, value!, node)?
-                    value = region.children.get_last()!
+                if value == null && !(declaration.semantic_type!.kind is ScalarKind.Unit) {
+                    ir_empty_success(region, node, declaration.semantic_type!, owners, value)?
                 }
-                ir_cleanup(region, owners, 0u64, node)?
-                ir_end(region, node, IrKind.Return, value, declaration.semantic_type!)?
+                ir_return_value(region, node, declaration, owners, value)?
             }
             Restore => { owners.truncate(task.depth) }
             Condition => {
@@ -2104,4 +2114,131 @@ func ir_end(region: IrNode, origin: SyntaxNode, kind: IrKind, value: IrNode?,
         ir_value_input(region, end, value!, expected)?
     }
     return ir_append(region, end)
+}
+
+// Bare return and function fallthrough share the ordinary outgoing Move.
+func ir_empty_success(region: IrNode, origin: SyntaxNode, expected: SemanticType,
+        var owners: [IrNode], var value: IrNode?) -> Result<unit> {
+    let function = region.function.get_parent()!
+    let success = semantic_result_value(expected)
+    if success != null {
+        // Unit uniquely selects Ok in the ordinary enum injection that follows.
+        let empty = IrNode(function, IrKind.Constant, IrRole.None, IrResult.Value, success!, origin)
+        ir_append(region, empty)?
+        value = empty
+        return Result<unit>.Ok(())
+    }
+    let owner = expected.class_symbol.get_child()!
+    let field = owner.member_scope.get_child()!.fields.get_at(0u64)
+    let handle = IrNode(function, IrKind.NullHandle, IrRole.None, IrResult.Value, field.semantic_type!, origin)
+    ir_complete(region, handle, owners)?
+    // Even a null counted handle is an owning input to the record.
+    let record = IrNode(function, IrKind.NewStruct, IrRole.None, IrResult.Value, expected, origin)
+    ir_operand(record, handle)?
+    ir_transfer_inputs(region, record)?
+    // Already in physical order: there is no source initializer to arrange.
+    ir_complete(region, record, owners)?
+    value = record
+    return Result<unit>.Ok(())
+}
+
+// Secure the outgoing owner before releasing anything it could depend on.
+func ir_return_value(region: IrNode, node: SyntaxNode, declaration: SemanticSymbol,
+        var owners: [IrNode], var value: IrNode?) -> Result<unit> {
+    ir_wrap(region, declaration.semantic_type!, value, owners)?
+    if semantic_owned_contents(declaration.semantic_type!) {
+        ir_protect(region, value, owners)?
+        if declaration.kind is Field && value!.result is Address {
+            ir_stage_copy(region, value!, node, owners)?
+            value = region.children.get_last()!
+        }
+        ir_move(region, value!, node)?
+        value = region.children.get_last()!
+    }
+    ir_cleanup(region, owners, 0u64, node)?
+    ir_end(region, node, IrKind.Return, value, declaration.semantic_type!)?
+    return Result<unit>.Ok(())
+}
+
+// Variant names are contractual; payload names are not.
+func ir_result_variant(selected: SemanticType, name: Sym) -> SemanticSymbol {
+    let owner = selected.class_symbol.get_child()!
+    return owner.member_scope.get_child()!.symbols.get(name)!
+}
+
+func ir_result_payload(region: IrNode, origin: SyntaxNode, subject: IrNode,
+        variant: SemanticSymbol, var owners: [IrNode]) -> Result<unit> {
+    let field = variant.member_scope.get_child()!.fields.get_at(0u64)
+    let payload = IrNode(region.function.get_parent()!, IrKind.EnumPayload,
+        IrRole.None, IrResult.Value, field.semantic_type, origin)
+    ir_select(payload, field)?
+    ir_operand(payload, subject)?
+    return ir_complete(region, payload, owners)
+}
+
+// The operand is already evaluated. Only the successful edge rejoins.
+func ir_propagate(region: IrNode, node: SyntaxNode, declaration: SemanticSymbol,
+        var owners: [IrNode], var value: IrNode?) -> Result<unit> {
+    let function = region.function.get_parent()!
+    let subject: IrNode = value!
+    let actual = subject.semantic_type.get_parent()!
+    let selected = node.fact!.semantic_type
+    let boolean = canonical_type(actual.table.get_parent()!, ScalarKind.Bool)
+    let status = semantic_status(actual)
+    if status {
+        let owner = actual.class_symbol.get_child()!
+        let field = owner.member_scope.get_child()!.fields.get_at(0u64)
+        let address = IrNode(function, IrKind.SelectStruct, IrRole.None, IrResult.Address, field.semantic_type, node)
+        ir_select(address, field)?
+        ir_operand(address, subject)?
+        ir_append(region, address)?
+        // No intervening operation can release the handle before comparison.
+        ir_load(region, node, address)?
+        let handle = region.children.get_last()!
+        let empty = IrNode(function, IrKind.NullHandle, IrRole.None, IrResult.Value, field.semantic_type, node)
+        ir_complete(region, empty, owners)?
+        let equal = IrNode(function, IrKind.Binary, IrRole.None, IrResult.Value, boolean, node)
+        equal.operation = IrOperator.Equal
+        ir_operand(equal, handle)?
+        ir_operand(equal, empty)?
+        ir_append(region, equal)?
+    } else {
+        let test = IrNode(function, IrKind.EnumIs, IrRole.None, IrResult.Value, boolean, node)
+        ir_select(test, ir_result_variant(actual, std.sym("Ok")))?
+        ir_operand(test, subject)?
+        ir_append(region, test)?
+    }
+    let depth = len(owners)
+    let choice = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, selected, node)
+    ir_operand(choice, region.children.get_last()!)?
+    ir_append(region, choice)?
+    let success = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, node)
+    let failure = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, node)
+    ir_append(choice, success)?
+    ir_append(choice, failure)?
+    if status {
+        let unit_value = IrNode(function, IrKind.Constant, IrRole.None, IrResult.Value, selected, node)
+        ir_append(success, unit_value)?
+    } else {
+        ir_result_payload(success, node, subject, ir_result_variant(actual, std.sym("Ok")), owners)?
+    }
+    ir_yield(success, node, success.children.get_last(), selected, owners, depth)?
+    if status {
+        ir_stage_copy(failure, subject, node, owners)?
+    } else {
+        ir_result_payload(failure, node, subject, ir_result_variant(actual, std.sym("Err")), owners)?
+    }
+    value = failure.children.get_last()
+    let expected = declaration.semantic_type!
+    if !semantic_status(expected) {
+        // Result<Status> has two compatible variants. Failure always selects Err.
+        ir_inject_variant(failure, expected, ir_result_variant(expected, std.sym("Err")), value, owners)?
+    }
+    ir_return_value(failure, node, declaration, owners, value)?
+    owners.truncate(depth)
+    if ir_owner(choice) {
+        owners.push(choice)
+    }
+    value = choice
+    return Result<unit>.Ok(())
 }

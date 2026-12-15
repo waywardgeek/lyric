@@ -164,7 +164,7 @@ func semantic_file_available(source: SourceFile, owner: SourceFile) -> bool {
     }
     let module = owner.resident.get_parent()
     return (module != null &&
-        (source.resident.get_parent() == module || source_imports(source, module!)))
+        (module!.library || source.resident.get_parent() == module || source_imports(source, module!)))
 }
 
 func scope_lookup_at(source: SourceFile?, scope: SemanticScope, name: Sym, offset: u64) -> SemanticSymbol? {
@@ -194,6 +194,21 @@ func scope_lookup_at(source: SourceFile?, scope: SemanticScope, name: Sym, offse
             }
         }
         current = current!.lexical_parent.get_parent()
+    }
+    if source != null {
+        return semantic_standard(scope.analysis.get_parent()!, source!, name)
+    }
+    return null
+}
+
+// Only the root package exports unqualified names. Return its actual binding.
+func semantic_standard(analysis: SemanticAnalysis, source: SourceFile, name: Sym) -> SemanticSymbol? {
+    let root = analysis.packages.get(std.sym("std"))
+    if root != null && root != source.logical_package.get_parent() {
+        let symbol = root!.declarations.get_child()!.symbols.get(name)
+        if symbol != null && semantic_accessible(source, symbol!) {
+            return symbol
+        }
     }
     return null
 }

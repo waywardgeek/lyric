@@ -8,7 +8,7 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 PREFIX = """
-class Node { count:i32; func Node(self) { self.count=7 } }
+class Node { items:[i32]; func Node(self) { self.items=[7] } }
 var root:Node?
 func remove() { root!.destroy(); root=null }
 value class Releaser {
@@ -24,10 +24,10 @@ func finish_on_failure(state:Status) -> Status {
 CASES = []
 for stale in (False, True):
     call = 'let _=finish_on_failure(Status.error(StatusCode.NotFound, "missing"))'
-    operations = call + '\nvalue=9' if stale else 'value=9\n' + call
+    operations = call + '\nvalue=[9]' if stale else 'value=[9]\n' + call
     CASES.append((
         "propagation-cleanup-" + ("stale" if stale else "last-use"),
-        PREFIX + 'func use() { root=Node(); let value=ref root!.count;\n'
+        PREFIX + 'func use() { root=Node(); let value=root!.items;\n'
         + operations + '\n}',
         runner.INVALID if stale else None,
     ))

@@ -16,9 +16,9 @@ if len(sys.argv) != 2:
 
 compiler = [sys.argv[1]]
 cc = shlex.split(os.environ.get('CC', 'cc'))
-source_text = '''enum Result<T> { Ok(value: T); Error }
+source_text = '''enum TaggedCopy<T> { Ok(value: T); Error }
 func demonstrate() {
-    var original: Result<([u8], bool)> = Ok(("abc", true))
+    var original: TaggedCopy<([u8], bool)> = Ok(("abc", true))
     let saved = original
     original = Error
     match saved {

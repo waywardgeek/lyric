@@ -26,6 +26,7 @@ func SourceFile.SourceFile(self, parent: Compilation, path: string) {
 
 func SourceModule.SourceModule(self, parent: Compilation, directory: string) {
     self.directory = copy directory
+    self.library = false
     source_retire_analysis(parent)
     parent.modules.append(self)
 }
@@ -382,15 +383,19 @@ ffi func source_kind(path: [u8]) -> i32 {
 
 // Publish before visiting: even a cycle back to a single-file root finds
 // the original module, never a request to enumerate its neighbors.
-func source_admit(program: Compilation, work: ModuleDiscovery, directory: [u8]) -> SourceModule? {
+func source_admit(program: Compilation, work: ModuleDiscovery, directory: [u8], library: bool) -> SourceModule? {
     if len(directory) == 0u64 {
         return null
     }
     let existing = work.directories.get(directory)
     if existing != null {
+        if existing!.library != library {
+            return null
+        }
         return existing
     }
     let admitted = SourceModule(program, directory)
+    admitted.library = library
     if !work.directories.try_insert(admitted, directory) {
         return null
     }
@@ -427,7 +432,7 @@ func source_visit(work: ModuleDiscovery, root: [u8], owner: SourceModule, path: 
                 index += 1u64
             }
             let directory = source_path(root, source.tokens.get_at(index).value)
-            let target = source_admit(program, work, directory)
+            let target = source_admit(program, work, directory, owner.library)
             if target == null {
                 return source_result(4u32)
             }
@@ -520,19 +525,21 @@ func source_directory(work: ModuleDiscovery, root: [u8], owner: SourceModule) ->
     return source_result(0u32)
 }
 
-func source_discover(program: Compilation, work: ModuleDiscovery, input: [u8]) -> Diagnostic {
+func source_discover(program: Compilation, work: ModuleDiscovery, input: [u8], library: bool) -> Diagnostic {
     let path = source_absolute(input)
     let kind = source_kind(path)
-    if kind < 0 {
+    if kind < 0 || (library && kind == 0) {
         return source_result(4u32)
     }
     var root = copy path
     if kind == 0 {
         source_parent(root)
     }
-    var cursor = source_admit(program, work, root)
+    var cursor = source_admit(program, work, root, library)
     if cursor == null {
-        return source_result(4u32)
+        var conflict = source_result(4u32)
+        conflict.path = copy root
+        return conflict
     }
     if kind == 0 {
         let result = source_visit(work, root, cursor!, path)
@@ -544,22 +551,43 @@ func source_discover(program: Compilation, work: ModuleDiscovery, input: [u8]) -
     // The owning list doubles as a FIFO. Visit before reading the successor:
     // an import in the last file can extend the list.
     while cursor != null {
-        let result = source_directory(work, root, cursor!)
+        var result = source_directory(work, root, cursor!)
         if result.code != 0u32 {
+            if len(result.path) == 0 {
+                result.path = copy cursor!.directory
+            }
             return result
         }
         cursor = cursor!.program.get_next()
     }
-    program.directory_input = kind != 0
+    if !library {
+        program.directory_input = kind != 0
+    }
     return source_result(0u32)
 }
 
 func load_program(program: Compilation, input: [u8]) -> Diagnostic {
+    return source_load_roots(program, input, false, "")
+}
+
+func load_with_library(program: Compilation, input: [u8], directory: [u8]) -> Diagnostic {
+    return source_load_roots(program, input, true, directory)
+}
+
+func source_load_roots(program: Compilation, input: [u8],
+                       include_library: bool, directory: [u8]) -> Diagnostic {
     if program.source_files.get_first() != null || program.modules.get_first() != null {
         return source_result(4u32)
     }
     let work = ModuleDiscovery()
-    let result = source_discover(program, work, input)
+    // Share directory identity, not the import root or the queue cursor.
+    var result = source_result(0u32)
+    if include_library {
+        result = source_discover(program, work, directory, true)
+    }
+    if result.code == 0u32 {
+        result = source_discover(program, work, input, false)
+    }
     work.destroy()
     if result.code != 0u32 {
         while program.source_files.get_first() != null {

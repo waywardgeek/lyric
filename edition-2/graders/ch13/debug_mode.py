@@ -128,7 +128,11 @@ def main(*, columns=False):
                     # Exercise the real generated helpers independently of source
                     # effect restrictions and mandatory IR ownership simplification.
                     # This is runtime instrumentation, not a source-language pass.
-                    pattern = r"static ly_unit f\d+\((ly_c\d+) (t\d+), ly_site site\) \{"
+                    # Library classes can also have destruction bodies. Select
+                    # the type allocated by the fixture, not by declaration order.
+                    sites = re.findall(r'= (ly_c\d+)_new\(.*case\.ly', text)
+                    assert len(sites) == 1, sites
+                    pattern = rf"static ly_unit f\d+\(({sites[0]}) (t\d+), ly_site site\) \{{"
                     matches = list(re.finditer(pattern, text))
                     assert len(matches) == 1, "expected one Box destruction body"
                     match = matches[0]
@@ -155,10 +159,13 @@ def main(*, columns=False):
                         if broken:
                             # A deliberate defect must be detected before retain;
                             # never execute an uncontrolled recursive destruction.
-                            checked, removed = re.subn(
+                            start = checked.index(f'static void {name}_release({name} *holder, ly_site site) {{')
+                            end = checked.index('\n}', start)
+                            release, removed = re.subn(
                                 r'(?m)^(    if \(--(.+)\) return;)\n    \2 = 1;$',
-                                r'\1', checked)
+                                r'\1', checked[start:end])
                             assert removed == 1
+                            checked = checked[:start] + release + checked[end:]
                         c_source.write_text(checked)
                         for optimization in ("-O0", "-O2"):
                             built = run(shlex.split(os.environ.get("CC", "clang")) +

@@ -20,4 +20,7 @@ mkdir -p "$OUT"
 "$CC" -std=c11 "-O$OPT" -Wall -Wextra -Werror -c "$ROOT/src/native.c" -o "$OUT/native.o"
 "$CC" -std=c11 "-O$OPT" -I "$OUT" "$OUT/compiler.o" "$OUT/native.o" \
     "$BOOT_DIR/stdlib/native/files.c" "$BOOT_DIR/stdlib/native/directories.c" -lm -o "$OUT/lyric"
+# Deploy only the library slice understood by this compiler.
+mkdir -p "$OUT/stdlib"
+cp "$BOOT_DIR/stdlib/errors.ly" "$OUT/stdlib/errors.ly"
 printf '%s\n' "$OUT/lyric"

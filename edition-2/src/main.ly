@@ -288,7 +288,28 @@ func report_analysis(analysis: SemanticAnalysis, fallback: [u8]) {
 // Only semantic modes discover imports. IR inspection does not require an entry.
 ffi func compile_input(compilation: Compilation, path: [u8], library_mode: bool,
     ir_mode: bool, emit_mode: bool, native_mode: bool, destination: [u8]) -> bool {
-    let loaded = load_program(compilation, path)
+    var library: [u8] = []
+    var count = 0i64
+    while count == 0i64 {
+        library.resize(len(library) * 2 + 256)
+        count = host_executable(ref library)
+    }
+    if count > 0i64 {
+        library.truncate(count as u64)
+        while len(library) > 0 && library[len(library) - 1] != 47u8 {
+            library.truncate(len(library) - 1)
+        }
+        for byte in "stdlib" {
+            library.push(byte)
+        }
+        library.push(0u8)
+    }
+    if count < 0i64 || host_path_kind(library) != 1 {
+        let written = write_bytes(2u32, "error LYC007: Standard library directory is missing beside the compiler.\n")
+        return false
+    }
+    library.truncate(len(library) - 1)
+    let loaded = load_with_library(compilation, path, library)
     if loaded.code != 0u32 {
         report_input(loaded)
         return false

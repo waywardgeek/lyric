@@ -19,37 +19,37 @@ CASES = [
 struct Report { status: Status }
 func main() {
     let report = Report { status: Status.error(StatusCode.NotFound, "field") }
-    assert(!(const ref report.status).is_ok())
-    assert((const ref report.status).code() is StatusCode.NotFound)
-    println((const ref report.status).message())
+    assert(!report.status.is_ok())
+    assert(report.status.code() is StatusCode.NotFound)
+    println(report.status.message())
 }
 ''', b"field\n"),
     ("qualified-static-status-methods", '''
 func main() {
     let success = std.Status.ok()
-    assert((const ref success).is_ok())
+    assert(success.is_ok())
     let local_success = Status.ok()
-    assert((const ref local_success).is_ok())
+    assert(local_success.is_ok())
     let qualified_success = std.Status.ok()
-    assert((const ref qualified_success).is_ok())
+    assert(qualified_success.is_ok())
     let failure = std.Status.error(StatusCode.NotFound, "qualified")
-    assert((const ref failure).code() is StatusCode.NotFound)
-    println((const ref failure).message())
+    assert(failure.code() is StatusCode.NotFound)
+    println(failure.message())
 }
 ''', b"qualified\n"),
     ("status-copy-and-message-independence", '''
 func main() {
     let success = Status.ok()
-    assert((const ref success).is_ok())
-    assert((const ref success).code() is StatusCode.Ok)
+    assert(success.is_ok())
+    assert(success.code() is StatusCode.Ok)
     let failure = Status.error(StatusCode.NotFound, "missing")
     let copied = copy failure
-    assert(!(const ref copied).is_ok())
-    assert((const ref copied).code() is StatusCode.NotFound)
-    var message = (const ref copied).message()
+    assert(!copied.is_ok())
+    assert(copied.code() is StatusCode.NotFound)
+    var message = copied.message()
     message[0u64] = 88u8
     println(message)
-    println((const ref failure).message())
+    println(failure.message())
 }
 ''', b"Xissing\nmissing\n"),
     ("ordinary-result-values", '''
@@ -73,7 +73,7 @@ func main() {
     }
     match failed() {
         Ok(value) => { assert(false) }
-        Err(error) => { println((const ref error).message()) }
+        Err(error) => { println(error.message()) }
     }
 }
 ''', b"done\nbad input\n"),
