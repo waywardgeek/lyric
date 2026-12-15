@@ -149,7 +149,11 @@ func semantic_pattern(analysis: SemanticAnalysis, source: SourceFile, scope: Sem
 func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<unit> {
     let target: SyntaxNode = node.children.get_first()!
+    var found: SemanticSymbol? = null
     if target.kind is SyntaxKind.Member {
+        semantic_global_member(analysis, source, scope, target, found)?
+    }
+    if target.kind is SyntaxKind.Member && found == null {
         if !semantic_text(source, node, "=") {
             return Result<unit>.Err(semantic_unsupported(analysis, source, node))
         }
@@ -180,7 +184,7 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
         semantic_require_type(analysis, source, operand, selected.semantic_type, value.semantic_type)?
         return Result<unit>.Ok(())
     }
-    if !(target.kind is SyntaxKind.Name) {
+    if found == null && !(target.kind is SyntaxKind.Name) {
         return Result<unit>.Err(semantic_unsupported(analysis, source, node))
     }
     // Sharing numeric lowering must not enable later assignment operators.
@@ -195,14 +199,16 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_unsupported(analysis, source, node))
     }
     let name = semantic_name(source, target)
-    let found = scope_lookup_at(source, scope, name, target.span.start.offset)
+    if found == null {
+        found = scope_lookup_at(source, scope, name, target.span.start.offset)
+    }
     if found == null {
         let spelling = name.get_name()
         return Result<unit>.Err(semantic_error(analysis, source,
             semantic_position(source, target), 301u32, f"Unknown name '{spelling}'."))
     }
     let symbol = found!
-    if !((symbol.kind is SymbolKind.Local) || (symbol.kind is SymbolKind.Parameter)) {
+    if !(symbol.kind is SymbolKind.Local || symbol.kind is SymbolKind.Parameter || symbol.kind is SymbolKind.Global) {
         return Result<unit>.Err(semantic_unsupported(analysis, source, target))
     }
     let single_assignment = semantic_single_assignment(symbol) || semantic_match_slot(symbol)
@@ -240,6 +246,12 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
         semantic_require_type(analysis, source, value, symbol.semantic_type!, result.semantic_type)?
     } else {
         semantic_require_type(analysis, source, value, symbol.semantic_type!, fact.semantic_type)?
+        if (symbol.kind is SymbolKind.Global && semantic_aggregate(fact.semantic_type.kind) &&
+            !semantic_transferable(source, semantic_unwrap(value))) {
+            return Result<unit>.Err(semantic_error(analysis, source,
+                semantic_position(source, value), 306u32,
+                "Existing aggregate storage requires explicit 'copy'."))
+        }
     }
     // Resolution of a destination is not a read or a store. Publish assignment
     // only after checking RHS, so `x = x` cannot initialize an unreadable x.
@@ -955,12 +967,7 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
                     semantic_require_type(analysis, source, value!, return_type, fact.semantic_type)?
                     if semantic_aggregate(return_type.kind) {
                         let returned = semantic_unwrap(value!)
-                        var transferable = semantic_fresh_aggregate(source, returned)
-                        if returned.kind is SyntaxKind.Name {
-                            let symbol = returned.binding.get_child()!.symbol.get_parent()!
-                            transferable = symbol.owns_aggregate
-                        }
-                        if !transferable {
+                        if !semantic_transferable(source, returned) {
                             return Result<bool>.Err(semantic_unsupported(analysis, source, returned))
                         }
                     }
@@ -1352,4 +1359,14 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
         pending = instance.discovery.get_next()
     }
     return semantic_instance_layouts(analysis)
+}
+
+// Both returns and global assignments need ownership. For a checked,
+// ungrouped name the binding distinguishes an owner from a writable borrow.
+func semantic_transferable(source: SourceFile, value: SyntaxNode) -> bool {
+    if value.kind is SyntaxKind.Name {
+        let symbol = value.binding.get_child()!.symbol.get_parent()!
+        return symbol.owns_aggregate
+    }
+    return semantic_fresh_aggregate(source, value)
 }

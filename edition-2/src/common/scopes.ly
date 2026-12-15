@@ -60,7 +60,7 @@ class SemanticScope {
     func SemanticScope(self, analysis: SemanticAnalysis, parent: SemanticScope?, owner: SemanticSymbol?)
 }
 
-enum SymbolKind { Type; Template; Interface; Participant; Namespace; Function; Parameter; Local; Class; Struct; Enum; EnumTemplate; Variant; Field; }
+enum SymbolKind { Type; Template; Interface; Participant; Namespace; Function; Parameter; Local; Global; Class; Struct; Enum; EnumTemplate; Variant; Field; }
 
 // Access to selected storage is independent of binding mutability and ownership.
 // Reference aliases remain fixed to that storage for their entire lifetime.
@@ -136,6 +136,10 @@ class SemanticSymbol {
     // projections never become owners merely because the binding is writable.
     // Parameters remain nonowning; fresh results and empty local slots own.
     owns_aggregate: bool
+    // Temporary lifetime extension: destination under examination in one local walk.
+    backing_focus: bool
+    // Completed a focused walk in this function; reset even on error.
+    backing_checked: bool
     definitely_assigned: bool
     possibly_assigned: bool
     // Temporary extension for nested conditional checking. Empty outside the

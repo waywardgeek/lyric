@@ -49,7 +49,7 @@ handling. Here, the entry function makes those choices through ordinary calls.
 
 ## Declare storage, not startup work
 
-Extend both the PEG and the handwritten parser. Keep local declarations unchanged.
+Keep the handwritten parser aligned with the parent PEG. Keep local declarations unchanged.
 At top level, accept `var`, one name, a colon, and a type; reject an equals clause.
 The resulting `Global` syntax has a name and annotation, plus visibility when
 present, but no initializer child. Update tree fixtures as well as recognition
@@ -62,18 +62,26 @@ hide a broken expression parser.
 
 During declaration collection, attach a global symbol through the existing package
 scope operations and ordinary collision checks. Keep any collection worklist local;
-do not create a second persistent global-name registry. Once aggregate declarations
-are collected, resolve the annotation in its declaration scope and check the
-resolved type's defaultability. That scope preserves the defining file's imports
-and aliases. Enable nominal aggregate types at the type-reader boundary: primitive
+do not create a second persistent global-name registry. A name can be visible before its type is ready.
+For example, `var a: typeof(b)` can precede `var b: i32`. A type query does
+not read the value of `b`, but it still needs the annotation. After checking
+visibility, use `semantic_global_type` for both bare and qualified globals.
+Follow the symbol to its own file and scope, not the referring file's aliases.
+Reuse the signature states: resolve Pending on demand, diagnose reentry into
+Active with LYC345 at the annotation, and reuse Complete. Restore Pending
+before propagating a failed resolution. Provisional hints may still be absent.
+
+Finish any pending annotations in the declaration pass. Check defaultability
+only after collecting aggregate members: an incomplete struct can look empty
+and wrongly pass even though it will contain a required handle. Enable nominal aggregate types at the type-reader boundary: primitive
 success alone would otherwise conceal missing struct and enum admission.
 
 ## One predicate for inert defaults
 
-Use `SemanticTypes.HasDefaultValue` for both global admission and array default
+Use `semantic_has_default` for both global admission and array default
 growth. There must not be a special globals-only definition of a valid value.
 
-Walk inline stored components with a visited set. Scalars and nullable handles
+Walk inline stored components with the `query_types` worklist marking canonical types. Scalars and nullable handles
 terminate successfully. Arrays also terminate successfully: their default is an
 empty descriptor, so no element is being constructed. Tuples recurse through their
 components. Structs recurse through stored fields and reject storage-borrow fields.
@@ -81,7 +89,7 @@ For a named enum, inspect only the ordinal-zero variant's fields. A nondefaultab
 inactive variant does not prevent that enum's default. Anonymous unions have no
 selected default alternative; source ordering must not secretly choose one.
 
-The visited set bounds traversal of the type graph; it does not replace finite
+The visited mark bounds traversal of the type graph; it does not replace finite
 layout validation. Likewise, defaultability does not broaden array element-storage
 admission. A test can use an already admitted tuple-wrapped enum without claiming
 that direct enum arrays have become supported.
@@ -93,20 +101,21 @@ marker: explicit construction prints once, while growth and regrowth print nothi
 
 ## Cleanup-empty is not a source default
 
-Keep `_empty()` and `_default()` distinct in generated C. A moved-from enum holder
+Keep cleanup-empty storage and `_default()` distinct in generated C. A moved-from enum holder
 can have an invalid tag that makes dropping it harmless. That holder is not a valid
 observable default enum. Reusing it as one would expose invalid language state.
 
-Emit `_default()` prototypes for defaultable aggregates. `DefaultExpression`
+Emit `_default()` prototypes for defaultable aggregates. `emission_default`
 selects the proper scalar, nullable, empty-array, or aggregate expression.
-`AggregateDefault` starts from cleanup-safe storage, initializes recursive
+The generated record helper starts from cleanup-safe storage, initializes recursive
 components, and publishes an enum's ordinal-zero tag after its payload is ready.
 These helpers execute no user field-initializer expressions.
 
-Runtime-debug deliberately retains its existing never-reused identity scheme and
-nonzero null sentinel. The language default is null; its debug bytes need not be
-zero. Do not redesign debug handles to simplify initialization. Production pointer
-null and SoA zero handles already have their established representations.
+The native emitter uses zero for `NullHandle` and tests for zero on unwrap,
+including in debug mode. Follow that representation, not the historical C#
+debug sentinel. For an enum, zero is instead the cleanup-only tag. Initialize
+`payload.v1` before setting `tag` to one. Even a record with no managed fields
+can need a default helper: the first variant must be observable.
 
 Array growth uses the same default expression before publishing the new length.
 Only newly live elements need initialization. Reserve creates capacity, not values;
@@ -150,10 +159,55 @@ moved payload, but their validity now depends on the destination owner's lifetim
 replacing that global can invalidate them. Revalidate those aliases using the
 existing lifetime rules.
 
-This relocates the continuing-flow part of Chapter 26's accepted transfer lesson.
-At chapter entry, relocate its applicable existing global-transfer and availability
-checks with the teaching; do not add a separate test campaign or leave the later
-chapter's old introduction as a contradictory construction prerequisite.
+Consider three different uses of the same name:
+
+```lyric
+var saved: [[i32]]
+func keep() {
+    let path = [[4i32]]
+    let view = path
+    let row = path[0]
+    saved = (path)
+    path = [[9i32]]
+    assert(row[0] == 4i32)
+}
+```
+
+`semantic_transferable` looks through the parentheses. It finds a whole
+local owner, not a borrow. In `FinishStore` select that holder directly for
+the move. Staging a copy first would also produce a move in the IR, but
+would allocate another backing. `saved = copy path` explicitly requests that
+expense and leaves `path` readable.
+
+1. Before the second assignment, reading `path` would be LYC307. A whole
+   store may select an unavailable destination but must check its right side
+   normally: `path = copy path` cannot restore it. Check arguments, indexed
+   places and a second transfer too. A declaration inside a loop starts fresh
+   each time it executes; an outer declaration does not.
+2. `view` borrowed the local descriptor. Invalidate that depth-zero selection
+   at Move, even if a later store restores `path`. Using `view` then is LYC326.
+   Ordinary replacement alone does not end the descriptor's lifetime.
+3. `row` crossed into backing storage. Its address hasn't changed. Replacing
+   `path` after transfer leaves it alone. Replacing `saved` before the assertion
+   would make the use stale, even if the replacement happens inside a helper.
+
+Keep the original operand path for depth. For an evaluated selection also
+track whether the local or the global under examination may own the backing.
+Start at the first index or traversal range; derived addresses inherit those
+facts. Transfer local dependence at Store **after** invalidating the old global
+contents, or that invalidation will kill the incoming row. Join possibilities
+with OR in the existing storage frames and converge on backedges. Check deferred
+call obligations against the current owner before applying the call's effects.
+
+`ir_local_storage` runs one walk per distinct transfer destination when the
+function can select interior storage. This trades repeated walks for two flags
+per selection rather than copying target lists at each join. Mark the active
+and completed destinations separately on their symbols; clear both on every
+exit, including errors. Without a transfer or interior selection, one walk
+suffices. Arena order can establish that an operation exists, never when it
+executes. Only the structured walk supplies that order.
+
+## Qualification and output
 
 Package qualification is syntax, not a runtime receiver. Resolve `package.name`
 through Chapter 18's access resolver before ordinary field checking. A recognized
@@ -162,10 +216,10 @@ Apply that distinction consistently in checking, provisional type hints, lowerin
 and lifetime storage selection. Bare-name support alone misses qualified writes
 and nullable comparisons whose expected type comes from a global field.
 
-Collect canonical global declarations during the emitter's existing source walk,
+Use `emission_globals` to walk source declarations in order,
 including unused globals. Include their types in aggregate layout/helper discovery.
 Emit one private C storage variable per binding and initialize it with
-`DefaultExpression` before invoking the Lyric entry function. This is inert setup,
+`emission_default` before invoking the Lyric entry function. This is inert setup,
 not an ordering contract for user initialization expressions.
 
 The emitter distinguishes a raw pointer name from its dereferenced storage
@@ -185,6 +239,9 @@ keeps an unmapped global root unchanged; it must not reconstruct it from a name 
 map it to an unrelated argument. The existing fixed-point process propagates these
 effects through forwarded and recursive calls.
 
+A symbol can have several address nodes even in one function. Follow its
+`ir_users` within that function rather than invalidating only one address.
+
 Mutation summaries alone are insufficient. A helper may accept a reference parameter,
 replace a global, and then use the parameter. Within that helper, the two roots may
 or may not alias. Preserve a deferred alias obligation for formal/global pairs at
@@ -196,15 +253,15 @@ For example, this helper replaces the global before using its reference paramete
 
 ```lyric
 var values:[i32]
-func inspect(element:ref i32) {
+func inspect(var element:i32) {
     values = [9i32]
     assert(element == 4i32)
 }
 ```
 
-A caller with `var local = 4i32` can call `inspect(ref local)`: replacing `values`
+A caller with `var local = 4i32` can call `inspect(local)`: replacing `values`
 does not invalidate `local`. But after `values = [4i32]`, a call to
-`inspect(ref values[0u64])` must be rejected. The reference selects the old array's
+`inspect(values[0u64])` must be rejected. The reference selects the old array's
 actual element before the call; replacing the global drops that backing storage.
 The helper's later read cannot be repaired by finding a new element at the same
 index. Its deferred obligation becomes a concrete conflict when the argument is
@@ -213,7 +270,12 @@ aliasing rejection, so a blanket prohibition cannot pass as the solution.
 
 Do not turn these rules into a ban on mutation while any reference exists. Last
 possible use remains the boundary. A borrow consumed before replacement or destruction
-can be valid. Negative safety graders compile only and require the intended located
+can be valid. Use the operand's origin for the location, falling back to the operation's
+origin. Pair it with `semantic_site_source` using the implementation file
+as fallback. A separate contract can be in a different file; its path with
+the body's line number may not even name an existing line.
+
+Negative safety graders compile only and require the intended located
 `LYC326`; a crash, parser error, or unrelated rejection proves nothing about lifetime.
 
 ## Program lifetime is explicit
@@ -237,9 +299,7 @@ at process exit does not promise application-level buffered-output flushing.
 
 The Chapter 19 grader inventory is `graders/ch18/README.md`; it records commands,
 mode options, comparison contracts, and retained cases. The implementation must pass
-those checks and the applicable retained checks from earlier chapters. In the
-original Edition 1 recipe, `make test` covered through Chapter 15; the Chapter 17
-and 17 commands were separate.
+those checks and the applicable retained checks from earlier chapters.
 
 Chapter 10's four historical blanket struct-default rejections are chapter-only.
 Its `array_defaults.py --chapter-only` command preserves that earlier milestone;
@@ -252,85 +312,28 @@ global address lowering/emission, and lifetime propagation described above. Keep
 the same canonical symbol through unqualified and qualified access. Include the
 validator contract, not just a working C example.
 
-The following is the historical Edition 1 command recipe, not an executable
-Lyric-candidate setup instruction. At chapter entry, align invocation and the
-real-component IR adapter with the accepted Lyric predecessor while preserving the
-existing cases and comparison contracts. The original recipe used an installed
-.NET 10 SDK, already-restored offline assets, `cc`, Node, and local Peggy dependencies;
-`--no-restore` did not supply missing assets. Do not download dependencies silently.
+Follow the [native grader commands](../graders/ch18/README.md) for each
+compiler build. In the disposable IR observer, validate a real program, then
+remove the global link, substitute a function symbol and mismatch the type
+in separate trials. Detach before trying a foreign symbol: an occupied
+endpoint could otherwise mask the missing analysis check. Use two analyses
+sharing canonical types, check both endpoints after refusal, restore the
+original link and validate again. Python compares the six observations.
 
-```sh
-set -eu
-DOTNET=/path/to/dotnet
-for configuration in Debug Release; do
-    "$DOTNET" build compiler/Lyric.csproj -c \
-        "$configuration" --no-restore --nologo --tl:off
-done
-for config in Debug Release; do
-    assembly="compiler/bin/$config/net10.0/Lyric.dll"
-    python3 graders/ch03/recognition.py --fixtures \
-        graders/ch18/syntax.json -- "$DOTNET" "$assembly" || \
-        exit 1
-    python3 graders/ch03/trees.py "$DOTNET" "$assembly" || \
-        exit 1
-    python3 graders/ch03/recognition.py -- "$DOTNET" \
-        "$assembly" || exit 1
-    python3 graders/ch18/global_declarations.py "$DOTNET" \
-        "$assembly" || exit 1
-    python3 graders/ch18/global_modules.py "$DOTNET" \
-        "$assembly" || exit 1
-    python3 graders/ch18/global_safety.py "$DOTNET" \
-        "$assembly" || exit 1
-    for grader in defaults globals; do
-        python3 "graders/ch18/$grader.py" "$DOTNET" \
-            "$assembly" || exit 1
-        python3 "graders/ch18/$grader.py" --soa "$DOTNET" \
-            "$assembly" || exit 1
-        python3 "graders/ch18/$grader.py" --debug "$DOTNET" \
-            "$assembly" || exit 1
-        python3 "graders/ch18/$grader.py" --soa --debug \
-            "$DOTNET" "$assembly" || exit 1
-    done
-done
-python3 graders/ch18/global_ir.py --candidate-root . \
-    --dotnet "$DOTNET"
-DOTNET="$DOTNET" node tools/peg/test.mjs \
-    graders/ch18/syntax.json
-DOTNET="$DOTNET" node tools/peg/test.mjs \
-    graders/ch03/cases.json
-DOTNET="$DOTNET" node tools/peg/test.mjs
-```
-
-Each command must exit zero and report all its cases passing. Successful emitted-C
-cases require the published exact stdout, empty stderr, and exit zero at both C
-optimization levels. Runtime-negative default cases require the specified `LYR011`
-and exit one; compile-only borrow negatives require the specified located `LYC326`
-and empty stdout. The grader command itself succeeds only when those intended
-rejections occur. Crashes, unrelated errors, and arbitrary nonzero exits do not count.
-
-The original cumulative command was `make DOTNET="$DOTNET" PYTHON=python3 test`,
-followed by the retained Chapter 17 and 18 commands in their grader inventories.
-Their model/lifecycle and native CLI checks remain required when invocation is
-migrated; timing experiments are not substitutes. The applicable syntax and
-behavioral checks here are retained, not a temporary Chapter 19-only milestone.
-
-These historical commands describe the focused Chapter 19 checks, not a
-replacement for the retained prerequisite suite. Passing either group alone is
-insufficient. The original review, clarification-assisted reconstruction, and
-Bill's walkthrough acceptance are Edition 1 evidence; this revised Lyric teaching
-has not been executed or accepted.
+The transfer checks now live with this chapter. Distinguish execution from
+allocation evidence: compare named and grouped transfers to fresh storage,
+then check the extra allocation for explicit copy. Compile lifetime negatives
+only. The two default-growth traps instead execute initialized programs and
+require the specified LYR011. Neither kind of test passes on an arbitrary crash.
 
 ## Take it for a Spin
 
-This is the historical Edition 1 walkthrough. At chapter entry, align its
-candidate executable path with the Lyric build; the program and observations remain
-the same. The original Release apphost required the .NET 10 runtime and `cc`.
-`SDK_DIR` named the installed .NET directory. It used the candidate apphost, not an
-installed `lyric` command, and wrote only to a new disposable directory.
+From Edition 2, use an absolute path to your built native candidate and
+an available `cc`. Do not substitute an installed compiler.
 
 ```sh
-SDK_DIR=/path/to/your/dotnet-directory
-candidate="$PWD/compiler/bin/Release/net10.0/lyric"
+set -eu
+candidate=${compiler:?set compiler to the absolute candidate path}
 work=$(mktemp -d)
 cat > "$work/state.ly" <<'LYRIC'
 var total:i32
@@ -345,7 +348,7 @@ func main() {
     print("initialized seven\n")
 }
 LYRIC
-DOTNET_ROOT="$SDK_DIR" "$candidate" "$work/state.ly" -o "$work/state"
+"$candidate" "$work/state.ly" -o "$work/state"
 ```
 
 Compilation should exit successfully without output. It has not run the program.
@@ -371,8 +374,3 @@ Clean up only the directory created above:
 ```sh
 rm -rf "$work"
 ```
-
-This walkthrough was exercised against the original Edition 1 Release apphost
-with exact stdout, empty stderr, and successful exit checks. That demonstration
-and the subsequently recorded human acceptance do not establish execution or
-acceptance of this revised Lyric chapter.

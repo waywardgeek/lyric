@@ -47,10 +47,10 @@ func lifetime_schedule_callers(function: SemanticSymbol) {
     }
 }
 
-// A formal belongs to one function. A field or class can occur in many
+// A formal belongs to one function. A field, global or class can occur in many
 // functions, so look for those facts on the exporting body instead.
 func lifetime_effect(function: SemanticSymbol, storage_root: SemanticSymbol, depth: u64, cause: LifetimeCause) -> LifetimeEffect {
-    let shared = storage_root.kind is Class || storage_root.kind is Field
+    let shared = storage_root.kind is Class || storage_root.kind is Field || storage_root.kind is Global
     var current = storage_root.lifetime_effects.get_first()
     if shared { current = function.storage_effects.get_first() }
     while current != null {

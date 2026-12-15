@@ -13,7 +13,7 @@ func ir_traversal_range(node: IrNode) -> bool {
 func ir_storage_root(address: IrNode, var depth: u64) -> IrNode {
     var node = address
     while true {
-        if node.kind is SelectIndex || ir_traversal_range(node) {
+        if ir_crosses_backing(node) {
             depth += 1u64
         } else if !(node.kind is AddressOf || node.kind is SelectTuple || node.kind is SelectStruct || (node.kind is Borrow && node.operands.get_first() != null)) {
             return node
@@ -39,7 +39,7 @@ func ir_actual(call: IrNode, formal: SemanticSymbol) -> IrNode {
 func ir_track_selection(node: IrNode) {
     var level = 0u64
     let root = ir_storage_root(node, level)
-    if level != 0u64 || root.kind is SelectField {
+    if level != 0u64 || root.kind is SelectField || root.kind is Local {
         root.selections.append(node)
         node.storage_seen = true
     }
@@ -105,6 +105,8 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                     active: node.storage_active, incoming: node.storage_invalid, joined: false, backedge: false,
                     occupied: node.occupied, joined_occupied: false, back_occupied: false,
                     dead: node.object_dead, joined_dead: false, back_dead: false,
+                    local_backing: node.local_backing, joined_local_backing: false, back_local_backing: false,
+                    global_backing: node.global_backing, joined_global_backing: false, back_global_backing: false,
                     unavailable: node.unavailable, joined_unavailable: false, back_unavailable: false
                 })
             }
@@ -117,9 +119,13 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                     active: hit.active, incoming: node.storage_invalid || hit.joined, joined: false, backedge: false,
                     occupied: node.occupied || hit.joined_occupied, joined_occupied: false, back_occupied: false,
                     dead: node.object_dead || hit.joined_dead, joined_dead: false, back_dead: false,
+                    local_backing: node.local_backing || hit.joined_local_backing, joined_local_backing: false, back_local_backing: false,
+                    global_backing: node.global_backing || hit.joined_global_backing, joined_global_backing: false, back_global_backing: false,
                     unavailable: node.unavailable || hit.joined_unavailable, joined_unavailable: false, back_unavailable: false
                 }
                 node.object_dead = hit.joined_dead
+                node.local_backing = hit.joined_local_backing
+                node.global_backing = hit.joined_global_backing
                 node.unavailable = hit.joined_unavailable
                 node.occupied = hit.joined_occupied
                 node.storage_active = hit.active
@@ -127,6 +133,8 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
             }
             ElseArm => {
                 node.object_dead = node.storage_frames[index].dead
+                node.local_backing = node.storage_frames[index].local_backing
+                node.global_backing = node.storage_frames[index].global_backing
                 node.unavailable = node.storage_frames[index].unavailable
                 node.occupied = node.storage_frames[index].occupied
                 node.storage_active = node.storage_frames[index].active
@@ -134,12 +142,16 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
             }
             Join => {
                 if node.object_dead { node.storage_frames[index].joined_dead = true }
+                if node.local_backing { node.storage_frames[index].joined_local_backing = true }
+                if node.global_backing { node.storage_frames[index].joined_global_backing = true }
                 if node.unavailable { node.storage_frames[index].joined_unavailable = true }
                 if node.occupied { node.storage_frames[index].joined_occupied = true }
                 if node.storage_invalid { node.storage_frames[index].joined = true }
             }
             Backedge => {
                 if node.object_dead { node.storage_frames[index].back_dead = true }
+                if node.local_backing { node.storage_frames[index].back_local_backing = true }
+                if node.global_backing { node.storage_frames[index].back_global_backing = true }
                 if node.unavailable { node.storage_frames[index].back_unavailable = true }
                 if node.occupied { node.storage_frames[index].back_occupied = true }
                 if node.storage_invalid { node.storage_frames[index].backedge = true }
@@ -149,11 +161,21 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                     node.storage_frames[index].dead = true
                     changed = true
                 }
+                if node.storage_frames[index].back_local_backing && !node.storage_frames[index].local_backing {
+                    node.storage_frames[index].local_backing = true
+                    changed = true
+                }
+                if node.storage_frames[index].back_global_backing && !node.storage_frames[index].global_backing {
+                    node.storage_frames[index].global_backing = true
+                    changed = true
+                }
                 if node.storage_frames[index].back_unavailable && !node.storage_frames[index].unavailable {
                     node.storage_frames[index].unavailable = true
                     changed = true
                 }
                 node.object_dead = node.storage_frames[index].dead
+                node.local_backing = node.storage_frames[index].local_backing
+                node.global_backing = node.storage_frames[index].global_backing
                 node.unavailable = node.storage_frames[index].unavailable
                 if node.storage_frames[index].back_occupied && !node.storage_frames[index].occupied {
                     node.storage_frames[index].occupied = true
@@ -169,6 +191,8 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
             }
             Leave => {
                 node.object_dead = node.storage_frames[index].joined_dead
+                node.local_backing = node.storage_frames[index].joined_local_backing
+                node.global_backing = node.storage_frames[index].joined_global_backing
                 node.unavailable = node.storage_frames[index].joined_unavailable
                 node.occupied = node.storage_frames[index].joined_occupied
                 node.storage_active = node.storage_frames[index].active
@@ -184,6 +208,8 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
             }
             Clear => {
                 node.object_dead = false
+                node.local_backing = false
+                node.global_backing = false
                 node.unavailable = false
                 node.occupied = false
                 function.captures.remove(node)
@@ -203,7 +229,10 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
 func ir_require_path(focus: LifetimeEffect, address: IrNode, offset: u64) {
     var depth = offset
     let root = ir_storage_root(address, depth)
-    if root.kind is Borrow && root.symbol.get_parent() != focus.storage_root.get_parent() {
+    let changed = focus.storage_root.get_parent()!
+    // Only a formal can acquire a different root at the next call boundary.
+    if ((root.kind is Borrow || (root.kind is Global && changed.kind is Parameter)) &&
+        root.symbol.get_parent() != changed) {
         lifetime_require(focus, root.symbol.get_parent()!, depth)
     }
 }
@@ -221,7 +250,7 @@ func ir_mutation(function: IrFunction, address: IrNode, offset: u64,
             let slot = receiver.operands.get_first()!.definition.get_parent()!
             if slot == function.body.get_child()!.children.get_first() { return }
         }
-    } else if !(root.kind is Borrow) {
+    } else if !(root.kind is Borrow || root.kind is Global) {
         return
     }
     ir_export_mutation(function, root.symbol.get_parent()!, depth, LifetimeCause.Payload, focus, call, imported)
@@ -238,8 +267,14 @@ func ir_export_mutation(function: IrFunction, parameter: SemanticSymbol, depth: 
         var cursor = imported!.requirements.get_first()
         while cursor != null {
             let requirement: LifetimeRequirement = cursor!
-            let actual = ir_actual(call!, requirement.parameter.get_parent()!)
-            ir_require_path(focus!, actual, requirement.depth)
+            let used = requirement.parameter.get_parent()!
+            if used.kind is Global {
+                if parameter.kind is Parameter {
+                    lifetime_require(focus!, used, requirement.depth)
+                }
+            } else {
+                ir_require_path(focus!, ir_actual(call!, used), requirement.depth)
+            }
             cursor = requirement.effect.get_next()
         }
     }
@@ -253,26 +288,45 @@ func ir_effect_overlaps(call: IrNode, effect: LifetimeEffect) -> bool {
     let changed = effect.storage_root.get_parent()!
     var root: IrNode? = null
     var field: SemanticSymbol? = null
-    if changed.kind is Field {
+    if changed.kind is Field || changed.kind is Global {
         field = changed
     } else if !(changed.kind is Class) {
         root = ir_storage_root(ir_actual(call, changed), depth)
-        if root!.kind is SelectField { field = root!.symbol.get_parent() }
+        if root!.kind is SelectField || root!.kind is Global { field = root!.symbol.get_parent() }
     }
     while pending != null {
         let requirement: LifetimeRequirement = pending!
-        let used = ir_actual(call, requirement.parameter.get_parent()!)
-        var selected = requirement.depth
-        let origin = ir_storage_root(used, selected)
-        if changed.kind is Class {
-            if origin.kind is SelectField && (selected == 0u64 || effect.cause is Destruction) {
-                let member = origin.symbol.get_parent()!
-                if member.field_scope.get_parent()!.class_owner.get_parent() == changed { return true }
-            }
-        } else if selected > depth && (origin == root || (field != null && origin.symbol.get_parent() == field)) {
+        pending = requirement.effect.get_next()
+        let path = requirement.parameter.get_parent()!
+        if path.kind is Global {
+            if field == path && requirement.depth > depth { return true }
+        } else if ir_actual_overlaps(call, path, requirement.depth, root, field, depth, effect) {
             return true
         }
-        pending = requirement.effect.get_next()
+    }
+    return false
+}
+
+func ir_actual_overlaps(call: IrNode, path: SemanticSymbol, offset: u64, root: IrNode?,
+    field: SemanticSymbol?, depth: u64, effect: LifetimeEffect) -> bool {
+    let changed = effect.storage_root.get_parent()!
+    let used = ir_actual(call, path)
+    var selected = offset
+    let origin = ir_storage_root(used, selected)
+    if changed.kind is Class {
+        if origin.kind is SelectField && (selected == 0u64 || effect.cause is Destruction) {
+            let member = origin.symbol.get_parent()!
+            if member.field_scope.get_parent()!.class_owner.get_parent() == changed { return true }
+        }
+    } else if selected > depth {
+        if origin == root || (field != null && origin.symbol.get_parent() == field) {
+            return true
+        }
+        // A transfer preserves the address but changes which global can
+        // release its backing. Test this before applying the call's effects.
+        if used.global_backing && field != null && field!.backing_focus {
+            return true
+        }
     }
     return false
 }
@@ -318,7 +372,9 @@ func ir_storage_error(function: IrFunction, node: IrNode, slot: IrOperand?, acti
     if origin == null {
         return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing storage diagnostic origin"))
     }
-    let source = function.declaration.get_parent()!.declaring_source.get_parent()!
+    // The selected operand can belong to a separate body or inlined producer.
+    let body = semantic_body_source(function.declaration.get_parent()!)
+    let source = semantic_site_source(body, origin!)
     let analysis = function.program.get_parent()!.analysis.get_parent()!
     let position = semantic_position(source, origin!)
     if active {
@@ -332,15 +388,30 @@ func ir_storage_error(function: IrFunction, node: IrNode, slot: IrOperand?, acti
 func ir_invalidate(address: IrNode, offset: u64) -> bool {
     var depth = offset
     let root = ir_storage_root(address, depth)
-    if root.kind is SelectField {
-        return ir_invalidate_field(root.function.get_parent()!, root.symbol.get_parent()!, depth)
+    if root.kind is SelectField || root.kind is Global {
+        return ir_invalidate_shared(root.function.get_parent()!, root.symbol.get_parent()!, depth)
     }
     return ir_invalidate_children(root, depth)
 }
 
-// Two different selections can name the same field. Follow only its
+// Two different selections can name the same field or global. Follow only its
 // actual users; selections in other functions have no local history here.
-func ir_invalidate_field(function: IrFunction, field: SemanticSymbol, depth: u64) -> bool {
+func ir_invalidate_shared(function: IrFunction, field: SemanticSymbol, depth: u64) -> bool {
+    if field.backing_focus {
+        var capture = function.captures.get_first()
+        while capture != null {
+            let selected: IrNode = capture!
+            capture = selected.tracking_function.get_next()
+            if selected.global_backing && !selected.storage_invalid {
+                var level = 0u64
+                ir_storage_root(selected, level)
+                if level > depth {
+                    if selected.storage_active { return false }
+                    ir_restore_selection(selected, true)
+                }
+            }
+        }
+    }
     var current = field.ir_users.get_first()
     while current != null {
         let place: IrNode = current!
@@ -353,7 +424,7 @@ func ir_invalidate_field(function: IrFunction, field: SemanticSymbol, depth: u64
 }
 
 func ir_below_depth(root: IrNode, selected: IrNode, depth: u64) -> bool {
-    if depth == 0u64 && !(root.kind is SelectField) { return true }
+    if depth == 0u64 && !(root.kind is SelectField || root.kind is Local) { return true }
     var level = 0u64
     ir_storage_root(selected, level)
     return level > depth
@@ -365,7 +436,7 @@ func ir_invalidate_children(root: IrNode, depth: u64) -> bool {
         let selected: IrNode = cursor!
         // Removal detaches without destruction in this fixed arena.
         cursor = selected.storage_root.get_next()
-        if ir_below_depth(root, selected, depth) {
+        if (!(root.kind is Local) || selected.local_backing) && ir_below_depth(root, selected, depth) {
             if selected.storage_active { return false }
             root.selections.remove(selected)
             selected.storage_invalid = true
@@ -520,7 +591,19 @@ func ir_object_input(function: IrFunction, node: IrNode, input: IrOperand) -> Re
             return Result<unit>.Ok(())
         }
     }
-    if root.unavailable {
+    // An already selected element needs the transferred backing, not the
+    // emptied descriptor. A new index still reads that descriptor at depth zero.
+    if root.unavailable && !(root.kind is Local && depth != 0u64) {
+        if root.kind is Local && root.symbol.get_parent()!.owns_aggregate {
+            var origin = node.origin
+            if input.origin != null { origin = input.origin }
+            let body = semantic_body_source(function.declaration.get_parent()!)
+            let source = semantic_site_source(body, origin!)
+            let analysis = function.program.get_parent()!.analysis.get_parent()!
+            return Result<unit>.Err(semantic_error(analysis, source,
+                semantic_position(source, origin!), 307u32,
+                "Aggregate owner was transferred and must be reinitialized before use."))
+        }
         return Result<unit>.Err(Status.error(StatusCode.Internal, "Unavailable IR holder"))
     }
     if node.kind is DestroyObject && ir_active_receiver(ir_teardown_slot(function), value) {
@@ -531,7 +614,20 @@ func ir_object_input(function: IrFunction, node: IrNode, input: IrOperand) -> Re
             "A teardown fragment may not destroy its active receiver."))
     }
     if root.object_dead { return ir_object_error(function, node) }
-    if node.kind is Move { root.unavailable = true }
+    if node.kind is Move {
+        root.unavailable = true
+        // Restoring the holder later must not revive its old descriptor aliases.
+        if root.kind is Local {
+            var cursor = root.selections.get_first()
+            while cursor != null {
+                let selected: IrNode = cursor!
+                cursor = selected.storage_root.get_next()
+                if !ir_below_depth(root, selected, 0u64) {
+                    ir_restore_selection(selected, true)
+                }
+            }
+        }
+    }
     return Result<unit>.Ok(())
 }
 
@@ -610,9 +706,9 @@ func ir_import_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect
                 } else {
                     ir_export_mutation(function, changed, 0u64, effect.cause, focus, node, effect)
                 }
-            } else if changed.kind is Field {
+            } else if changed.kind is Field || changed.kind is Global {
                 if local {
-                    if !ir_invalidate_field(function, changed, effect.depth) {
+                    if !ir_invalidate_shared(function, changed, effect.depth) {
                         return ir_storage_error(function, node, null, true)
                     }
                 } else {
@@ -713,6 +809,17 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
                 ir_track_selection(node)
             }
             ir_restore_selection(node, false)
+            if local && node.storage_seen {
+                var level = 0u64
+                let root = ir_storage_root(node, level)
+                if root.kind is Local && level != 0u64 {
+                    let base: IrNode = node.operands.get_first()!.definition.get_parent()!
+                    var prior = 0u64
+                    ir_storage_root(base, prior)
+                    node.local_backing = prior == 0u64 || base.local_backing
+                    node.global_backing = prior != 0u64 && base.global_backing
+                }
+            }
         }
     }
     if local {
@@ -726,6 +833,25 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
         if ir_destination_use(node.kind) {
             let target: IrNode = node.operands.get_first()!.definition.get_parent()!
             target.storage_active = false
+        }
+    }
+    if local && node.kind is Store {
+        let owner = ir_transfer_owner(node)
+        if owner != null {
+            // The previous global was released before this store. Transfer only
+            // selections still reachable through the incoming local on this path.
+            let target: IrNode = node.operands.get_first()!.definition.get_parent()!
+            let focused = target.symbol.get_parent()!.backing_focus
+            let holder: IrNode = owner!
+            var cursor = holder.selections.get_first()
+            while cursor != null {
+                let selected: IrNode = cursor!
+                cursor = selected.storage_root.get_next()
+                if selected.local_backing {
+                    selected.local_backing = false
+                    if focused { selected.global_backing = true }
+                }
+            }
         }
     }
     ir_occupancy(node)
@@ -900,7 +1026,7 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) 
     return Result<unit>.Ok(())
 }
 
-// Only a borrowed formal can supply the used path in ir_require_path.
+// A deferred overlap needs a borrowed formal on at least one side.
 // Without one, keep the discovered effects but skip per-effect walks.
 func ir_has_borrowed_formal(declaration: SemanticSymbol) -> bool {
     var parameter = declaration.parameters.get_first()
@@ -989,10 +1115,92 @@ func ir_check_storage(program: IrProgram) -> Result<unit> {
                 current = effect.function.get_next()
             }
         }
-        let result = ir_walk_storage(function, null, true)
-        ir_storage_step(function, IrStorageStep.Clear, 0u64)
-        result?
+        ir_local_storage(function)?
         cursor = function.program.get_next()
     }
     return Result<unit>.Ok(())
+}
+
+// A consuming global assignment has an explicit Move feeding the Store.
+func ir_transfer_owner(store: IrNode) -> IrNode? {
+    if !(store.kind is Store) { return null }
+    let target: IrNode = store.operands.get_first()!.definition.get_parent()!
+    if !(target.kind is Global) { return null }
+    let incoming: IrNode = store.operands.get_last()!.definition.get_parent()!
+    if !(incoming.kind is Move) { return null }
+    let holder: IrNode = incoming.operands.get_first()!.definition.get_parent()!
+    if holder.kind is Local { return holder }
+    return null
+}
+
+// A branch may leave a selection dependent on more than one destination.
+// Ask one destination at a time so joins and loop headers need only two bits.
+func ir_local_storage(function: IrFunction) -> Result<unit> {
+    var checked = false
+    var cursor = function.nodes.get_first()
+    while cursor != null {
+        let store: IrNode = cursor!
+        cursor = store.function.get_next()
+        if ir_transfer_owner(store) != null {
+            if !checked && !ir_has_interior(function) {
+                return ir_check_storage_once(function)
+            }
+            let target: IrNode = store.operands.get_first()!.definition.get_parent()!
+            let symbol = target.symbol.get_parent()!
+            if !symbol.backing_checked {
+                symbol.backing_focus = true
+                let result = ir_check_storage_once(function)
+                symbol.backing_focus = false
+                if result is Err {
+                    ir_clear_destinations(function)
+                    return result
+                }
+                symbol.backing_checked = true
+                checked = true
+            }
+        }
+    }
+    if checked {
+        ir_clear_destinations(function)
+        return Result<unit>.Ok(())
+    }
+    return ir_check_storage_once(function)
+}
+
+func ir_check_storage_once(function: IrFunction) -> Result<unit> {
+    let result = ir_walk_storage(function, null, true)
+    ir_storage_step(function, IrStorageStep.Clear, 0u64)
+    return result
+}
+
+// Only a crossing into backing storage can outlive its original descriptor.
+// Inspect the entire arena: node order need not be execution order.
+func ir_has_interior(function: IrFunction) -> bool {
+    var cursor = function.nodes.get_first()
+    while cursor != null {
+        let node: IrNode = cursor!
+        if ir_crosses_backing(node) {
+            return true
+        }
+        cursor = node.function.get_next()
+    }
+    return false
+}
+
+func ir_crosses_backing(node: IrNode) -> bool {
+    return node.kind is SelectIndex || ir_traversal_range(node)
+}
+
+// Every destination has a Global address in the same fixed arena. A linear
+// sweep avoids a separate visited list and does not follow unexecuted operands.
+func ir_clear_destinations(function: IrFunction) {
+    var cursor = function.nodes.get_first()
+    while cursor != null {
+        let node: IrNode = cursor!
+        cursor = node.function.get_next()
+        if node.kind is Global {
+            let symbol = node.symbol.get_parent()!
+            symbol.backing_checked = false
+        }
+    }
 }

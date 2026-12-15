@@ -246,6 +246,7 @@ func ir_write_node(var output: [u8], program: IrProgram, source: SourceFile, nod
         Yield => { append_text(output, "\"Yield\"") }
         Constant => { append_text(output, "\"Constant\"") }
         Local => { append_text(output, "\"Local\"") }
+        Global => { append_text(output, "\"Global\"") }
         Borrow => { append_text(output, "\"Borrow\"") }
         AddressOf => { append_text(output, "\"AddressOf\"") }
         SelectStruct => { append_text(output, "\"SelectStruct\"") }

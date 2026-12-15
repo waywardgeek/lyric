@@ -89,61 +89,17 @@ Qualification does not change a global's identity. `state.saved` must resolve to
 the same canonical global symbol used by the ordinary assignment logic. Do not
 invent a second qualified-global transfer path.
 
-## Continued execution needs an availability analysis
+## Audit continuing execution against Chapter 19
 
-Returning ends the function. Global replacement does not. Clearing a descriptor
-at runtime is therefore not enough: a subsequent `len(path)` must be rejected
-before execution, including when it occurs on a later iteration of a loop.
-
-Keep three facts separate:
-
-- A cleanup holder says which value a cleanup operation owns.
-- Storage expiry says which previously acquired aliases are invalid.
-- Consumption says whether a source local may presently be used.
-
-The lifetime graph already merges predecessor states and revisits backedges.
-Extend that graph with a checker-local set of possibly consumed local symbols.
-At a join, union the sets: if any incoming path consumed a name without resetting
-it, a use is invalid. Do not use the source checker's earlier monotonic
-initialization assumptions as a substitute for this fixed point.
-
-Use graph events to check a name, consume an owner, and reset a whole local. The
-Edition 1 implementation associated operations 22 (check), 23 (consume), and 24
-(reset) with those actions through a checker-local symbol map. Those numeric tags
-are historical representation choices; the analysis events emit no runtime instructions.
-
-A use check is needed in both ordinary name evaluation and named storage
-selection. Borrowed arguments and explicit references can select storage without
-performing the ordinary value-read path. Cover `len`, indexing, calls, explicit
-`ref` and `const ref`, and attempting to transfer the owner a second time.
-
-Whole-name assignment is the exception for its destination only. It may select
-the destination slot without reading the consumed old value. Evaluate and check
-the right-hand side normally, perform replacement, and only then reset the local.
-Thus `path = copy path` cannot repair a consumed `path`; its right-hand side is
-already an invalid read. A new declaration inside a loop resets availability when
-that declaration executes on each iteration.
-
-A loop which consumes an outer owner and repeats without initialization is
-invalid. A loop which initializes it on every path before the next use is valid.
-A conditional transfer requires reinitialization on all relevant paths before
-subsequent use. This is a conservative analysis, not a general last-use optimizer.
-
-## Expire aliases without destroying the transferred value
-
-For a checked transfer, `MoveAggregate` disarms the source's cleanup holder through
-the existing move event. It also ends the source storage lifetime for existing
-aliases, using the existing storage-expiry event, and records consumption.
-
-Do not substitute ordinary replacement invalidation: that can affect descendants
-without invalidating an alias to the descriptor itself. Transfer must invalidate
-all aliases rooted in the old source lifetime. Do not run the transferred value's
-finalizers as part of disarming its former local holder.
-
-After `path = [9u8]`, a newly acquired alias may refer to the new value. An alias
-captured before transfer stays invalid. Reusing the same variable name or storage
-address does not restore the old relationship. Moving a wrapper also does not
-extend the lifetime of references contained within it.
+The [global transfer lesson](chapter-19.md#transfer-into-global-storage-without-reviving-old-aliases)
+already established availability at joins and loop backedges. Preserve that
+analysis as you review returns. A cleanup holder, a readable source and a
+valid previously selected address answer three different questions. A move
+empties the holder without running the transferred value's finalizers. A new
+whole store restores the source, not an expired descriptor alias. An interior
+row follows the moved backing and can expire when the new owner replaces it.
+Retain the relocated checks in `graders/ch18` rather than creating another
+transfer suite here.
 
 ## Select the owner before emitting the existing transfer
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Retained: global ownership transfer forbids reuse and stealing borrows.
 
-Run with DOTNET COMPILER_DLL. Every case must exit 1, print no stdout,
+Run with a candidate compiler command. Every case must exit 1, print no stdout,
 and report the specified located diagnostic. A crash is never a refusal pass.
 """
 import pathlib
@@ -25,11 +25,12 @@ func probe() { let path = [1u8]; saved = path; inspect(path) }
 """, "LYC307", "Aggregate owner was transferred and must be reinitialized before use."),
     ("writable-reference-after-transfer", """
 var saved:[u8]
-func probe() { let path = [1u8]; saved = path; let alias = ref path; alias[0] = 2 }
+func probe() { let path = [1u8]; saved = path; let alias = path; alias[0] = 2 }
 """, "LYC307", "Aggregate owner was transferred and must be reinitialized before use."),
     ("readonly-reference-after-transfer", """
 var saved:[u8]
-func probe() { let path = [1u8]; saved = path; let alias = const ref path; let size = len(alias) }
+func inspect(const alias:[u8]) { let size = len(alias) }
+func probe() { let path = [1u8]; saved = path; inspect(path) }
 """, "LYC307", "Aggregate owner was transferred and must be reinitialized before use."),
     ("scalar-index-after-transfer", """
 var saved:[u8]
@@ -129,9 +130,9 @@ func probe(again:bool) {
 def main():
     command = sys.argv[1:]
     if not command:
-        raise SystemExit("usage: global_rejections.py DOTNET COMPILER_DLL")
+        raise SystemExit("usage: global_rejections.py COMPILER")
     failures = []
-    with tempfile.TemporaryDirectory(prefix="lyric-ch25-global-refusal-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="lyric-ch18-global-refusal-") as temporary:
         for name, source, code, message in CASES:
             path = pathlib.Path(temporary) / (name + ".ly")
             path.write_text(source)

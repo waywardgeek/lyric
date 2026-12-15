@@ -8,15 +8,15 @@ remains outside the candidate. No reference implementation fallback is provided.
 
 - `returns.py`: nested arrays, owning structs/tuples, and inline structs returned
   from whole local owners.
-- `transfers.py`: global replacement, explicit-copy preservation, reinitialization,
+- `../ch18/transfers.py`: global replacement, explicit-copy preservation, reinitialization,
   branches, loops, aggregate shapes, qualification, and counted-leaf cleanup.
 - `return_rejections.py`: borrowed/partial/global sources and contained-reference
   result restrictions.
-- `global_rejections.py`: consumed reads, writes, calls and references; branch and
+- `../ch18/global_rejections.py`: consumed reads, writes, calls and references; branch and
   backedge hazards; stale aliases; ineligible borrowed sources.
 - `cleanup_rejections.py`: compile-only finalizer lifetime hazards. Never execute
   these programs.
-- `return_allocations.py` and `global_allocations.py`: instrument real allocator
+- `return_allocations.py` and `../ch18/global_allocations.py`: instrument real allocator
   calls in emitted C at `-O0` and `-O2`. Named/grouped transfer must match the fresh
   control, explicit copy must add independent storage, and cleanup must balance.
   Global cases explicitly clear their global; there is no shutdown sweep.
@@ -48,7 +48,8 @@ for configuration in Debug Release; do
     "$DOTNET" build "$CANDIDATE/compiler/Lyric.csproj" \
         -c "$configuration" --no-restore --nologo --tl:off
     compiler="$CANDIDATE/compiler/bin/$configuration/net10.0/Lyric.dll"
-    for grader in return_rejections global_rejections cleanup_rejections; do
+    python3 "$PUBLIC/graders/ch18/global_rejections.py" "$DOTNET" "$compiler"
+    for grader in return_rejections cleanup_rejections; do
         python3 "$PUBLIC/graders/ch25/$grader.py" "$DOTNET" "$compiler"
     done
     for layout in default soa debug combined; do
@@ -58,7 +59,10 @@ for configuration in Debug Release; do
             debug) set -- --debug ;;
             combined) set -- --soa --debug ;;
         esac
-        for grader in returns transfers return_allocations global_allocations; do
+        for grader in transfers global_allocations; do
+            python3 "$PUBLIC/graders/ch18/$grader.py" "$DOTNET" "$compiler" "$@"
+        done
+        for grader in returns return_allocations; do
             python3 "$PUBLIC/graders/ch25/$grader.py" \
                 "$DOTNET" "$compiler" "$@"
         done
@@ -68,7 +72,7 @@ done
 ```
 
 Every command must exit zero. `--debug` here selects the generated runtime layout;
-it is distinct from the compiler's Debug build. This exact block passed against
+it is distinct from the compiler's Debug build. The original block, before relocation of the global cases and borrow spelling changes, passed against
 the Chapter 25 reference in both compiler configurations and all four runtime
 layouts. The allocation checks ran at C `-O0` and `-O2`; campaign source hashes
 were unchanged. The initial macOS Bash empty-array setup failure and corrected

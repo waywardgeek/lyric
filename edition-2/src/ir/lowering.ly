@@ -867,6 +867,18 @@ func ir_match_test(region: IrNode, pattern: SyntaxNode, subject: IrNode,
     return ir_end(no, pattern, IrKind.Yield, result, boolean)
 }
 
+// A package owns the storage. Each selection belongs to its own region,
+// never to the cleanup stack or to a different function's local definitions.
+func ir_global_address(region: IrNode, origin: SyntaxNode, symbol: SemanticSymbol,
+    var value: IrNode?) -> Result<unit> {
+    let address = IrNode(region.function.get_parent()!, IrKind.Global, IrRole.None,
+        IrResult.Address, symbol.semantic_type, origin)
+    ir_select(address, symbol)?
+    ir_append(region, address)?
+    value = address
+    return Result<unit>.Ok(())
+}
+
 // Assignment saves the receiver so the store can find its field again after
 // the right side runs. A borrow instead needs the field address now.
 func ir_lower_address(function: IrFunction, source: SourceFile, region: IrNode,
@@ -874,6 +886,10 @@ func ir_lower_address(function: IrFunction, source: SourceFile, region: IrNode,
     let assignment = node.kind is SyntaxKind.Assignment
     let target = if assignment { node.children.get_first()! } else { node }
     let place = semantic_acquired_node(source, target)
+    let binding = place.binding.get_child()
+    if binding != null && binding!.symbol.get_parent()!.kind is SymbolKind.Global {
+        return ir_global_address(region, place, binding!.symbol.get_parent()!, value)
+    }
     if place.kind is SyntaxKind.Member {
         let receiver: SyntaxNode = place.children.get_first()!
         if receiver.fact!.semantic_type.kind is Tuple || receiver.fact!.semantic_type.kind is Struct {
@@ -944,6 +960,14 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
     // but have no runtime receiver or payload evaluation to schedule.
     if expression.kind is SyntaxKind.Name || expression.kind is SyntaxKind.Member {
         let binding = expression.binding.get_child()
+        if binding != null && binding!.symbol.get_parent()!.kind is SymbolKind.Global {
+            ir_global_address(region, expression, binding!.symbol.get_parent()!, value)?
+            if !semantic_aggregate(selected.kind) || !semantic_owned_contents(selected) {
+                ir_read(region, expression, value!, owners)?
+                value = region.children.get_last()!
+            }
+            return
+        }
         if binding != null && binding!.symbol.get_parent()!.kind is SymbolKind.Variant {
             // Select the declaration before allocation; the transient
             // identifier binding is not needed across construction.
@@ -1580,7 +1604,11 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     ir_protect(region, value, owners)?
                     // Even self-assignment needs the incoming contents before release.
                     var incoming: IrNode = value!
-                    if incoming.result is Address {
+                    // Only a whole local owner can supply a global by address.
+                    // Its holder is distinct from the destination; Move empties it.
+                    let transfer = (address.kind is IrKind.Global && incoming.kind is IrKind.Local &&
+                        incoming.symbol.get_parent()!.owns_aggregate)
+                    if incoming.result is Address && !transfer {
                         ir_stage_copy(region, incoming, node, owners)?
                         incoming = region.children.get_last()!
                     }

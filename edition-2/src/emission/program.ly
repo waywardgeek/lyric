@@ -14,6 +14,10 @@ func emission_checked(compilation: Compilation, var output: [u8]) -> Result<unit
     ir_labels(program, false)
     let result = emission_translation_unit(compilation, output)
     ir_labels(program, true)
+    // Unused globals have no IR user to clear their temporary output label.
+    for binding in emission_globals(program) {
+        binding.output_id = 0u64
+    }
     match result {
         Ok(value) => { return Result<unit>.Ok(()) }
         Err(error) => {
@@ -57,6 +61,10 @@ func emission_translation_unit(compilation: Compilation, var output: [u8]) -> Re
         }
     }
     emission_records(program, output)
+    for binding in emission_globals(program) {
+        let storage = emission_storage_type(binding.semantic_type!)
+        append_text(output, f"static {storage} g{binding.output_id};\n")
+    }
     body = program.functions.get_first()
     while body != null {
         let item: IrFunction = body!
@@ -80,6 +88,11 @@ func emission_translation_unit(compilation: Compilation, var output: [u8]) -> Re
     }
 
     append_text(output, "int main(void) {\n    ly_init(ly_entry_site);\n")
+    // Program-lived slots start inert. Returning from entry does not drop them.
+    for binding in emission_globals(program) {
+        let initial = emission_default(binding.semantic_type!)
+        append_text(output, f"    g{binding.output_id} = {initial};\n")
+    }
     append_text(output, f"    f{entry.output_id}(")
     append_text(output, ");\n    return 0;\n}\n")
     return Result<unit>.Ok(())
@@ -233,6 +246,9 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         append_text(output, f"goto done{target.output_id};\n")
     } else if kind is While {
         append_text(output, f"test{id}: ;\n")
+    } else if kind is Global {
+        let binding = node.symbol.get_parent()!
+        append_text(output, f"t{id} = &g{binding.output_id};\n")
     } else if kind is Local {
         let symbol = node.symbol.get_parent()
         if symbol == null || ir_external_parameter(symbol!) {

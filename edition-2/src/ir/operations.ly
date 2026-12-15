@@ -250,6 +250,9 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
             }
         }
         if !ir_valid_operation(node, declaration) {
+            if node.kind is Global {
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid global IR address"))
+            }
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid scalar IR operation"))
         }
         cursor = node.function.get_next()
@@ -323,7 +326,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     let kind = node.kind
     let selected = node.semantic_type.get_parent()
     if (selected != null && selected!.kind is Array &&
-        !(ir_array_temporary(node) || kind is Borrow || kind is AddressOf || kind is Local ||
+        !(ir_array_temporary(node) || kind is Borrow || kind is AddressOf || kind is Local || kind is Global ||
             kind is Move ||
             kind is SelectIndex || kind is SelectTuple || kind is SelectStruct || kind is SelectField)) {
         return false
@@ -345,6 +348,13 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
         let child = semantic_operation_child(declaration)!
         return node.operands.get_first()!.definition.get_parent() == child.ir_users.get_first()
+    }
+    if kind is Global {
+        let program = node.function.get_parent()!.program.get_parent()!
+        let analysis = program.analysis.get_parent()
+        return (count == 0u64 && node.result is Address && selected != null &&
+            symbol != null && symbol!.kind is SymbolKind.Global && symbol!.semantic_type == selected &&
+            analysis != null && ir_package_scope(analysis!, symbol!))
     }
     if kind is Local && symbol == null {
         // A traversal counter is private IR storage, not a source binding.
@@ -763,7 +773,7 @@ func ir_writable(address: IrNode) -> bool {
     var remaining = address.function.get_parent()!.nodes.get_count()
     while remaining != 0u32 {
         let symbol = current.symbol.get_parent()
-        if current.kind is Local || current.kind is Borrow && symbol != null {
+        if current.kind is Global || current.kind is Local || current.kind is Borrow && symbol != null {
             return symbol != null && !symbol!.read_only_storage && !semantic_single_assignment(symbol!)
         }
         if !(current.kind is Borrow || current.kind is SelectIndex || current.kind is SelectTuple || current.kind is SelectStruct) {

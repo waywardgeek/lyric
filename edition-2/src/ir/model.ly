@@ -50,6 +50,8 @@ func IrNode.IrNode(self, function: IrFunction, kind: IrKind, role: IrRole,
     self.occupied = false
     self.object_dead = false
     self.unavailable = false
+    self.local_backing = false
+    self.global_backing = false
     self.storage_frames = []
     self.output_id = 0u64
     self.origin = origin

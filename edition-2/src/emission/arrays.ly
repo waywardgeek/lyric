@@ -144,6 +144,17 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
                     append_text(output, f"if (t{value} > {place}.length) ly_fail(\"LYR011\", ")
                     emission_site(output, source, node.origin!)
                     append_text(output, ", \"array element has no default value\");\n")
+                } else if kind is ArrayResize && (element.kind is Tuple || element.kind is Struct || element.kind is Enum) {
+                    // Reserve may relocate the backing. Fill the new suffix before
+                    // publishing length, including dirty slots left by truncate.
+                    let initial = emission_default(element)
+                    append_text(output, f"if (t{value} > {place}.length) {{\n")
+                    append_text(output, f"    ly_array_reserve(&{place}, t{value}, sizeof({c_type}), ")
+                    emission_site(output, source, node.origin!)
+                    append_text(output, ");\n")
+                    append_text(output, f"    for (uint64_t i = {place}.length; i < t{value}; ++i) {{\n")
+                    append_text(output, f"        (({c_type} *){place}.data)[i] = {initial};\n    }}\n")
+                    append_text(output, f"    {place}.length = t{value};\n}} else ")
                 }
                 let truncate = if kind is ArrayTruncate { "true" } else { "false" }
                 let length = if kind is FreeArray { "0" } else { f"t{value}" }

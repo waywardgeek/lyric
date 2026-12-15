@@ -95,9 +95,7 @@ func parse_declaration(source: SourceFile, var state: ParseState) -> Result<Synt
         }
         return parse_package(source, state)
     }
-    if (parse_at(source, state, ST_LET)
-        || parse_at(source, state, ST_VAR)
-        || parse_at(source, state, DECL_CONST)) {
+    if parse_at(source, state, ST_VAR) || parse_at(source, state, DECL_CONST) {
         let global = parse_global(source, state)?
         if visibility != null {
             global.children.append(visibility!)
@@ -198,7 +196,7 @@ func parse_package(source: SourceFile, var state: ParseState) -> Result<SyntaxNo
 const DECL_CONST: [u8] = "const"
 
 // Globals name one storage location rather than a destructuring pattern.
-// A type or initializer is required, and a constant always has an initializer.
+// Mutable storage requires a type and forbids startup work. Only constants have initializers.
 func parse_global(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
     let constant = parse_at(source, state, DECL_CONST)
     let keyword = parse_current(source, state)
@@ -214,13 +212,14 @@ func parse_global(source: SourceFile, var state: ParseState) -> Result<SyntaxNod
         result.children.append(annotation)
         annotated = true
     }
-    if parse_take(source, state, DECL_EQUAL) {
-        let value = parse_expression(source, state, 1u64)?
-        result.children.append(value)
-    } else {
-        if constant || !annotated {
+    if constant {
+        if !parse_take(source, state, DECL_EQUAL) {
             return Result<SyntaxNode>.Err(parse_failure(source, state))
         }
+        let value = parse_expression(source, state, 1u64)?
+        result.children.append(value)
+    } else if !annotated || parse_at(source, state, DECL_EQUAL) {
+        return Result<SyntaxNode>.Err(parse_failure(source, state))
     }
     return Result<SyntaxNode>.Ok(result)
 }

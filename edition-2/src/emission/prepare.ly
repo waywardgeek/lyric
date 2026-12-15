@@ -260,12 +260,56 @@ func emission_records(program: IrProgram, var output: [u8]) {
     }
 }
 
+// Inert construction never evaluates a user initializer. A cleared holder
+// is safe to drop, but a nested enum still needs its first live tag.
+func emission_default(part: SemanticType) -> [u8] {
+    let name = emission_storage_type(part)
+    if part.kind is Tuple || part.kind is Struct || part.kind is Enum {
+        return f"{name}_default()"
+    }
+    return f"({name}){{0}}"
+}
+
+func emission_record_default(var output: [u8], record: SemanticType) {
+    let name = emission_storage_type(record)
+    append_text(output, f"static inline {name} {name}_default(void) {{\n    {name} value = {{0}};\n")
+    var field = 0u64
+    if record.kind is Enum {
+        let owner = record.class_symbol.get_child()!
+        var variant = owner.declaration.get_first()!.children.get_first()
+        while !(variant!.kind is SyntaxKind.Variant) {
+            let skipped: SyntaxNode = variant!
+            variant = skipped.parent.get_next()
+        }
+        let first: SyntaxNode = variant!
+        let symbol = first.declared_symbol.get_parent()!
+        let fields = symbol.member_scope.get_child()!
+        while field < fields.fields.get_length() {
+            let initial = emission_default(fields.fields.get_at(field).semantic_type!)
+            append_text(output, f"    value.payload.v1.f{field} = {initial};\n")
+            field += 1u64
+        }
+        append_text(output, "    value.tag = 1;\n")
+    } else {
+        while field < semantic_part_count(record) {
+            let initial = emission_default(semantic_part(record, field))
+            append_text(output, f"    value.f{field} = {initial};\n")
+            field += 1u64
+        }
+    }
+    append_text(output, "    return value;\n}\n")
+}
+
 // Retain and release definitions must be visible before record helpers.
 func emission_record_helpers(program: IrProgram, var output: [u8]) {
     // Helper calls can cross descriptors in either direction.
     var index = 0u64
     while index < program.output_types.get_length() {
         let record = program.output_types.get_at(index)
+        if semantic_has_default(record) {
+            let storage = emission_storage_type(record)
+            append_text(output, f"static inline {storage} {storage}_default(void);\n")
+        }
         if record.output_managed {
             let name = emission_storage_type(record)
             append_text(output, f"static inline {name} {name}_copy({name}, ly_site);\n")
@@ -280,6 +324,9 @@ func emission_record_helpers(program: IrProgram, var output: [u8]) {
     index = 0u64
     while index < program.output_types.get_length() {
         let record = program.output_types.get_at(index)
+        if semantic_has_default(record) {
+            emission_record_default(output, record)
+        }
         if record.output_managed {
             if record.kind is Enum || record.kind is Union {
                 emission_tagged_operations(output, record)
@@ -294,12 +341,40 @@ func emission_record_helpers(program: IrProgram, var output: [u8]) {
     }
 }
 
+// Visit every global in source order, including unused storage.
+func emission_globals(program: IrProgram) -> gen SemanticSymbol {
+    let compilation = program.analysis.get_parent()!.compilation.get_parent()!
+    var current = compilation.source_files.get_first()
+    while current != null {
+        let source: SourceFile = current!
+        current = source.sources.get_next()
+        var declaration = source.syntax_root.get_child()!.children.get_first()
+        while declaration != null {
+            let node: SyntaxNode = declaration!
+            declaration = node.parent.get_next()
+            if node.kind is SyntaxKind.Global {
+                let symbol = node.declared_symbol.get_parent()!
+                if symbol.kind is SymbolKind.Global {
+                    yield symbol
+                }
+            }
+        }
+    }
+}
+
 func emission_prepare(compilation: Compilation) {
     // Rebuild from the current graph, including literals introduced by edits.
     while compilation.constants.get_first() != null {
         compilation.constants.get_first()!.destroy()
     }
     let program = compilation.analysis.get_child()!.ir.get_child()!
+    // The g prefix gives storage its own C namespace, independent of IR uses.
+    var global_id = 0u64
+    for binding in emission_globals(program) {
+        global_id += 1u64
+        binding.output_id = global_id
+        emission_record(program, binding.semantic_type!)
+    }
     var current = program.functions.get_first()
     while current != null {
         let function: IrFunction = current!

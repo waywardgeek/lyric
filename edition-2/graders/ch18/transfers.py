@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Retained Chapter 25 ownership-transfer execution checks.
+"""Retained Chapter 19 ownership-transfer execution checks.
 
-Supply DOTNET COMPILER_DLL; optional --soa/--debug select generated layouts.
+Supply the candidate compiler command; optional --soa/--debug select generated layouts.
 The public Chapter 5 harness requires exit zero and exact stdout at C -O0/-O2.
 These checks establish behavior, not allocation counts or lifetime soundness.
 """

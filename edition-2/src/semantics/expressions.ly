@@ -159,12 +159,50 @@ func semantic_variant_hint(source: SourceFile, scope: SemanticScope,
     return null
 }
 
+// Only an unrecognized qualifier can fall back to a runtime receiver.
+func semantic_global_member(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, node: SyntaxNode, var selected: SemanticSymbol?) -> Result<unit> {
+    let prefix: SyntaxNode = node.children.get_first()!
+    let group = semantic_qualifier(analysis, source, prefix)
+    if group == null || !semantic_package_visible(source, group!) {
+        return Result<unit>.Ok(())
+    }
+    let first = semantic_qualifier_base(prefix)
+    if scope_lookup_at(source, scope, semantic_name(source, first), first.span.start.offset) != null {
+        return Result<unit>.Err(semantic_error(analysis, source,
+            prefix.span.start, 302u32, "Ambiguous package qualifier."))
+    }
+    let name = semantic_name(source, node)
+    let found = semantic_package_member(source, group!, name)
+    if found == null || !(found!.kind is SymbolKind.Global) {
+        let spelling = name.get_name()
+        return Result<unit>.Err(semantic_error(analysis, source,
+            semantic_position(source, node), 301u32, f"Unknown global '{spelling}'."))
+    }
+    semantic_global_type(analysis, found!)?
+    selected = found
+    return Result<unit>.Ok(())
+}
+
 // Return the child to visit, or null when this node's hint is ready.
 func semantic_hint_step(source: SourceFile, scope: SemanticScope,
     table: CanonicalTypes, node: SyntaxNode, var declaration: SemanticSymbol?) -> SyntaxNode? {
     // A qualified constructor has a type qualifier, not a runtime receiver.
     // Complete its hint here without reading names or installing bindings.
     if node.semantic_phase == SEMANTIC_CLEAR {
+        if node.kind is SyntaxKind.Member {
+            let prefix: SyntaxNode = node.children.get_first()!
+            let group = semantic_qualifier(scope.analysis.get_parent()!, source, prefix)
+            if group != null && semantic_package_visible(source, group!) {
+                let found = semantic_package_member(source, group!, semantic_name(source, node))
+                if found != null && found!.kind is SymbolKind.Global {
+                    declaration = found
+                    node.semantic_hint = found!.semantic_type
+                }
+                node.semantic_phase = SEMANTIC_READY
+                return null
+            }
+        }
         var variant: SemanticSymbol? = null
         if node.kind is SyntaxKind.Name || node.kind is SyntaxKind.Member {
             variant = semantic_variant_hint(source, scope, node)
@@ -300,7 +338,7 @@ func semantic_hint_step(source: SourceFile, scope: SemanticScope,
     } else if node.kind is SyntaxKind.Name {
         let symbol = scope_lookup_at(source, scope, semantic_name(source, node), node.span.start.offset)
         if symbol != null {
-            if (symbol!.kind is SymbolKind.Local) || (symbol!.kind is SymbolKind.Parameter) {
+            if symbol!.kind is SymbolKind.Local || symbol!.kind is SymbolKind.Parameter || symbol!.kind is SymbolKind.Global {
                 declaration = symbol
                 node.semantic_hint = symbol!.semantic_type
             }
@@ -397,6 +435,16 @@ func semantic_value_step(analysis: SemanticAnalysis, source: SourceFile,
     var open_branches: u64) -> Result<SyntaxNode?> {
     let binary = semantic_binary(source, node) || node.kind is SyntaxKind.Index
     let group = semantic_group(source, node)
+    if node.semantic_phase == SEMANTIC_READY && node.kind is SyntaxKind.Member {
+        var found: SemanticSymbol? = null
+        semantic_global_member(analysis, source, scope, node, found)?
+        if found != null {
+            let binding = IdentifierBinding(node, found!)
+            node.fact = SemanticFact(found!.semantic_type!, ValueCategory.Place,
+                IntegerConstant { present: false, negative: false, magnitude: 0u64 })
+            return Result<SyntaxNode?>.Ok(null)
+        }
+    }
     // A bare variant is a value, not a field access on a runtime receiver.
     // Resolve it before descending into a qualified enum name. Ordinary
     // lexical bindings leave this path untouched.
@@ -819,7 +867,10 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 semantic_position(source, node), 301u32, f"Unknown name '{spelling}'."))
         }
-        if (symbol!.kind is SymbolKind.Local) || (symbol!.kind is SymbolKind.Parameter) {
+        if symbol!.kind is SymbolKind.Local || symbol!.kind is SymbolKind.Parameter || symbol!.kind is SymbolKind.Global {
+            if symbol!.kind is SymbolKind.Global {
+                semantic_global_type(analysis, symbol!)?
+            }
             if !analysis.unevaluated && !symbol!.definitely_assigned {
                 let spelling = name.get_name()
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,

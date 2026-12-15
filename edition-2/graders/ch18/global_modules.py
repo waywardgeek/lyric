@@ -54,15 +54,15 @@ def main():
             1, b"", expected), rejected
         # Qualification and a helper call must preserve the global's storage identity.
         shared.write_text(
-            "package shared\npub var values:[i32]\n"
-            "pub func replace() { values=[9] }\n", encoding="utf-8")
+            "package shared\npub var values:[[i32]]\n"
+            "pub func replace() { values=[[9]] }\n", encoding="utf-8")
         for stale in (False, True):
-            operations = ("s.replace(); value=7" if stale
-                          else "value=7; s.replace()")
+            operations = ("s.replace(); value[0]=7" if stale
+                          else "value[0]=7; s.replace()")
             source.write_text(
                 'import "shared"\nalias shared as s\n'
                 'func main() {}\n'
-                'func probe() { s.values=[1]; let value=ref s.values[0]; '
+                'func probe() { s.values=[[1]]; let value=s.values[0]; '
                 + operations + ' }\n', encoding="utf-8")
             checked = run(compiler + ["--check", str(source)])
             if stale:

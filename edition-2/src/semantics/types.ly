@@ -296,7 +296,7 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
     while cursor < table.query_types.get_length() && !found {
         let current = table.query_types.get_at(cursor)
         cursor += 1u64
-        if query is MissingDefault && (current.kind is Struct || current.kind is Class || current.kind is Enum || current.kind is Union) {
+        if query is MissingDefault && (current.kind is Class || current.kind is Union) {
             found = true
         } else if current.kind is Array || current.kind is Nullable {
             // Both default to empty. Only arrays own backing storage;
@@ -310,13 +310,15 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
                 }
             }
         } else if current.kind is Enum {
-            // Static questions include inactive alternatives. Runtime cleanup will
-            // instead select exactly one payload using the stored tag.
+            // Only the first variant supplies an inert default. Ownership and
+            // lifetime queries must still account for all possible variants.
+            var selected_default = false
             let owner = current.class_symbol.get_child()!
             var variant = owner.declaration.get_first()!.children.get_first()
-            while variant != null {
+            while variant != null && !selected_default {
                 let syntax: SyntaxNode = variant!
                 if syntax.kind is SyntaxKind.Variant {
+                    selected_default = query is MissingDefault
                     let fields = syntax.declared_symbol.get_parent()!.member_scope.get_child()!
                     var position = 0u64
                     while position < fields.fields.get_length() {

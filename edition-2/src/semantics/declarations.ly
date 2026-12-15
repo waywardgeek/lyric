@@ -401,6 +401,29 @@ func semantic_bind_body(analysis: SemanticAnalysis, source: SourceFile,
     return Result<bool>.Ok(false)
 }
 
+// typeof can reach a later declaration before its normal binding pass.
+// Resolve in the defining file. Defaultability must wait for all fields.
+func semantic_global_type(analysis: SemanticAnalysis, symbol: SemanticSymbol) -> Result<unit> {
+    if symbol.signature_state is SignatureState.Complete {
+        return Result<unit>.Ok(())
+    }
+    let file = symbol.declaring_source.get_parent()!
+    let node: SyntaxNode = symbol.declaration.get_first()!
+    let name: SyntaxNode = node.children.get_first()!
+    let annotation: SyntaxNode = name.parent.get_next()!
+    let storage: SyntaxNode = annotation.children.get_first()!
+    if symbol.signature_state is SignatureState.Active {
+        return Result<unit>.Err(semantic_error(analysis, file, storage.span.start,
+            345u32, "Circular dependency in global type."))
+    }
+    symbol.signature_state = SignatureState.Active
+    let resolved = semantic_read_type(analysis, file, symbol.scope.get_parent()!, storage)
+    symbol.signature_state = SignatureState.Pending
+    symbol.semantic_type = resolved?
+    symbol.signature_state = SignatureState.Complete
+    return Result<unit>.Ok(())
+}
+
 func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode) -> Result<unit> {
     let function = declaration.declared_symbol.get_parent()!
@@ -938,6 +961,14 @@ func semantic_declare_shell(analysis: SemanticAnalysis, file: SourceFile,
         node.kind is SyntaxKind.Import) {
         return Result<unit>.Ok(())
     }
+    if node.kind is SyntaxKind.Global && semantic_text(file, node, "var") {
+        // Claim the package name now. Inline fields may still be unknown.
+        let name = semantic_name(file, node.children.get_first()!)
+        semantic_unique(analysis, file, global, node, name)?
+        let symbol = SemanticSymbol(global, node, name, SymbolKind.Global, null, true)
+        file.body_owners.prepend(symbol)
+        return Result<unit>.Ok(())
+    }
     if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct || node.kind is SyntaxKind.Enum {
         let name = semantic_name(file, node)
         let header = node.children.get_first()
@@ -1281,6 +1312,18 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
             let node: SyntaxNode = binding!
             if node.kind is SyntaxKind.Impl {
                 semantic_bind_interface(analysis, file, node)?
+            } else if node.kind is SyntaxKind.Global {
+                let symbol: SemanticSymbol = node.declared_symbol.get_parent()!
+                semantic_global_type(analysis, symbol)?
+                if !semantic_has_default(symbol.semantic_type!) {
+                    let name: SyntaxNode = node.children.get_first()!
+                    let annotation: SyntaxNode = name.parent.get_next()!
+                    let storage: SyntaxNode = annotation.children.get_first()!
+                    return Result<unit>.Err(semantic_error(analysis, file, storage.span.start,
+                        304u32, "Global storage requires a type with an inert default value."))
+                }
+                symbol.definitely_assigned = true
+                symbol.possibly_assigned = true
             }
             binding = node.parent.get_next()
         }

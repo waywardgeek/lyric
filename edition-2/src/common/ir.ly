@@ -4,7 +4,7 @@ alias std.relations as relations
 // Structured execution. A field Place resolves its storage at use, unlike an Address. Yield completes a region, not a function.
 enum IrKind {
     Region, If, While, Scope, Leave, Return, Yield,
-    Constant, Local, Borrow, AddressOf, SelectIndex, SelectTuple, SelectStruct, SelectField, Load, Store, Call, CallInitializer, NewObject, DestroyObject, ReclaimObject,
+    Constant, Local, Global, Borrow, AddressOf, SelectIndex, SelectTuple, SelectStruct, SelectField, Load, Store, Call, CallInitializer, NewObject, DestroyObject, ReclaimObject,
     Unary, Binary, Convert, NullHandle, WrapNullable, UnwrapNullable,
     Copy, Move, Ref, Unref, MembershipRetain, MembershipRelease, NewTuple, NewStruct, EnumValue, EnumIs, EnumPayload,
     UnionValue, UnionIs, UnionPayload, DropRecord, DropEnum, DropUnion, NewArray, BytesEqual, FreeArray,
@@ -49,6 +49,12 @@ struct IrStorageFrame {
     unavailable: bool,
     joined_unavailable: bool,
     back_unavailable: bool,
+    global_backing: bool,
+    joined_global_backing: bool,
+    back_global_backing: bool,
+    local_backing: bool,
+    joined_local_backing: bool,
+    back_local_backing: bool,
 }
 
 class IrNode {
@@ -74,6 +80,10 @@ class IrNode {
     // Local lifetime walk: a holder may lack a readable value even
     // though its slot still exists and accepts cleanup or initialization.
     unavailable: bool
+    local_backing: bool
+    // Temporary possible owners of an evaluated interior selection.
+    // The global fact is relative to one focused destination.
+    global_backing: bool
     storage_frames: [IrStorageFrame]
     // Temporary function-local label for inspection or C. Zero between outputs.
     output_id: u64
