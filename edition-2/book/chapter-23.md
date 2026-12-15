@@ -1,10 +1,8 @@
 # Chapter 23 — Typed byte-string formatting
 
-> **Debugging objects.** Use an explicit application conversion. Show field
-> names and values, but print a reference as a type and an application key
-> (or just the type if there is no key), not an address or storage index.
-> Print `null` for absence. Stop at that edge, even for a self-reference.
-> This works in both AoS and SoA. It doesn't make objects implicit format inputs.
+Print a value the way you would explain it. `println([65, 66])` displays
+`[65, 66]`; `println([65u8, 66u8])` writes `AB` and a newline. The argument
+has the type it would have in a local. The byte sink sees only the result.
 
 ![A call fact selects a library formatter through a semantic dependency.](figures/ch22-formatter.svg)
 
@@ -24,7 +22,9 @@ or holder back-pointers.
 its expression. A formatter choice belongs to one syntax site. Don't put it
 on that shared value, or retain the value in a list on the selected symbol.
 Instead construct an ordinary **`FormattingFact`** only for an interpolation,
-a field or a `to_string` call. Its syntax node owns one such fact at most;
+a field, a conversion or an output call, and for their nested choices.
+Each real syntax site owns at most one root; ordered `pieces` belong to their
+container without a synthetic syntax site. Destroy a partial tree on failure;
 the analysis owns all its formatting facts. Store the checked options here.
 Keep the builtin binding on the callee identifier, separate from the call's
 conversion. A field expression can itself be a call with its own conversion.
@@ -52,7 +52,7 @@ value semantics, and ordinary cleanup. A later measured need for streaming would
 justify an explicit streaming API, not a hidden change when an f-string happens
 to appear inside a write call.
 
-This chapter implements bytes, bool, and all integer widths. Floating-point
+This chapter displays assignable values, including composites and handles. Floating-point
 formatting is deliberately unavailable: valid float fields and `to_string` calls
 receive a capability diagnostic. Chapter 22's floating-point arithmetic remains
 available. Correct decimal conversion needs further foundations; plausible host
@@ -143,15 +143,17 @@ checker failure during development.
 Check field expressions in source order. Reject explicit `ref` and `const ref`
 acquisition as formatted values, including grouped acquisitions. For a located
 semantic diagnostic, recover a whole marker only when checking a field or a
-possible bare `to_string` argument. Save the cursor before skipping opening
+possible bare conversion argument. Save the cursor before skipping opening
 parentheses, restore it if there is no marker, and require matching closes
 if there is one. Do not extend the general expression grammar. Name resolution,
 not the parser's spelling test, identifies the builtin. Reading through
 an existing alias is different: it reads a value and is permitted.
 
-Direct fields are exact byte arrays, bool, or integers. Test the complete bool
-type, not only its leaf scalar kind; an array of bools is not a bool. Unsupported
-aggregates require an explicit application conversion returning bytes.
+Check one argument without an expected byte type for `print`, `println` and
+`to_string`. Untyped `[]` still lacks an element type. Keep the output callee
+binding separate: borrow the converted bytes through the write, then release
+them. A byte array at the top is already suitable for writing. Only bytes
+accept `:s`; a composite may align as text without becoming a byte array.
 
 Width is a minimum number of bytes. Text and bool default left; numbers default
 right. Text may align but cannot truncate. Integers support decimal, hexadecimal
@@ -163,7 +165,7 @@ Preserve specific option diagnostics before reporting unavailable float conversi
 Do not admit a float and silently supply placeholder text.
 
 Select the appropriate private function in `std.format`: bytes, bool, signed
-integer, or unsigned integer. Bind `join_fields` on the enclosing interpolation.
+integer, unsigned integer or a composite helper below. Bind `join_fields` on the enclosing interpolation.
 For `to_string`, retain a canonical builtin with one specially checked argument;
 its selected formatter is the separate tracked dependency described above.
 
@@ -251,6 +253,10 @@ func format_signed(value: i64, radix: u64, uppercase: bool,
 func format_unsigned(value: u64, radix: u64, uppercase: bool,
     sign: u8, width: u32, left: bool, zero: bool) -> [u8]
 func join_fields(const parts: [[u8]]) -> [u8]
+func format_element<T>(const value: T) -> [u8]
+func format_array<T>(const values: [T], width: u32, left: bool) -> [u8]
+func format_record(const parts: [[u8]], width: u32, left: bool) -> [u8]
+func format_link(absent: bool, const name: [u8], width: u32, left: bool) -> [u8]
 ```
 
 These are interface sketches; implement their bodies rather than add separate
@@ -272,6 +278,48 @@ entry points independent: share digit generation below them, so removing one
 helper doesn't first break another helper's body. Missing
 helpers and incompatible signatures are located semantic errors, not deferred C
 compiler failures. A function with the correct name alone is insufficient.
+
+## Display a value without chasing a graph
+
+Use the ordinary specialization cache for `format_array<T>` and
+`format_element<T>`. Key the former by the element, but check its first
+formal against the **array**. Check `const` even when `T` is scalar. Index
+borrowed rows rather than copying them in a loop. `format_element` quotes
+nested bytes and otherwise uses default conversion. Recognize the installed
+template by its declaration, not the spelling of a caller's function.
+That's where `to_string` on a class must stop at a link.
+
+Walk the displayed types before instantiating helpers. `DisplayFloat` visits
+distinct types, expanding a class only at the root. Reject even an inactive
+float payload at the client's use, not inside the library. A link to an object
+with a float field needs no float converter. Chapter 29 lifts this restriction.
+
+Select conversions for tuple positions, record fields in declaration order,
+enum payloads in variant declaration order and union alternatives in canonical
+order. Walk variant syntax to the declared symbol and then its fields; a name
+index isn't an ordering. At assembly interleave literal labels and punctuation
+with converted parts. Preserve `(1,)`, `Empty {}` and `Choice.Pair("hi", true)`.
+Use ordinary tag tests and project **only the active payload**. Each arm yields
+an owned array of pieces. As in union widening, descend through failed tests,
+use the last exhaustive arm directly and join back through the parents. One
+variant needs no conditional. A union displays its active value without a tag
+number. Apply alignment once to the whole result.
+
+For a class, capture its declared fields while live. Include logical fields
+such as `first`, `next` and backlinks even when private. Runtime allocator,
+debug and reference-count metadata aren't declared fields. Never filter by
+spelling. Save a scalar or an independent aggregate, not a field address.
+Save just absence for a link; a nonnullable link needs no load. Its display
+is the target type or `null`, never an address. A later field may destroy
+the graph before assembly. A native pointer likewise needs only a typed null
+test and its static name such as `ptr<i32>`. Evaluate a unit expression for
+its effects before supplying `()` to the byte formatter.
+
+For a nullable receiver, branch before reading anything through it. Save
+absence or a tuple of captured fields in a canonical union; a singleton tuple
+keeps a Boolean field distinct from absence. With no fields the bit suffices.
+Move an owned counted temporary into the present unwrap so its cleanup has
+one owner. At assembly inspect the saved tag, not the original handle.
 
 ## Capture first, assemble second
 

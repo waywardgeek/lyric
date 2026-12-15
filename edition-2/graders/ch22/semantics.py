@@ -19,19 +19,19 @@ POSITIVE = {
     "maximum-precision": 'func render(value:f64)->[u8] { return f"{value:.4294967295f}"; }',
     "reference-alias-value": 'func render()->[u8] { var bytes:[u8] = [65]; let view = bytes; return f"{view}"; }',
     "explicit-conversion": 'struct Item { value:i32; }; func describe(value:Item)->[u8] { return "item"; }; func render(value:Item)->[u8] { return f"{describe(value)}"; }',
+    "to-string-record": 'struct Item { value:i32; }; func render(value:Item)->[u8] { return to_string(value); }',
+    "to-string-bool-array": 'func render(value:[bool])->[u8] { return to_string(value); }',
+    "record-field": 'struct Item { value:i32; }; func render(value:Item)->[u8] { return f"{value}"; }',
+    "array-field": 'func render(value:[i32])->[u8] { return f"{value}"; }',
 }
 NEGATIVE = {
     "to-string-reference": ('func render()->[u8] { var bytes:[u8]=[65]; return to_string((ref bytes)); }', "Formatting requires a value, not a reference acquisition."),
     "to-string-const-acquisition": (
         'func inspect()->[u8] { let bytes:[u8]=[65]; return to_string((const ref bytes)); }',
         "Formatting requires a value, not a reference acquisition."),
-    "to-string-record": ('struct Item { value:i32; }; func render(value:Item)->[u8] { return to_string(value); }', "Formatting requires bytes, bool, or a numeric value."),
-    "to-string-bool-array": ('func render(value:[bool])->[u8] { return to_string(value); }', "Formatting requires bytes, bool, or a numeric value."),
     "grouped-reference-acquisition": ('func render()->[u8] { var bytes:[u8] = [65]; return f"{(ref bytes)}"; }', "Interpolation cannot format a reference acquisition expression."),
     "reference-acquisition": ('func render()->[u8] { var bytes:[u8] = [65]; return f"{ref bytes}"; }', "Interpolation cannot format a reference acquisition expression."),
     "const-reference-acquisition": ('func render()->[u8] { let bytes:[u8] = [65]; return f"{const ref bytes}"; }', "Interpolation cannot format a reference acquisition expression."),
-    "record-field": ('struct Item { value:i32; }; func render(value:Item)->[u8] { return f"{value}"; }', "Interpolation requires bytes, bool, an integer, or a floating-point value."),
-    "array-field": ('func render(value:[i32])->[u8] { return f"{value}"; }', "Interpolation requires bytes, bool, an integer, or a floating-point value."),
     "width-overflow": ('i32', '4294967296', "Format width exceeds u32."),
     "precision-overflow": ('f64', '.4294967296f', "Format precision exceeds u32."),
     "zero-without-width": ('i32', '0', "Zero padding requires a width and no explicit alignment."),

@@ -954,12 +954,12 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
                 }
                 let fact = semantic_expression(analysis, source, scope, expression, null)?
                 let options = semantic_format_options(analysis, source, field, fact.semantic_type)?
-                semantic_bind_format(analysis, source, field, fact.semantic_type, options)?
+                semantic_bind_format(analysis, source, scope, field, fact.semantic_type, options)?
             }
         }
         let defaults = FormattingOptions { width: 0u32, precision: 0u32,
             has_precision: false, left: false, sign: 0u8, zero: false, presentation: 0u8 }
-        semantic_bind_format(analysis, source, node, null, defaults)?
+        semantic_bind_format(analysis, source, scope, node, null, defaults)?
     }
     if node.kind is SyntaxKind.String || node.kind is SyntaxKind.InterpolatedString {
         return Result<SemanticFact>.Ok(SemanticFact(
@@ -1406,7 +1406,8 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     if !inferred && !(callee.kind is SyntaxKind.Generic) {
         IdentifierBinding(callee, function!)
     }
-    if function!.builtin is BuiltinKind.ToString {
+    let output = function!.builtin is BuiltinKind.Print || function!.builtin is BuiltinKind.Println
+    if output || function!.builtin is BuiltinKind.ToString {
         let argument: SyntaxNode = callee.parent.get_next()!
         if semantic_format_acquisition(source, argument) {
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -1414,8 +1415,11 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 "Formatting requires a value, not a reference acquisition."))
         }
         let fact = semantic_expression(analysis, source, scope, argument, null)?
-        let options = semantic_format_options(analysis, source, node, fact.semantic_type)?
-        semantic_bind_format(analysis, source, node, fact.semantic_type, options)?
+        // A byte sink can consume bytes directly; to_string must return independent storage.
+        if !output || fact.semantic_type != function!.parameters.get_first()!.semantic_type {
+            let options = semantic_format_options(analysis, source, node, fact.semantic_type)?
+            semantic_bind_format(analysis, source, scope, node, fact.semantic_type, options)?
+        }
         let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
         return Result<SemanticFact>.Ok(SemanticFact(
             function!.semantic_type!, ValueCategory.Value, absent))
@@ -1618,9 +1622,9 @@ func semantic_format_number(source: SourceFile, var cursor: u64, end: u64) -> u6
 // A to_string call has no suffix and uses the same presentation defaults.
 func semantic_format_options(analysis: SemanticAnalysis, source: SourceFile,
     site: SyntaxNode, subject: SemanticType) -> Result<FormattingOptions> {
-    let bytes = semantic_byte_array_type(subject)
     let boolean = subject.kind is ScalarKind.Bool
-    let text = bytes || boolean
+    let leaf = subject.kind is ScalarKind.Unit || subject.kind is ScalarKind.NativePointer
+    let text = leaf || semantic_aggregate(subject.kind) || subject.kind is ScalarKind.Class || subject.kind is ScalarKind.Nullable || boolean || subject.kind is ScalarKind.Enum || subject.kind is ScalarKind.Union
     let field = site.kind is SyntaxKind.Interpolation
     if !text && !semantic_numeric_scalar(subject.kind) {
         if field {
@@ -1679,7 +1683,7 @@ func semantic_format_options(analysis: SemanticAnalysis, source: SourceFile,
     if text {
         // Only bytes admit an explicit s. Neither text type truncates.
         compatible = (!options.has_precision && !options.zero && options.sign == 0u8 &&
-            (p == 0u8 || (bytes && p == 115u8)))
+            (p == 0u8 || (p == 115u8 && semantic_byte_array_type(subject))))
     } else if floating {
         // Default with precision is general, just like g.
         let general = p == 0u8 || p == 103u8
@@ -1711,12 +1715,18 @@ func semantic_format_acquisition(source: SourceFile, operand: SyntaxNode) -> boo
 
 // A null subject selects the join of already formatted pieces. Resolve
 // private helpers only in the installed package, never in caller scope.
-func semantic_bind_format(analysis: SemanticAnalysis, source: SourceFile,
+func semantic_bind_format(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
     site: SyntaxNode, subject: SemanticType?, options: FormattingOptions) -> Status {
     var name = `join_fields`
     if subject != null {
-        if semantic_byte_array_type(subject!) {
+        if semantic_byte_array_type(subject!) || subject!.kind is ScalarKind.Unit {
             name = `format_bytes`
+        } else if subject!.kind is ScalarKind.NativePointer {
+            name = `format_link`
+        } else if subject!.kind is ScalarKind.Array {
+            name = `format_array`
+        } else if subject!.kind is ScalarKind.Struct || subject!.kind is ScalarKind.Tuple || subject!.kind is ScalarKind.Class || subject!.kind is ScalarKind.Nullable || subject!.kind is ScalarKind.Enum || subject!.kind is ScalarKind.Union {
+            name = `format_record`
         } else if subject!.kind is ScalarKind.Bool {
             name = `format_bool`
         } else if semantic_signed(subject!.kind) {
@@ -1725,6 +1735,79 @@ func semantic_bind_format(analysis: SemanticAnalysis, source: SourceFile,
             name = `format_unsigned`
         }
     }
+    // Only the installed element template converts nested handles as links.
+    // User helpers named format_element still display their receiver normally.
+    if subject != null && (subject!.kind is ScalarKind.Class || subject!.kind is ScalarKind.Nullable) {
+        let instance = scope.instance.get_parent()
+        let group = analysis.packages.get(std.sym("std.format"))
+        if instance != null && group != null {
+            let element = group!.declarations.get_child()!.symbols.get(`format_element`)
+            if element != null && instance!.template.get_parent() == element {
+                name = `format_link`
+            }
+        }
+    }
+    // Diagnose at the request, not later inside a specialized library helper.
+    if name == `format_array` || name == `format_record` {
+        var root = subject!
+        if root.kind is ScalarKind.Nullable {
+            root = root.element.get_parent()!
+        }
+        if semantic_contents(root, ContentQuery.DisplayFloat, null, []) {
+            return semantic_error(analysis, source, site.span.start, 306u32,
+                "Floating-point formatting is not implemented.")
+        }
+    }
+    semantic_choose_format(analysis, source, scope, site, subject, options, name, null)?
+    if name == `format_record` {
+        let choice = site.formatting.get_child()!
+        var record = subject!
+        if record.kind is ScalarKind.Nullable {
+            record = record.element.get_parent()!
+        }
+        let status = semantic_record_choices(analysis, source, scope, site, record, choice)
+        if !status.is_ok() {
+            choice.destroy()
+            return status
+        }
+    }
+}
+
+func semantic_record_choices(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
+    site: SyntaxNode, subject: SemanticType, choice: FormattingFact) -> Status {
+    if subject.kind is ScalarKind.Enum {
+        let declaration = subject.class_symbol.get_child()!.declaration.get_first()!
+        for node in declaration.children() {
+            if node.kind is SyntaxKind.Variant {
+                let variant = node.declared_symbol.get_parent()!
+                for field in variant.member_scope.get_child()!.fields() {
+                    semantic_choose_format(analysis, source, scope, site, field.semantic_type,
+                        choice.options, `format_element`, choice)?
+                }
+            }
+        }
+    } else if subject.kind is ScalarKind.Tuple || subject.kind is ScalarKind.Union {
+        for part in subject.components() {
+            semantic_choose_format(analysis, source, scope, site, part.target.get_parent(),
+                choice.options, `format_element`, choice)?
+        }
+    } else {
+        let owner = subject.class_symbol.get_child()!
+        for field in owner.member_scope.get_child()!.fields() {
+            let kind = field.semantic_type!.kind
+            var helper = `format_element`
+            if subject.kind is ScalarKind.Class && (kind is ScalarKind.Class || kind is ScalarKind.Nullable) {
+                helper = `format_link`
+            }
+            semantic_choose_format(analysis, source, scope, site, field.semantic_type,
+                choice.options, helper, choice)?
+        }
+    }
+}
+
+func semantic_choose_format(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
+    site: SyntaxNode, subject: SemanticType?, options: FormattingOptions, name: Sym,
+    container: FormattingFact?) -> Status {
     let group = analysis.packages.get(std.sym("std.format"))
     var selected: SemanticSymbol? = null
     if group != null {
@@ -1738,27 +1821,48 @@ func semantic_bind_format(analysis: SemanticAnalysis, source: SourceFile,
         return semantic_error(analysis, source, site.span.start, 306u32,
             "String formatting requires the standard-library formatter.")
     }
-    let target = selected!
+    var target = selected!
     let origin = target.declaring_source.get_parent()!
     let module = origin.resident.get_parent()
     let syntax: SyntaxNode = target.declaration.get_first()!
     var valid = false
-    if (module != null && module!.library && target.kind is SymbolKind.Function &&
+    if (module != null && module!.library && syntax.kind is SyntaxKind.Function &&
         !semantic_foreign(target) && !semantic_generator(origin, syntax)) {
-        semantic_signature(analysis, origin, syntax)?
-        valid = semantic_formatter_signature(analysis, target)
+        if name == `format_array` || name == `format_element` {
+            if target.kind is SymbolKind.Template && semantic_binders(target).children.get_count() == 1u64 {
+                var key = TypeKey { tag: 0u64, element: null, nominal: null, parts: [] }
+                if name == `format_array` {
+                    key.parts.push(subject!.element.get_parent()!)
+                } else {
+                    key.parts.push(subject!)
+                }
+                semantic_instance_symbol(analysis, source, scope, site, selected!, key, target)?
+                valid = semantic_formatter_signature(analysis, target, subject)
+            }
+        } else if target.kind is SymbolKind.Function {
+            semantic_signature(analysis, origin, syntax)?
+            valid = semantic_formatter_signature(analysis, target, subject)
+        }
     }
     if !valid {
         let spelling = name.get_name()
         return semantic_error(analysis, source, site.span.start, 306u32,
             f"Standard-library formatting helper '{spelling}' has an incompatible signature.")
     }
-    let choice = FormattingFact(analysis, site, options)
+    var location: SyntaxNode? = site
+    if container != null {
+        location = null
+    }
+    let choice = FormattingFact(analysis, location, options)
+    if container != null {
+        container!.pieces.append(choice)
+    }
     let attached = target.add_formatter_use(choice)
     assert(attached)
 }
 
-func semantic_formatter_signature(analysis: SemanticAnalysis, target: SemanticSymbol) -> bool {
+func semantic_formatter_signature(analysis: SemanticAnalysis, target: SemanticSymbol,
+    subject: SemanticType?) -> bool {
     let table = analysis.compilation.get_parent()!.types.get_parent()!
     let byte = canonical_type(table, ScalarKind.U8)
     let bytes = canonical_array(byte)
@@ -1775,11 +1879,20 @@ func semantic_formatter_signature(analysis: SemanticAnalysis, target: SemanticSy
         if name == `format_signed` {
             first = canonical_type(table, ScalarKind.I64)
         }
+    } else if name == `format_link` {
+        count = 4u64
+    } else if name == `format_element` {
+        count = 1u64
+        first = subject!
+    } else if name == `format_record` {
+        first = canonical_array(bytes)
     } else if name == `join_fields` {
         count = 1u64
         first = canonical_array(bytes)
     } else if name == `format_bytes` {
         first = bytes
+    } else if name == `format_array` {
+        first = subject!
     }
     if target.semantic_type != bytes || target.parameters.get_count() != count {
         return false
@@ -1791,12 +1904,19 @@ func semantic_formatter_signature(analysis: SemanticAnalysis, target: SemanticSy
             expected = first
         } else if index == 1 {
             expected = if number { wide } else { width }
+            if name == `format_link` {
+                expected = bytes
+            }
+        } else if name == `format_link` {
+            if index == 2 {
+                expected = width
+            }
         } else if index == 3 {
             expected = byte
         } else if index == 4 {
             expected = width
         }
-        let readonly = index == 0 && (name == `format_bytes` || name == `join_fields`)
+        let readonly = expected.kind is ScalarKind.Array || name == `format_element`
         if (parameter.semantic_type != expected || parameter.read_only_storage != readonly ||
             !(parameter.acquisition is Acquisition.Value)) {
             return false

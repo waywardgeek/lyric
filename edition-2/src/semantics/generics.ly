@@ -326,23 +326,39 @@ func semantic_expand_enums(analysis: SemanticAnalysis, first: GenericSpecializat
 func semantic_specialize(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
     callee: SyntaxNode, template: SemanticSymbol, key: TypeKey,
     variant: SemanticSymbol?) -> Result<unit> {
+    var concrete = template
+    semantic_instance_symbol(analysis, source, scope, callee, template, key, concrete)?
+    if variant == null {
+        IdentifierBinding(callee, concrete)
+    } else {
+        let selected = concrete.member_scope.get_child()!.symbols.get(variant!.name)!
+        IdentifierBinding(callee, selected)
+    }
+    return Result<unit>.Ok(())
+}
+
+// A source call binds its identifier. An implicit formatter instead records
+// the selected instance on its FormattingFact. Both share discovery and depth.
+func semantic_instance_symbol(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
+    callee: SyntaxNode, template: SemanticSymbol, key: TypeKey,
+    var selected: SemanticSymbol) -> Status {
     // Only the checking phase may attach new call bindings. Published IR
     // describes a frozen analysis, even if the requested key already exists.
     let enumeration = template.kind is SymbolKind.EnumTemplate
     if ((!enumeration && (!(template.kind is SymbolKind.Template) || template.function_scope.get_child() == null)) ||
         analysis.ir.get_child() != null || scope.analysis.get_parent() != analysis) {
-        return Result<unit>.Err(semantic_unsupported(analysis, source, callee))
+        return semantic_unsupported(analysis, source, callee)
     }
     if (template.scope.get_parent()!.logical_package.get_parent() == null ||
         template.scope.get_parent()!.analysis.get_parent() != analysis ||
         len(key.parts) != semantic_binders(template).children.get_count()) {
-        return Result<unit>.Err(semantic_error(analysis, source, callee.span.start,
-            303u32, "Incorrect generic argument count."))
+        return semantic_error(analysis, source, callee.span.start,
+            303u32, "Incorrect generic argument count.")
     }
     let table = analysis.compilation.get_parent()!.types.get_parent()!
     for part in key.parts {
         if part.table.get_parent() != table {
-            return Result<unit>.Err(semantic_unsupported(analysis, source, callee))
+            return semantic_unsupported(analysis, source, callee)
         }
     }
     var found = template.instances.get(key)
@@ -358,8 +374,8 @@ func semantic_specialize(analysis: SemanticAnalysis, source: SourceFile, scope: 
             depth = requester!.depth + 1u64
         }
         if depth > 1024u64 {
-            return Result<unit>.Err(semantic_error(analysis, source, callee.span.start,
-                344u32, "Generic discovery depth exceeds 1024."))
+            return semantic_error(analysis, source, callee.span.start,
+                344u32, "Generic discovery depth exceeds 1024.")
         }
         let instance = GenericSpecialization(analysis, template, key, depth)
         found = instance
@@ -377,13 +393,7 @@ func semantic_specialize(analysis: SemanticAnalysis, source: SourceFile, scope: 
     if !enumeration {
         semantic_signature(analysis, template.declaring_source.get_parent()!, concrete.declaration.get_first()!)?
     }
-    if variant == null {
-        IdentifierBinding(callee, concrete)
-    } else {
-        let selected = concrete.member_scope.get_child()!.symbols.get(variant!.name)!
-        IdentifierBinding(callee, selected)
-    }
-    return Result<unit>.Ok(())
+    selected = concrete
 }
 
 func semantic_enum_application(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,

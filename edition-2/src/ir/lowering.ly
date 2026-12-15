@@ -242,6 +242,15 @@ func ir_read(region: IrNode, origin: SyntaxNode, address: IrNode, var owners: [I
     return ir_complete(region, retained, owners)
 }
 
+func ir_select_struct(region: IrNode, origin: SyntaxNode, receiver: IrNode,
+    field: SemanticSymbol) -> Result<unit> {
+    let selection = IrNode(region.function.get_parent()!, IrKind.SelectStruct, IrRole.None,
+        IrResult.Address, field.semantic_type, origin)
+    ir_select(selection, field)?
+    ir_operand(selection, receiver)?
+    ir_append(region, selection)?
+}
+
 // Written selectors and pattern positions use the same logical ordinal.
 // Selection fixes storage; the consumer decides whether to borrow or read.
 func ir_select_tuple(region: IrNode, origin: SyntaxNode, receiver: IrNode, index: u64) -> Result<unit> {
@@ -368,6 +377,12 @@ func ir_union_widen(region: IrNode, expected: SemanticType, subject: IrNode,
         ir_yield(selected, origin, result, expected, owners, depth)?
         index += 1u64
     }
+    return ir_join_alternatives(region, remaining, origin, expected, owners, depth, value)
+}
+
+func ir_join_alternatives(region: IrNode, last: IrNode, origin: SyntaxNode, expected: SemanticType,
+    var owners: [IrNode], depth: u64, var value: IrNode?) -> Result<unit> {
+    var remaining = last
     while remaining != region {
         let join: IrNode = remaining.parent.get_parent()!
         remaining = join.parent.get_parent()!
@@ -919,23 +934,463 @@ func ir_format_option(region: IrNode, call: IrNode, formal: SemanticSymbol,
 
 // The checker selected the exact signature. Both to_string and interpolation
 // use this path; the one-argument join borrows its input the same way as bytes.
+// A handle is not a snapshot. Capture each field before evaluating the
+// next expression. The first entry supplies only the type during assembly.
+// An absent receiver has no readable fields. Join the present snapshots as
+// one tuple alternative, not a collection of invented default field values.
+func ir_capture_display(region: IrNode, site: SyntaxNode, receiver: IrNode,
+    var captures: [IrNode], var owners: [IrNode]) -> Result<unit> {
+    let subject = receiver.semantic_type.get_parent()!
+    if subject.kind is Class {
+        let target = site.formatting.get_child()!.formatter.get_parent()!
+        if target.name == `format_link` {
+            let boolean = target.parameters.get_first()!.semantic_type!
+            let present = IrNode(region.function.get_parent()!, IrKind.Constant, IrRole.None,
+                IrResult.Value, boolean, site)
+            present.literal = IrLiteral.Boolean(false)
+            ir_append(region, present)?
+            captures.push(present)
+            return
+        }
+        return ir_capture_object(region, site, receiver, captures, owners)
+    }
+    if !(subject.kind is Nullable || subject.kind is NativePointer) {
+        return
+    }
+    let function = region.function.get_parent()!
+    let table = subject.table.get_parent()!
+    let boolean = canonical_type(table, ScalarKind.Bool)
+    let kind = if subject.kind is NativePointer { IrKind.NullPointer } else { IrKind.NullHandle }
+    let empty = IrNode(function, kind, IrRole.None, IrResult.Value, subject, site)
+    ir_append(region, empty)?
+    let absent = IrNode(function, IrKind.Binary, IrRole.None, IrResult.Value, boolean, site)
+    absent.operation = IrOperator.Equal
+    ir_operand(absent, receiver)?
+    ir_operand(absent, empty)?
+    ir_append(region, absent)?
+    if site.formatting.get_child()!.pieces.get_first() == null {
+        captures.push(absent)
+        return
+    }
+    let concrete = subject.element.get_parent()!
+    var fields = semantic_type_key(ScalarKind.Tuple)
+    for field in concrete.class_symbol.get_child()!.member_scope.get_child()!.fields() {
+        let declared = field.semantic_type!
+        if declared.kind is Class || declared.kind is Nullable {
+            fields.parts.push(boolean)
+        } else {
+            fields.parts.push(declared)
+        }
+    }
+    let tuple = canonical_tuple(table, fields)!
+    var alternatives = semantic_type_key(ScalarKind.Union)
+    alternatives.parts.push(boolean)
+    alternatives.parts.push(tuple)
+    let snapshot = canonical_union(table, alternatives)!
+    let choice = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, snapshot, site)
+    ir_operand(choice, absent)?
+    ir_append(region, choice)?
+    let missing = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, site)
+    let present = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, site)
+    ir_append(choice, missing)?
+    ir_append(choice, present)?
+    let depth = len(owners)
+    var result: IrNode? = absent
+    ir_wrap(missing, snapshot, result, owners)?
+    ir_yield(missing, site, result, snapshot, owners, depth)?
+
+    let handle = IrNode(function, IrKind.UnwrapNullable, IrRole.None, IrResult.Value, concrete, site)
+    // As for a written postfix unwrap, transfer an owned reference. The
+    // present arm releases it after capture; the absent arm has only null.
+    var input = receiver
+    if ir_counted(subject) && ir_owner(receiver) {
+        ir_move(present, receiver, site)?
+        input = present.children.get_last()!
+    }
+    ir_operand(handle, input)?
+    ir_complete(present, handle, owners)?
+    let start = len(captures)
+    ir_capture_object(present, site, handle, captures, owners)?
+    let saved = IrNode(function, IrKind.NewTuple, IrRole.None, IrResult.Value, tuple, site)
+    var index = start
+    while index < len(captures) {
+        ir_operand(saved, captures[index])?
+        index += 1u64
+    }
+    captures.truncate(start)
+    ir_transfer_inputs(present, saved)?
+    ir_complete(present, saved, owners)?
+    result = saved
+    ir_wrap(present, snapshot, result, owners)?
+    ir_yield(present, site, result, snapshot, owners, depth)?
+    if ir_owner(choice) {
+        owners.push(choice)
+    }
+    captures.push(choice)
+}
+
+func ir_capture_object(region: IrNode, site: SyntaxNode, receiver: IrNode,
+    var captures: [IrNode], var owners: [IrNode]) -> Result<unit> {
+    let owner = receiver.semantic_type.get_parent()!.class_symbol.get_child()!
+    var piece = site.formatting.get_child()!.pieces.get_first()
+    for field in owner.member_scope.get_child()!.fields() {
+        let kind = field.semantic_type!.kind
+        let function = region.function.get_parent()!
+        if kind is Class {
+            // A nonnullable link is present by type. Do not even materialize its address.
+            let boolean = piece!.formatter.get_parent()!.parameters.get_first()!.semantic_type!
+            let present = IrNode(function, IrKind.Constant, IrRole.None, IrResult.Value, boolean, site)
+            present.literal = IrLiteral.Boolean(false)
+            ir_append(region, present)?
+        } else {
+            let place = IrNode(region.function.get_parent()!, IrKind.SelectField, IrRole.None,
+                IrResult.Place, field.semantic_type, site)
+            ir_select(place, field)?
+            ir_operand(place, receiver)?
+            ir_append(region, place)?
+            var address: IrNode? = place
+            ir_argument_address(region, site, address)?
+            if kind is Nullable {
+                // Snapshot absence before any later expression can release the target.
+                let boolean = piece!.formatter.get_parent()!.parameters.get_first()!.semantic_type!
+                ir_load(region, site, address!)?
+                let link = region.children.get_last()!
+                let empty = IrNode(function, IrKind.NullHandle, IrRole.None, IrResult.Value, field.semantic_type, site)
+                ir_append(region, empty)?
+                let test = IrNode(function, IrKind.Binary, IrRole.None, IrResult.Value, boolean, site)
+                test.operation = IrOperator.Equal
+                ir_operand(test, link)?
+                ir_operand(test, empty)?
+                ir_append(region, test)?
+            } else if kind is Array || kind is Struct || kind is Tuple {
+                ir_stage_copy(region, address!, site, owners)?
+            } else {
+                ir_read(region, site, address!, owners)?
+            }
+        }
+        captures.push(region.children.get_last()!)
+        piece = piece!.container.get_next()
+    }
+}
+
 func ir_format_captured(region: IrNode, site: SyntaxNode, captured: IrNode,
+    const captures: [IrNode], var cursor: u64,
     var owners: [IrNode], var value: IrNode?) -> Result<unit> {
     let selection = site.formatting.get_child()!
+    let subject = captured.semantic_type.get_parent()!
+    if selection.formatter.get_parent()!.name == `format_link` {
+        var linked = subject
+        if subject.kind is Nullable {
+            linked = subject.element.get_parent()!
+        }
+        let absent = captures[cursor]
+        cursor += 1u64
+        ir_format_link(region, site, selection, linked, absent, owners, value)?
+    } else if subject.kind is Nullable {
+        let snapshot = captures[cursor]
+        cursor += 1u64
+        ir_optional_parts(region, site, subject.element.get_parent()!, selection, snapshot, owners, value)?
+        ir_format_call(region, site, selection, value!, owners, value)?
+    } else if subject.kind is Enum || subject.kind is Union {
+        ir_tagged_parts(region, site, captured, selection, owners, value)?
+        ir_format_call(region, site, selection, value!, owners, value)?
+    } else if subject.kind is Struct || subject.kind is Tuple || subject.kind is Class {
+        ir_record_parts(region, site, captured, subject, selection, captures, cursor, owners, value)?
+        ir_format_call(region, site, selection, value!, owners, value)?
+    } else if subject.kind is Unit {
+        // The original expression has already run, including any effects.
+        let bytes = selection.formatter.get_parent()!.semantic_type!
+        let literal = IrNode(region.function.get_parent()!, IrKind.NewArray, IrRole.None,
+            IrResult.Value, bytes, site)
+        literal.literal = IrLiteral.Bytes(std.sym("()"))
+        ir_complete(region, literal, owners)?
+        ir_format_call(region, site, selection, literal, owners, value)?
+    } else {
+        ir_format_call(region, site, selection, captured, owners, value)?
+    }
+}
+
+func ir_record_text(region: IrNode, parts: IrNode, text: [u8], var owners: [IrNode]) -> Result<unit> {
+    let bytes = parts.semantic_type.get_parent()!.element.get_parent()!
+    let literal = IrNode(region.function.get_parent()!, IrKind.NewArray, IrRole.None,
+        IrResult.Value, bytes, parts.origin)
+    literal.literal = IrLiteral.Bytes(std.sym(text))
+    ir_complete(region, literal, owners)?
+    ir_operand(parts, literal)?
+}
+
+// Generate every arm, but extract payloads only below their tag test.
+// The piece cursor advances at compile time in semantic selection order.
+func ir_tagged_parts(region: IrNode, site: SyntaxNode, captured: IrNode, selection: FormattingFact,
+    var owners: [IrNode], var value: IrNode?) -> Result<unit> {
+    let subject = captured.semantic_type.get_parent()!
+    let function = region.function.get_parent()!
+    let boolean = canonical_type(subject.table.get_parent()!, ScalarKind.Bool)
+    let result = canonical_array(selection.formatter.get_parent()!.semantic_type!)
+    let depth = len(owners)
+    var remaining = region
+    var piece = selection.pieces.get_first()
+    var count = subject.components.get_length()
+    var next: SyntaxNode? = null
+    if subject.kind is Enum {
+        let declaration = subject.class_symbol.get_child()!.declaration.get_first()!
+        for node in declaration.children() {
+            if node.kind is SyntaxKind.Variant {
+                count += 1u64
+            }
+        }
+        next = declaration.children.get_first()
+    }
+    var index = 0u64
+    while index < count {
+        var variant: SemanticSymbol? = null
+        if subject.kind is Enum {
+            while !(next!.kind is SyntaxKind.Variant) {
+                next = next!.parent.get_next()
+            }
+            variant = next!.declared_symbol.get_parent()
+            next = next!.parent.get_next()
+        }
+        var arm = remaining
+        if index + 1u64 < count {
+            let kind = if variant == null { IrKind.UnionIs } else { IrKind.EnumIs }
+            let test = IrNode(function, kind, IrRole.None, IrResult.Value, boolean, site)
+            if variant == null {
+                test.literal = IrLiteral.Integer(false, index)
+            } else {
+                ir_select(test, variant!)?
+            }
+            ir_operand(test, captured)?
+            ir_append(remaining, test)?
+            let branch = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, result, site)
+            ir_operand(branch, test)?
+            ir_append(remaining, branch)?
+            arm = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, site)
+            remaining = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, site)
+            ir_append(branch, arm)?
+            ir_append(branch, remaining)?
+        }
+        let parts = IrNode(function, IrKind.NewArray, IrRole.None, IrResult.Value, result, site)
+        var arity = 1u64
+        if variant != null {
+            arity = variant!.member_scope.get_child()!.fields.get_length()
+            let name = subject.class_symbol.get_child()!.name.get_name()
+            ir_record_text(arm, parts, f"{name}.{variant!.name.get_name()}", owners)?
+            if arity != 0u64 {
+                ir_record_text(arm, parts, "(", owners)?
+            }
+        }
+        var position = 0u64
+        while position < arity {
+            if position != 0u64 {
+                ir_record_text(arm, parts, ", ", owners)?
+            }
+            if variant == null {
+                let part = semantic_part(subject, index)
+                let payload = IrNode(function, IrKind.UnionPayload, IrRole.None, IrResult.Value, part, site)
+                payload.literal = IrLiteral.Integer(false, index)
+                ir_operand(payload, captured)?
+                ir_complete(arm, payload, owners)?
+            } else {
+                let field = variant!.member_scope.get_child()!.fields.get_at(position)
+                let payload = IrNode(function, IrKind.EnumPayload, IrRole.None, IrResult.Value, field.semantic_type, site)
+                ir_select(payload, field)?
+                ir_operand(payload, captured)?
+                ir_complete(arm, payload, owners)?
+            }
+            ir_format_call(arm, site, piece!, arm.children.get_last()!, owners, value)?
+            ir_operand(parts, value!)?
+            piece = piece!.container.get_next()
+            position += 1u64
+        }
+        if variant != null && arity != 0u64 {
+            ir_record_text(arm, parts, ")", owners)?
+        }
+        ir_transfer_inputs(arm, parts)?
+        ir_complete(arm, parts, owners)?
+        if arm != region {
+            ir_yield(arm, site, parts, result, owners, depth)?
+        }
+        index += 1u64
+    }
+    return ir_join_alternatives(region, remaining, site, result, owners, depth, value)
+}
+
+// The original object may be dead by assembly. Inspect only the saved tag
+// and the tuple carried by its present alternative.
+func ir_optional_parts(region: IrNode, site: SyntaxNode, concrete: SemanticType,
+    selection: FormattingFact, snapshot: IrNode, var owners: [IrNode], var value: IrNode?) -> Result<unit> {
+    let function = region.function.get_parent()!
+    let saved = snapshot.semantic_type.get_parent()!
+    let boolean = canonical_type(saved.table.get_parent()!, ScalarKind.Bool)
+    var absent = snapshot
+    var payload_index = 0u64
+    if saved.kind is Union {
+        let index = semantic_union_index(saved, boolean)
+        payload_index = 1u64 - index
+        absent = IrNode(function, IrKind.UnionIs, IrRole.None, IrResult.Value, boolean, site)
+        absent.literal = IrLiteral.Integer(false, index)
+        ir_operand(absent, snapshot)?
+        ir_append(region, absent)?
+    }
+    let parts = canonical_array(selection.formatter.get_parent()!.semantic_type!)
+    let choice = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, parts, site)
+    ir_operand(choice, absent)?
+    ir_append(region, choice)?
+    let missing = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, site)
+    let present = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, site)
+    ir_append(choice, missing)?
+    ir_append(choice, present)?
+    let depth = len(owners)
+    let text = IrNode(function, IrKind.NewArray, IrRole.None, IrResult.Value, parts, site)
+    ir_record_text(missing, text, "null", owners)?
+    ir_transfer_inputs(missing, text)?
+    ir_complete(missing, text, owners)?
+    ir_yield(missing, site, text, parts, owners, depth)?
+
+    var fields: [IrNode] = []
+    if saved.kind is Union {
+        let tuple = semantic_part(saved, payload_index)
+        let payload = IrNode(function, IrKind.UnionPayload, IrRole.None, IrResult.Value, tuple, site)
+        payload.literal = IrLiteral.Integer(false, payload_index)
+        ir_operand(payload, snapshot)?
+        ir_complete(present, payload, owners)?
+        value = payload
+        ir_argument_address(present, site, value)?
+        let address = value!
+        for part in tuple.components() {
+            ir_select_tuple(present, site, address, len(fields))?
+            let kind = part.target.get_parent()!.kind
+            if !(kind is Array || kind is Struct || kind is Tuple) {
+                ir_read(present, site, present.children.get_last()!, owners)?
+            }
+            fields.push(present.children.get_last()!)
+        }
+    }
+    var cursor = 0u64
+    ir_record_parts(present, site, snapshot, concrete, selection, fields, cursor, owners, value)?
+    ir_yield(present, site, value, parts, owners, depth)?
+    owners.push(choice)
+    value = choice
+}
+
+// Projection order is declaration order, independent of initializer order.
+// The receiver is already evaluated. Only scalar projections need reading.
+func ir_record_parts(region: IrNode, site: SyntaxNode, captured: IrNode, subject: SemanticType, selection: FormattingFact,
+    const captures: [IrNode], var cursor: u64, var owners: [IrNode], var value: IrNode?) -> Result<unit> {
+    let bytes = selection.formatter.get_parent()!.semantic_type!
+    let parts = IrNode(region.function.get_parent()!, IrKind.NewArray, IrRole.None,
+        IrResult.Value, canonical_array(bytes), site)
+    let object = subject.kind is Class
+    value = captured
+    if !object {
+        ir_argument_address(region, site, value)?
+    }
+    let receiver = value!
+    let owner = subject.class_symbol.get_child()
+    let named = !(subject.kind is Tuple)
+    var prefix = "("
+    if named {
+        prefix = f"{owner!.name.get_name()} {{ "
+    }
+    var index = 0u64
+    for piece in selection.pieces() {
+        var link: SemanticType? = null
+        if named {
+            let field = owner!.member_scope.get_child()!.fields.get_at(index)
+            ir_record_text(region, parts, f"{prefix}{field.name.get_name()}: ", owners)?
+            if object {
+                let declared = field.semantic_type!
+                if declared.kind is Nullable {
+                    link = declared.element.get_parent()
+                } else if declared.kind is Class {
+                    link = declared
+                }
+            } else {
+                ir_select_struct(region, site, receiver, field)?
+            }
+        } else {
+            ir_record_text(region, parts, prefix, owners)?
+            ir_select_tuple(region, site, receiver, index)?
+        }
+        if object {
+            value = captures[cursor]
+            cursor += 1u64
+        } else {
+            let projection = region.children.get_last()!
+            let kind = projection.semantic_type.get_parent()!.kind
+            if !(kind is Array || kind is Struct || kind is Tuple) {
+                ir_read(region, site, projection, owners)?
+            }
+            value = region.children.get_last()!
+        }
+        if link != null {
+            ir_format_link(region, site, piece, link!, value!, owners, value)?
+        } else {
+            ir_format_call(region, site, piece, value!, owners, value)?
+        }
+        ir_operand(parts, value!)?
+        prefix = ", "
+        index += 1u64
+    }
+    if index == 0u64 && named {
+        ir_record_text(region, parts, owner!.name.get_name(), owners)?
+        ir_record_text(region, parts, " {}", owners)?
+    } else if named {
+        ir_record_text(region, parts, " }", owners)?
+    } else if index == 1u64 {
+        ir_record_text(region, parts, ",)", owners)?
+    } else {
+        ir_record_text(region, parts, ")", owners)?
+    }
+    ir_transfer_inputs(region, parts)?
+    ir_finish_operation(region, parts, owners, value)?
+}
+
+func ir_format_link(region: IrNode, site: SyntaxNode, selection: FormattingFact,
+    linked: SemanticType, absent: IrNode, var owners: [IrNode], var value: IrNode?) -> Result<unit> {
+    let target = selection.formatter.get_parent()!
+    let bytes = target.semantic_type!
+    let function = region.function.get_parent()!
+    let call = IrNode(function, IrKind.Call, IrRole.None, IrResult.Value, bytes, site)
+    ir_select(call, target)?
+    ir_operand(call, absent)?
+    let label = IrNode(function, IrKind.NewArray, IrRole.None, IrResult.Value, bytes, site)
+    // Never pass the pointer itself to display code or load its pointee.
+    let name = if linked.kind is NativePointer {
+        std.sym(semantic_type_name(linked))
+    } else {
+        linked.class_symbol.get_child()!.name
+    }
+    label.literal = IrLiteral.Bytes(name)
+    ir_complete(region, label, owners)?
+    value = label
+    ir_argument_address(region, site, value)?
+    ir_operand(call, value!)?
+    let label_parameter = target.parameters.get_first()!.parameter_function.get_next()!
+    let width = label_parameter.parameter_function.get_next()!
+    let left = width.parameter_function.get_next()!
+    ir_format_option(region, call, width, IrLiteral.Integer(false, selection.options.width))?
+    ir_format_option(region, call, left, IrLiteral.Boolean(selection.options.left))?
+    ir_finish_operation(region, call, owners, value)?
+}
+
+func ir_format_call(region: IrNode, site: SyntaxNode, selection: FormattingFact, captured: IrNode,
+    var owners: [IrNode], var value: IrNode?) -> Result<unit> {
     let target = selection.formatter.get_parent()!
     let call = IrNode(region.function.get_parent()!, IrKind.Call, IrRole.None,
         IrResult.Value, target.semantic_type, site)
     ir_select(call, target)?
     let first = target.parameters.get_first()!
     let input = first.semantic_type!
-    if input.kind is ScalarKind.Array {
+    if input.kind is ScalarKind.Array || input.kind is ScalarKind.Struct || input.kind is ScalarKind.Tuple {
         value = captured
         ir_argument_address(region, site, value)?
         ir_operand(call, value!)?
     } else {
         ir_value_input(region, call, captured, input)?
     }
-    if !(site.kind is SyntaxKind.InterpolatedString) {
+    if first.parameter_function.get_next() != null {
         let options = selection.options
         var width = first.parameter_function.get_next()!
         let numeric = input.kind is ScalarKind.I64 || input.kind is ScalarKind.U64
@@ -984,15 +1439,16 @@ func ir_assemble(source: SourceFile, region: IrNode, site: SyntaxNode,
             ir_complete(region, literal, owners)?
             value = literal
         } else {
-            ir_format_captured(region, segment, captures[index], owners, value)?
+            let saved = captures[index]
             index += 1u64
+            ir_format_captured(region, segment, saved, captures, index, owners, value)?
         }
         ir_operand(parts, value!)?
     }
     captures.truncate(depth)
     ir_transfer_inputs(region, parts)?
     ir_complete(region, parts, owners)?
-    ir_format_captured(region, site, parts, owners, value)?
+    ir_format_call(region, site, site.formatting.get_child()!, parts, owners, value)?
 }
 
 func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNode,
@@ -1935,12 +2391,8 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 let tuple = value!.semantic_type.get_parent()!
                 if tuple.kind is Struct {
                     let field = node.binding.get_child()!.symbol.get_parent()!
-                    let selection = IrNode(function, IrKind.SelectStruct, IrRole.None,
-                        IrResult.Address, field.semantic_type, node)
-                    ir_select(selection, field)?
-                    ir_operand(selection, value!)?
-                    ir_append(region, selection)?
-                    value = selection
+                    ir_select_struct(region, node, value!, field)?
+                    value = region.children.get_last()!
                 } else {
                     let index = semantic_tuple_index(source, node, tuple.components.get_length())
                     ir_select_tuple(region, node, value!, index)?
@@ -2001,14 +2453,30 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
             }
             Capture => {
                 if node.kind is SyntaxKind.Call {
-                    // No sibling can mutate the input before to_string borrows it.
-                    ir_format_captured(region, node, value!, owners, value)?
+                    // Keep the formatted owner through the output call. Only to_string
+                    // returns it across the enclosing FinishResult boundary.
+                    let depth = len(captures)
+                    var cursor = depth
+                    ir_capture_display(region, node, value!, captures, owners)?
+                    ir_format_captured(region, node, value!, captures, cursor, owners, value)?
+                    captures.truncate(depth)
+                    let callee: SyntaxNode = node.children.get_first()!
+                    let sink = callee.binding.get_child()!.symbol.get_parent()!
+                    if !(sink.builtin is BuiltinKind.ToString) {
+                        let output = IrNode(function, IrKind.Call, IrRole.None,
+                            IrResult.Value, sink.semantic_type, node)
+                        ir_select(output, sink)?
+                        ir_argument_address(region, node, value)?
+                        ir_operand(output, value!)?
+                        ir_finish_operation(region, output, owners, value)?
+                    }
                 } else {
                     if value!.result is Address {
                         ir_stage_copy(region, value!, node, owners)?
                         value = region.children.get_last()!
                     }
                     captures.push(value!)
+                    ir_capture_display(region, node, value!, captures, owners)?
                 }
             }
             Assemble => {

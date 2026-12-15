@@ -118,7 +118,7 @@ with tempfile.TemporaryDirectory(prefix='lyric-unsafe-') as directory:
         assert unsafe.returncode == 0 and unsafe.stdout and not unsafe.stderr, (label, unsafe)
         passed += 1
         print('PASS emission-only', label)
-    source.write_text('func main() { println(true) }')
+    source.write_text('func main() { display(true) }\nfunc display(text: string) { println(text) }')
     rejected = subprocess.run(compiler + ['--emit-c', '--unsafe', str(source)], capture_output=True, timeout=30)
     assert rejected.returncode == 1 and not rejected.stdout and b'LYC304' in rejected.stderr, rejected
     passed += 1

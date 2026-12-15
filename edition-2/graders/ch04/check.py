@@ -86,7 +86,7 @@ CASES = [
     ("no-main", 'func greet() {}', ("LYC305", "Executable requires a main function.")),
     ("main-parameter", 'func main(x: string) {}', ("LYC305", "main must have no parameters and return unit.")),
     ("argument-count", 'func main() { print() }', ("LYC303", "Function 'print' expects 1 argument(s), got 0.")),
-    ("argument-type", 'func main() { print(true) }', ("LYC304", "Expected [u8], got bool.")),
+    ("argument-type", 'func main() { greet(true) }\nfunc greet(text: string) { println(text) }', ("LYC304", "Expected [u8], got bool.")),
     ("parameter", 'func greet(text: string) { println(text) }\nfunc main() { greet("Hi") }', None),
     ("library", 'func greet() { println("Hi") }', None),
     ("unicode-location", 'func main() { println("é"); missing() }', ("LYC301", "Unknown name 'missing'.")),

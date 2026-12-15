@@ -2649,7 +2649,7 @@ Porting does not copy every old behavior. In particular, equal hashes cannot sub
 | `sym(string)` | Interned symbol |
 | `invalid_argument(string)` | Non-OK Status for an invalid argument; the full standard-code factory inventory remains to be specified |
 
-The initial output convenience functions accept exactly one byte-string value: `func print(text: string)` and `func println(text: string)`. Both return unit. `print` writes the supplied bytes to standard output without interpreting a format string or adding separators; `println` additionally writes LF. Output failure must report a diagnostic and terminate with a nonzero process status rather than silently succeed. These convenience operations are not recoverable Writer operations; the latter retain their Result-based contract. General formatting, multiple arguments, and the remaining output functions require their own completed contracts before implementation.
+`print` and `println` each take one value and return unit. Check the argument as for an inferred local, with no destination type. Thus `print([65, 66])` writes `[65, 66]`, `print([65u8, 66u8])` writes `AB`, and `print([])` lacks an element type. Use the same default display as `to_string`. Write its bytes to standard output without interpretation or separators; `println` additionally writes LF. Output failure must report a diagnostic and terminate with a nonzero process status rather than silently succeed. Recoverable Writer operations retain their Result-based contract.
 
 The original `any...` printing sketch is superseded by one-byte-string output and typed f-string construction. This increment introduces neither variadic arguments nor a dynamic `any` type. Application formatting remains explicit ordinary calls.
 
@@ -2812,7 +2812,7 @@ Whitespace belonging to the expression follows the ordinary expression rules. Af
 
 #### Evaluation, capture, and effects
 
-Evaluate the fields' expressions exactly once, in source order, and capture their ordinary values before assembling the outer f-string. This is eager evaluation, not deferred execution when a writer later consumes the result. Captures obey ordinary value semantics: an array-valued field is an independent byte-array value, and later field evaluation cannot change that captured value through another alias. The compiler may elide copies only when observationally equivalent; formatting introduces no new borrowing or copy-on-write exemption.
+Evaluate and capture each field exactly once in source order before converting any field for the outer f-string. Capture the displayed state at evaluation: later expressions cannot change earlier array contents, record fields, class fields or link presence, even by destroying an object. Do not defer a read through a saved address or handle until assembly. Copies may be elided only when observationally equivalent. Normal ownership, cleanup and error propagation apply.
 
 After all expressions succeed, format the captured values and combine them with the literal bytes in source order. Do not reevaluate expressions while measuring output, allocating, or rendering. Nested f-strings are evaluated as part of their containing expression. Ordinary calls, side effects, and `?` propagation keep their existing semantics: an early propagated error prevents later field expressions from running, and normal cleanup applies. Effects already performed are not rolled back. Allocation failure and output-size overflow follow the existing checked allocation policy, not a new hidden `Status` result.
 
@@ -2827,7 +2827,14 @@ A field directly supports:
 - Fixed-width signed and unsigned integers: decimal by default.
 - `f32` and `f64`: the default float representation specified below, using the original operand's width.
 
-There is no implicit pointer, nullable, symbol, tuple, enum, struct, class, unit, or other-array display. Such a field is a compile-time type error. There is no address-based fallback or recursive object-graph traversal. Acquire-and-forward reference expressions are not formatting operands; an ordinary value read through an existing reference uses the referent's value type and normal semantics.
+- Unit: `()`. Evaluate the expression even though its spelling is constant.
+- Other arrays: `[1, 2, 3]`; tuples: `(1,)` or `(42, true, "hello")`. Separate elements with comma and space. Empty arrays display as `[]`.
+- Nested byte arrays: surround with double quotes. Escape double quote and backslash as `\"` and `\\`; emit other printable ASCII bytes literally and every remaining byte as `\xHH` with two uppercase hexadecimal digits.
+- Structs and class receivers: the declared name and logical fields in declaration order, as in `Point { x: 10, y: 20 }` or `Empty {}`. Include private fields and relationship storage such as `first`, `next` and backlinks. Do not expose compiler-added allocator, reference-count or debug metadata. Visibility still governs source access, but **display can reveal private data**.
+- Expand a present class receiver once. A class handle inside another value displays only the class name, as in `Node { next: Node }`. An absent handle displays `null`. Never chase a link. A native pointer displays `null` or its static type, such as `ptr<i32>`, never an address or pointee.
+- Enums: `Choice.Empty`, `Choice.Pair("hi", true)` or `Result.Ok(42)`, using the declared name without type arguments and only the active positional payload. A union displays its active alternative as a nested value without a numeric tag.
+
+Acquire-and-forward reference expressions are not formatting operands; an ordinary value read through an existing alias uses the referent's value type and normal semantics.
 
 Application formatting is explicit: write `f"{describe(node)}"` when `describe` returns bytes, or `f"{describe(node)?}"` when it returns `Result<string>`. A method returning bytes works the same way. These are ordinary calls with ordinary visibility and error handling. Naming a method `to_string` does not cause hidden dispatch. A symbol's name or an enum's chosen display can similarly be obtained explicitly. This keeps custom effects visible and avoids a formatter interface, dynamic erasure, or variadic prerequisite.
 
@@ -2860,7 +2867,7 @@ An absent sign option prints `-` only for negative numeric values. `+` prints `+
 
 Width is a minimum **byte count** for the complete field, including its sign. It is not Unicode code-point count, grapheme count, or terminal display width. A value longer than the minimum is not truncated. Literal bytes outside the field do not count toward its width.
 
-Byte strings and booleans default to left alignment; numbers default to right alignment. `<` places any ASCII-space padding after the value, and `>` places it before the value. Numeric zero-padding places ASCII `0` bytes after the sign and before the magnitude. For NaN and infinity, zero-padding instead uses ordinary right-aligned ASCII spaces. Output-length arithmetic and allocation remain checked under the existing allocation rules; large literal options do not authorize overflow or unlimited resources.
+Text (including composites) and booleans default to left alignment; numbers default to right alignment. `<` places any ASCII-space padding after the value, and `>` places it before the value. Numeric zero-padding places ASCII `0` bytes after the sign and before the magnitude. For NaN and infinity, zero-padding instead uses ordinary right-aligned ASCII spaces. Output-length arithmetic and allocation remain checked under the existing allocation rules; large literal options do not authorize overflow or unlimited resources.
 
 #### Floating-point text
 
@@ -2912,7 +2919,7 @@ Implementation status: Chapter 22's reference implementation now supports option
 
 ### Text display and streaming-library scope
 
-The typed formatting contract above defines scalar and byte-string display. Application representations of enums, symbols, structs, classes, and other values are explicit ordinary calls returning bytes, not automatically generated traversal or implicitly invoked formatter methods. Recursive diagnostic object dumps and a custom-dispatch protocol are not part of this increment. Diagnostic stack traces still do not dump locals by default.
+Default display follows the typed rules above. Application-specific representations require explicit calls. There is no implicit formatter-method dispatch or recursive graph dump. Diagnostic stack traces still do not dump locals by default.
 
 F-strings always construct ordinary byte-string values; an output destination does not silently turn them into streaming templates. Writing a constructed value may still transfer a prefix and fail, as described by the Chapter 20 WriteProgress contract.
 

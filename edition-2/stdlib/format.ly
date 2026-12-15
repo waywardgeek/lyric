@@ -130,6 +130,10 @@ func format_signed(value: i64, radix: u64, uppercase: bool,
 // A plain for loop would copy each row. Borrow each piece instead, and
 // allocate only the independent result that outlives the caller's pieces.
 func join_fields(const parts: [[u8]]) -> [u8] {
+    return join_parts(parts)
+}
+
+func join_parts(const parts: [[u8]]) -> [u8] {
     var total = 0u64
     var index = 0u64
     while index < len(parts) {
@@ -147,4 +151,79 @@ func join_fields(const parts: [[u8]]) -> [u8] {
         index += 1u64
     }
     return result
+}
+
+// Nested byte strings need visible delimiters. Escape by byte so arbitrary
+// binary data cannot introduce a line break or swallow the closing quote.
+func quote_bytes(const value: [u8]) -> [u8] {
+    var field: [u8] = [34u8]
+    for byte in value {
+        if byte < 32u8 || byte > 126u8 {
+            field.push(92u8)
+            field.push(120u8)
+            field.push(hex_digit(byte / 16u8))
+            field.push(hex_digit(byte % 16u8))
+        } else {
+            if byte == 34u8 || byte == 92u8 {
+                field.push(92u8)
+            }
+            field.push(byte)
+        }
+    }
+    field.push(34u8)
+    return field
+}
+
+func hex_digit(nibble: u8) -> u8 {
+    if nibble < 10u8 {
+        return 48u8 + nibble
+    }
+    return 55u8 + nibble
+}
+
+func format_element<T>(const value: T) -> [u8] {
+    matchtype value {
+        [u8] => { return quote_bytes(value) }
+        _ => { return to_string(value) }
+    }
+}
+
+// Specialization selects the element conversion. Borrow rows by index rather
+// than copying each aggregate just to read it.
+func format_array<T>(const values: [T], width: u32, left: bool) -> [u8] {
+    var field = "["
+    var index = 0u64
+    while index < len(values) {
+        if index != 0u64 {
+            field.push(44u8)
+            field.push(32u8)
+        }
+        let piece = format_element<T>(values[index])
+        let position = len(field)
+        field.resize(position + len(piece))
+        put_bytes(field, position, piece, 0u64)
+        index += 1u64
+    }
+    field.push(93u8)
+    if (width as u64) <= len(field) {
+        return field
+    }
+    return pad_field(field, width, left, false)
+}
+
+// Width applies to the complete record, never to its individual fields.
+func format_record(const parts: [[u8]], width: u32, left: bool) -> [u8] {
+    let field = join_parts(parts)
+    if (width as u64) <= len(field) {
+        return field
+    }
+    return pad_field(field, width, left, false)
+}
+
+// No object handle reaches the library, even for a cycle of links.
+func format_link(absent: bool, const name: [u8], width: u32, left: bool) -> [u8] {
+    if absent {
+        return pad_field("null", width, left, false)
+    }
+    return pad_field(name, width, left, false)
 }

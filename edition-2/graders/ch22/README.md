@@ -7,13 +7,19 @@ and checks exact binary file contents after execution from an unrelated director
 A misleading working-directory library must not override installed sources.
 Success requires exit zero and all assertions, not merely a built executable.
 
+The retained Chapter 4 argument-type and Chapter 6 unsafe checks deliberately
+pass a Boolean to a function with a declared string parameter. Boolean output
+is legal now, so using an output builtin as the callee would no longer test
+LYC304. Keep the offending argument at the original byte offset and the
+refusal in both safe and unsafe compilation.
+
 The five retained Chapter 21 I/O graders remain required. Supply candidate root
 then compiler command; their promoted branch uses candidate-owned `stdlib`
 wrappers/adapters. Historical Chapter 21 candidates retain the example-based
 branch. Fault-injection tests explicitly compile emitted C with candidate adapters
 and narrow fakes; production needs no adapter-disable switch.
 
-Chapter 23 covers bytes, bools, integers, cleanup and real output. Use
+Chapter 23 covers nonfloat display, cleanup and real output. Use
 `--chapter=23` on semantics and formatting until Chapter 29 integrates float
 formatting. Then omit the selector to run the complete later contract.
 
@@ -38,6 +44,9 @@ one, empty stdout, and a located LYC306 with the specified message (LYC303 for
 the two wrong-arity cases). This checks
 field types and literal options, not formatting output or evaluation order.
 Maximum u32 width is admission-only, not a large-allocation test.
+The four original array and record refusals now require admission with the
+same source inputs: general display supersedes the scalar-only rule. This
+is not execution evidence for composite punctuation or graph snapshots.
 
 `float-options`, `maximum-precision`, `all-widths`, and `to-string-float` were
 Chapter 23 capability milestones. Chapter 29 replaces their temporary
@@ -87,8 +96,9 @@ from Chapter 21's partial-write and error-policy checks.
 
 This grader copies the
 candidate's built output, modifies only that disposable installed library, and
-checks ten cases: missing and incompatible declarations for each of the five
-compiler-selected formatting helpers. Every case requires exit 1, empty stdout,
+checks ten cases: missing and incompatible declarations for each of the five original
+compiler-selected formatting helpers. These mutations do not cover the newer
+array, element, record and link helpers. Every case requires exit 1, empty stdout,
 and the exact located LYC306 message (including the compiler's byte-offset
 suffix); a crash or backend failure does not pass. The incompatible fixtures are
 valid Lyric functions with the wrong arity, not syntax errors. The original

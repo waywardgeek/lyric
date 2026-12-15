@@ -334,14 +334,19 @@ func semantic_result_value(value: SemanticType) -> SemanticType?
 class FormattingFact {
     options: FormattingOptions
 
-    func FormattingFact(self, analysis: SemanticAnalysis, site: SyntaxNode,
+    func FormattingFact(self, analysis: SemanticAnalysis, site: SyntaxNode?,
         options: FormattingOptions) {
         self.options = options
         analysis.formatting_facts.prepend(self)
-        site.formatting.insert(self)
+        if site != null {
+            site!.formatting.insert(self)
+        }
     }
 }
 
 relation relations.DoublyLinkedList<SemanticAnalysis:formatting_facts, FormattingFact:analysis> owns
+// A component has no separate source expression. Its containing choice owns
+// it in projection order, alongside the analysis and selected specialization.
+relation relations.DoublyLinkedList<FormattingFact:pieces, FormattingFact:container> owns
 relation relations.OneToOne<SyntaxNode:formatting, FormattingFact:site> owns
 relation relations.DoublyLinkedList<SemanticSymbol:formatter_uses, FormattingFact:formatter> owns

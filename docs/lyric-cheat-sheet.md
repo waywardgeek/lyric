@@ -132,8 +132,8 @@ Integer overflow is checked in safe code. When you *want* wrapping, Lyric gives
 you explicit operators: `!+`, `!-`, `!*`. Suffix your literals when types
 are ambiguous: `0u64`, `1.0f32`.
 
-`assert(condition)` takes exactly one argument. `print` and `println` take bytes;
-use interpolation (covered below) for other types. Add `pub` to make a
+`assert(condition)` takes exactly one argument. `print` displays a value;
+`println` adds a newline. Use interpolation for labels and padding. Add `pub` to make a
 declaration public. `if` can produce a value:
 `let sign = if negative { -1 } else { 1 }`.
 
@@ -834,7 +834,26 @@ println(f"hex={42u32:08x}")
 println(f"value={1.25f64:.3f}")
 ```
 
-Interpolated strings build an owned byte array. Fields format left to right.
+`print`, `println`, `to_string` and a default interpolation field use the
+same display. The destination does not choose the argument's type:
+
+```lyric
+println([65, 66])                 // [65, 66]
+println([65u8, 66u8])             // AB
+println((42, true, "hello"))      // (42, true, "hello")
+println(Result<i32>.Ok(42))       // Result.Ok(42)
+```
+
+Top-level bytes go out unchanged. Inside values they're quoted, with `\"`,
+`\\` and uppercase escapes like `\x00` and `\xFF`. A record prints as
+`Point { x: 10, y: 20 }` in declaration order. A class shows its logical
+fields too, including private relationship links. A link shows just the
+class name or `null`: `Node { next: Node }`, not the rest of the list.
+Don't print a whole object if some of its fields are confidential.
+
+Interpolation captures all fields once from left to right **before** converting
+those snapshots into an owned byte array. Edition 2 adds general display in
+Chapter 23; float display, even inside composites, follows in Chapter 29.
 
 | Presentation | Meaning |
 | --- | --- |
