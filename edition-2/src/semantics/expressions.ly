@@ -225,6 +225,10 @@ func semantic_variant_hint(source: SourceFile, scope: SemanticScope,
     return null
 }
 
+func semantic_package_storage(symbol: SemanticSymbol) -> bool {
+    return symbol.kind is SymbolKind.Global || symbol.kind is SymbolKind.Constant
+}
+
 // Only an unrecognized qualifier can fall back to a runtime receiver.
 func semantic_global_member(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, var selected: SemanticSymbol?) -> Result<unit> {
@@ -240,7 +244,7 @@ func semantic_global_member(analysis: SemanticAnalysis, source: SourceFile,
     }
     let name = semantic_name(source, node)
     let found = semantic_package_member(source, group!, name)
-    if found == null || !(found!.kind is SymbolKind.Global) {
+    if found == null || !(semantic_package_storage(found!)) {
         let spelling = name.get_name()
         return Result<unit>.Err(semantic_error(analysis, source,
             semantic_position(source, node), 301u32, f"Unknown global '{spelling}'."))
@@ -261,7 +265,7 @@ func semantic_hint_step(source: SourceFile, scope: SemanticScope,
             let group = semantic_qualifier(scope.analysis.get_parent()!, source, prefix)
             if group != null && semantic_package_visible(source, group!) {
                 let found = semantic_package_member(source, group!, semantic_name(source, node))
-                if found != null && found!.kind is SymbolKind.Global {
+                if found != null && semantic_package_storage(found!) {
                     declaration = found
                     node.semantic_hint = found!.semantic_type
                 }
@@ -410,7 +414,7 @@ func semantic_hint_step(source: SourceFile, scope: SemanticScope,
     } else if node.kind is SyntaxKind.Name {
         let symbol = scope_lookup_at(source, scope, semantic_name(source, node), node.span.start.offset)
         if symbol != null {
-            if symbol!.kind is SymbolKind.Local || symbol!.kind is SymbolKind.Parameter || symbol!.kind is SymbolKind.Global {
+            if symbol!.kind is SymbolKind.Local || symbol!.kind is SymbolKind.Parameter || semantic_package_storage(symbol!) {
                 declaration = symbol
                 node.semantic_hint = symbol!.semantic_type
             }
@@ -514,6 +518,7 @@ func semantic_value_step(analysis: SemanticAnalysis, source: SourceFile,
             let binding = IdentifierBinding(node, found!)
             node.fact = SemanticFact(found!.semantic_type!, ValueCategory.Place,
                 IntegerConstant { present: false, negative: false, magnitude: 0u64 })
+            node.fact!.read_only_storage = found!.read_only_storage
             return Result<SyntaxNode?>.Ok(null)
         }
     }
@@ -989,8 +994,8 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 semantic_position(source, node), 301u32, f"Unknown name '{spelling}'."))
         }
-        if symbol!.kind is SymbolKind.Local || symbol!.kind is SymbolKind.Parameter || symbol!.kind is SymbolKind.Global {
-            if symbol!.kind is SymbolKind.Global {
+        if symbol!.kind is SymbolKind.Local || symbol!.kind is SymbolKind.Parameter || semantic_package_storage(symbol!) {
+            if semantic_package_storage(symbol!) {
                 semantic_global_type(analysis, symbol!)?
             }
             if !analysis.unevaluated && !symbol!.definitely_assigned {

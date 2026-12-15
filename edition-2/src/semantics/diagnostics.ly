@@ -49,6 +49,7 @@ func semantic_kind_name(kind: SyntaxKind) -> [u8] {
         FunctionType => { "FunctionType" }
         Generic => { "Generic" }
         Global => { "Global" }
+        Constant => { "Constant" }
         Group => { "Group" }
         Guard => { "Guard" }
         If => { "If" }

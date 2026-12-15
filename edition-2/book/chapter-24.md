@@ -32,7 +32,7 @@ float-formatting refusals remain applicable until the later integration chapter.
   A recursive type is not necessarily a cyclic value.
 - Emit immutable static objects and nested backing. Do not initialize or destroy
   that backing at runtime.
-- Ordinary aggregate reads and `const ref` acquisitions borrow read-only static
+- Ordinary aggregate reads and `const` parameters borrow read-only static
   storage. Explicit `copy` creates an independent owner. Writable acquisition
   and assignment to constant storage are rejected.
 - Add canonical `f32_bits(f32) -> u32` and `f64_bits(f64) -> u64` builtins.
@@ -51,8 +51,9 @@ pub const words: [u64] = [10u64, 42u64, 99u64]
 A mutable global still has an inert default and cannot have an initializer.
 A constant requires an explicit type and initializer. Neither declaration
 introduces an arbitrary module initialization program. Keep `const` contextual:
-local identifiers named `const` and the existing `const ref` pair still work.
-The parser gives a constant three children: name, type, and initializer. The type
+local identifiers named `const` and foreign `const ref` parameters still work.
+The first three children are name, type, and initializer. Use `semantic_initializer`
+to select the third child, not the last: `pub` adds visibility after it. The type
 child is the type syntax itself, not an extra wrapper node.
 
 Register every constant as a canonical symbol in its ordinary package scope
@@ -63,9 +64,13 @@ The symbol is immutable and has its declared type, not a special runtime wrapper
 ## Check static data without building an interpreter
 
 After aggregate declarations have their fields, resolve constant types. Then
-check dependencies using temporary visiting and completed sets. A completed
+check each initializer in its own file scope before following references across
+files. Keep temporary `initializer_state` on each declaration symbol. Push its
+declaration as an exit marker below its initializer on a syntax stack. Mark it
+active on entry and complete when the marker returns. Reset the states after
+the traversal, including on error. A completed
 constant needs no repeated checking; encountering a currently visiting constant
-is an initializer cycle. Forward references are valid. These sets are checking
+is an initializer cycle. Forward references are valid. These flags are checking
 state, not another persistent representation of constant values.
 
 The static-expression walk accepts literals, grouping, arrays and tuples,
@@ -91,7 +96,7 @@ Eligibility recursively admits integers, booleans, `f32`, `f64`, arrays, tuples,
 and structs whose stored fields are eligible. Reject class handles, native
 pointers, and reference fields, including when nested inside aggregates.
 
-Track the current type path to terminate the eligibility walk. Revisiting a type
+Use the distinct-type `NonStatic` content query to terminate the eligibility walk. Revisiting a type
 adds no new field obligations; the original visit must still inspect every field.
 This permits a finite tree with an empty children array at its leaves. It must
 not skip another field containing an ineligible handle. Existing layout checks
@@ -159,15 +164,17 @@ The ownership distinction is essential:
 ```lyric
 const words: [u64] = [10u64, 42u64]
 func example() {
-    let cell = const ref words[1]
-    assert(cell == 42u64)
+    let view = words
+    assert(view[1] == 42u64)
     var copied = copy words
     copied[1] = 99u64
-    assert(cell == 42u64)
+    assert(view[1] == 42u64)
 }
 ```
 
-The first acquisition adds no heap owner. The explicit copy recursively allocates
+Binding `words` borrows the array. Binding `words[1]` instead would save a
+scalar snapshot: rereading that integer would not test the original backing.
+The view adds no heap owner. The explicit copy recursively allocates
 an independent ordinary array, whose normal cleanup can free it. Static
 descriptors must never be transferred directly into that owner. Ordinary
 aggregate reads and indexing do not implicitly copy the container; read-only
@@ -239,37 +246,31 @@ replace independent reconstruction, the human walkthrough, or human acceptance.
 
 ## Take it for a Spin
 
-From the repository root, use an already built candidate. This creates and runs
-one disposable local executable; it makes no network requests or installations.
-Set the two paths explicitly. The trap removes only this temporary directory.
-
-The following is the historical Edition 1 command recipe, with the Lyric
-example updated to explicit copying. Its executable invocation remains to be
-adapted at chapter entry; it has not been run for Edition 2.
+From `edition-2`, set `COMPILER` to the absolute native executable beside
+its bundled library. Run this block in a fresh shell. It builds and runs one
+disposable program without network access or installation.
 
 ```sh
 set -eu
-: "${DOTNET:?Set DOTNET to the absolute dotnet executable}"
-: "${CANDIDATE_ROOT:?Set an absolute candidate root}"
-COMPILER="$CANDIDATE_ROOT/compiler/bin/Release/net10.0/Lyric.dll"
-WORK=$(mktemp -d "$PWD/ch23-spin.XXXXXX")
+: "${COMPILER:?Set COMPILER to the absolute native executable}"
+WORK=$(mktemp -d "$PWD/ch24-spin.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT
 cat > "$WORK/main.ly" <<'LYRIC'
 struct Row { words:[u64], tag:i32 }
 const table:Row = Row { tag:7i32, words:[10u64,42u64] }
 const negative_zero:f64 = -0.0f64
 func main() {
-    let cell = const ref table.words[1]
+    let view = table.words
     var copied = copy table
     copied.words[1] = 99u64
-    assert(cell == 42u64)
+    assert(view[1] == 42u64)
     assert(copied.words[1] == 99u64)
     assert(f64_bits(negative_zero) == 9223372036854775808u64)
-    println(to_string(cell))
-    println(to_string(copied.words[1]))
+    println(view[1])
+    println(copied.words[1])
 }
 LYRIC
-"$DOTNET" "$COMPILER" "$WORK/main.ly" -o "$WORK/demo"
+"$COMPILER" "$WORK/main.ly" -o "$WORK/demo"
 "$WORK/demo" > "$WORK/actual"
 printf '42\n99\n' > "$WORK/expected"
 cmp "$WORK/expected" "$WORK/actual"

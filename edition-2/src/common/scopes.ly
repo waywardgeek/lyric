@@ -69,7 +69,11 @@ class SemanticScope {
     func SemanticScope(self, analysis: SemanticAnalysis, parent: SemanticScope?, owner: SemanticSymbol?)
 }
 
-enum SymbolKind { Type; Template; Interface; Participant; Namespace; Function; Parameter; Local; Global; Class; Struct; Enum; EnumTemplate; Variant; Field; }
+func semantic_package_storage(symbol: SemanticSymbol) -> bool
+func semantic_initializer(node: SyntaxNode) -> SyntaxNode
+func semantic_static_source(node: SyntaxNode) -> SourceFile
+
+enum SymbolKind { Type; Template; Interface; Participant; Namespace; Function; Parameter; Local; Global; Constant; Class; Struct; Enum; EnumTemplate; Variant; Field; }
 
 // Access to selected storage is independent of binding mutability and ownership.
 // Reference aliases remain fixed to that storage for their entire lifetime.
@@ -86,7 +90,7 @@ func semantic_writable(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode, fact: SemanticFact) -> Result<unit>
 
 // Installed identity, independent of user spelling or declaration storage.
-enum BuiltinKind { None; Print; Println; Assert; Length; Capacity; ToString; }
+enum BuiltinKind { None; Print; Println; Assert; Length; Capacity; ToString; F32Bits; F64Bits; }
 
 // Value-only branch snapshot: no object handles or independent model lifetime.
 // Each active conditional frames all prepared locals in its enclosing scopes,
@@ -136,6 +140,8 @@ class SemanticSymbol {
     // True only for value-class declarations; their holders release them.
     // Temporary extension for demand-driven function signatures.
     signature_state: SignatureState
+    // Temporary constant dependency walk, cleared even on refusal.
+    initializer_state: SignatureState
     counted_class: bool
     acquisition: Acquisition
     // Borrowed aggregate locals preserve access permission from their initializer.

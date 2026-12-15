@@ -46,6 +46,7 @@ func syntax_kind_name(kind: SyntaxKind) -> [u8] {
         SyntaxKind.FunctionType => { return "function-type"; }
         SyntaxKind.Generic => { return "generic"; }
         SyntaxKind.Global => { return "global"; }
+        SyntaxKind.Constant => { return "constant"; }
         SyntaxKind.Group => { return "group"; }
         SyntaxKind.Guard => { return "guard"; }
         SyntaxKind.If => { return "if"; }

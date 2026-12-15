@@ -214,6 +214,11 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
             semantic_position(source, target), 301u32, f"Unknown name '{spelling}'."))
     }
     let symbol = found!
+    if symbol.kind is SymbolKind.Constant {
+        return Result<unit>.Err(semantic_error(analysis, source,
+            semantic_position(source, target), 308u32,
+            f"Cannot assign immutable binding '{name.get_name()}'."))
+    }
     if !(symbol.kind is SymbolKind.Local || symbol.kind is SymbolKind.Parameter || symbol.kind is SymbolKind.Global) {
         return Result<unit>.Err(semantic_unsupported(analysis, source, target))
     }

@@ -303,7 +303,7 @@ func semantic_array_leaf(t: SemanticType) -> SemanticType {
     return leaf
 }
 
-enum ContentQuery { Owned; Ordinary; Counted; Releases; CallsUser; MissingDefault; NonNative; DisplayFloat }
+enum ContentQuery { Owned; Ordinary; Counted; Releases; CallsUser; MissingDefault; NonNative; NonStatic; DisplayFloat }
 
 // Layout has already rejected inline cycles. Check every distinct field
 // type, including unit placeholders for prohibited stored references.
@@ -328,7 +328,7 @@ func semantic_has_default(t: SemanticType) -> bool {
 func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticSymbol?,
     classes: [SemanticSymbol]) -> bool {
     if !(t.kind is Class || t.kind is Nullable || t.kind is Enum || t.kind is Union) && !semantic_aggregate(t.kind) {
-        return false
+        return query is NonStatic && !semantic_numeric_scalar(t.kind) && !(t.kind is Bool)
     }
     let table = t.table.get_parent()!
     var cursor = 0u64
@@ -337,7 +337,9 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
     while cursor < table.query_types.get_length() && !found {
         let current = table.query_types.get_at(cursor)
         cursor += 1u64
-        if query is DisplayFloat && semantic_float(current.kind) {
+        if query is NonStatic && !semantic_aggregate(current.kind) {
+            found = !semantic_numeric_scalar(current.kind) && !(current.kind is Bool)
+        } else if query is DisplayFloat && semantic_float(current.kind) {
             found = true
         } else if query is DisplayFloat && (current.kind is Class || current.kind is Nullable) {
             // Only expand the receiver. A nested handle prints its type or null,

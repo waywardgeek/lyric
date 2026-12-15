@@ -347,14 +347,14 @@ func emission_record_helpers(program: IrProgram, var output: [u8]) {
     }
 }
 
-// Visit every global in source order, including unused storage.
-func emission_globals(program: IrProgram) -> gen SemanticSymbol {
+// Visit mutable and constant storage in source order, including unused storage.
+func emission_package_storage(program: IrProgram) -> gen SemanticSymbol {
     let compilation = program.analysis.get_parent()!.compilation.get_parent()!
     for source in compilation.source_files() {
         for node in source.syntax_root.get_child()!.children() {
-            if node.kind is SyntaxKind.Global {
+            if node.kind is SyntaxKind.Global || node.kind is SyntaxKind.Constant {
                 let symbol = node.declared_symbol.get_parent()!
-                if symbol.kind is SymbolKind.Global {
+                if semantic_package_storage(symbol) {
                     yield symbol
                 }
             }
@@ -370,7 +370,7 @@ func emission_prepare(compilation: Compilation) {
     let program = compilation.analysis.get_child()!.ir.get_child()!
     // The g prefix gives storage its own C namespace, independent of IR uses.
     var global_id = 0u64
-    for binding in emission_globals(program) {
+    for binding in emission_package_storage(program) {
         global_id += 1u64
         binding.output_id = global_id
         emission_record(program, binding.semantic_type!)

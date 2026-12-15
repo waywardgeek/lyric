@@ -336,7 +336,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     let kind = node.kind
     let selected = node.semantic_type.get_parent()
     if (selected != null && selected!.kind is Array &&
-        !(ir_array_temporary(node) || kind is Borrow || kind is AddressOf || kind is Local || kind is Global ||
+        !(ir_array_temporary(node) || kind is Borrow || kind is AddressOf || kind is Local || kind is Global || kind is StaticConstant ||
             kind is Move ||
             kind is SelectNative || kind is SelectIndex || kind is SelectTuple || kind is SelectStruct || kind is SelectField)) {
         return false
@@ -359,11 +359,13 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         let child = semantic_operation_child(declaration)!
         return node.operands.get_first()!.definition.get_parent() == child.ir_users.get_first()
     }
-    if kind is Global {
+    if kind is Global || kind is StaticConstant {
         let program = node.function.get_parent()!.program.get_parent()!
         let analysis = program.analysis.get_parent()
         return (count == 0u64 && node.result is Address && selected != null &&
-            symbol != null && symbol!.kind is SymbolKind.Global && symbol!.semantic_type == selected &&
+            symbol != null && symbol!.semantic_type == selected &&
+            ((kind is Global && symbol!.kind is SymbolKind.Global) ||
+             (kind is StaticConstant && symbol!.kind is SymbolKind.Constant && symbol!.read_only_storage)) &&
             analysis != null && ir_package_scope(analysis!, symbol!))
     }
     if kind is Local && symbol == null {

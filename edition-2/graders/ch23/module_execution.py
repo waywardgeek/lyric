@@ -14,7 +14,7 @@ import tempfile
 CASES = [
     ('imported-read', 'func main() { println(to_string(library.limit)); }'),
     ('imported-initializer', 'const answer: i32 = library.limit;\nfunc main() { println(to_string(answer)); }'),
-    ('imported-borrow', 'func main() { let alias = const ref library.limit; println(to_string(alias)); }'),
+    ('imported-borrow', 'func main() { let alias = library.table; println(to_string(alias[0])); }'),
 ]
 
 
@@ -31,7 +31,7 @@ def main():
             (case / 'library').mkdir(parents=True)
             (case / 'main.ly').write_text('import "library"\n' + source + '\n', encoding='utf-8')
             (case / 'library' / 'data.ly').write_text(
-                'package library\npub const limit: i32 = 42;\n', encoding='utf-8')
+                'package library\npub const limit: i32 = 42;\npub const table: [i32] = [limit];\n', encoding='utf-8')
             executable = root / (name + '-output')
             compiled = subprocess.run(command + [str(case)] + options + ['-o', str(executable)],
                                       cwd=root, capture_output=True, timeout=60)

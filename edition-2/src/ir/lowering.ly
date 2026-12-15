@@ -870,7 +870,8 @@ func ir_match_test(region: IrNode, pattern: SyntaxNode, subject: IrNode,
 // never to the cleanup stack or to a different function's local definitions.
 func ir_global_address(region: IrNode, origin: SyntaxNode, symbol: SemanticSymbol,
     var value: IrNode?) -> Result<unit> {
-    let address = IrNode(region.function.get_parent()!, IrKind.Global, IrRole.None,
+    let kind = if symbol.kind is SymbolKind.Constant { IrKind.StaticConstant } else { IrKind.Global }
+    let address = IrNode(region.function.get_parent()!, kind, IrRole.None,
         IrResult.Address, symbol.semantic_type, origin)
     ir_select(address, symbol)?
     ir_append(region, address)?
@@ -886,7 +887,7 @@ func ir_lower_address(function: IrFunction, source: SourceFile, region: IrNode,
     let target = if assignment { node.children.get_first()! } else { node }
     let place = semantic_acquired_node(source, target)
     let binding = place.binding.get_child()
-    if binding != null && binding!.symbol.get_parent()!.kind is SymbolKind.Global {
+    if binding != null && semantic_package_storage(binding!.symbol.get_parent()!) {
         return ir_global_address(region, place, binding!.symbol.get_parent()!, value)
     }
     if place.kind is SyntaxKind.Member {
@@ -1491,7 +1492,7 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
     // but have no runtime receiver or payload evaluation to schedule.
     if expression.kind is SyntaxKind.Name || expression.kind is SyntaxKind.Member {
         let binding = expression.binding.get_child()
-        if binding != null && binding!.symbol.get_parent()!.kind is SymbolKind.Global {
+        if binding != null && semantic_package_storage(binding!.symbol.get_parent()!) {
             ir_global_address(region, expression, binding!.symbol.get_parent()!, value)?
             if !semantic_aggregate(selected.kind) || !semantic_owned_contents(selected) {
                 ir_read(region, expression, value!, owners)?

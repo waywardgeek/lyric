@@ -71,7 +71,7 @@ CASES = {
         "LYC308",
     ),
     "record-array-writable-borrow": (
-        "struct Row { values:[u8] }; const row:Row = Row { values:[1u8] }; func change() { let value = ref row.values[0]; }",
+        "struct Row { values:[u8] }; const row:Row = Row { values:[1u8] }; func take(var slot:u8) {}; func change() { take(row.values[0]) }",
         "LYC308",
     ),
     "array-element-write": (
@@ -79,7 +79,7 @@ CASES = {
         "LYC308",
     ),
     "array-writable-borrow": (
-        "const values:[u64] = [42u64]; func change() { let alias = ref values; }",
+        "const values:[u64] = [42u64]; func take(var slot:[u64]) {}; func change() { take(values) }",
         "LYC308",
     ),
     "array-runtime-element": (
@@ -95,7 +95,7 @@ CASES = {
         "LYC308",
     ),
     "writable-borrow": (
-        "const answer:i32 = 42; func change() { let alias = ref answer; }",
+        "const answer:i32 = 42; func take(var slot:i32) {}; func change() { take(answer) }",
         "LYC308",
     ),
     "unsigned-negative": ("const answer:u8 = -1;", "LYC310"),

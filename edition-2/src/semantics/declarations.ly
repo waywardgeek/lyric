@@ -183,7 +183,9 @@ func semantic_builtin_type(scope: SemanticScope, table: CanonicalTypes,
 
 func semantic_builtin_function(analysis: SemanticAnalysis, scope: SemanticScope,
     table: CanonicalTypes, name: Sym, parameter_type: SemanticType?, builtin: BuiltinKind) {
-    let result_kind = if builtin is BuiltinKind.Length || builtin is BuiltinKind.Capacity {
+    let result_kind = if builtin is BuiltinKind.F32Bits {
+        ScalarKind.U32
+    } else if builtin is BuiltinKind.Length || builtin is BuiltinKind.Capacity || builtin is BuiltinKind.F64Bits {
         ScalarKind.U64
     } else {
         ScalarKind.Unit
@@ -227,6 +229,8 @@ func semantic_builtins(analysis: SemanticAnalysis) {
     semantic_builtin_function(analysis, scope, table, `print`, bytes, BuiltinKind.Print)
     semantic_builtin_function(analysis, scope, table, `println`, bytes, BuiltinKind.Println)
     semantic_builtin_function(analysis, scope, table, `assert`, canonical_type(table, ScalarKind.Bool), BuiltinKind.Assert)
+    semantic_builtin_function(analysis, scope, table, `f32_bits`, canonical_type(table, ScalarKind.F32), BuiltinKind.F32Bits)
+    semantic_builtin_function(analysis, scope, table, `f64_bits`, canonical_type(table, ScalarKind.F64), BuiltinKind.F64Bits)
     // Null marks an intrinsic with a specially checked argument.
     semantic_builtin_function(analysis, scope, table, `to_string`, null, BuiltinKind.ToString)
     // Normal function parameters always have a concrete type before body checking.
@@ -517,6 +521,93 @@ func semantic_bind_body(analysis: SemanticAnalysis, source: SourceFile,
 
 // typeof can reach a later declaration before its normal binding pass.
 // Resolve in the defining file. Defaultability must wait for all fields.
+// Visibility may follow the initializer on an exported constant.
+func semantic_initializer(node: SyntaxNode) -> SyntaxNode {
+    let name: SyntaxNode = node.children.get_first()!
+    let annotation: SyntaxNode = name.parent.get_next()!
+    return annotation.parent.get_next()!
+}
+
+func semantic_static_dependencies(analysis: SemanticAnalysis, constants: [SemanticSymbol]) -> Result<unit> {
+    for symbol in constants {
+        if symbol.initializer_state is Pending {
+            semantic_static_path(analysis, symbol)?
+        }
+    }
+    return Result<unit>.Ok(())
+}
+
+func semantic_static_source(node: SyntaxNode) -> SourceFile {
+    var owner = node
+    while !(owner.kind is SyntaxKind.Constant) {
+        owner = owner.parent.get_parent()!
+    }
+    return owner.declared_symbol.get_parent()!.declaring_source.get_parent()!
+}
+
+func semantic_static_literal(node: SyntaxNode) -> bool {
+    if node.kind is SyntaxKind.Unary {
+        let operand = node.children.get_first()!
+        return (operand.kind is SyntaxKind.Integer || operand.kind is SyntaxKind.Float) && semantic_text(semantic_static_source(node), node, "-")
+    }
+    return node.kind is SyntaxKind.Integer || node.kind is SyntaxKind.Float || node.kind is SyntaxKind.String || node.kind is SyntaxKind.Literal
+}
+
+// A declaration below its expression on the stack marks the end of its
+// dependency path. A completed declaration may occur in many other values.
+func semantic_static_path(analysis: SemanticAnalysis, root: SemanticSymbol) -> Result<unit> {
+    var pending: [SyntaxNode] = [root.declaration.get_first()!]
+    while len(pending) != 0u64 {
+        let node = pending[len(pending) - 1u64]
+        pending.truncate(len(pending) - 1u64)
+        if node.kind is SyntaxKind.Constant {
+            let symbol = node.declared_symbol.get_parent()!
+            if symbol.initializer_state is Pending {
+                symbol.initializer_state = SignatureState.Active
+                pending.push(node)
+                pending.push(semantic_initializer(node))
+            } else {
+                symbol.initializer_state = SignatureState.Complete
+            }
+        } else if node.kind is SyntaxKind.Name || node.kind is SyntaxKind.Member {
+            let use = node.binding.get_child()
+            if use == null || !(use!.symbol.get_parent()!.kind is SymbolKind.Constant) {
+                return Result<unit>.Err(semantic_error(analysis, semantic_static_source(node),
+                    node.span.start, 306u32, "Static data requires a constant name."))
+            }
+            let target = use!.symbol.get_parent()!
+            if target.initializer_state is Active {
+                return Result<unit>.Err(semantic_error(analysis, semantic_static_source(node),
+                    node.span.start, 306u32, "Circular constant initializer."))
+            }
+            if target.initializer_state is Pending {
+                pending.push(target.declaration.get_first()!)
+            }
+        } else if node.kind is SyntaxKind.Record {
+            let members = node.fact!.semantic_type.class_symbol.get_child()!.member_scope.get_child()!
+            if node.children.get_count() != members.fields.get_length() + 1u64 {
+                return Result<unit>.Err(semantic_error(analysis, semantic_static_source(node),
+                    node.span.start, 306u32, "Static record initializers require every field explicitly."))
+            }
+            let name: SyntaxNode = node.children.get_first()!
+            var current = name.parent.get_next()
+            while current != null {
+                let input: SyntaxNode = current!
+                pending.push(input.children.get_first()!)
+                current = input.parent.get_next()
+            }
+        } else if node.kind is SyntaxKind.Array || node.kind is SyntaxKind.Tuple || node.kind is SyntaxKind.Group {
+            for child in node.children() {
+                pending.push(child)
+            }
+        } else if !semantic_static_literal(node) {
+            return Result<unit>.Err(semantic_error(analysis, semantic_static_source(node),
+                node.span.start, 306u32, "Expected static data, not a runtime expression."))
+        }
+    }
+    return Result<unit>.Ok(())
+}
+
 func semantic_global_type(analysis: SemanticAnalysis, symbol: SemanticSymbol) -> Result<unit> {
     if symbol.signature_state is SignatureState.Complete {
         return Result<unit>.Ok(())
@@ -525,7 +616,10 @@ func semantic_global_type(analysis: SemanticAnalysis, symbol: SemanticSymbol) ->
     let node: SyntaxNode = symbol.declaration.get_first()!
     let name: SyntaxNode = node.children.get_first()!
     let annotation: SyntaxNode = name.parent.get_next()!
-    let storage: SyntaxNode = annotation.children.get_first()!
+    var storage: SyntaxNode = annotation
+    if symbol.kind is SymbolKind.Global {
+        storage = annotation.children.get_first()!
+    }
     if symbol.signature_state is SignatureState.Active {
         return Result<unit>.Err(semantic_error(analysis, file, storage.span.start,
             345u32, "Circular dependency in global type."))
@@ -1166,11 +1260,18 @@ func semantic_declare_shell(analysis: SemanticAnalysis, file: SourceFile,
         file.body_owners.prepend(symbol)
         return Result<unit>.Ok(())
     }
-    if node.kind is SyntaxKind.Global && semantic_text(file, node, "var") {
+    if node.kind is SyntaxKind.Global || node.kind is SyntaxKind.Constant {
         // Claim the package name now. Inline fields may still be unknown.
         let name = semantic_name(file, node.children.get_first()!)
         semantic_unique(analysis, file, global, node, name)?
-        let symbol = SemanticSymbol(global, node, name, SymbolKind.Global, null, true)
+        let mutable = node.kind is SyntaxKind.Global
+        let kind = if mutable { SymbolKind.Global } else { SymbolKind.Constant }
+        let symbol = SemanticSymbol(global, node, name, kind, null, mutable)
+        if !mutable {
+            symbol.read_only_storage = true
+            symbol.definitely_assigned = true
+            symbol.possibly_assigned = true
+        }
         file.body_owners.prepend(symbol)
         return Result<unit>.Ok(())
     }
@@ -1537,6 +1638,8 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
         for node in file.syntax_root.get_child()!.children() {
             if node.kind is SyntaxKind.Impl {
                 semantic_bind_interface(analysis, file, node)?
+            } else if node.kind is SyntaxKind.Constant {
+                semantic_global_type(analysis, node.declared_symbol.get_parent()!)?
             } else if node.kind is SyntaxKind.Global {
                 let symbol: SemanticSymbol = node.declared_symbol.get_parent()!
                 semantic_global_type(analysis, symbol)?
@@ -1558,7 +1661,13 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     while source != null {
         let file = source!
         for node in file.syntax_root.get_child()!.children() {
-            if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
+            if node.kind is SyntaxKind.Constant {
+                let binding = node.declared_symbol.get_parent()!
+                if semantic_contents(binding.semantic_type!, ContentQuery.NonStatic, null, []) {
+                    return Result<unit>.Err(semantic_error(analysis, file, node.span.start,
+                        306u32, "This static initializer type is not implemented."))
+                }
+            } else if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
                 for part in node.children() {
                     if part.kind is SyntaxKind.Function {
                         semantic_signature(analysis, file, part)?
@@ -1594,6 +1703,28 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
         return Result<unit>.Err(semantic_stored_reference(analysis,
             field.declaring_source.get_parent()!, declaration.children.get_first()!))
     }
+    // Resolve each initializer in its own file, never in an importing scope.
+    var constants: [SemanticSymbol] = []
+    source = compilation.source_files.get_first()
+    while source != null {
+        let file = source!
+        for node in file.syntax_root.get_child()!.children() {
+            if node.kind is SyntaxKind.Constant {
+                let symbol = node.declared_symbol.get_parent()!
+                let expression = semantic_initializer(node)
+                let expected = symbol.semantic_type!
+                let fact = semantic_expression(analysis, file, symbol.scope.get_parent()!, expression, expected)?
+                semantic_require_type(analysis, file, expression, expected, fact.semantic_type)?
+                constants.push(symbol)
+            }
+        }
+        source = file.sources.get_next()
+    }
+    let checked = semantic_static_dependencies(analysis, constants)
+    for symbol in constants {
+        symbol.initializer_state = SignatureState.Pending
+    }
+    checked?
     // A qualified definition can precede its declaration in source order.
     source = compilation.source_files.get_first()
     while source != null {

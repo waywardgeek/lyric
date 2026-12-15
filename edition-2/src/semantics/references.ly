@@ -80,6 +80,19 @@ func semantic_native_storage(node: SyntaxNode) -> bool {
     return base.fact!.semantic_type.kind is ScalarKind.NativePointer
 }
 
+// A qualified package binding is itself the place, not a field of a receiver.
+func semantic_storage_root(source: SourceFile, node: SyntaxNode) -> SyntaxNode {
+    var root = semantic_acquired_node(source, semantic_unwrap(node))
+    while root.kind is SyntaxKind.Index || root.kind is SyntaxKind.Member {
+        let binding = root.binding.get_child()
+        if binding != null && semantic_package_storage(binding!.symbol.get_parent()!) {
+            return root
+        }
+        root = semantic_acquired_node(source, semantic_unwrap(root.children.get_first()!))
+    }
+    return root
+}
+
 func semantic_reference_access(analysis: SemanticAnalysis, source: SourceFile,
     plain: SyntaxNode, fact: SemanticFact, mode: Acquisition) -> Result<unit> {
     if semantic_native_storage(plain) {
@@ -90,6 +103,10 @@ func semantic_reference_access(analysis: SemanticAnalysis, source: SourceFile,
     // Permission follows the selected storage, even for a field whose receiver
     // is a computed expression rather than a named local.
     if mode is Acquisition.Ref && fact.read_only_storage {
+        let root_binding = semantic_storage_root(source, plain).binding.get_child()
+        if root_binding != null && root_binding!.symbol.get_parent()!.kind is SymbolKind.Constant {
+            return semantic_writable(analysis, source, plain, fact)
+        }
         if fact.semantic_type.kind is ScalarKind.Struct {
             semantic_writable(analysis, source, plain, fact)?
         }
@@ -163,11 +180,8 @@ func semantic_writable(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_position(source, node), 308u32, "Cannot modify a protected relationship link."))
         }
     }
-    var root = semantic_acquired_node(source, semantic_unwrap(node))
-    while root.kind is SyntaxKind.Index || root.kind is SyntaxKind.Member {
-        root = semantic_acquired_node(source, semantic_unwrap(root.children.get_first()!))
-    }
-    if root.kind is SyntaxKind.Name {
+    let root = semantic_storage_root(source, node)
+    if root.kind is SyntaxKind.Name || root.kind is SyntaxKind.Member {
         let symbol = root.binding.get_child()!.symbol.get_parent()!
         return Result<unit>.Err(semantic_error(analysis, source,
             semantic_position(source, root), 308u32,

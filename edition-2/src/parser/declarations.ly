@@ -201,25 +201,25 @@ func parse_global(source: SourceFile, var state: ParseState) -> Result<SyntaxNod
     let constant = parse_at(source, state, DECL_CONST)
     let keyword = parse_current(source, state)
     state.index = state.index + 1u64
-    let result = parse_leaf(keyword, SyntaxKind.Global)
+    let kind = if constant { SyntaxKind.Constant } else { SyntaxKind.Global }
+    let result = parse_leaf(keyword, kind)
     let name = parse_current(source, state)
     parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
     result.children.append(parse_leaf(name, SyntaxKind.Name))
-    var annotated = false
-    if parse_take(source, state, PARSE_COLON) {
-        let value_type = parse_type(source, state, true)?
-        let annotation = syntax_wrap_child(SyntaxKind.Annotation, value_type)
-        result.children.append(annotation)
-        annotated = true
-    }
+    parse_expect(source, state, PARSE_COLON)?
+    let value_type = parse_type(source, state, true)?
     if constant {
+        result.children.append(value_type)
         if !parse_take(source, state, DECL_EQUAL) {
             return Result<SyntaxNode>.Err(parse_failure(source, state))
         }
         let value = parse_expression(source, state, 1u64)?
         result.children.append(value)
-    } else if !annotated || parse_at(source, state, DECL_EQUAL) {
-        return Result<SyntaxNode>.Err(parse_failure(source, state))
+    } else {
+        result.children.append(syntax_wrap_child(SyntaxKind.Annotation, value_type))
+        if parse_at(source, state, DECL_EQUAL) {
+            return Result<SyntaxNode>.Err(parse_failure(source, state))
+        }
     }
     return Result<SyntaxNode>.Ok(result)
 }

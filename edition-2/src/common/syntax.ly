@@ -41,6 +41,7 @@ enum SyntaxKind {
     FunctionType,
     Generic,
     Global,
+    Constant,
     Group,
     Guard,
     If,

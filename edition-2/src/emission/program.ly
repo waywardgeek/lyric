@@ -25,7 +25,7 @@ func emission_native(compilation: Compilation, var output: [u8], var header: [u8
     let result = emission_translation_unit(compilation, output, header)
     ir_labels(program, true)
     // Unused globals have no IR user to clear their temporary output label.
-    for binding in emission_globals(program) {
+    for binding in emission_package_storage(program) {
         binding.output_id = 0u64
     }
     match result {
@@ -150,6 +150,94 @@ func emission_externals(compilation: Compilation, var header: [u8], var output: 
     }
 }
 
+func emission_float_literal(var output: [u8], value: f64, width: ScalarKind) {
+    append_scientific(output, value, width)
+    if width is ScalarKind.F32 {
+        output.push(102u8)
+    }
+}
+
+// A file-scope C initializer cannot load another const object. Follow
+// checked aliases to their data, even across package boundaries.
+func emission_static_value(var backing: [u8], var serial: u64,
+        var output: [u8], expression: SyntaxNode) -> Result<unit> {
+    var node = expression
+    while node.kind is SyntaxKind.Group || node.kind is SyntaxKind.Name || node.kind is SyntaxKind.Member {
+        if node.kind is SyntaxKind.Group {
+            node = node.children.get_first()!
+        } else {
+            let symbol = node.binding.get_child()!.symbol.get_parent()!
+            node = semantic_initializer(symbol.declaration.get_first()!)
+        }
+    }
+    let fact = node.fact!
+    let width = fact.semantic_type.kind
+    if fact.integer.present {
+        emission_integer(output, fact.integer, width)
+    } else if width is ScalarKind.F32 || width is ScalarKind.F64 {
+        emission_float_literal(output, fact.floating, width)
+    } else if width is ScalarKind.Bool {
+        let value = semantic_text(semantic_static_source(node), node, "true")
+        append_text(output, if value { "true" } else { "false" })
+    } else if width is ScalarKind.Array {
+        // Hold the initializer locally until every backing object it names
+        // has been declared. Empty descriptors have no backing at all.
+        var data: [u8] = []
+        var count = 0u64
+        if node.kind is SyntaxKind.String {
+            let token = semantic_literal_token(semantic_static_source(node), node)
+            count = len(token.value)
+            emission_quote(data, token.value)
+        } else {
+            append_text(data, "{")
+            for child in node.children() {
+                emission_static_value(backing, serial, data, child)?
+                append_text(data, ",")
+                count += 1u64
+            }
+            append_text(data, "}")
+        }
+        if count == 0u64 {
+            append_text(output, "{NULL, 0, 0}")
+        } else {
+            let element = emission_storage_type(fact.semantic_type.element.get_parent()!)
+            serial += 1u64
+            append_text(backing, f"static const {element} ly_data{serial}[{count}] = ")
+            append_text(backing, data)
+            append_text(backing, ";\n")
+            append_text(output, f"{{(void *)ly_data{serial}, {count}, {count}}}")
+        }
+    } else if width is ScalarKind.Tuple {
+        append_text(output, "{")
+        for part in node.children() {
+            emission_static_value(backing, serial, output, part)?
+            append_text(output, ",")
+        }
+        append_text(output, "}")
+    } else if width is ScalarKind.Struct {
+        let members = fact.semantic_type.class_symbol.get_child()!.member_scope.get_child()!
+        append_text(output, "{")
+        if members.fields.get_length() == 0u64 {
+            append_text(output, "0")
+        }
+        for field in members.fields() {
+            // Explicit fields are complete and unique, but source order
+            // need not match the record's physical layout.
+            let name: SyntaxNode = node.children.get_first()!
+            var input: SyntaxNode = name.parent.get_next()!
+            while input.binding.get_child()!.symbol.get_parent()! != field {
+                input = input.parent.get_next()!
+            }
+            emission_static_value(backing, serial, output, input.children.get_first()!)?
+            append_text(output, ",")
+        }
+        append_text(output, "}")
+    } else {
+        return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid static initializer"))
+    }
+    return Result<unit>.Ok(())
+}
+
 func emission_translation_unit(compilation: Compilation, var output: [u8], header: [u8]) -> Result<unit> {
     let shared = compilation.analysis.get_child()!.ir.get_child()!.output_types.get_length()
     append_text(output, header)
@@ -183,9 +271,19 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
         }
     }
     emission_records(program, output, shared)
-    for binding in emission_globals(program) {
+    var serial = 0u64
+    for binding in emission_package_storage(program) {
         let storage = emission_storage_type(binding.semantic_type!)
-        append_text(output, f"static {storage} g{binding.output_id};\n")
+        if binding.kind is SymbolKind.Constant {
+            var initializer: [u8] = []
+            let expression = semantic_initializer(binding.declaration.get_first()!)
+            emission_static_value(output, serial, initializer, expression)?
+            append_text(output, f"static const {storage} g{binding.output_id} = ")
+            append_text(output, initializer)
+            append_text(output, ";\n")
+        } else {
+            append_text(output, f"static {storage} g{binding.output_id};\n")
+        }
     }
     body = program.functions.get_first()
     while body != null {
@@ -208,9 +306,11 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
 
     append_text(output, "int main(void) {\n    ly_init(ly_entry_site);\n")
     // Program-lived slots start inert. Returning from entry does not drop them.
-    for binding in emission_globals(program) {
-        let initial = emission_default(binding.semantic_type!)
-        append_text(output, f"    g{binding.output_id} = {initial};\n")
+    for binding in emission_package_storage(program) {
+        if binding.kind is SymbolKind.Global {
+            let initial = emission_default(binding.semantic_type!)
+            append_text(output, f"    g{binding.output_id} = {initial};\n")
+        }
     }
     append_text(output, f"    f{entry.output_id}(")
     append_text(output, ");\n    return 0;\n}\n")
@@ -365,6 +465,11 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         append_text(output, f"goto done{target.output_id};\n")
     } else if kind is While {
         append_text(output, f"test{id}: ;\n")
+    } else if kind is StaticConstant {
+        // Only the internal pointer loses its qualifier, never the storage.
+        let binding = node.symbol.get_parent()!
+        let storage = emission_storage_type(binding.semantic_type!)
+        append_text(output, f"t{id} = ({storage} *)&g{binding.output_id};\n")
     } else if kind is Global {
         let binding = node.symbol.get_parent()!
         append_text(output, f"t{id} = &g{binding.output_id};\n")
@@ -402,10 +507,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
             None => { append_text(output, "(ly_unit){0}") }
             Floating(value) => {
                 let width = node.semantic_type.get_parent()!.kind
-                append_scientific(output, value, width)
-                if width is ScalarKind.F32 {
-                    output.push(102u8)
-                }
+                emission_float_literal(output, value, width)
             }
             Boolean(value) => { append_text(output, if value { "true" } else { "false" }) }
             Integer(negative, magnitude) => {
@@ -541,7 +643,10 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing builtin call site"))
             }
             let argument: IrNode = node.operands.get_first()!.definition.get_parent()!
-            if target.builtin is Assert {
+            if target.builtin is F32Bits || target.builtin is F64Bits {
+                let helper = if target.builtin is F32Bits { "ly_f32_bits" } else { "ly_f64_bits" }
+                append_text(output, f"{helper}(t{argument.output_id}, ")
+            } else if target.builtin is Assert {
                 append_text(output, f"ly_assert(t{argument.output_id}, ")
             } else {
                 let address = if emission_pointer(argument) { "" } else { "&" }

@@ -81,6 +81,31 @@ static void ly_fail(const char *code, ly_site site, const char *message) {
     exit(1);
 }
 
+// Width and precision do not establish integer-compatible byte order.
+static inline uint32_t ly_f32_bits(float value, ly_site site) {
+    const float probe = -2.5;
+    uint32_t encoding;
+    memcpy(&encoding, &probe, sizeof encoding);
+    if (encoding != UINT32_C(0xc0200000)) {
+        fprintf(stderr, "%s: Lyric requires IEEE binary32 integer-compatible bit encoding\n", site.file);
+        exit(1);
+    }
+    memcpy(&encoding, &value, sizeof encoding);
+    return encoding;
+}
+
+static inline uint64_t ly_f64_bits(double value, ly_site site) {
+    const double probe = -2.5;
+    uint64_t encoding;
+    memcpy(&encoding, &probe, sizeof encoding);
+    if (encoding != UINT64_C(0xc004000000000000)) {
+        fprintf(stderr, "%s: Lyric requires IEEE binary64 integer-compatible bit encoding\n", site.file);
+        exit(1);
+    }
+    memcpy(&encoding, &value, sizeof encoding);
+    return encoding;
+}
+
 // Array storage is owned by generated locals/temporaries, never by a registry.
 // Metadata counts elements; stride and all allocation products use size_t only
 // after validation. Spare capacity contains no initialized children.
