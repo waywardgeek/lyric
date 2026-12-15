@@ -623,10 +623,9 @@ operations, but not built-in hashing or ordering capabilities.
 
 ## Standard Library Reference
 
-This section shows the existing library and bootstrap syntax. For example,
-`file.read(ref buffer)` passes a writable slot. In the revised language the
-library declares `var bytes: [u8]` and the caller writes `file.read(buffer)`.
-The old `const ref` aggregate inputs become `const` parameters.
+These examples use revised Lyric. For `file.read(buffer)`, the declaration
+`var bytes: [u8]` tells you that the method can write into the caller’s buffer.
+The older bootstrap library spells that call `file.read(ref buffer)`.
 
 Everything below is imported from the `std` package family. The root `std`
 declarations (`Result`, `Status`, `StatusCode`, `Sym`, capabilities) are
@@ -644,7 +643,7 @@ func checked(flag: bool) -> Result<i32> {
 
 match checked(true) {
     Ok(value) => { println(f"{value}") }
-    Err(status) => { println((const ref status).message()) }
+    Err(status) => { println(status.message()) }
 }
 ```
 
@@ -667,9 +666,9 @@ Keep detailed diagnostics authoritative in one place.
 | --- | --- |
 | Create success | `Status.ok() -> Status` |
 | Create failure | `Status.error(code: StatusCode, message: [u8]) -> Status` |
-| Check success | `(const ref status).is_ok() -> bool` |
-| Get code | `(const ref status).code() -> StatusCode` |
-| Get message | `(const ref status).message() -> [u8]` (independent copy) |
+| Check success | `status.is_ok() -> bool` |
+| Get code | `status.code() -> StatusCode` |
+| Get message | `status.message() -> [u8]` (independent copy) |
 
 An `Err` must carry a non-OK status. Handle recoverable errors explicitly —
 allocation integrity failures are fatal, not `Result` errors.
@@ -735,19 +734,19 @@ gives equal identity (not Unicode normalized). You don't destroy symbols.
 
 ```lyric
 import "std.io"
-let file = std.io.open_file(ref "data.txt")?
+let file = std.io.open_file("data.txt")?
 var buffer: [u8] = []
 buffer.resize(1024)
-let count = file.read(ref buffer)?
+let count = file.read(buffer)?
 ```
 
 | Operation | Signature | Notes |
 | --- | --- | --- |
-| Open read-only | `std.io.open_file(path: const ref [u8]) -> Result<File>` | |
-| Create write-only | `std.io.create_file(path: const ref [u8]) -> Result<File>` | Never truncates existing |
-| Read | `file.read(bytes: ref [u8]) -> Result<u64>` | Fills buffer, returns count |
-| Write once | `file.write_once(bytes: const ref [u8]) -> Result<u64>` | One attempt, may be short |
-| Write all | `file.write_all(bytes: const ref [u8]) -> WriteProgress` | Loops until done or error |
+| Open read-only | `std.io.open_file(const path: [u8]) -> Result<File>` | |
+| Create write-only | `std.io.create_file(const path: [u8]) -> Result<File>` | Never truncates existing |
+| Read | `file.read(var bytes: [u8]) -> Result<u64>` | Fills buffer, returns count |
+| Write once | `file.write_once(const bytes: [u8]) -> Result<u64>` | One attempt, may be short |
+| Write all | `file.write_all(const bytes: [u8]) -> WriteProgress` | Loops until done or error |
 | Close | `file.close() -> Status` | Explicit close reports errors |
 
 `File` is a `value class` — copies share the descriptor. Finalization closes as
@@ -757,10 +756,10 @@ a best-effort fallback; explicit `close()` lets you detect errors.
 ### Low-Level Write — `import "std.io"`
 
 ```lyric
-std.io.write_once(1, ref "hello\n")?   // fd 1 = stdout
+std.io.write_once(1, "hello\n")?   // fd 1 = stdout
 ```
 
-`std.io.write_once(fd: i32, bytes: const ref [u8]) -> Result<u64>` writes
+`std.io.write_once(fd: i32, const bytes: [u8]) -> Result<u64>` writes
 directly to a POSIX file descriptor. One attempt, no retry.
 
 ### Directory Iteration
@@ -770,8 +769,8 @@ Read once per attempt. The `Entry` arm binds the payload and prints its name;
 `End` makes the test false. Each attempt has its own `more` binding.
 
 ```lyric
-func list_entries(path: const ref [u8]) -> Status {
-    let dir = std.io.open_directory(const ref path)?
+func list_entries(const path: [u8]) -> Status {
+    let dir = std.io.open_directory(path)?
     do {
         let more = match dir.next()? {
             Entry(entry) => {
@@ -787,7 +786,7 @@ func list_entries(path: const ref [u8]) -> Status {
 
 | Operation | Signature | Notes |
 | --- | --- | --- |
-| Open | `std.io.open_directory(path: const ref [u8]) -> Result<Directory>` | |
+| Open | `std.io.open_directory(const path: [u8]) -> Result<Directory>` | |
 | Step | `dir.next() -> Result<DirectoryStep>` | Returns `Entry(entry)` or `End` |
 | Close | `dir.close() -> Status` | |
 
@@ -824,7 +823,7 @@ Other formatting tools:
 | Function | What it does |
 | --- | --- |
 | `to_string(value)` | Default formatting to `[u8]` |
-| `join_fields(pieces: const ref [[u8]])` | Join borrowed byte arrays into one owned result |
+| `join_fields(const pieces: [[u8]])` | Join borrowed byte arrays into one owned result |
 
 There's no general-purpose `StringBuilder`, public numeric parser, or string
 concatenation operator.
@@ -872,9 +871,11 @@ declarations are available unqualified.
 ## Foreign Functions
 
 Foreign declarations use module-scope `extern "C" func`; calling functions use
-`ffi func`. Native pointers aren't Lyric object relationships. Byte and array
-buffers cross the boundary through explicit `ref` or `const ref`, with backing
-storage alive through the entire call. Don't let later argument evaluation
+`ffi func`. Native pointers aren't Lyric object relationships. For a foreign byte buffer,
+`[u8]` lends read-only bytes without an argument marker. A `const ref [u8]`
+parameter accepts `const ref buffer` or `ref buffer`. A `ref [u8]` parameter
+requires `ref buffer` and writable storage. Keep the backing alive through
+the call. Don't let later argument evaluation
 invalidate it. Look up precise ABI and pointer rules before adding a
 declaration.
 

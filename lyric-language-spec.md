@@ -1228,7 +1228,7 @@ Backend guidance: keep the order in IR, but prefer expressions over unnecessary 
 
 Evaluate the index once and select the slot before evaluating later arguments. Reject a later argument that invalidates that selection. A literal or a narrower integer cannot supply this `var` parameter: updating an intermediate value would lose the caller's update.
 
-Ordinary non-foreign parameters of array, tuple, and value-struct types are bounded mutable references by default. Their canonical parameter mode is established with their type, including generic specializations and separate declaration/body pairs. An unprefixed argument selects existing writable storage without copying, or supplies a scoped owner for a fresh construction or explicit `copy` result. Mutable borrowing cannot select a constant or readonly path. A `const` aggregate parameter also accepts read-only storage. The earlier `const ref` and explicit argument acquisition spellings are bootstrap migration syntax.
+Ordinary non-foreign parameters of array, tuple, and value-struct types are bounded mutable references by default. Their canonical parameter mode is established with their type, including generic specializations and separate declaration/body pairs. An unprefixed argument selects existing writable storage without copying, or supplies a scoped owner for a fresh construction or explicit `copy` result. Mutable borrowing cannot select a constant or readonly path. A `const` aggregate parameter also accepts read-only storage. Ordinary Lyric parameters and arguments do not use `ref` or `const ref`. Explicit argument markers are legal only for matching `extern` parameters. An `ffi` wrapper itself takes ordinary Lyric arguments.
 
 ```lyric
 func change(bytes: [u8]) { bytes[0] = 9u8 }
@@ -1293,7 +1293,7 @@ Generators have no `safe` modifier. Ordinary generators must preserve the normal
 
 Deletion-tolerant traversal is deferred. A future design would need to tolerate arbitrary deletion of traversal elements, including cascades, rather than only direct destruction of the current item. No syntax or implementation mechanism is committed here. Representation-specific destructor fragments do not depend on application generators.
 
-In `for item in producer()`, the single-name consumer binding is immutable (let-like). Copying the yielded value determines value ownership; it does not permit reassignment or mutation of array contents through that binding. Declare a separate `var working = item` when a mutable working copy is needed. As with other immutable object handles, the binding does not freeze the referenced object.
+In `for item in producer()`, the single-name consumer binding is immutable (let-like). Copying the yielded value determines value ownership; it does not permit reassignment or mutation of array contents through that binding. Declare a separate `var working = copy item` for independent mutable aggregate storage; `var working = item` would only borrow the existing storage. As with other immutable object handles, the binding does not freeze the referenced object.
 
 ### Consumer control flow
 
@@ -1835,7 +1835,8 @@ a temporary through the call. Writable exposure borrows existing storage. The
 compiler protects selected backing storage across later argument evaluation:
 resizing or replacing it before the call consumes the borrow is rejected. These
 borrows are not exclusive: read-only and writable parameters may refer to the same
-still-valid buffer. Ordinary Lyric array parameters retain their value-copy rules.
+still-valid buffer. Ordinary Lyric array parameters borrow storage by default.
+Use `copy` for independent storage.
 
 The native callee may access only the initialized byte range during the call. It
 must not retain either pointer, resize the array, or invalidate its storage through
@@ -1928,15 +1929,15 @@ There is no `safe` generator modifier or removable traversal capability in the c
 Owner provenance and transitive effects must remain available inside a callee, not merely invalidate references after it returns. The following schematic program must be rejected when `value` refers into `node`:
 
 ```lyric
-func update(value: ref i32, node: Node) {
+func update(var value: i32, node: Node) {
     node.destroy()
     value = 7
 }
 
-update(ref node.count, node)
+update(node.count, node)
 ```
 
-The scalar type `ref i32` does not erase its Node owner. The checker must preserve owner-lifetime obligations across overlapping arguments, nested calls, callbacks, recursive functions, and generic specializations. It must reject accesses through invalidated references inside a callee as well as after the call returns. Calls that may release counted values or perform generated cleanup must be covered too. The algorithm used to establish these facts belongs in a separate implementation design. Any remaining uncertainty about which programs are accepted or rejected is a specification question; the absence of a chosen analysis procedure is not.
+The `var` parameter aliases `node.count`. Its scalar type `i32` does not erase the dependency on the owning `Node`. The checker must preserve owner-lifetime obligations across overlapping arguments, nested calls, callbacks, recursive functions, and generic specializations. It must reject accesses through invalidated references inside a callee as well as after the call returns. Calls that may release counted values or perform generated cleanup must be covered too. The algorithm used to establish these facts belongs in a separate implementation design. Any remaining uncertainty about which programs are accepted or rejected is a specification question; the absence of a chosen analysis procedure is not.
 
 ## 13. Interfaces, capabilities, and implementation bindings
 
@@ -2785,7 +2786,7 @@ Intern lookup must compare full names among hash candidates. Sym equality is con
 
 `new_string_builder()` constructs an empty mutable value class StringBuilder containing a string/[u8] buffer. `write(string)` and `write_byte(u8)` append bytes; `len()` returns byte length; mutators return unit. `to_string()` returns the buffer by ordinary value semantics. A later builder mutation cannot change a previously returned value: no separate string snapshot mechanism or shared-mutable-backing exception is required. Copying a builder handle shares the mutable counted builder object, not an independent builder state.
 
-Retain `push_bytes(destination: ref string, source: string) -> unit` as an explicit writable-storage helper. It appends the source value's original bytes to the destination; source evaluation precedes mutation and follows value semantics, including self-append. The destination's array-variable storage must stay valid, and still-needed interior borrows that would be invalidated prohibit growth. Copy elision must preserve overlap/value behavior. No particular growth factor or memcpy lowering is required by this specification.
+Retain `push_bytes(var destination: string, const source: string) -> unit` as an explicit writable-storage helper. It appends the source value's original bytes to the destination; source evaluation precedes mutation and follows value semantics, including self-append. The destination's array-variable storage must stay valid, and still-needed interior borrows that would be invalidated prohibit growth. Copy elision must preserve overlap/value behavior. No particular growth factor or memcpy lowering is required by this specification.
 
 Length/allocation overflow or resource failure in these unit-returning operations produces checked failure rather than invalid memory access. Recoverable variants can be designed separately. Ordinary borrow/effect and concurrency checks apply to all methods.
 
@@ -2807,7 +2808,7 @@ Evaluate the fields' expressions exactly once, in source order, and capture thei
 
 After all expressions succeed, format the captured values and combine them with the literal bytes in source order. Do not reevaluate expressions while measuring output, allocating, or rendering. Nested f-strings are evaluated as part of their containing expression. Ordinary calls, side effects, and `?` propagation keep their existing semantics: an early propagated error prevents later field expressions from running, and normal cleanup applies. Effects already performed are not rolled back. Allocation failure and output-size overflow follow the existing checked allocation policy, not a new hidden `Status` result.
 
-F-string construction does not write to a file or standard stream. Application code explicitly called by a field may do I/O; that is an ordinary visible call, not automatic display dispatch. `file.write_all(ref text)` begins after `text` has been constructed and uses the existing partial-progress/error contract. Constructing a string before writing does not make the subsequent write atomic or durable.
+F-string construction does not write to a file or standard stream. Application code explicitly called by a field may do I/O; that is an ordinary visible call, not automatic display dispatch. `file.write_all(text)` begins after `text` has been constructed and uses the existing partial-progress/error contract. Constructing a string before writing does not make the subsequent write atomic or durable.
 
 #### Supported values and customization
 
@@ -2894,7 +2895,7 @@ A file client first constructs the value, then writes it:
 
 ```lyric
 let text = f"Count: {count:6d} Value: {value:9.3f}\n";
-let progress = file.write_all(ref text);
+let progress = file.write_all(text);
 ```
 
 The caller must inspect `progress.status` and preserve `progress.written` on failure. The ordinary WriteProgress struct does not inherit Status's mandatory-handling rule. No hidden write occurs during interpolation, and retrying the entire string after partial failure may duplicate the prefix.

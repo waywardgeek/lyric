@@ -91,7 +91,10 @@ RelationshipFunction <- ("private" / Visibility) ("add" / "remove") "func" Funct
 InterfaceField <- "field" Ident "." Ident ":" Type
 CleanupTemplate <- "destructor" RelationKind Ident Block
 FunctionDecl <- Visibility FunctionBodyDecl
-FunctionBodyDecl <- ("final" / "ffi" / ("extern" StringLiteral))? "func" FunctionName (TypeParams)? Parameters ("->" Type)? (WhereClause)? (Block)?
+# An ffi wrapper has ordinary Lyric parameters. Only extern declares a foreign ABI.
+FunctionBodyDecl <- ForeignFunction / ("final" / "ffi")? "func" FunctionName (TypeParams)? Parameters ("->" Type)? (WhereClause)? (Block)?
+ForeignFunction <- "extern" StringLiteral "func" FunctionName "(" (ForeignParameter ("," ForeignParameter)* (",")?)? ")" ("->" Type)?
+ForeignParameter <- Ident ":" (ForeignBorrow)? Type
 FunctionName <- QualifiedName
 Parameters <- "(" (ParameterList)? ")"
 ParameterList <- Parameter ("," Parameter)* (",")?
@@ -108,9 +111,9 @@ BindingArg <- Type (":" Ident)?
 RelationBinding <- "relation" (TypeParams)? QualifiedName BindingArgs (RelationKind)?
 Type <- UnionType
 UnionType <- PrefixType ("|" PrefixType)*
-PrefixType <- (ReferencePrefix / "gen") PrefixType / OptionalType
+PrefixType <- "gen" PrefixType / OptionalType
 # const remains an identifier outside the complete contextual prefix.
-ReferencePrefix <- "const" "ref" / "ref"
+ForeignBorrow <- "const" "ref" / "ref"
 OptionalType <- TypePrimary ("?")?
 TypePrimary <- FunctionType / TypeOf / ArrayType / ParenthesizedType / NamedType
 TypeOf <- "typeof" "(" Expr ")"
@@ -147,14 +150,16 @@ BitAnd <- Shift ("&" Shift)*
 Shift <- Additive (("<<" / ">>") Additive)*
 Additive <- Multiplicative (("+" / "-" / "!+" / "!-") Multiplicative)*
 Multiplicative <- PrefixExpr (("*" / "/" / "%" / "!*") PrefixExpr)*
-PrefixExpr <- ("-" / "!-" / "!" / "copy" / ReferencePrefix) PrefixExpr / PostfixExpr
+PrefixExpr <- ("-" / "!-" / "!" / "copy") PrefixExpr / PostfixExpr
 PostfixExpr <- Primary (PostfixPart)*
 PostfixPart <- GenericSuffix / CallSuffix / MemberSuffix / IndexSuffix / CastSuffix / VariantTest / "!" / "?"
 CallSuffix <- "(" (ArgumentList)? ")"
 ArgumentList <- (NamedArguments / PositionalArgument ("," PositionalArgument)* ("," NamedArguments)?) (",")?
-PositionalArgument <- !(Ident ":") Expr
+# Resolution must match any marker to a foreign formal. It is not an expression.
+PositionalArgument <- !(Ident ":") ArgumentValue
+ArgumentValue <- (ForeignBorrow)? Expr
 NamedArguments <- NamedArgument ("," NamedArgument)*
-NamedArgument <- Ident ":" Expr
+NamedArgument <- Ident ":" ArgumentValue
 MemberSuffix <- "." (TupleIndex / Ident)
 TupleIndex <- Digit (Digit)*
 GenericSuffix <- BindingArgs &("(" / ".")
@@ -196,7 +201,7 @@ HeaderBitAnd <- HeaderShift ("&" HeaderShift)*
 HeaderShift <- HeaderAdditive (("<<" / ">>") HeaderAdditive)*
 HeaderAdditive <- HeaderMultiplicative (("+" / "-" / "!+" / "!-") HeaderMultiplicative)*
 HeaderMultiplicative <- HeaderPrefixExpr (("*" / "/" / "%" / "!*") HeaderPrefixExpr)*
-HeaderPrefixExpr <- ("-" / "!-" / "!" / "copy" / ReferencePrefix) HeaderPrefixExpr / HeaderPostfixExpr
+HeaderPrefixExpr <- ("-" / "!-" / "!" / "copy") HeaderPrefixExpr / HeaderPostfixExpr
 HeaderPostfixExpr <- HeaderPrimary (PostfixPart)*
 HeaderPrimary <- IfExpr / MatchTypeExpr / MatchExpr / ClosureExpr / UnitExpr / TupleExpr / ParenthesizedExpr / ArrayExpr / Literal / "self" / Ident
 Pattern <- "_" / PatternLiteral / NamePattern / TuplePattern
