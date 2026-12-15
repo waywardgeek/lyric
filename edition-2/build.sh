@@ -19,5 +19,5 @@ mkdir -p "$OUT"
 "$CC" -std=c11 "-O$OPT" -Dmain=lyric_entry -c "$OUT/compiler.c" -o "$OUT/compiler.o"
 "$CC" -std=c11 "-O$OPT" -Wall -Wextra -Werror -c "$ROOT/src/native.c" -o "$OUT/native.o"
 "$CC" -std=c11 "-O$OPT" -I "$OUT" "$OUT/compiler.o" "$OUT/native.o" \
-    "$BOOT_DIR/stdlib/native/files.c" -lm -o "$OUT/lyric"
+    "$BOOT_DIR/stdlib/native/files.c" "$BOOT_DIR/stdlib/native/directories.c" -lm -o "$OUT/lyric"
 printf '%s\n' "$OUT/lyric"

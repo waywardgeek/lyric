@@ -28,13 +28,13 @@ func probe_parse(compilation: Compilation, text: [u8]) -> bool {
 func exercise(compilation: Compilation, cascade: bool) -> Result<unit> {
     let analysis = SemanticAnalysis(compilation)
     semantic_declarations(analysis)?
-    let global = analysis.global_scope.get_child()!
+    let global = analysis.packages.get(std.sym("main"))!.declarations.get_child()!
     let producer = scope_lookup(global, std.sym("producer"))!
     let one: SyntaxNode = semantic_body(scope_lookup(global, std.sym("first"))!)!.children.get_first()!
     let two: SyntaxNode = semantic_body(scope_lookup(global, std.sym("second"))!)!.children.get_first()!
     let source = producer.declaring_source.get_parent()!
-    let yielded: SyntaxNode = scope_lookup(global, std.sym("yielded"))!.declaration.get_child()!
-    let referenced: SyntaxNode = scope_lookup(global, std.sym("referenced"))!.declaration.get_child()!
+    let yielded: SyntaxNode = scope_lookup(global, std.sym("yielded"))!.declaration.get_first()!
+    let referenced: SyntaxNode = scope_lookup(global, std.sym("referenced"))!.declaration.get_first()!
     if semantic_generator(source, yielded) {
         println("generator")
     }
@@ -44,9 +44,9 @@ func exercise(compilation: Compilation, cascade: bool) -> Result<unit> {
     let baseline = analysis.scopes.get_count()
     let a = semantic_expand_producer(analysis, producer, one)!
     let b = semantic_expand_producer(analysis, producer, two)!
-    let clone: SyntaxNode = a.declaration.get_child()!.declaration.get_child()!
-    let other: SyntaxNode = b.declaration.get_child()!.declaration.get_child()!
-    if clone != other && clone != producer.declaration.get_child()! {
+    let clone: SyntaxNode = a.declaration.get_child()!.declaration.get_first()!
+    let other: SyntaxNode = b.declaration.get_child()!.declaration.get_first()!
+    if clone != other && clone != producer.declaration.get_first()! {
         println("fresh")
     }
     let declaration = a.declaration.get_child()!
@@ -105,7 +105,7 @@ func exercise(compilation: Compilation, cascade: bool) -> Result<unit> {
 
 func fixture(cascade: bool) {
     let compilation = Compilation(CanonicalTypes(), false, false, ClassLayout.Aos)
-    let text = "func producer() -> u32 { return 3u32 }\nfunc first<T>() { for value in producer() { print(\"unused\") } }\nfunc second<T>() { for value in producer() { print(\"unused\") } }\nfunc yielded<T>() -> gen T { yield 0 }\nfunc referenced<T>() -> ref T { return 0 }\nfunc main() {}\n"
+    let text = "func producer() -> u32 { return 3u32 }\nfunc first<T>() { for value in producer() { print(\"unused\") } }\nfunc second<T>() { for value in producer() { print(\"unused\") } }\nfunc yielded<T>() -> gen T { yield 0 }\nfunc referenced<T>() -> [T] { return [] }\nfunc main() {}\n"
     if probe_parse(compilation, text) {
         match exercise(compilation, cascade) {
             Ok(_) => {}
@@ -120,7 +120,7 @@ func fixture(cascade: bool) {
 func probe_detach_site(analysis: SemanticAnalysis, producer: SemanticSymbol, body: SyntaxNode) -> SyntaxNode {
     let site: SyntaxNode = body.children.get_first()!
     let expansion = semantic_expand_producer(analysis, producer, site)!
-    let clone: SyntaxNode = expansion.declaration.get_child()!.declaration.get_child()!
+    let clone: SyntaxNode = expansion.declaration.get_child()!.declaration.get_first()!
     body.children.remove(site)
     if site.expansion.get_child() == expansion && body.children.get_first() == null {
         println("held-site")
@@ -135,7 +135,7 @@ func probe_lifetime(compilation: Compilation, draft: bool) -> Result<unit> {
     } else {
         semantic_check(analysis, true)?
     }
-    let global = analysis.global_scope.get_child()!
+    let global = analysis.packages.get(std.sym("main"))!.declarations.get_child()!
     let producer = scope_lookup(global, std.sym("producer"))!
     let body: SyntaxNode = semantic_body(scope_lookup(global, std.sym("first"))!)!
     let baseline = analysis.scopes.get_count()

@@ -309,7 +309,7 @@ those that only allocate. Pending membership coalesces repeated notifications.
 
 Always discover effects. Then walk the body once per effect to find uses after
 that effect, but only if there is a borrowed formal to name in a requirement.
-Remember that an array parameter can borrow without an explicit `ref`. A
+Remember that an array parameter borrows even without `var`. A
 parameterless helper can still destroy an object. Its callers need that fact,
 and its own local uses still need checking after the queue drains.
 
@@ -327,17 +327,17 @@ For example, this library fragment must be rejected at the final use of `element
 
 ```lyric
 class C {
-    a: [i32]
+    a: [[i32]]
     func C(self, others: [C]) {
-        self.a = [1]
-        if len(others) > 0 { others[0].a = [2] }
+        self.a = [[1]]
+        if len(others) > 0 { others[0].a = [[2]] }
     }
 }
 func use() {
     let c = C([])
-    let element = ref c.a[0]
+    let element = c.a[0]
     let other = C([c])
-    element = 3
+    element[0] = 3
 }
 ```
 

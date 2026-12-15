@@ -13,25 +13,97 @@ func Compilation.Compilation(self, types: CanonicalTypes, unsafe_mode: bool, deb
     self.unsafe_mode = unsafe_mode
     self.debug_mode = debug_mode
     self.class_layout = class_layout
+    self.directory_input = false
     types.compilations.prepend(self)
 }
 
 func SourceFile.SourceFile(self, parent: Compilation, path: string) {
     self.path = copy path
     self.bytes = []
-    self.syntax_root = null
-    parent.source_files.prepend(self)
+    source_retire_analysis(parent)
+    parent.source_files.append(self)
+}
+
+func SourceModule.SourceModule(self, parent: Compilation, directory: string) {
+    self.directory = copy directory
+    source_retire_analysis(parent)
+    parent.modules.append(self)
+}
+
+func Compilation.remove_source(self, source: SourceFile) -> bool {
+    if (source.sources.get_parent() != self || source.resident.get_parent() != null ||
+        source.imports.get_first() != null) {
+        return false
+    }
+    source_retire_analysis(self)
+    self.source_files.remove(source)
+    return true
+}
+
+func Compilation.remove_module(self, unit_module: SourceModule) -> bool {
+    if (unit_module.program.get_parent() != self || unit_module.residents.get_first() != null ||
+        unit_module.importers.get_first() != null) {
+        return false
+    }
+    source_retire_analysis(self)
+    self.modules.remove(unit_module)
+    return true
+}
+
+func SourceModule.add_source(self, source: SourceFile) -> bool {
+    let owner = self.program.get_parent()
+    if owner == null || source.sources.get_parent() != owner || source.resident.get_parent() != null {
+        return false
+    }
+    source_retire_analysis(self.program.get_parent())
+    self.residents.append(source)
+    return true
+}
+
+func SourceModule.remove_source(self, source: SourceFile) -> bool {
+    if source.resident.get_parent() != self {
+        return false
+    }
+    source_retire_analysis(self.program.get_parent())
+    self.residents.remove(source)
+    return true
+}
+
+func source_imports(source: SourceFile, destination: SourceModule) -> bool {
+    var edge = source.imports.get_first()
+    while edge != null {
+        if edge!.destination.get_parent() == destination {
+            return true
+        }
+        edge = edge!.importer.get_next()
+    }
+    return false
+}
+
+func SourceModule.add_importer(self, source: SourceFile) -> bool {
+    let owner = self.program.get_parent()
+    if owner == null || source.sources.get_parent() != owner || source_imports(source, self) {
+        return false
+    }
+    let _ = ModuleImport(source, self)
+    return true
+}
+
+func ModuleImport.ModuleImport(self, source: SourceFile, destination: SourceModule) {
+    source_retire_analysis(destination.program.get_parent())
+    source.imports.append(self)
+    destination.importers.append(self)
 }
 
 func SourceFile.load(self) -> bool {
-    match std.io.open_file(ref self.path) {
+    match std.io.open_file(self.path) {
         Ok(file) => {
             var buffer: [u8] = []
             buffer.resize(65536u64)
             var finished = false
             var success = true
             while !finished {
-                match file.read(ref buffer) {
+                match file.read(buffer) {
                     Ok(count) => {
                         if count == 0u64 {
                             finished = true
@@ -50,7 +122,7 @@ func SourceFile.load(self) -> bool {
                 }
             }
             let closed = file.close()
-            return success && (const ref closed).is_ok()
+            return success && closed.is_ok()
         }
         Err(error) => {
             return false
@@ -122,6 +194,7 @@ func SourceFile.scan(self, emit: bool) -> Diagnostic {
         let decoded = decode(self.bytes, offset)
         if decoded.width == 0u64 {
             return Diagnostic {
+                path: copy self.path,
                 code: 1u32,
                 offset: offset,
                 line: line,
@@ -135,6 +208,7 @@ func SourceFile.scan(self, emit: bool) -> Diagnostic {
         if scalar == 13u32 {
             if offset + 1u64 >= len(self.bytes) || self.bytes[offset + 1u64] != 10u8 {
                 return Diagnostic {
+                    path: copy self.path,
                     code: 3u32,
                     offset: offset,
                     line: line,
@@ -148,6 +222,7 @@ func SourceFile.scan(self, emit: bool) -> Diagnostic {
             newline = true
         } else if forbidden(scalar) {
             return Diagnostic {
+                path: copy self.path,
                 code: 2u32,
                 offset: offset,
                 line: line,
@@ -170,6 +245,7 @@ func SourceFile.scan(self, emit: bool) -> Diagnostic {
             append_text(output, scalar_suffix)
             if !write_bytes(1u32, output) {
                 return Diagnostic {
+                    path: copy self.path,
                     code: 4u32,
                     offset: offset,
                     line: line,
@@ -193,6 +269,7 @@ func SourceFile.scan(self, emit: bool) -> Diagnostic {
         append_text(output, record_suffix)
         if !write_bytes(1u32, output) {
             return Diagnostic {
+                path: copy self.path,
                 code: 4u32,
                 offset: offset,
                 line: line,
@@ -207,5 +284,319 @@ func SourceFile.scan(self, emit: bool) -> Diagnostic {
         line: line,
         column: column,
         scalar: 0u32,
+    }
+}
+
+func ModuleDiscovery.ModuleDiscovery(self) {}
+
+pub func SourceModule.get_hash(self) -> u64 {
+    return self.directory.get_hash()
+}
+
+pub func SourceModule.key_equals(self, key: [u8]) -> bool {
+    return self.directory.equals(key)
+}
+
+// Strip a final component, stopping at the filesystem root.
+func source_parent(var path: [u8]) {
+    var end = len(path)
+    while end > 1u64 && path[end - 1u64] != 47u8 {
+        end -= 1u64
+    }
+    if end > 1u64 {
+        end -= 1u64
+    }
+    path.truncate(end)
+}
+
+// Base is absolute and normalized. Resolve components lexically, not through
+// symlinks. Empty output signals an invalid path; root itself is always '/'.
+func source_path(const base: [u8], const name: [u8]) -> [u8] {
+    var path = copy base
+    if len(name) != 0u64 && name[0] == 47u8 {
+        path = "/"
+    }
+    var i = 0u64
+    while i < len(name) {
+        let start = i
+        while i < len(name) && name[i] != 47u8 {
+            if name[i] == 0u8 {
+                return []
+            }
+            i += 1u64
+        }
+        let size = i - start
+        if size == 2u64 && name[start] == 46u8 && name[start + 1u64] == 46u8 {
+            source_parent(path)
+        } else if size != 0u64 && !(size == 1u64 && name[start] == 46u8) {
+            if len(path) > 1u64 {
+                path.push(47u8)
+            }
+            var j = start
+            while j < i {
+                path.push(name[j])
+                j += 1u64
+            }
+        }
+        i += 1u64
+    }
+    return path
+}
+
+ffi func source_absolute(const input: [u8]) -> [u8] {
+    if len(input) == 0u64 {
+        return []
+    }
+    var base: [u8] = []
+    if input[0] != 47u8 {
+        var capacity_hint = 256u64
+        do {
+            base.resize(capacity_hint)
+            let count = host_working_directory(ref base)
+            if count < 0i64 {
+                return []
+            }
+            base.truncate(count as u64)
+            capacity_hint *= 2u64
+        } while count == 0i64
+    }
+    return source_path(base, input)
+}
+
+func source_result(code: u32) -> Diagnostic {
+    return Diagnostic { code: code, offset: 0u64, line: 1u64, column: 1u64, scalar: 0u32 }
+}
+
+func source_error(source: SourceFile, code: u32, position: Position, message: [u8]) -> Diagnostic {
+    return Diagnostic {
+        path: copy source.path, message: copy message, code: code,
+        offset: position.offset, line: position.line, column: position.column, scalar: 0u32
+    }
+}
+
+ffi func source_kind(path: [u8]) -> i32 {
+    var terminated = copy path
+    terminated.push(0u8)
+    return host_path_kind(terminated)
+}
+
+// Publish before visiting: even a cycle back to a single-file root finds
+// the original module, never a request to enumerate its neighbors.
+func source_admit(program: Compilation, work: ModuleDiscovery, directory: [u8]) -> SourceModule? {
+    if len(directory) == 0u64 {
+        return null
+    }
+    let existing = work.directories.get(directory)
+    if existing != null {
+        return existing
+    }
+    let admitted = SourceModule(program, directory)
+    if !work.directories.try_insert(admitted, directory) {
+        return null
+    }
+    return admitted
+}
+
+func source_visit(work: ModuleDiscovery, root: [u8], owner: SourceModule, path: [u8]) -> Diagnostic {
+    let program = owner.program.get_parent()!
+    let source = SourceFile(program, path)
+    if !owner.add_source(source) || !source.load() {
+        return source_result(4u32)
+    }
+    let scan = source.scan(false)
+    if scan.code != 0u32 {
+        return scan
+    }
+    let lex = tokenize(source)
+    if lex.code != 0u32 {
+        return source_error(source, lex.code, lex.position, lex.message)
+    }
+    let parsed = parse_input(source, false, true)
+    if parsed.code != 0u32 {
+        return source_error(source, parsed.code, parsed.position, parsed.message)
+    }
+
+    // Imports and tokens are both in source order. Reuse the decoded literal.
+    var index = 0u64
+    var cursor = source.syntax_root.get_child()!.children.get_first()
+    while cursor != null {
+        let declaration: SyntaxNode = cursor!
+        if declaration.kind is SyntaxKind.Import {
+            let offset = declaration.children.get_first()!.text_offset
+            while source.tokens.get_at(index).span.start.offset < offset {
+                index += 1u64
+            }
+            let directory = source_path(root, source.tokens.get_at(index).value)
+            let target = source_admit(program, work, directory)
+            if target == null {
+                return source_result(4u32)
+            }
+            // The checked attachment already searches for duplicates. Only
+            // classify a refusal: repeated imports fold, other failures stop.
+            let attached = target!.add_importer(source)
+            if !attached && !source_imports(source, target!) {
+                return source_result(4u32)
+            }
+        }
+        cursor = declaration.parent.get_next()
+    }
+    return source_result(0u32)
+}
+
+func source_names(directory: [u8], var names: [[u8]]) -> Status {
+    let stream = std.io.open_directory(directory)?
+    do {
+        let more = match stream.next()? {
+            Entry(entry) => {
+                let n = len(entry.name)
+                if (!entry.is_directory && n >= 3u64 && entry.name[n - 3u64] == 46u8
+                    && entry.name[n - 2u64] == 108u8 && entry.name[n - 1u64] == 121u8) {
+                    names.push(copy entry.name)
+                }
+                true
+            }
+            End => { false }
+        }
+    } while more
+    return stream.close()
+}
+
+// Sort positions, not owned strings. The max heap occupies the unsorted prefix.
+func source_sift(names: [[u8]], order: [u64], start: u64, limit: u64) {
+    var parent_index = start
+    let saved = order[start]
+    while parent_index < limit / 2u64 {
+        var child = parent_index * 2u64 + 1u64
+        let right = child + 1u64
+        if right < limit && names[order[child]].less(names[order[right]]) {
+            child = right
+        }
+        if !names[saved].less(names[order[child]]) {
+            order[parent_index] = saved
+            return
+        }
+        order[parent_index] = order[child]
+        parent_index = child
+    }
+    order[parent_index] = saved
+}
+
+func source_directory(work: ModuleDiscovery, root: [u8], owner: SourceModule) -> Diagnostic {
+    var names: [[u8]] = []
+    let status = source_names(owner.directory, names)
+    if !status.is_ok() {
+        return source_result(4u32)
+    }
+    var order: [u64] = []
+    while len(order) < len(names) {
+        order.push(len(order))
+    }
+    var start = len(order) / 2u64
+    while start != 0u64 {
+        start -= 1u64
+        source_sift(names, order, start, len(order))
+    }
+    var limit = len(order)
+    while limit > 1u64 {
+        limit -= 1u64
+        let largest = order[0]
+        order[0] = order[limit]
+        order[limit] = largest
+        source_sift(names, order, 0u64, limit)
+    }
+    for index in order {
+        let path = source_path(owner.directory, names[index])
+        let kind = source_kind(path)
+        if kind < 0 {
+            return source_result(4u32)
+        }
+        if kind == 0 {
+            let result = source_visit(work, root, owner, path)
+            if result.code != 0u32 {
+                return result
+            }
+        }
+    }
+    return source_result(0u32)
+}
+
+func source_discover(program: Compilation, work: ModuleDiscovery, input: [u8]) -> Diagnostic {
+    let path = source_absolute(input)
+    let kind = source_kind(path)
+    if kind < 0 {
+        return source_result(4u32)
+    }
+    var root = copy path
+    if kind == 0 {
+        source_parent(root)
+    }
+    var cursor = source_admit(program, work, root)
+    if cursor == null {
+        return source_result(4u32)
+    }
+    if kind == 0 {
+        let result = source_visit(work, root, cursor!, path)
+        if result.code != 0u32 {
+            return result
+        }
+        cursor = cursor!.program.get_next()
+    }
+    // The owning list doubles as a FIFO. Visit before reading the successor:
+    // an import in the last file can extend the list.
+    while cursor != null {
+        let result = source_directory(work, root, cursor!)
+        if result.code != 0u32 {
+            return result
+        }
+        cursor = cursor!.program.get_next()
+    }
+    program.directory_input = kind != 0
+    return source_result(0u32)
+}
+
+func load_program(program: Compilation, input: [u8]) -> Diagnostic {
+    if program.source_files.get_first() != null || program.modules.get_first() != null {
+        return source_result(4u32)
+    }
+    let work = ModuleDiscovery()
+    let result = source_discover(program, work, input)
+    work.destroy()
+    if result.code != 0u32 {
+        while program.source_files.get_first() != null {
+            program.source_files.get_first()!.destroy()
+        }
+        while program.modules.get_first() != null {
+            program.modules.get_first()!.destroy()
+        }
+    }
+    return result
+}
+
+// Even a file with no current package may have contributed checked facts.
+// Retire the whole run before generated cleanup detaches the source.
+func SourceFile.retire_analysis(self) {
+    source_retire_analysis(self.sources.get_parent())
+}
+
+func SourceModule.retire_analysis(self) {
+    source_retire_analysis(self.program.get_parent())
+}
+
+func ModuleImport.retire_analysis(self) {
+    let target = self.destination.get_parent()
+    if target != null {
+        source_retire_analysis(target!.program.get_parent())
+    }
+}
+
+// Visibility depends on the entire graph. After validation but before a
+// mutation, retire the old answer. Final hooks run before generated unlinking;
+// a cascade can reach this helper again after the first hook cleared the link.
+func source_retire_analysis(program: Compilation?) {
+    if program != null {
+        let analysis = program!.analysis.get_child()
+        if analysis != null {
+            analysis!.destroy()
+        }
     }
 }

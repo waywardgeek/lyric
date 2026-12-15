@@ -58,10 +58,10 @@ CASES += [
 }
 ''', b'ok'),
     ('typeof-expired-reference', '''func main() {
-    var values=[3]
-    let selected=ref values[0]
+    var values=[[3]]
+    let selected=values[0]
     values.resize(0)
-    let n:typeof(selected)=7
+    let n:typeof(selected[0])=7
     assert(n==7)
     print("ok")
 }

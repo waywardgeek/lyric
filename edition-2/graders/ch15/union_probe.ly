@@ -93,7 +93,7 @@ func probe_retirement(table: CanonicalTypes) {
     let parsed = probe_parse(first, text)
     let checked = probe_check(first)
     observe("first.ready", parsed && checked)
-    let root: SyntaxNode = first.source_files.get_first()!.syntax_root!
+    let root: SyntaxNode = first.source_files.get_first()!.syntax_root.get_child()!
     let syntax: SyntaxNode = root.children.get_first()!
     let color = syntax.nominal_type!
     let boolean = canonical_type(table, ScalarKind.Bool)
@@ -120,7 +120,7 @@ func probe_retirement(table: CanonicalTypes) {
     let fresh = probe_parse(second, text)
     let valid = probe_check(second)
     observe("fresh.ready", fresh && valid)
-    let new_root: SyntaxNode = second.source_files.get_first()!.syntax_root!
+    let new_root: SyntaxNode = second.source_files.get_first()!.syntax_root.get_child()!
     let replacement = new_root.children.get_first()!.nominal_type!
     observe("fresh.identity", replacement == color)
     observe("fresh.union", probe_union(table, [replacement, boolean]) == domain)

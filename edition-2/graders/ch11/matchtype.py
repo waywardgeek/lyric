@@ -79,7 +79,7 @@ CASES += [
     ('matchtype-tuple-result', 'func main() { let result=matchtype 7 { i32 => { let a=[3]; (a,true) } }; assert(result.0[0]==3); assert(result.1); print("ok") }', b'ok'),
     ('matchtype-local-cleanup', 'value class Box { func Box(self) {}; final func finish(self) { print("drop") } }; func main() { matchtype 7 { i32 => { let local=Box(); print("arm") } }; print("after") }', b'armdropafter'),
     ('matchtype-owned-result-survives', 'value class Box { func Box(self) {}; final func finish(self) { print("drop") } }; func use() { let result=matchtype 7 { i32 => { let local=Box(); (local,) } }; print("live") }; func main() { use(); print("done") }', b'livedropdone'),
-    ('matchtype-unselected-effects', 'func main() { var a=[7]; let p=ref a[0]; matchtype a { [i32] => { assert(p==7) }; _ => { a.resize(9) } }; assert(p==7); print("ok") }', b'ok'),
+    ('matchtype-unselected-effects', 'func main() { var a=[[7]]; let p=a[0]; matchtype a { [[i32]] => { assert(p[0]==7) }; _ => { a.resize(9) } }; assert(p[0]==7); print("ok") }', b'ok'),
     ('matchtype-first-match', 'func main() { matchtype<U> 7 { U => { print("first") }; i32 => { print("wrong") }; _ => { print("wrong") } } }', b'first'),
     ('matchtype-live-handle-result', '''class Item {
     n:i32
@@ -104,7 +104,7 @@ func main() {
 ]
 NEGATIVE_CASES += [
     ('matchtype-unselected-assignment', 'func main() { var n:i32; matchtype 7 { i32 => {}; _ => { n=9 } }; let read=n }', 'LYC307'),
-    ('matchtype-selected-invalidation', 'func main() { var a=[7]; let p=ref a[0]; matchtype a { [i32] => { a.resize(9) } }; let n=p }', 'LYC326'),
+    ('matchtype-selected-invalidation', 'func main() { var a=[[7]]; let p=a[0]; matchtype a { [[i32]] => { a.resize(9) } }; let n=p[0] }', 'LYC326'),
     ('matchtype-result-invalidated-by-cleanup', '''class Item {
     n:i32
     func Item(self) { self.n=7 }

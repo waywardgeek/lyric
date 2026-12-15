@@ -94,6 +94,18 @@ Symbol tests exercise runtime/literal identity, independent names, empty and zer
 
 These checks do not prove universal memory safety, concurrency, OS reclamation, or a performance advantage. A prior full-suite pass on Chapter 33 is not a cumulative pass on this changed compiler. The development notes retain the focused receipts and setup failures. The original code and text reviews completed, and their justified corrections were incorporated. Human walkthrough acceptance remained deferred; no student reconstruction was performed. These are Edition 1 receipts, not verification of the Lyric implementation.
 
+### Edition 2 bootstrap library note — Chapter 18
+
+The compiler reads a file, closes it and checks `closed.is_ok()`. Removing
+ordinary caller-side reference markers exposed LYC325: `stdlib/errors.ly`
+still required an explicit read-only reference for that query. Declare
+`const self: Status` on `is_ok`, `code` and `message` instead. This accepts
+immutable bindings without granting writes. `message()` still returns an
+independent copy. This was a library migration, not a checker change; keep
+the matching library with the fast bootstrap. The compiler built against
+that pair and passed the 82 source-reader checks. That build skipped host
+lifetime analysis and does not establish a native compiler self-check.
+
 ## Exercises
 
 Start from Chapter 33 plus the accepted allocation-guard correction. Implement the policy, library, and literal integration described above. Preserve the earlier allocation, ownership, relationship, capability, and ordinary-call contracts. Read the public fixtures and harness; do not alter expected behavior to obtain a pass.

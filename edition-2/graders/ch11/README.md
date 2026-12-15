@@ -23,7 +23,10 @@ breadth and depth fixtures. No cases are chapter-only. `generics.py` currently
 checks explicit and inferred specialization, reference and value arguments,
 structural binding conflicts, evaluation order, and discovery limits. The limit
 is discovery depth 1,024 from a root at depth zero, not a total-function count;
-existing specializations are reused before applying the limit.
+existing specializations are reused before applying the limit. The retained
+`generic-inferred-reference-explicit` identifier now tests a computed argument
+(`LYC327`): `var target:T` needs a writable slot, not a caller marker. The
+positive case passes `n` and observes the write; an immutable `n` fails separately.
 
 `typeof.py` checks unevaluated static typing, uninitialized and expired-reference
 operands, type errors, flow-state isolation, generic use, forward signature

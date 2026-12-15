@@ -124,7 +124,7 @@ with tempfile.TemporaryDirectory(prefix='lyric-unsafe-') as directory:
     passed += 1
     print('PASS type checking retained')
     if chapter >= 7:
-        source.write_text('func main() { var a=[1]; let r=ref a[0]; a.push(2); r=3 }')
+        source.write_text('func main() { var a=[[1]]; let r=a[0]; a.push([2]); r[0]=3 }')
         rejected = subprocess.run(compiler + ['--emit-c', '--unsafe', str(source)], capture_output=True, timeout=30)
         assert rejected.returncode == 1 and not rejected.stdout and b'LYC326' in rejected.stderr, rejected
         passed += 1

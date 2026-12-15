@@ -63,7 +63,8 @@ ffi func main() {
     let inspect_file = same_bytes(option, "--inspect-syntax")
     let ir_mode = same_bytes(option, "--inspect-ir")
     let library_mode = ir_mode || same_bytes(option, "--check-library")
-    let emit_mode = same_bytes(option, "--emit-c")
+    let native_mode = len(option) != 0u64 && option[0] != 45u8
+    let emit_mode = native_mode || same_bytes(option, "--emit-c")
     let check_mode = emit_mode || library_mode || same_bytes(option, "--check")
     let parser_mode = expression_mode || inspect_file || same_bytes(option, "--parse") || check_mode
     var unsafe_mode = false
@@ -72,9 +73,14 @@ ffi func main() {
     var layout_seen = false
     var valid_policy = true
     var path_index = 2u64
-    // The final argument is always the source path. Each preceding policy is
-    // accepted once, and layout is meaningful only for C emission.
-    while check_mode && path_index + 1u64 < count {
+    // Inspection reserves the last argument for the source. Native mode
+    // already has its input in argv[1] and consumes all remaining options.
+    var destination: [u8] = []
+    var limit = count
+    if !native_mode && count > 0u64 {
+        limit -= 1u64
+    }
+    while check_mode && path_index < limit {
         var policy: [u8] = []
         policy.resize(host_arg_size(path_index))
         let copied = host_arg_copy(path_index, ref policy)
@@ -82,7 +88,14 @@ ffi func main() {
             let status = host_status(1)
             return
         }
-        if same_bytes(policy, "--unsafe") && !unsafe_mode {
+        if native_mode && same_bytes(policy, "-o") && len(destination) == 0u64 && path_index + 1u64 < limit {
+            path_index += 1u64
+            destination.resize(host_arg_size(path_index))
+            let named = host_arg_copy(path_index, ref destination)
+            if named != 0 || len(destination) == 0u64 {
+                valid_policy = false
+            }
+        } else if same_bytes(policy, "--unsafe") && !unsafe_mode {
             unsafe_mode = true
         } else if emit_mode && !debug_mode && same_bytes(policy, "--debug") {
             debug_mode = true
@@ -94,20 +107,36 @@ ffi func main() {
         }
         path_index = path_index + 1u64
     }
-    if !valid_policy || count != path_index + 1u64 || (!same_bytes(option, "--inspect-source") && !unicode_mode && !token_mode && !parser_mode) {
+    if native_mode {
+        if !valid_policy {
+            let written = write_bytes(2u32, "usage: lyric INPUT [-o OUTPUT] [--soa] [--debug] [--unsafe]\n")
+            let status = host_status(2)
+            return
+        }
+    } else if !valid_policy || count != path_index + 1u64 || (!same_bytes(option, "--inspect-source") && !unicode_mode && !token_mode && !parser_mode) {
         let written = write_bytes(2u32, "Usage: Lyric --inspect-source FILE | --unicode-version\n")
         let status = host_status(2)
         return
     }
-    var path: [u8] = []
-    path.resize(host_arg_size(path_index))
-    let copied = host_arg_copy(path_index, ref path)
-    if copied != 0 {
-        let status = host_status(1)
-        return
+    if !native_mode {
+        option.resize(host_arg_size(path_index))
+        let copied = host_arg_copy(path_index, ref option)
+        if copied != 0 {
+            let status = host_status(1)
+            return
+        }
     }
+    let path = option
     let types = CanonicalTypes()
     let compilation = Compilation(types, unsafe_mode, debug_mode, class_layout)
+    if check_mode {
+        let success = compile_input(compilation, path, library_mode, ir_mode, emit_mode, native_mode, destination)
+        compilation.destroy()
+        if !success {
+            let status = host_status(1)
+        }
+        return
+    }
     let source = SourceFile(compilation, path)
     if !source.load() {
         let written = write_bytes(2u32, "error LYC004: Cannot read source file.\n")
@@ -132,32 +161,7 @@ ffi func main() {
     // Validation must finish before the first output byte is published.
     let diagnostic = source.scan(false)
     if diagnostic.code != 0u32 {
-        var message: [u8] = []
-        append_json(message, path)
-        append_text(message, coordinate_separator)
-        append_number(message, diagnostic.line)
-        append_text(message, coordinate_separator)
-        append_number(message, diagnostic.column)
-        if diagnostic.code == 1u32 {
-            append_text(message, malformed_message)
-        } else if diagnostic.code == 3u32 {
-            append_text(message, carriage_message)
-        } else {
-            append_text(message, forbidden_message)
-            append_scalar(message, diagnostic.scalar)
-            append_text(message, property_prefix)
-            let scalar = diagnostic.scalar
-            if scalar < 32u32 || (scalar >= 127u32 && scalar <= 159u32) {
-                append_text(message, control_property)
-            } else {
-                append_text(message, ignorable_property)
-            }
-            append_text(message, property_suffix)
-        }
-        append_text(message, byte_prefix)
-        append_number(message, diagnostic.offset)
-        append_text(message, diagnostic_suffix)
-        let written = write_bytes(2u32, message)
+        report_input(diagnostic)
         compilation.destroy()
         let status = host_status(1)
         return
@@ -165,74 +169,15 @@ ffi func main() {
     if token_mode || parser_mode {
         let result = tokenize(source)
         if result.code != 0u32 {
-            var message: [u8] = []
-            append_json(message, path)
-            append_text(message, coordinate_separator)
-            append_number(message, result.position.line)
-            append_text(message, coordinate_separator)
-            append_number(message, result.position.column)
-            append_text(message, lexer_error_prefix)
-            append_number(message, result.code as u64)
-            append_text(message, lexer_error_separator)
-            append_text(message, result.message)
-            append_text(message, byte_prefix)
-            append_number(message, result.position.offset)
-            append_text(message, diagnostic_suffix)
-            let written = write_bytes(2u32, message)
+            report_location(path, result.position, result.code, result.message)
             compilation.destroy()
             let status = host_status(1)
             return
         }
         if parser_mode {
-            var document: [u8] = []
-            var parsed = parse_syntax(source, expression_mode)
-            if parsed.code == 0u32 && check_mode {
-                let analysis = SemanticAnalysis(compilation)
-                match semantic_check(analysis, !library_mode) {
-                    Ok(value) => {}
-                    Err(error) => {
-                        parsed = copy analysis.diagnostic
-                        if parsed.code == 0u32 {
-                            let written = write_bytes(2u32, "error: IR construction or validation failed.\n")
-                            compilation.destroy()
-                            let status = host_status(1)
-                            return
-                        }
-                    }
-                }
-                if ir_mode && parsed.code == 0u32 {
-                    ir_write_checked(analysis.ir.get_child()!, document)
-                }
-                if emit_mode && parsed.code == 0u32 {
-                    match emission_checked(compilation, document) {
-                        Ok(ignored) => {}
-                        Err(error) => {
-                            parsed = copy analysis.diagnostic
-                            if parsed.code == 0u32 {
-                                let written = write_bytes(2u32, "error: C emission failed.\n")
-                                compilation.destroy()
-                                let status = host_status(1)
-                                return
-                            }
-                        }
-                    }
-                }
-            }
+            let parsed = parse_input(source, expression_mode, false)
             if parsed.code != 0u32 {
-                var message: [u8] = []
-                append_json(message, path)
-                append_text(message, coordinate_separator)
-                append_number(message, parsed.position.line)
-                append_text(message, coordinate_separator)
-                append_number(message, parsed.position.column)
-                append_text(message, lexer_error_prefix)
-                append_number(message, parsed.code as u64)
-                append_text(message, lexer_error_separator)
-                append_text(message, parsed.message)
-                append_text(message, byte_prefix)
-                append_number(message, parsed.position.offset)
-                append_text(message, diagnostic_suffix)
-                let written = write_bytes(2u32, message)
+                report_location(path, parsed.position, parsed.code, parsed.message)
                 compilation.destroy()
                 let status = host_status(1)
                 return
@@ -240,8 +185,6 @@ ffi func main() {
             var emitted = true
             if inspect_expression || inspect_file {
                 emitted = inspect_syntax(source, true)
-            } else if ir_mode || emit_mode {
-                emitted = write_bytes(1u32, document)
             }
             compilation.destroy()
             if !emitted {
@@ -266,3 +209,156 @@ ffi func main() {
 
 const lexer_error_prefix: [u8] = ": error LYC"
 const lexer_error_separator: [u8] = ": "
+
+// Source inspection and module discovery share the exact scanner diagnostics.
+func report_input(diagnostic: Diagnostic) {
+    if diagnostic.code == 4u32 {
+        let written = write_bytes(2u32, "error LYC004: Cannot read source file.\n")
+        return
+    }
+    if diagnostic.code > 4u32 {
+        let position = Position {
+            offset: diagnostic.offset,
+            line: diagnostic.line,
+            column: diagnostic.column,
+        }
+        report_location(diagnostic.path, position, diagnostic.code, diagnostic.message)
+        return
+    }
+    var message: [u8] = []
+    append_json(message, diagnostic.path)
+    append_text(message, coordinate_separator)
+    append_number(message, diagnostic.line)
+    append_text(message, coordinate_separator)
+    append_number(message, diagnostic.column)
+    if diagnostic.code == 1u32 {
+        append_text(message, malformed_message)
+    } else if diagnostic.code == 3u32 {
+        append_text(message, carriage_message)
+    } else {
+        append_text(message, forbidden_message)
+        append_scalar(message, diagnostic.scalar)
+        append_text(message, property_prefix)
+        let scalar = diagnostic.scalar
+        if scalar < 32u32 || (scalar >= 127u32 && scalar <= 159u32) {
+            append_text(message, control_property)
+        } else {
+            append_text(message, ignorable_property)
+        }
+        append_text(message, property_suffix)
+    }
+    append_text(message, byte_prefix)
+    append_number(message, diagnostic.offset)
+    append_text(message, diagnostic_suffix)
+    let written = write_bytes(2u32, message)
+}
+
+func report_location(path: [u8], position: Position, code: u32, detail: [u8]) {
+    var message: [u8] = []
+    append_json(message, path)
+    append_text(message, coordinate_separator)
+    append_number(message, position.line)
+    append_text(message, coordinate_separator)
+    append_number(message, position.column)
+    append_text(message, lexer_error_prefix)
+    append_number(message, code as u64)
+    append_text(message, lexer_error_separator)
+    append_text(message, detail)
+    append_text(message, byte_prefix)
+    append_number(message, position.offset)
+    append_text(message, diagnostic_suffix)
+    let written = write_bytes(2u32, message)
+}
+
+// The source link is valid until the caller retires this compilation.
+func report_analysis(analysis: SemanticAnalysis, fallback: [u8]) {
+    let diagnostic = analysis.diagnostic
+    if diagnostic.code == 0u32 {
+        let written = write_bytes(2u32, fallback)
+        return
+    }
+    let file = analysis.diagnostic_source.get_child()
+    if file == null {
+        report_location("<program>", diagnostic.position, diagnostic.code, diagnostic.message)
+    } else {
+        report_location(file!.path, diagnostic.position, diagnostic.code, diagnostic.message)
+    }
+}
+
+// Only semantic modes discover imports. IR inspection does not require an entry.
+ffi func compile_input(compilation: Compilation, path: [u8], library_mode: bool,
+    ir_mode: bool, emit_mode: bool, native_mode: bool, destination: [u8]) -> bool {
+    let loaded = load_program(compilation, path)
+    if loaded.code != 0u32 {
+        report_input(loaded)
+        return false
+    }
+    let analysis = SemanticAnalysis(compilation)
+    match semantic_check(analysis, !library_mode) {
+        Ok(value) => {}
+        Err(error) => {
+            report_analysis(analysis, "error: IR construction or validation failed.\n")
+            return false
+        }
+    }
+    var document: [u8] = []
+    if ir_mode {
+        ir_write_checked(analysis.ir.get_child()!, document)
+    } else if emit_mode {
+        match emission_checked(compilation, document) {
+            Ok(ignored) => {}
+            Err(error) => {
+                report_analysis(analysis, "error: C emission failed.\n")
+                return false
+            }
+        }
+    } else {
+        return true
+    }
+    if native_mode {
+        if len(destination) == 0u64 {
+            destination = default_executable(path, compilation.directory_input)
+        }
+        let result = publish_executable(compilation, destination, document)
+        if result == -2 {
+            let written = write_bytes(2u32, "error LYC006: Cannot clean up temporary files.\n")
+        } else if result != 0 {
+            let written = write_bytes(2u32, "error LYC006: Cannot produce executable.\n")
+        }
+        return result == 0
+    }
+    return write_bytes(1u32, document)
+}
+
+// Remove only the final suffix of the basename, never a dotted directory.
+func default_executable(path: [u8], directory_input: bool) -> [u8] {
+    if directory_input {
+        return "a.out"
+    }
+    var end = len(path)
+    while end > 0u64 && path[end - 1u64] != 47u8 {
+        end -= 1u64
+        if path[end] == 46u8 {
+            var name = copy path
+            name.truncate(end)
+            return name
+        }
+    }
+    // A suffixless source must not become its own executable.
+    return "a.out"
+}
+
+// Check the whole loaded closure, not just the spelling of the entry path.
+ffi func publish_executable(compilation: Compilation, destination: [u8], document: [u8]) -> i32 {
+    destination.push(0u8)
+    var file = compilation.source_files.get_first()
+    while file != null {
+        var terminated = copy file!.path
+        terminated.push(0u8)
+        if host_distinct_output(destination, terminated) == 0 {
+            return -1
+        }
+        file = file!.sources.get_next()
+    }
+    return host_build_executable(destination, document)
+}

@@ -201,7 +201,7 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                     // Validate every alternative, not only the constructed tag.
                     // Payload scopes are the authority for field order and types.
                     let owner = record.class_symbol.get_child()!
-                    var variant_cursor = owner.declaration.get_child()!.children.get_first()
+                    var variant_cursor = owner.declaration.get_first()!.children.get_first()
                     while variant_cursor != null {
                         let syntax: SyntaxNode = variant_cursor!
                         variant_cursor = syntax.parent.get_next()
@@ -268,6 +268,15 @@ func ir_nominal_component(component: SemanticType, function: IrFunction) -> Resu
     return Result<unit>.Ok(())
 }
 
+func ir_package_scope(analysis: SemanticAnalysis, symbol: SemanticSymbol) -> bool {
+    let scope = symbol.scope.get_parent()
+    if scope == null || scope!.analysis.get_parent() != analysis {
+        return false
+    }
+    let group = scope!.logical_package.get_parent()
+    return group != null && group!.run.get_parent() == analysis
+}
+
 func ir_live_nominal(leaf: SemanticType, function: IrFunction) -> Result<unit> {
     if leaf.kind is Struct || leaf.kind is Enum {
         let symbol = leaf.class_symbol.get_child()
@@ -275,16 +284,16 @@ func ir_live_nominal(leaf: SemanticType, function: IrFunction) -> Result<unit> {
         let analysis = program.analysis.get_parent()!
         if (symbol == null ||
             !((leaf.kind is Struct && symbol!.kind is Struct) || (leaf.kind is Enum && symbol!.kind is Enum)) ||
-            symbol!.semantic_type != leaf || symbol!.declaration.get_child() == null ||
+            symbol!.semantic_type != leaf || symbol!.declaration.get_first() == null ||
             symbol!.scope.get_parent() == null || symbol!.member_scope.get_child() == null) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR nominal type"))
         }
-        if symbol!.scope.get_parent() != analysis.global_scope.get_child() {
+        if !ir_package_scope(analysis, symbol!) {
             let instance = symbol!.specialization.get_parent()
             if (!(leaf.kind is Enum) || instance == null || instance!.discovery.get_parent() != analysis ||
                 symbol!.scope.get_parent()!.instance.get_parent() != instance ||
                 instance!.template.get_parent() == null || !(instance!.template.get_parent()!.kind is EnumTemplate) ||
-                instance!.template.get_parent()!.scope.get_parent() != analysis.global_scope.get_child()) {
+                !ir_package_scope(analysis, instance!.template.get_parent()!)) {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR specialized enum"))
             }
         }

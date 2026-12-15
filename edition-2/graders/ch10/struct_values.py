@@ -15,10 +15,10 @@ CASES = [
 func main() { let point=Point { y:9,x:4 }; assert(point.x==4); assert(point.y==9); print("ok") }
 """, b'ok'),
     ('struct-snapshots', """struct Samples { first:i32; middle:i32; last:i32 }
-func change(x:ref i32)->i32 { x=9; return 2 }
+func change(var x:i32)->i32 { x=9; return 2 }
 func main() {
     var x=1
-    let value=Samples { last:x,middle:change(ref x),first:x }
+    let value=Samples { last:x,middle:change(x),first:x }
     assert(value.last==1)
     assert(value.middle==2)
     assert(value.first==9)
@@ -54,8 +54,8 @@ struct Holder { item:Box }
 func use() { let first=Holder { item:Box() }; let second=copy first; assert(second.item.n==7); print("live") }
 func main() { use(); print("done") }
 """, b'livedropdone'),
-    ('struct-last-use-before-resize', """struct Buffer { items:[i32] }
-func main() { var value=Buffer { items:[1] }; let item=ref value.items[0]; assert(item==1); value.items.resize(3); print("ok") }
+    ('struct-last-use-before-resize', """struct Buffer { items:[[i32]] }
+func main() { var value=Buffer { items:[[1]] }; let item=value.items[0]; assert(item[0]==1); value.items.resize(3); print("ok") }
 """, b'ok'),
 ])
 
@@ -66,8 +66,8 @@ NEGATIVE_CASES = [
     ('struct-unknown-field', 'struct P { x:i32 }; func main() { let p=P { y:1 } }', 'LYC329'),
     ('struct-field-type', 'struct P { x:i32 }; func main() { let p=P { x:false } }', 'LYC304'),
     ('struct-nominal-mismatch', 'struct P { x:i32 }; struct Q { x:i32 }; struct H { p:P }; func main() { let h=H { p:Q { x:1 } } }', 'LYC304'),
-    ('struct-immutable-field', 'struct P { x:i32 }; func main() { let owner=P { x:1 }; let p=const ref owner; p.x=2 }', 'LYC308'),
-    ('struct-array-borrow-invalidated', 'struct B { items:[i32] }; func main() { var b=B { items:[1] }; let item=ref b.items[0]; b.items.resize(3); assert(item==1) }', 'LYC326'),
+    ('struct-immutable-field', 'struct P { x:i32 }; func change(const p:P) { p.x=2 }; func main() { change(P { x:1 }) }', 'LYC308'),
+    ('struct-array-borrow-invalidated', 'struct B { items:[[i32]] }; func main() { var b=B { items:[[1]] }; let item=b.items[0]; b.items.resize(3); assert(item[0]==1) }', 'LYC326'),
 ]
 
 # Ordinary handles do not own their objects; counted sibling cleanup can still
@@ -88,7 +88,7 @@ NEGATIVE_CASES.extend([
      'func main() { let item=make(); assert(item.n==7) }', 'LYC330'),
 ])
 
-# Typed interfaces preserve nominal identity and the existing value/ref boundary.
+# Typed interfaces preserve nominal identity and the existing value/borrow boundary.
 CASES.extend([
     ('struct-typed-local', 'struct P { x:i32 }; func main() { let p:P=P { x:7 }; assert(p.x==7); print("ok") }', b'ok'),
     ('struct-value-return-copy', """struct B { items:[i32] }
@@ -102,8 +102,8 @@ func main() {
     print("ok")
 }
 """, b'ok'),
-    ('struct-reference-parameter', 'struct P { x:i32 }; func change(p:ref P) { p.x=9 }; func main() { var p:P=P { x:1 }; change(ref p); assert(p.x==9); print("ok") }', b'ok'),
-    ('struct-typed-reference-local', 'struct P { x:i32 }; func main() { var p:P=P { x:1 }; let alias:ref P=ref p; alias.x=8; assert(p.x==8); print("ok") }', b'ok'),
+    ('struct-reference-parameter', 'struct P { x:i32 }; func change(var p:P) { p.x=9 }; func main() { var p:P=P { x:1 }; change(p); assert(p.x==9); print("ok") }', b'ok'),
+    ('struct-typed-reference-local', 'struct P { x:i32 }; func main() { var p:P=P { x:1 }; let alias:P=p; alias.x=8; assert(p.x==8); print("ok") }', b'ok'),
     ('struct-empty-return', 'struct E {}; func make()->E { return E {} }; func main() { let value:E=make(); print("ok") }', b'ok'),
 ])
 NEGATIVE_CASES.extend([
@@ -189,7 +189,7 @@ NEGATIVE_CASES.extend([
 
 NEGATIVE_CASES.extend([
     ('struct-default-own-cleanup', OBJECT + FINALIZER + 'struct H { item:Item=if true { let drop=Drop(); Item() } else { Item() } }; func main() {}', 'LYC330'),
-    ('struct-default-growth-borrow', OBJECT + 'struct H { item:Item=Item() }; func main() { let item=Item(); let borrowed=ref item.n; let h=H {}; assert(borrowed==7) }', 'LYC326'),
+    ('struct-default-growth-borrow', 'class Item { n:[i32]; func Item(self) { self.n=[7] } }; ' + 'struct H { item:Item=Item() }; func main() { let item=Item(); let borrowed=item.n; let h=H {}; assert(borrowed[0]==7) }', 'LYC326'),
 ])
 
 CASES.append(('struct-default-conditional-owner', 'struct H { items:[i32]=if true { let data=[7]; data } else { [9] } }; func main() { var a=H {}; let b=H {}; a.items[0]=3; assert(b.items[0]==7); print("ok") }', b'ok'))
@@ -198,7 +198,7 @@ CASES.append(('struct-default-conditional-owner', 'struct H { items:[i32]=if tru
 CASES.append(('struct-method-bodies-emitted', '''struct P {
     x:i32
     func get(self)->i32 { return self.x }
-    func set(self:ref P,n:i32) { self.x=n }
+    func set(var self:P,n:i32) { self.x=n }
     func origin()->P { return P { x:0 } }
 }
 func main() { print("ok") }
@@ -212,9 +212,9 @@ func main() { let p=Point { x:7 }; assert(p.get()==7); print("ok") }
 ''', b'ok'),
     ('struct-method-ref', '''struct Point {
     x:i32
-    func set(self:ref Point,n:i32) { self.x=n }
+    func set(var self:Point,n:i32) { self.x=n }
 }
-func main() { var p=Point { x:1 }; (ref p).set(7); assert(p.x==7); print("ok") }
+func main() { var p=Point { x:1 }; p.set(7); assert(p.x==7); print("ok") }
 ''', b'ok'),
     ('struct-method-static', '''struct Point {
     x:i32
@@ -238,26 +238,26 @@ func main() {
 
 # Receiver modes are explicit; saved addresses must survive later arguments.
 NEGATIVE_CASES.extend([
-    ('struct-method-no-autoborrow', '''struct P { x:i32; func set(self:ref P,n:i32) { self.x=n } }
-func main() { var p=P { x:1 }; p.set(2) }
-''', 'LYC325'),
-    ('struct-method-immutable-ref', '''struct P { x:i32; func set(self:ref P,n:i32) { self.x=n } }
-func main() { let owner=P { x:1 }; let p=const ref owner; (ref p).set(2) }
+    ('struct-method-no-autoborrow', '''struct P { x:i32; func set(var self:P,n:i32) { self.x=n } }
+func main() { var p=P { x:1 }; (copy p).set(2) }
+''', 'LYC327'),
+    ('struct-method-immutable-ref', '''struct P { x:i32; func set(var self:P,n:i32) { self.x=n } }
+func change(const p:P) { p.set(2) }; func main() { change(P { x:1 }) }
 ''', 'LYC308'),
     ('struct-method-type-needs-receiver', '''struct P { x:i32; func get(self)->i32 { return self.x } }
 func main() { P.get() }
 ''', 'LYC304'),
-    ('struct-method-later-growth', '''struct P { x:i32; func set(self:ref P,n:i32) { self.x=n } }
-func grow(a:ref [P])->i32 { a.reserve(100); return 2 }
-func main() { var a=[P { x:1 }]; (ref a[0]).set(grow(ref a)) }
+    ('struct-method-later-growth', '''struct P { x:i32; func set(var self:P,n:i32) { self.x=n } }
+func grow(var a:[P])->i32 { a.reserve(100); return 2 }
+func main() { var a=[P { x:1 }]; a[0].set(grow(a)) }
 ''', 'LYC326'),
 ])
 CASES.append(('struct-method-value-snapshot', '''struct P {
     x:i32
     func before(self,n:i32)->i32 { return self.x }
 }
-func change(p:ref P)->i32 { p.x=9; return 0 }
-func main() { var p=P { x:1 }; var snapshot=copy p; assert(snapshot.before(change(ref p))==1); assert(p.x==9); print("ok") }
+func change(var p:P)->i32 { p.x=9; return 0 }
+func main() { var p=P { x:1 }; var snapshot=copy p; assert(snapshot.before(change(p))==1); assert(p.x==9); print("ok") }
 ''', b'ok'))
 
 # Out-of-line bodies implement the original callable, independent of source order.
@@ -266,9 +266,9 @@ CASES.extend([
 func P.sum(self, amount:i32)->i32 { return self.x+amount }
 func main() { let p=P { x:4 }; assert(p.sum(3)==7); print("ok") }
 """, b'ok'),
-    ('struct-separate-ref', """struct P { x:i32; func set(self:ref P, n:i32); }
-func P.set(self:ref P, n:i32) { self.x=n }
-func main() { var p=P { x:1 }; (ref p).set(8); assert(p.x==8); print("ok") }
+    ('struct-separate-ref', """struct P { x:i32; func set(var self:P, n:i32); }
+func P.set(var self:P, n:i32) { self.x=n }
+func main() { var p=P { x:1 }; p.set(8); assert(p.x==8); print("ok") }
 """, b'ok'),
     ('struct-separate-static-before', """func P.make(value:i32)->P { return P { x:value } }
 struct P { x:i32; func make(value:i32)->P; }
@@ -289,14 +289,14 @@ NEGATIVE_CASES.extend([
     ('struct-body-arity', 'struct P { func f(n:i32); }\nfunc P.f() {}\nfunc main() {}', 'LYC342'),
     ('struct-body-type', 'struct P { func f(n:i32); }\nfunc P.f(n:i64) {}\nfunc main() {}', 'LYC342'),
     ('struct-body-result', 'struct P { func f()->i32; }\nfunc P.f()->i64 { return 1 }\nfunc main() {}', 'LYC342'),
-    ('struct-body-reference', 'struct P { func f(n:ref i32); }\nfunc P.f(n:i32) {}\nfunc main() {}', 'LYC342'),
-    ('struct-body-receiver', 'struct P { func f(self); }\nfunc P.f(self:ref P) {}\nfunc main() {}', 'LYC342'),
+    ('struct-body-reference', 'struct P { func f(var n:i32); }\nfunc P.f(n:i32) {}\nfunc main() {}', 'LYC342'),
+    ('struct-body-receiver', 'struct P { func f(self); }\nfunc P.f(var self:P) {}\nfunc main() {}', 'LYC342'),
     ('struct-body-static', 'struct P { func f(self); }\nfunc P.f(other:P) {}\nfunc main() {}', 'LYC342'),
 ])
 
 NEGATIVE_CASES.extend([
     ('struct-body-renamed-value', 'struct P { func f(self, n:i32); }\nfunc P.f(self, other:i32) {}\nfunc main() {}', 'LYC342'),
-    ('struct-body-renamed-ref', 'struct P { func f(self:ref P, n:i32); }\nfunc P.f(self:ref P, other:i32) {}\nfunc main() {}', 'LYC342'),
+    ('struct-body-renamed-ref', 'struct P { func f(var self:P, n:i32); }\nfunc P.f(var self:P, other:i32) {}\nfunc main() {}', 'LYC342'),
     ('struct-body-renamed-static', 'struct P { func f(n:i32); }\nfunc P.f(other:i32) {}\nfunc main() {}', 'LYC342'),
     ('struct-body-declaration-shadow', 'func taken() {}\nstruct P { func f(taken:i32); }\nfunc P.f(value:i32) {}\nfunc main() {}', 'LYC302'),
     ('struct-body-parameter-duplicate', 'struct P { func f(value:i32,value:i32); }\nfunc P.f(value:i32,value:i32) {}\nfunc main() {}', 'LYC302'),
@@ -304,7 +304,7 @@ NEGATIVE_CASES.extend([
 ])
 
 CASES.append(('struct-method-explicit-acquisition-for-default', """struct P { x:i32; func get(self)->i32 { return self.x } }
-func main() { var p=P { x:1 }; assert((ref p).get()==1); print("ok") }
+func main() { var p=P { x:1 }; let view=p; assert(view.get()==1); print("ok") }
 """, b"ok"))
 
 if __name__ == '__main__':

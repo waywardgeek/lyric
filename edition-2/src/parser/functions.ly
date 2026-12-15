@@ -8,6 +8,32 @@ const FUN_EXTERN: [u8] = "extern"
 const FUN_FINAL: [u8] = "final"
 const FUN_SELF: [u8] = "self"
 
+// ForeignBorrow qualifies the entire parameter type, not any nested type.
+func parse_parameter_type(source: SourceFile, var state: ParseState,
+    external: bool) -> Result<SyntaxNode> {
+    if (!external || (!parse_at(source, state, TYPE_CONST) &&
+        !parse_at(source, state, TYPE_REF))) {
+        return parse_type(source, state, true)
+    }
+    let start = parse_position(source, state)
+    let first = parse_current(source, state)
+    let read_only = parse_take(source, state, TYPE_CONST)
+    let ref_start = parse_position(source, state)
+    let marker = parse_current(source, state)
+    parse_expect(source, state, TYPE_REF)?
+    let operand = parse_type(source, state, true)?
+    let borrow = parse_leaf(marker, SyntaxKind.TypePrefix)
+    parse_finish_span(source, state, borrow, ref_start)
+    borrow.children.append(operand)
+    if !read_only {
+        return Result<SyntaxNode>.Ok(borrow)
+    }
+    let prefix = parse_leaf(first, SyntaxKind.TypePrefix)
+    parse_finish_span(source, state, prefix, start)
+    prefix.children.append(borrow)
+    return Result<SyntaxNode>.Ok(prefix)
+}
+
 // Signature children follow source grammar order. The function draft retains
 // its completed signature and body; only the file root publishes it afterward.
 func parse_function(source: SourceFile, var state: ParseState,
@@ -15,12 +41,12 @@ func parse_function(source: SourceFile, var state: ParseState,
     let start = parse_position(source, state)
     let function = parse_wrapper(source, state, SyntaxKind.Function)
     var modifier: SyntaxNode? = null
+    let external = parse_at(source, state, FUN_EXTERN)
     let safe_function = parse_at(source, state, FUN_SAFE)
     if (operation || parse_at(source, state, FUN_SAFE)
         || parse_at(source, state, FUN_FFI)
-        || parse_at(source, state, FUN_EXTERN)
+        || external
         || parse_at(source, state, FUN_FINAL)) {
-        let external = parse_at(source, state, FUN_EXTERN)
         let token = parse_current(source, state)
         modifier = parse_leaf(token, SyntaxKind.Modifier)
         state.index = state.index + 1u64
@@ -54,13 +80,13 @@ func parse_function(source: SourceFile, var state: ParseState,
         do {
             let parameter_start = parse_position(source, state)
             var access: SyntaxNode? = null
-            if (parse_at(source, state, ST_VAR) ||
-                parse_at(source, state, TYPE_CONST)) {
+            if (!external && (parse_at(source, state, ST_VAR) ||
+                parse_at(source, state, TYPE_CONST))) {
                 access = parse_leaf(parse_current(source, state), SyntaxKind.Modifier)
                 state.index = state.index + 1u64
             }
             let token = parse_current(source, state)
-            let self_parameter = parse_at(source, state, FUN_SELF)
+            let self_parameter = !external && parse_at(source, state, FUN_SELF)
             if !self_parameter && !parse_identifier(source, state) {
                 return Result<SyntaxNode>.Err(parse_failure(source, state))
             }
@@ -68,7 +94,7 @@ func parse_function(source: SourceFile, var state: ParseState,
             let parameter = parse_leaf(token, SyntaxKind.Parameter)
             if access != null || !self_parameter || parse_at(source, state, PARSE_COLON) {
                 parse_expect(source, state, PARSE_COLON)?
-                let annotation = parse_type(source, state, true)?
+                let annotation = parse_parameter_type(source, state, external)?
                 if access != null {
                     let parameter_access: SyntaxNode = access!
                     parameter_access.children.append(annotation)

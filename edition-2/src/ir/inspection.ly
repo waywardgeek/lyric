@@ -188,14 +188,11 @@ func ir_labels(program: IrProgram, clear: bool) -> u64 {
         ir_label(owner, last, clear)
         // Layout includes unused fields too. Give each its own spelling.
         if owner.kind is Class {
-            let declaration: SyntaxNode = owner.declaration.get_child()!
-            var member = declaration.children.get_first()
-            while member != null {
-                let child: SyntaxNode = member!
-                member = child.parent.get_next()
-                if child.kind is Field {
-                    ir_label(child.declared_symbol.get_parent()!, last, clear)
-                }
+            let members = owner.member_scope.get_child()!
+            var slot = 0u64
+            while slot < members.fields.get_length() {
+                ir_label(members.fields.get_at(slot), last, clear)
+                slot += 1u64
             }
         }
         var number = 0u64

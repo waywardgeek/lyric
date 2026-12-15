@@ -27,6 +27,8 @@ func parse_variant(source: SourceFile, var state: ParseState) -> Result<SyntaxNo
                 parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
                 let field = parse_leaf(field_token, SyntaxKind.VariantField)
                 parse_expect(source, state, PARSE_COLON)?
+                // Unused enum templates need not resolve payloads. Never recover
+                // an obsolete borrow here: it could escape semantic checking.
                 let field_type = parse_type(source, state, true)?
                 field.children.append(field_type)
                 parse_finish_span(source, state, field, field_token.span.start)
@@ -126,7 +128,7 @@ func parse_aggregate_body(source: SourceFile, var state: ParseState,
             state.index = state.index + 1u64
             let field = parse_leaf(field_token, SyntaxKind.Field)
             parse_expect(source, state, PARSE_COLON)?
-            let field_type = parse_type(source, state, true)?
+            let field_type = parse_field_type(source, state)?
             field.children.append(field_type)
             if parse_take(source, state, DECL_EQUAL) {
                 let initializer = parse_expression(source, state, 1u64)?

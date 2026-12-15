@@ -981,7 +981,7 @@ func ir_check_storage(program: IrProgram) -> Result<unit> {
                 let effect: LifetimeEffect = current!
                 if effect.cause is Destruction && effect.storage_root.get_parent() == owner {
                     let source = declaration.declaring_source.get_parent()!
-                    let position = semantic_position(source, declaration.declaration.get_child()!)
+                    let position = semantic_position(source, declaration.declaration.get_first()!)
                     let analysis = program.analysis.get_parent()!
                     return Result<unit>.Err(semantic_error(analysis, source, position, 334u32,
                         "A final hook may not transitively destroy its own class."))

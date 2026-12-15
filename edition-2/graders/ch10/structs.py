@@ -32,9 +32,9 @@ CASES = [
     ('struct-duplicate-field', 'struct Bad { x:i32; x:i32 }', 'LYC302'),
     ('struct-duplicate-name', 'struct Same {}\nstruct Same {}', 'LYC302'),
     ('struct-value-method-body', 'struct P { x:i32; func get(self)->i32 { return self.x } }', None),
-    ('struct-ref-method-body', 'struct P { x:i32; func set(self:ref P,n:i32) { self.x=n } }', None),
+    ('struct-ref-method-body', 'struct P { x:i32; func set(var self:P,n:i32) { self.x=n } }', None),
     ('struct-static-method-body', 'struct P { x:i32; func origin()->P { return P { x:0 } } }', None),
-    ('struct-method-wrong-receiver', 'struct Q {}; struct P { func get(self:ref Q) {} }', 'LYC304'),
+    ('struct-method-wrong-receiver', 'struct Q {}; struct P { func get(var self:Q) {} }', 'LYC304'),
     ('struct-method-duplicate', 'struct P { func get(self) {}; func get(self) {} }', 'LYC302'),
     ('struct-method-body-type', 'struct P { func get(self)->i32 { return false } }', 'LYC304'),
 ]

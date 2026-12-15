@@ -91,8 +91,8 @@ CASES += [
 func choose<T>(a:T,b:T)->T { return a }
 func main() { assert(choose(mark(1),mark(2))==1) }
 ''', b'12'),
-    ('generic-inferred-reference', '''func replace<T>(target:ref T,value:T) { target=value }
-func main() { var n=1; replace(ref n,9); assert(n==9); print("ok") }
+    ('generic-inferred-reference', '''func replace<T>(var target:T,value:T) { target=value }
+func main() { var n=1; replace(n,9); assert(n==9); print("ok") }
 ''', b'ok'),
     ('generic-inferred-nested-shape', '''func extract<T>(value:([T],(T,)))->T { return value.1.0 }
 func main() { assert(extract(([1,2],(3,)))==3); print("ok") }
@@ -113,11 +113,11 @@ func main() { let small:i32=3; let wide:i64=4; let value=choose(small,wide) }
     ('generic-inferred-nested-conflict', '''func extract<T>(value:([T],(T,)))->T { return value.1.0 }
 func main() { let value=extract(([1,2],(true,))) }
 ''', 'LYC304'),
-    ('generic-inferred-reference-explicit', '''func replace<T>(target:ref T,value:T) { target=value }
-func main() { var n=1; replace(n,9) }
-''', 'LYC325'),
-    ('generic-inferred-reference-writable', '''func replace<T>(target:ref T,value:T) { target=value }
-func main() { let n=1; replace(ref n,9) }
+    ('generic-inferred-reference-explicit', '''func replace<T>(var target:T,value:T) { target=value }
+func main() { var n=1; replace(n+1,9) }
+''', 'LYC327'),
+    ('generic-inferred-reference-writable', '''func replace<T>(var target:T,value:T) { target=value }
+func main() { let n=1; replace(n,9) }
 ''', 'LYC308'),
     ('generic-inferred-conflict', '''func choose<T>(a:T,b:T)->T { return a }
 func main() { let value=choose(1,true) }

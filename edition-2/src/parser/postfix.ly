@@ -138,7 +138,7 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
             call.children.append(expression)
             if !parse_at(source, state, PARSE_CLOSE_PAREN) {
                 do {
-                    let argument = parse_expression(source, state, 1u64)?
+                    let argument = parse_argument(source, state)?
                     call.children.append(argument)
                 } while (parse_take(source, state, PARSE_COMMA) &&
                     !parse_at(source, state, PARSE_CLOSE_PAREN))
@@ -236,20 +236,23 @@ func parse_qualified_name(source: SourceFile, var state: ParseState) -> Result<S
     let token = parse_current(source, state)
     parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
     var result = parse_leaf(token, SyntaxKind.Name)
-    if parse_at(source, state, PARSE_LESS) {
-        var before = parse_checkpoint(state)
-        let arguments = parse_expression_generics(source, state)?
-        if arguments != null && parse_at(source, state, PARSE_DOT) {
-            let generic = parse_wrapper(source, state, SyntaxKind.Generic)
-            parse_finish_span(source, state, generic, start)
-            generic.children.append(result)
-            generic.children.append(arguments!)
-            result = generic
-        } else {
-            parse_restore(state, before)
+    // Type arguments belong to the preceding component, which may itself
+    // be qualified. Commit them only before a dot, not at the final name.
+    do {
+        if parse_at(source, state, PARSE_LESS) {
+            var before = parse_checkpoint(state)
+            let arguments = parse_expression_generics(source, state)?
+            if arguments != null && parse_at(source, state, PARSE_DOT) {
+                let generic = parse_wrapper(source, state, SyntaxKind.Generic)
+                parse_finish_span(source, state, generic, start)
+                generic.children.append(result)
+                generic.children.append(arguments!)
+                result = generic
+            } else {
+                parse_restore(state, before)
+            }
         }
-    }
-    while parse_member_dot(source, state) {
+    } while parse_member_dot(source, state) {
         let member = parse_current(source, state)
         state.index = state.index + 1u64
         let access = parse_leaf(member, SyntaxKind.Member)
@@ -258,4 +261,33 @@ func parse_qualified_name(source: SourceFile, var state: ParseState) -> Result<S
         result = access
     }
     return Result<SyntaxNode>.Ok(result)
+}
+
+// Foreign markers belong to the entire argument. Resolution decides whether
+// the selected declaration permits one. Neither word starts an expression.
+func parse_argument(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+    let readonly = parse_at(source, state, "const")
+    if !readonly && !parse_at(source, state, "ref") {
+        return parse_expression(source, state, 1u64)
+    }
+    let first = parse_current(source, state)
+    if readonly {
+        state.index = state.index + 1u64
+        if !parse_at(source, state, "ref") {
+            return Result<SyntaxNode>.Err(parse_failure(source, state))
+        }
+    }
+    let marker = parse_leaf(parse_current(source, state), SyntaxKind.Unary)
+    state.index = state.index + 1u64
+    let operand = parse_expression(source, state, 1u64)?
+    marker.children.append(operand)
+    let end = operand.span.start.offset + operand.span.byte_length
+    marker.span.byte_length = end - marker.span.start.offset
+    if !readonly {
+        return Result<SyntaxNode>.Ok(marker)
+    }
+    let outer = parse_leaf(first, SyntaxKind.Unary)
+    outer.children.append(marker)
+    outer.span.byte_length = end - outer.span.start.offset
+    return Result<SyntaxNode>.Ok(outer)
 }

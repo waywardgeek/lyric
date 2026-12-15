@@ -154,8 +154,12 @@ caller locals. Every declared default is type-checked even when overridden.
 Default calls participate in transitive destruction and borrow-invalidation checks;
 conditional defaults also preserve returned ownership through local cleanup.
 
-Method checks cover borrowed receivers and explicit copies, explicit writable reference receivers,
-static calls, receiver snapshots, and later-argument borrow invalidation. Separate
+Method checks cover borrowed receivers and explicit copies, `var self`, static
+calls, receiver snapshots, and later-argument borrow invalidation. The stable
+`struct-method-no-autoborrow` case now refuses `(copy p).set(2)` with `LYC327`:
+a temporary cannot stand in for the existing writable slot required by `var self`.
+The former missing-marker refusal (`LYC325`) no longer applies: `p.set(2)` is
+the correct way to update the caller’s `p`. Separate
 qualified bodies match the original member by canonical parameter/result types,
 reference modes, and receiver status. Parameter names must match exactly.
 Both declarations and bodies obey no-shadowing.

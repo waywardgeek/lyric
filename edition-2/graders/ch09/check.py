@@ -15,27 +15,27 @@ CASES = [
     ('review-tail-array', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { func V(self) {}; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool) { let result=if b { let v=V(); [D()] } else { [D()] }; assert(result[0].x==1) }', 'LYC330: Object reference may have been invalidated.'),
     ('review-tail-safe', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { func V(self) {}; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool) { let result=if b { D() } else { D() }; assert(result.x==1) }', None),
     ('review-tail-else-if', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { func V(self) {}; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool,c:bool) { let result=if b { D() } else if c { let v=V(); D() } else { D() }; assert(result.x==1) }', 'LYC330: Object reference may have been invalidated.'),
-    ('review-populate-alias', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { func V(self) {}; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool) { var d:D; if b { var a:[V]=[]; let r=ref a; r=[V()]; d=D() } else { d=D() }; assert(d.x==1) }', 'LYC330: Object reference may have been invalidated.'),
-    ('review-populate-chain', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { func V(self) {}; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool) { var d:D; if b { var a:[V]=[]; let r=ref a; let s=ref r; s=[V()]; d=D() } else { d=D() }; assert(d.x==1) }', 'LYC330: Object reference may have been invalidated.'),
-    ('review-populate-nested', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { func V(self) {}; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool) { var d:D; if b { var a:[[V]]=[[]]; let r=ref a[0]; r=[V()]; d=D() } else { d=D() }; assert(d.x==1) }', 'LYC330: Object reference may have been invalidated.'),
+    ('review-populate-alias', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { func V(self) {}; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool) { var d:D; if b { var a:[V]=[]; let r=a; r=[V()]; d=D() } else { d=D() }; assert(d.x==1) }', 'LYC330: Object reference may have been invalidated.'),
+    ('review-populate-chain', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { func V(self) {}; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool) { var d:D; if b { var a:[V]=[]; let r=a; let s=r; s=[V()]; d=D() } else { d=D() }; assert(d.x==1) }', 'LYC330: Object reference may have been invalidated.'),
+    ('review-populate-nested', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { func V(self) {}; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool) { var d:D; if b { var a:[[V]]=[[]]; let r=a[0]; r=[V()]; d=D() } else { d=D() }; assert(d.x==1) }', 'LYC330: Object reference may have been invalidated.'),
     ('review-populate-direct', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { func V(self) {}; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool) { var d:D; if b { var a:[V]=[]; a=[V()]; d=D() } else { d=D() }; assert(d.x==1) }', 'LYC330: Object reference may have been invalidated.'),
-    ('review-alias-empty', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { func V(self) {}; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool) { var d:D; if b { var a:[V]=[]; let r=ref a; r=[]; d=D() } else { d=D() }; assert(d.x==1) }', None),
+    ('review-alias-empty', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { func V(self) {}; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool) { var d:D; if b { var a:[V]=[]; let r=a; r=[]; d=D() } else { d=D() }; assert(d.x==1) }', None),
 
-    ('array-field-constructor-local-invalid', 'class C { a:[i32]; func C(self) { self.a=[1]; let r=ref self.a[0]; self.a=[2]; r=3 } }', 'LYC326: Borrowed storage may have been invalidated.'),
-    ('array-field-nested-descriptor-growth', 'class C { a:[[i32]]; func C(self) { self.a=[[1]] } }; func use() { let c=C(); let r=ref c.a[0]; let other=C(); r.push(2) }', None),
-    ('array-field-nested-outer-replace', 'class C { a:[[i32]]; func C(self) { self.a=[[1]] } }; func use() { let c=C(); let r=ref c.a[0]; c.a=[[2]]; r.push(2) }', 'LYC326: Borrowed storage may have been invalidated.'),
-    ('array-field-reference', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func use() { let c=C(); let r=ref c.a; r.push(3) }', None),
-    ('array-field-element-write', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func use() { let c=C(); let r=ref c.a[0]; r=7; c.a[1]=8 }', None),
-    ('array-field-descriptor-growth', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func use() { let c=C(); let r=ref c.a; let other=C(); r.push(3) }', 'LYC326: Borrowed storage may have been invalidated.'),
-    ('array-field-payload-growth', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func use() { let c=C(); let r=ref c.a[0]; let other=C(); r=7 }', None),
-    ('array-field-payload-resize', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func use() { let c=C(); let r=ref c.a[0]; c.a.push(3); r=7 }', 'LYC326: Borrowed storage may have been invalidated.'),
-    ('array-field-payload-replace', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func use() { let c=C(); let r=ref c.a[0]; c.a=[9]; r=7 }', 'LYC326: Borrowed storage may have been invalidated.'),
-    ('array-field-descriptor-replace', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func use() { let c=C(); let r=ref c.a; c.a=[9]; r.push(3) }', None),
-    ('array-field-helper-effect', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func grow(c:C) { c.a.push(3) }; func use() { let c=C(); let r=ref c.a[0]; grow(c); r=7 }', 'LYC326: Borrowed storage may have been invalidated.'),
-    ('array-field-helper-order', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func change(c:C,r:ref i32) { c.a=[9]; r=7 }; func use() { let c=C(); change(c,ref c.a[0]) }', 'LYC326: Borrowed storage may have been invalidated.'),
-    ('array-field-helper-other-field', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func change(c:C,r:ref i32) { c.a=[9]; r=7 }; func use() { let c=C(); change(c,ref c.b[0]) }', None),
-    ('array-field-payload-destroy', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func use() { let c=C(); let r=ref c.a[0]; c.destroy(); r=7 }', 'LYC326: Borrowed storage may have been invalidated.'),
-    ('array-field-last-use', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func use() { let c=C(); let r=ref c.a[0]; r=7; c.a.push(3) }', None),
+    ('array-field-constructor-local-invalid', 'class C { a:[[i32]]; func C(self) { self.a=[[1]]; let r=self.a[0]; self.a=[[2]]; r[0]=3 } }', 'LYC326: Borrowed storage may have been invalidated.'),
+    ('array-field-nested-descriptor-growth', 'class C { a:[[i32]]; func C(self) { self.a=[[1]] } }; func use() { let c=C(); let r=c.a[0]; let other=C(); r.push(2) }', None),
+    ('array-field-nested-outer-replace', 'class C { a:[[i32]]; func C(self) { self.a=[[1]] } }; func use() { let c=C(); let r=c.a[0]; c.a=[[2]]; r.push(2) }', 'LYC326: Borrowed storage may have been invalidated.'),
+    ('array-field-reference', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func use() { let c=C(); let r=c.a; r.push(3) }', None),
+    ('array-field-element-write', 'class C { a:[[i32]]; b:[i32]; func C(self) { self.a=[[1],[2]]; self.b=[3] } }; func use() { let c=C(); let r=c.a[0]; r[0]=7; c.a[1][0]=8 }', None),
+    ('array-field-descriptor-growth', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func use() { let c=C(); let r=c.a; let other=C(); r.push(3) }', 'LYC326: Borrowed storage may have been invalidated.'),
+    ('array-field-payload-growth', 'class C { a:[[i32]]; b:[i32]; func C(self) { self.a=[[1],[2]]; self.b=[3] } }; func use() { let c=C(); let r=c.a[0]; let other=C(); r[0]=7 }', None),
+    ('array-field-payload-resize', 'class C { a:[[i32]]; b:[i32]; func C(self) { self.a=[[1],[2]]; self.b=[3] } }; func use() { let c=C(); let r=c.a[0]; c.a.push([3]); r[0]=7 }', 'LYC326: Borrowed storage may have been invalidated.'),
+    ('array-field-payload-replace', 'class C { a:[[i32]]; b:[i32]; func C(self) { self.a=[[1],[2]]; self.b=[3] } }; func use() { let c=C(); let r=c.a[0]; c.a=[[9]]; r[0]=7 }', 'LYC326: Borrowed storage may have been invalidated.'),
+    ('array-field-descriptor-replace', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func use() { let c=C(); let r=c.a; c.a=[9]; r.push(3) }', None),
+    ('array-field-helper-effect', 'class C { a:[[i32]]; b:[i32]; func C(self) { self.a=[[1],[2]]; self.b=[3] } }; func grow(c:C) { c.a.push([3]) }; func use() { let c=C(); let r=c.a[0]; grow(c); r[0]=7 }', 'LYC326: Borrowed storage may have been invalidated.'),
+    ('array-field-helper-order', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func change(c:C,var r:i32) { c.a=[9]; r=7 }; func use() { let c=C(); change(c,c.a[0]) }', 'LYC326: Borrowed storage may have been invalidated.'),
+    ('array-field-helper-other-field', 'class C { a:[i32]; b:[i32]; func C(self) { self.a=[1,2]; self.b=[3] } }; func change(c:C,var r:i32) { c.a=[9]; r=7 }; func use() { let c=C(); change(c,c.b[0]) }', None),
+    ('array-field-payload-destroy', 'class C { a:[[i32]]; b:[i32]; func C(self) { self.a=[[1],[2]]; self.b=[3] } }; func use() { let c=C(); let r=c.a[0]; c.destroy(); r[0]=7 }', 'LYC326: Borrowed storage may have been invalidated.'),
+    ('array-field-last-use', 'class C { a:[[i32]]; b:[i32]; func C(self) { self.a=[[1],[2]]; self.b=[3] } }; func use() { let c=C(); let r=c.a[0]; r[0]=7; c.a.push([3]) }', None),
     ('counted-assignment-receiver-cleanup', 'class D { func D(self) {} }; value class V { x:i32; func V(self) { self.x=1 }; final func finish(self) { let dead=D(); dead.destroy() } }; func use()->D { let d=D(); V().x=2; return d }', 'LYC330: Object reference may have been invalidated.'),
     ('counted-else-if-cleanup', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { b:bool; func V(self) { self.b=true }; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool)->i32 { let d=D(); if b {} else if V().b {}; return d.x }', 'LYC330: Object reference may have been invalidated.'),
     ('counted-else-if-named', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { b:bool; func V(self) { self.b=true }; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool) { let d=D(); let v=V(); if b {} else if v.b {}; let x=d.x }', None),
@@ -90,8 +90,8 @@ CASES = [
     ("constructor-arity", "class C { func C(self,n:i32) {} }; func use() { let c=C() }", "LYC303: Function 'C' expects 1 argument(s), got 0."),
     ("no-constructor", "class C {}; func use() { let c=C() }", "LYC329: Class 'C' has no constructor."),
     ("no-reinitialization", "class C { func C(self) {} }; func use() { let c=C(); c.C() }", "LYC329: No instance method 'C' exists on C."),
-    ("method-ref-offset", "class C { func C(self) {}; func grow(self,a:ref [i32]) { a.push(2) } }; func use() { let c=C(); var a=[1]; c.grow(ref a) }", None),
-    ("method-borrow-effect", "class C { func C(self) {}; func grow(self,a:ref [i32]) { a.push(2) } }; func use()->i32 { let c=C(); var a=[1]; let r=ref a[0]; c.grow(ref a); return r }", "LYC326: Borrowed storage may have been invalidated."),
+    ("method-ref-offset", "class C { func C(self) {}; func grow(self,var a:[i32]) { a.push(2) } }; func use() { let c=C(); var a=[1]; c.grow(a) }", None),
+    ("method-borrow-effect", "class C { func C(self) {}; func grow(self,var a:[[i32]]) { a.push([2]) } }; func use()->i32 { let c=C(); var a=[[1]]; let r=a[0]; c.grow(a); return r[0] }", "LYC326: Borrowed storage may have been invalidated."),
     ("partial-self-method", "class C { x:i32; func C(self) { self.read(); self.x=1 }; func read(self)->i32 { return self.x } }", "LYC328: Field 'x' is not definitely initialized."),
     ("destroy-last-use", "class C { func C(self) {} }; func use() { let c=C(); c.destroy() }", None),
     ("destroy-stale-field", "class C { x:i32; func C(self) { self.x=1 } }; func use()->i32 { let c=C(); c.destroy(); return c.x }", "LYC330: Object reference may have been invalidated."),
@@ -161,34 +161,36 @@ CASES += [
 # Allocation is conservatively invalidating in both output layouts. A borrow
 # whose final use precedes the effect remains valid.
 FIELD_CLASS = "class C { x:i32; func C(self) { self.x=1 } }; "
+# Local scalar reads copy. Borrow the descriptor itself to test field relocation.
+DESCRIPTOR_CLASS = "class C { x:[i32]; func C(self) { self.x=[1] } }; "
 CASES += [
-    ("field-ref-read", FIELD_CLASS + "func use()->i32 { let c=C(); let r=ref c.x; return r }", None),
-    ("field-ref-write", FIELD_CLASS + "func use()->i32 { let c=C(); let r=ref c.x; r=7; return c.x }", None),
-    ("field-ref-growth", FIELD_CLASS + "func use()->i32 { let c=C(); let r=ref c.x; let other=C(); return r }", "LYC326: Borrowed storage may have been invalidated."),
-    ("field-ref-last-use", FIELD_CLASS + "func use()->i32 { let c=C(); let r=ref c.x; let answer=r; let other=C(); return answer }", None),
-    ("field-ref-helper-growth", FIELD_CLASS + "func grow() { let other=C() }; func use()->i32 { let c=C(); let r=ref c.x; grow(); return r }", "LYC326: Borrowed storage may have been invalidated."),
-    ("field-ref-destroy", FIELD_CLASS + "func use()->i32 { let c=C(); let r=ref c.x; c.destroy(); return r }", "LYC326: Borrowed storage may have been invalidated."),
-    ("field-ref-other-class-growth", FIELD_CLASS + "class D { func D(self) {} }; func use()->i32 { let c=C(); let r=ref c.x; let d=D(); return r }", None),
-    ("field-ref-reacquire", FIELD_CLASS + "func use()->i32 { let c=C(); let old=ref c.x; let other=C(); let fresh=ref c.x; return fresh }", None),
+    ("field-ref-read", DESCRIPTOR_CLASS + "func use()->i32 { let c=C(); let r=c.x; return r[0] }", None),
+    ("field-ref-write", DESCRIPTOR_CLASS + "func use()->i32 { let c=C(); let r=c.x; r[0]=7; return c.x[0] }", None),
+    ("field-ref-growth", DESCRIPTOR_CLASS + "func use()->i32 { let c=C(); let r=c.x; let other=C(); return r[0] }", "LYC326: Borrowed storage may have been invalidated."),
+    ("field-ref-last-use", DESCRIPTOR_CLASS + "func use()->i32 { let c=C(); let r=c.x; let answer=r[0]; let other=C(); return answer }", None),
+    ("field-ref-helper-growth", DESCRIPTOR_CLASS + "func grow() { let other=C() }; func use()->i32 { let c=C(); let r=c.x; grow(); return r[0] }", "LYC326: Borrowed storage may have been invalidated."),
+    ("field-ref-destroy", DESCRIPTOR_CLASS + "func use()->i32 { let c=C(); let r=c.x; c.destroy(); return r[0] }", "LYC326: Borrowed storage may have been invalidated."),
+    ("field-ref-other-class-growth", DESCRIPTOR_CLASS + "class D { func D(self) {} }; func use()->i32 { let c=C(); let r=c.x; let d=D(); return r[0] }", None),
+    ("field-ref-reacquire", DESCRIPTOR_CLASS + "func use()->i32 { let c=C(); let old=c.x; let other=C(); let fresh=c.x; return fresh[0] }", None),
 ]
 
 # Ordered helper obligations preserve use-before-growth while rejecting the
 # inverse order, even when only the caller knows the storage's owning class.
 CASES += [
-    ("field-ref-helper-internal-use", FIELD_CLASS + "func grow(r:ref i32)->i32 { let c=C(); return r }; func use()->i32 { let c=C(); return grow(ref c.x) }", "LYC326: Borrowed storage may have been invalidated."),
-    ("field-ref-helper-use-first", FIELD_CLASS + "func grow(r:ref i32)->i32 { let answer=r; let c=C(); return answer }; func use()->i32 { let c=C(); return grow(ref c.x) }", None),
-    ("field-ref-helper-local-control", FIELD_CLASS + "func grow(r:ref i32)->i32 { let c=C(); return r }; func use()->i32 { var x=7; return grow(ref x) }", None),
-    ("field-ref-helper-forward", FIELD_CLASS + "func inner(r:ref i32)->i32 { let c=C(); return r }; func outer(r:ref i32)->i32 { return inner(ref r) }; func use()->i32 { let c=C(); return outer(ref c.x) }", "LYC326: Borrowed storage may have been invalidated."),
-    ("field-ref-constructor-argument", "class C { x:i32; func C(self,r:ref i32) { self.x=r } }; func use() { var x=1; let c=C(ref x); let other=C(ref c.x) }", "LYC326: Borrowed storage may have been invalidated."),
+    ("field-ref-helper-internal-use", FIELD_CLASS + "func grow(var r:i32)->i32 { let c=C(); return r }; func use()->i32 { let c=C(); return grow(c.x) }", "LYC326: Borrowed storage may have been invalidated."),
+    ("field-ref-helper-use-first", FIELD_CLASS + "func grow(var r:i32)->i32 { let answer=r; let c=C(); return answer }; func use()->i32 { let c=C(); return grow(c.x) }", None),
+    ("field-ref-helper-local-control", FIELD_CLASS + "func grow(var r:i32)->i32 { let c=C(); return r }; func use()->i32 { var x=7; return grow(x) }", None),
+    ("field-ref-helper-forward", FIELD_CLASS + "func inner(var r:i32)->i32 { let c=C(); return r }; func outer(var r:i32)->i32 { return inner(r) }; func use()->i32 { let c=C(); return outer(c.x) }", "LYC326: Borrowed storage may have been invalidated."),
+    ("field-ref-constructor-argument", "class C { x:i32; func C(self,var r:i32) { self.x=r } }; func use() { var x=1; let c=C(x); let other=C(c.x) }", "LYC326: Borrowed storage may have been invalidated."),
 ]
 
 CASES += [
-    ("field-ref-later-argument", FIELD_CLASS + "func grow()->i32 { let other=C(); return 1 }; func read(r:ref i32,n:i32)->i32 { return r }; func use()->i32 { let c=C(); return read(ref c.x,grow()) }", "LYC326: Borrowed storage may have been invalidated."),
-    ("field-ref-final-growth", FIELD_CLASS + "class D { func D(self) {}; final func finish(self) { let other=C() } }; func use()->i32 { let c=C(); let d=D(); let r=ref c.x; d.destroy(); return r }", "LYC326: Borrowed storage may have been invalidated."),
-    ("field-ref-release-growth", FIELD_CLASS + "value class V { func V(self) {}; final func finish(self) { let other=C() } }; func use()->i32 { let c=C(); let r=ref c.x; if true { let v=V() }; return r }", "LYC326: Borrowed storage may have been invalidated."),
-    ("field-ref-loop-growth", FIELD_CLASS + "func use(b:bool) { let c=C(); let r=ref c.x; while b { let n=r; let other=C() } }", "LYC326: Borrowed storage may have been invalidated."),
-    ("field-ref-alias-does-not-revive", FIELD_CLASS + "func use()->i32 { let c=C(); let r=ref c.x; let other=C(); let alias=ref r; return alias }", "LYC326: Borrowed storage may have been invalidated."),
-    ("field-ref-counted-control", "value class C { x:i32; func C(self) { self.x=1 } }; func use()->i32 { let c=C(); let r=ref c.x; r=7; return r }", None),
+    ("field-ref-later-argument", FIELD_CLASS + "func grow()->i32 { let other=C(); return 1 }; func read(var r:i32,n:i32)->i32 { return r }; func use()->i32 { let c=C(); return read(c.x,grow()) }", "LYC326: Borrowed storage may have been invalidated."),
+    ("field-ref-final-growth", DESCRIPTOR_CLASS + "class D { func D(self) {}; final func finish(self) { let other=C() } }; func use()->i32 { let c=C(); let d=D(); let r=c.x; d.destroy(); return r[0] }", "LYC326: Borrowed storage may have been invalidated."),
+    ("field-ref-release-growth", DESCRIPTOR_CLASS + "value class V { func V(self) {}; final func finish(self) { let other=C() } }; func use()->i32 { let c=C(); let r=c.x; if true { let v=V() }; return r[0] }", "LYC326: Borrowed storage may have been invalidated."),
+    ("field-ref-loop-growth", DESCRIPTOR_CLASS + "func use(b:bool) { let c=C(); let r=c.x; while b { let n=r[0]; let other=C() } }", "LYC326: Borrowed storage may have been invalidated."),
+    ("field-ref-alias-does-not-revive", DESCRIPTOR_CLASS + "func use()->i32 { let c=C(); let r=c.x; let other=C(); let alias=r; return alias[0] }", "LYC326: Borrowed storage may have been invalidated."),
+    ("field-ref-counted-control", "value class C { x:[i32]; func C(self) { self.x=[1] } }; func use()->i32 { let c=C(); let r=c.x; r[0]=7; return r[0] }", None),
 ]
 
 # Object-array ownership: slot copies preserve identity, not object clones.
@@ -267,8 +269,8 @@ CASES += [('counted-array-empty-then-push',
   'LYC330: Object reference may have been invalidated.'),
  ('counted-array-empty-then-helper',
   'class D { x:i32; func D(self) { self.x=1 } }; value class V { func V(self) {}; final func '
-  'finish(self) { let d=D(); d.destroy() } }; func fill(a:ref [V]) { a.push(V()) }; func use()->D '
-  '{ let d=D(); var a:[V]=[]; fill(ref a); return d }',
+  'finish(self) { let d=D(); d.destroy() } }; func fill(var a:[V]) { a.push(V()) }; func use()->D '
+  '{ let d=D(); var a:[V]=[]; fill(a); return d }',
   'LYC330: Object reference may have been invalidated.'),
  ('counted-array-empty-then-nested-store',
   'class D { x:i32; func D(self) { self.x=1 } }; value class V { func V(self) {}; final func '

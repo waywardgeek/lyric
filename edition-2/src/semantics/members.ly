@@ -202,6 +202,10 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
             semantic_position(source, node), 306u32, "Methods must be called."))
     }
+    if !semantic_accessible(source, field!) {
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            semantic_position(source, node), 301u32, "Unavailable field."))
+    }
     if read_value && semantic_self_constructor(receiver) != null {
         if !analysis.unevaluated && !field!.definitely_assigned {
             let spelling = name.get_name()

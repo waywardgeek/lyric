@@ -123,7 +123,7 @@ A value-producing conditional or block owns its array result. When its selected 
 
 Keep a conditional's result owner outside the C branches. Obtain its owned result before cleaning up the chosen branch or block; cleanup must not release transferred storage. Carry the same acquisition and transfer decisions into lifetime events, rather than treating possible-origin flags as proof of ownership. A short-circuit RHS has its own cleanup scope inside the conditional C block; skipped branches must never mention uncreated temporary storage.
 
-A while loop needs an emitted scope for each iteration's condition temporaries as well as its body scope. False-condition exit, break, and continue release every scope being left, but not enclosing owners. Return releases the whole function. Keep the existing nearest-loop control targets.
+Give each attempt its own condition temporaries. Release them on a failed test and on the successful backedge. Body fallthrough is the only path back to the test; a return cleans up the entire function instead.
 
 Ownership bookkeeping must follow emitted evaluation, not assume every syntax child produced a temporary. Constant-folded scalar groups skip child emission. Only array-valued groups require ownership transfer from their child; an unconditional lookup of a nonexistent scalar child temporary is a compiler bug.
 
@@ -131,21 +131,26 @@ Ownership bookkeeping must follow emitted evaluation, not assume every syntax ch
 
 Separate C declaration names from accesses to stored values. A reference parameter or local is declared as a pointer to its referent's C type. Reading or assigning the binding dereferences that pointer. The symbol's value type remains the referent type; an explicit immutable storage-mode flag distinguishes reference bindings from owners.
 
-Accept a local alias such as:
+The declaration tells the compiler when to select a writable slot:
 
 ```lyric
-var count = 1
-let slot = ref count
-slot += 1
+func increment(var slot: i32) {
+    slot += 1
+}
+
+func main() {
+    var a = [1]
+    let snapshot = a[0]
+    increment(a[0])
+    assert(snapshot == 1 && a[0] == 2)
+}
 ```
 
-Direct indexed assignment supports `=` in this increment. The retained compound operators still target named scalar storage, including fixed aliases: use `let slot = ref a[0]` followed by `slot += 1`. Direct `a[0] += 1` remains unsupported; writable indexing does not silently expand the Chapter 6 compound-target contract.
+The scalar read saves a value. The argument selects storage once. Forwarding `slot` to another `var` parameter passes the same location, not a pointer to a pointer. Require initialized, writable storage of exactly the declared type: a temporary has no caller slot and widening an `i32` would not produce an `i64` slot in the caller. Compound assignment works on the named parameter. Use `a[0] = a[0] + 1` for a direct indexed update, not `a[0] += 1`.
 
-The `let` fixes the selected storage identity. Assignment through `slot` changes `count`; it does not retarget `slot`. Require `let`, a reference initializer, and an exact referent type for an explicit reference annotation. A `var` alias is not a second spelling for a rebindable reference.
+An existing array binds differently: `let r = row` borrows its descriptor. `let r: [u8] = row` must give the same result when `row` contains bytes. Preview the type of a conditional arm ending in `r[0]` before choosing the width of arithmetic on the result. For an inferred binding, follow its initializer. For an annotation, count the array layers, resolve the named leaf, then rebuild the layers from the inside out using the normal array-element rule. Preview does not acquire storage or publish checking facts.
 
-Type preview inside value-producing blocks must preserve the referent's read type for both annotated and inferred aliases. Unwrap a `ref T` annotation, and traverse an inferred `ref storage` initializer to obtain the selected storage's type, including indexed storage. Do not default an unresolved reference initializer to i32. This preview acquires no storage and creates no semantic facts; the real checker still enforces acquisition and permissions. A redundant annotation must not change arithmetic width: a conditional tail reading an inferred alias to u8 remains u8 just like an explicitly annotated alias. Adding one to 255u8 must overflow before its result could widen to an i64 or u16 destination. Otherwise preview has changed language semantics, not merely missed an optimization.
-
-Reference parameters require explicit `ref` at each call. An existing alias forwarded with `ref slot` selects the same storage, not a reference-to-reference. There is no widening conversion when selecting existing storage: `ref i32` cannot stand in for `ref i64`. Require initialized writable storage and reject addresses of value temporaries.
+Why test overflow? If the byte is `1u8`, adding one and widening to `i64` gives two even when preview chooses the wrong width. With `255u8` the addition must trap **before** the result could widen to `i64` or `u16`. Losing the annotation's array shape can silently suppress that trap.
 
 Provide a storage-selection path separate from ordinary value-expression emission. For a name, obtain its actual local storage or dereferenced alias. For indexing, select the containing storage, evaluate the index once, check bounds, and materialize the selected element pointer. Continue left to right through nested indexing. Ordinary aggregate reads borrow selected storage; explicit copies create different storage. Selection must not accidentally target an implicit temporary copy.
 
@@ -153,17 +158,20 @@ For signed indices, reject negative values before comparing their unsigned magni
 
 ## Stable through the last possible use
 
-A reference to an array descriptor differs from a reference into its backing:
+The same binding rule can select storage at two different depths:
 
 ```lyric
-var a = [1]
-let descriptor = ref a
-let element = ref a[0]
-element = 7
-descriptor.push(2)
+func main() {
+    var rows = [[1]]
+    let descriptor = rows
+    let row = rows[0]
+    row[0] = 7
+    descriptor.push([2])
+    assert(rows[0][0] == 7 && rows[1][0] == 2)
+}
 ```
 
-The descriptor storage remains valid across its payload growth. The old element pointer may not. The program above can be accepted because `element` has no later use. Adding a later write through `element` must reject. Acquiring a fresh element reference after growth is valid; recreating an index or allocation never revives the old reference.
+`descriptor` borrows the outer descriptor, which survives growth. `row` borrows a descriptor **inside** the outer backing, which may move. The last use of `row` precedes growth. The assertion selects fresh storage. Moving `row[0] = 7` after the push must instead produce `LYC326` there.
 
 Keep definite-assignment checking and borrow invalidation analysis separate. The former asks whether storage was initialized; the latter asks whether selected storage may have ceased to be valid before a use. Both consume the same resolved symbols and checked syntax.
 
@@ -173,9 +181,9 @@ Use iterative traversal for long expression spines. Resident temporary-extension
 
 Mutations invalidate deeper backing selections, not the receiver descriptor. A later invalid use reports `LYC326`. Acquisition clears only that occurrence's history; deriving through an alias first uses its older initializer selection, so a fresh occurrence cannot revive a stale alias. Active assignment targets and method receivers must survive RHS or argument evaluation; invalidating them reports `LYC324` at the invalidating target or receiver. Index receivers instead receive the ordinary final stale-use check after index evaluation. Earlier selected arguments are checked after later argument effects and before applying callee effects.
 
-Scalar writes do not invalidate backing. Growth and shrink methods conservatively may invalidate regardless of spare capacity or a runtime no-op argument. Array-valued assignment selects its destination, evaluates the RHS, uses the selected destination, then invalidates backing below it as the old value is replaced. This applies to owners, borrowed array aliases, and nested array slots. Replacing `a[0]` invalidates an older `ref a[0][0]`, but a descriptor alias to the `a[0]` slot itself survives. Replacement effects enter helper summaries just like growth effects. Mutation after the last use need not be rejected; aliases do not remain locked until lexical scope exit.
+Scalar writes do not invalidate backing. Growth and shrink methods conservatively may invalidate regardless of spare capacity or a runtime no-op argument. Array-valued assignment selects its destination, evaluates the RHS, uses the selected destination, then invalidates backing below it as the old value is replaced. This applies to owners, borrowed array aliases, and nested array slots. Replacing `a[0]` invalidates an earlier selection inside its old backing, but a descriptor alias to the `a[0]` slot itself survives. Replacement effects enter helper summaries just like growth effects. Mutation after the last use need not be rejected; aliases do not remain locked until lexical scope exit.
 
-Branches restore incoming state for the alternative and union only continuing arms. Loop frames distinguish entry, accumulated header, condition-false exit, and break exit. Backedges union into the header until it stops growing; acquisition may still clear current-path flags on each iteration. Break and continue feed different destinations. Capture the walk result before unconditional cleanup.
+Branches restore incoming state for the alternative and union only continuing arms. Loop frames distinguish entry, accumulated header and condition-false exit. Backedges union into the header until it stops growing; acquisition may still clear current-path flags on each iteration. Capture the walk result before unconditional cleanup.
 
 Local diagnostic walks compare concrete roots. Summary walks focus on one exported mutation effect at a time, giving each invalid flag a known cause without a copied cause collection. A later use through a potentially overlapping borrowed formal adds a durable directional requirement. Different formals may alias at the caller: substitute actual paths before testing concrete overlap. Apply ordered callee requirements before unordered mutation effects. Ordinary array parameters borrow descriptors and participate without explicit reference syntax.
 
@@ -213,7 +221,7 @@ These are synchronous, nonescaping references in the current subset. They do not
 
 Preserve the existing silent-success and empty-stdout-on-rejection contracts. Bounds failures use `LYR006`; allocation-size overflow uses `LYR007`; allocator refusal uses `LYR008`. Continue the established quoted filename, source location, and quoted function trace format. Index diagnostics use the existing first anchored child location, not a newly guessed bracket span.
 
-The public negative fixtures distinguish invalid index types, immutable destinations, bad method arguments, malformed reference bindings, missing explicit `ref`, and invalidated borrows. `LYC326: Borrowed storage may have been invalidated.` identifies a later unsafe use, or the call where actual overlap establishes a helper violation. An unrelated unsupported-feature rejection does not satisfy a lifetime fixture. `LYC324` remains the earlier temporary nested-selection rejection.
+The public negative fixtures distinguish invalid index types, immutable destinations, bad method arguments, non-storage arguments, read-only forwarding, and invalidated borrows. `LYC326: Borrowed storage may have been invalidated.` identifies a later unsafe use, or the call where actual overlap establishes a helper violation. An unrelated unsupported-feature rejection does not satisfy a lifetime fixture. `LYC324` remains the earlier temporary nested-selection rejection.
 
 Testing successful output alone cannot establish ownership. During development, real-allocator probes checked allocation balance and sanitizer behavior for the initial value and growth slices; a bounded injected `realloc` refusal checked fatal OOM handling without exhausting the host. The earlier 90-case suite also passed AddressSanitizer and UndefinedBehaviorSanitizer at both optimization levels, before the twelve alias-preview regressions were added. The historical 102-case suite passed ordinary cumulative checks in Debug and Release; those twelve cases were not rerun under sanitizers. Those results predate the current 112-case contract and are not Edition 2 candidate evidence. The earlier sanitizer run was not a fresh allocation-balance proof. Verified host behavior is Apple Clang on ARM64 macOS, not a general portability or complete memory-safety proof.
 

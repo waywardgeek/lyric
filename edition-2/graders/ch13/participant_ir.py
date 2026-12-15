@@ -22,7 +22,7 @@ def main():
         source = Path(directory) / "case.ly"
         source.write_text(cases[0][1].replace(
             "        first: C?",
-            "        pub func same_child(self, child: C?)->bool { var saved: C? = child; if true { saved = child }; let slot = ref saved; return slot! == saved! }\n        first: C?",
+            "        private func same_child(self, child: C?, var slot: C?)->bool { var saved: C? = child; if true { saved = child }; return slot! == saved! }\n        first: C?",
             1))
         result = subprocess.run(compiler + ["--inspect-ir", str(source)],
                                 capture_output=True, timeout=30)

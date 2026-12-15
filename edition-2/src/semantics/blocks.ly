@@ -80,19 +80,33 @@ func semantic_preview_branch(source: SourceFile, parent: SemanticScope,
             // Checking diagnoses duplicates and unsupported patterns.
             if symbol != null {
                 let pattern: SyntaxNode = statement.children.get_first()!
-                var value: SyntaxNode? = pattern.parent.get_next()
+                let value: SyntaxNode? = pattern.parent.get_next()
                 var hint: SemanticType? = null
                 if value != null && value!.kind is SyntaxKind.Annotation {
                     let annotation: SyntaxNode = value!
-                    let type_node = semantic_acquired_node(source, annotation.children.get_first()!)
+                    // Preserve the indexed element width before the destination can widen it.
+                    var type_node: SyntaxNode = semantic_acquired_node(source, annotation.children.get_first()!)
+                    var depth = 0u64
+                    while type_node.kind is SyntaxKind.ArrayType {
+                        depth += 1u64
+                        type_node = type_node.children.get_first()!
+                    }
                     if type_node.kind is SyntaxKind.TypeName {
                         let name = semantic_name(source, type_node)
-                        let type_symbol = scope_lookup_at(scope, name, type_node.span.start.offset)
+                        let type_symbol = scope_lookup_at(source, scope, name, type_node.span.start.offset)
                         if type_symbol != null && type_symbol!.kind is SymbolKind.Type {
                             hint = type_symbol!.semantic_type
                         }
                     }
-                    value = annotation.parent.get_next()
+                    while hint != null && depth != 0u64 {
+                        let element = hint!
+                        if semantic_array_element(element) {
+                            hint = canonical_array(element)
+                        } else {
+                            hint = null
+                        }
+                        depth -= 1u64
+                    }
                 } else if value != null {
                     let initializer: SyntaxNode = value!
                     hint = semantic_preview_type(source, scope, table, initializer)

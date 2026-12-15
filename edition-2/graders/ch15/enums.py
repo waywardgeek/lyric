@@ -514,8 +514,8 @@ func main() { show((true,true)); show((true,false)); show((false,true)); show((f
 """, b'ABCD'),
     # Edition 2 forbids stored references. live aliases the original inner array;
     # match copies it. Only the alias becomes invalid on outer replacement.
-    ('tuple-match-alias-helper-before-replace', """func use(holder:[i32],live:[i32],values:ref [[i32]]) { assert(holder[0]==1); assert(live[0]==1); values=[[2]] }
-func main() { var values=[[1]]; let live=values[0]; match (live,true) { (holder,_) => { use(copy holder,live,ref values) } }; print("ok") }
+    ('tuple-match-alias-helper-before-replace', """func use(holder:[i32],live:[i32],var values:[[i32]]) { assert(holder[0]==1); assert(live[0]==1); values=[[2]] }
+func main() { var values=[[1]]; let live=values[0]; match (live,true) { (holder,_) => { use(copy holder,live,values) } }; print("ok") }
 """, b'ok'),
     ('tuple-match-borrow-before-replace', """func main() {
     var values=[[1]]; let live=values[0]
@@ -551,13 +551,13 @@ func main() { run(); print("done") }
     ('tuple-match-bindings', """func main() {
     match (7,true) { (number,flag) => { assert(number==7); assert(flag); print("ok") } }
 }""", b'ok'),
-    ('tuple-match-nested-once', """func make(calls:ref i32)->(i32,(bool,i32)) {
+    ('tuple-match-nested-once', """func make(var calls:i32)->(i32,(bool,i32)) {
     calls+=1
     return (7,(true,9))
 }
 func main() {
     var calls=0
-    match make(ref calls) { (a,(flag,b)) => { assert(a==7); assert(flag); assert(b==9) } }
+    match make(calls) { (a,(flag,b)) => { assert(a==7); assert(flag); assert(b==9) } }
     assert(calls==1)
     print("ok")
 }""", b'ok'),
@@ -826,7 +826,7 @@ func main() {
 }
 """, b'oldnew'),
     ('enum-array-borrow-before-replacement', """enum Text { Bytes(value:[u8]) }
-func update(element:ref u8, bytes:ref [u8]) {
+func update(var element:u8, var bytes:[u8]) {
     element=120u8
     bytes="new"
 }
@@ -834,7 +834,7 @@ func main() {
     match Text.Bytes("old") {
         Bytes(value) => {
             var bytes=copy value
-            update(ref bytes[0],ref bytes)
+            update(bytes[0],bytes)
             print(bytes)
             print(value)
         }
@@ -1021,7 +1021,7 @@ NEGATIVE_CASES = [
     ('union-no-numeric-selection', 'func main() { let item:i64|bool = 1 }', 'LYC304'),
     ('union-binding-immutable', 'func main() { let item:i32|bool = 1; match item { number:i32 => { number = 2 }; _ => {} } }', 'LYC308'),
     ('union-alternatives-binding-type-conflict', 'func main() { let item:i32|bool = 1; match item { value:i32 | value:bool => {} } }', 'LYC304'),
-    ('union-reference-no-temporary', 'func use(item:ref (i32|bool)) {}; func main() { var number:i32 = 1; use(ref number) }', 'LYC325'),
+    ('union-reference-no-temporary', 'func use(var item:(i32|bool)) {}; func main() { var number:i32 = 1; use(number) }', 'LYC325'),
     ('implicit-wrap-no-numeric-search', """enum Wide { Number(value:i64) }
 func main() { let source:i32 = 42; let item:Wide = source }
 """, 'LYC304'),
@@ -1197,14 +1197,14 @@ func main() { match Flags.Pair(true,false) { Pair(true,true) => {}; Pair(false,f
 func main() { match Flag.Bit(false) { Bit(true) => {}; Empty => {} } }
 """, 'LYC304'),
     ('tuple-pattern-on-scalar-payload', 'enum E { Item(number:i32) }; func main() { match E.Item(1) { Item((x,y)) => {} } }', 'LYC304'),
-    ('tuple-match-alias-helper-after-replace', """func use(holder:[i32],live:[i32],values:ref [[i32]]) { values=[[2]]; assert(holder[0]==1); assert(live[0]==1) }
-func main() { var values=[[1]]; let live=values[0]; match (live,true) { (holder,_) => { use(copy holder,live,ref values) } } }
+    ('tuple-match-alias-helper-after-replace', """func use(holder:[i32],live:[i32],var values:[[i32]]) { values=[[2]]; assert(holder[0]==1); assert(live[0]==1) }
+func main() { var values=[[1]]; let live=values[0]; match (live,true) { (holder,_) => { use(copy holder,live,values) } } }
 """, 'LYC326'),
-    ('tuple-match-alias-failed-guard', """func reject(values:ref [[i32]])->bool { values=[[2]]; return false }
+    ('tuple-match-alias-failed-guard', """func reject(var values:[[i32]])->bool { values=[[2]]; return false }
 func main() {
     var values=[[1]]; let live=values[0]
     match (live,true) {
-        (_,_) if reject(ref values) => {};
+        (_,_) if reject(values) => {};
         (holder,_) => { assert(holder[0]==1); assert(live[0]==1) }
     }
 }""", 'LYC326'),
@@ -1246,9 +1246,9 @@ func main() {
 }
 """, 'LYC304'),
     ('enum-guard-binding-immutable', """enum Text { Bytes(value:[u8]); Empty }
-func change(bytes:ref [u8])->bool { bytes="changed"; return false }
+func change(var bytes:[u8])->bool { bytes="changed"; return false }
 func main() { match Text.Bytes("original") {
-    Bytes(bytes) if change(ref bytes) => {}; _ => {}
+    Bytes(bytes) if change(bytes) => {}; _ => {}
 } }
 """, 'LYC308'),
     ('enum-guard-requires-bool', """enum Event { Empty }
@@ -1264,7 +1264,7 @@ enum Item { Held(value:Box) }
 func main() {}
 """, 'LYC306'),
     ('enum-array-borrow-after-replacement', """enum Text { Bytes(value:[u8]) }
-func update(element:ref u8, bytes:ref [u8]) {
+func update(var element:u8, var bytes:[u8]) {
     bytes="new"
     element=120u8
 }
@@ -1272,7 +1272,7 @@ func main() {
     match Text.Bytes("old") {
         Bytes(value) => {
             var bytes=copy value
-            update(ref bytes[0],ref bytes)
+            update(bytes[0],bytes)
         }
     }
 }
@@ -1347,8 +1347,8 @@ value class Trigger {
     final func finish(self) { let other=Node(); other.destroy() }
 }
 enum Event { Held(value:Trigger) }
-func update(value:ref i32) { OPERATIONS }
-func use() { let node=Node(); update(ref node.count) }
+func update(var value:i32) { OPERATIONS }
+func use() { let node=Node(); update(node.count) }
 func main() {}
 """.replace("OPERATIONS", operations)
     if cleanup_first:
@@ -1477,14 +1477,14 @@ value class Trigger {
     final func finish(self) { let other=Node(); other.destroy() }
 }
 enum Event { Held(value:Trigger) }
-func update(value:ref i32) {
+func update(var value:i32) {
     EARLIER
     match Event.Held(Trigger()) {
         Held(trigger) if false => {};
         _ => { LATER }
     }
 }
-func use() { let node=Node(); update(ref node.count) }
+func use() { let node=Node(); update(node.count) }
 func main() {}
 """.replace("EARLIER", earlier).replace("LATER", later)
     if cleanup_first:

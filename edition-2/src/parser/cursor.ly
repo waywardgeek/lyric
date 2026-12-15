@@ -8,6 +8,8 @@ import "common"
 // propagated Status values carry only the corresponding recovery category.
 // Only recovery boundaries inspect errors; depth wrappers balance before returning.
 struct ParseState {
+    checking: bool,
+    recovering_field: bool,
     index: u64,
     half_close: bool,
     depth: u64,

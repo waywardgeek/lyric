@@ -47,12 +47,12 @@ func ir_validate_program(program: IrProgram) -> Result<unit> {
             // Source ownership also records templates and specialized enums.
             // Only executable declarations require a lowered body.
             let producer = (symbol.kind is SymbolKind.Function &&
-                semantic_generator(source, symbol.declaration.get_child()!))
+                semantic_generator(source, symbol.declaration.get_first()!))
             if producer && body != null {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected generator IR function"))
             }
             if ((symbol.kind is SymbolKind.Function || symbol.kind is SymbolKind.Class ||
-                symbol.kind is SymbolKind.Field) &&
+                (symbol.kind is SymbolKind.Field && semantic_body(symbol) != null)) &&
                 !producer && symbol.expansion.get_parent() == null &&
                 (body == null || body!.program.get_parent() != program)) {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing IR function"))

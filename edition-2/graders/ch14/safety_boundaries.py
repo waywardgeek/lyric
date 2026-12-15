@@ -8,16 +8,16 @@ from safety_calls import main
 
 CASES = [
     ("known-direct-body", """
-        func update(value:ref i32) { value=7 }
-        func use() { var value=1; update(ref value) }
+        func update(var value:i32) { value=7 }
+        func use() { var value=1; update(value) }
     """, None),
     ("function-value-contract-unsupported", """
         func invoke(callback:fn(i32)->i32) {}
     """, "LYC306: Unsupported semantic construct: FunctionType."),
     ("opaque-body-missing", """
-        func update(value:ref i32);
-        func use() { var value=1; update(ref value) }
-    """, "LYC306: Unsupported semantic construct: Function."),
+        func update(var value:i32);
+        func use() { var value=1; update(value) }
+    """, "LYC342: Missing function implementation."),
 ]
 
 if __name__ == "__main__":

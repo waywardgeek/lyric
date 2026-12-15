@@ -122,7 +122,7 @@ func emission_tagged_cases(var output: [u8], record: SemanticType, dropping: boo
     }
     let owner = record.class_symbol.get_child()!
     var tag = 0u64
-    var variant = owner.declaration.get_child()!.children.get_first()
+    var variant = owner.declaration.get_first()!.children.get_first()
     while variant != null {
         let syntax: SyntaxNode = variant!
         variant = syntax.parent.get_next()
@@ -166,7 +166,7 @@ func emission_records(program: IrProgram, var output: [u8]) {
         append_text(output, f"typedef struct ly_t{index} ly_t{index};\n")
         if record.kind is Enum {
             let owner = record.class_symbol.get_child()!
-            var variant = owner.declaration.get_child()!.children.get_first()
+            var variant = owner.declaration.get_first()!.children.get_first()
             while variant != null {
                 let syntax: SyntaxNode = variant!
                 variant = syntax.parent.get_next()
@@ -199,7 +199,7 @@ func emission_records(program: IrProgram, var output: [u8]) {
             append_text(output, "    uint64_t tag;\n    union {\n")
             let owner = record.class_symbol.get_child()!
             var tag = 0u64
-            var variant = owner.declaration.get_child()!.children.get_first()
+            var variant = owner.declaration.get_first()!.children.get_first()
             while variant != null {
                 let syntax: SyntaxNode = variant!
                 variant = syntax.parent.get_next()
@@ -306,15 +306,12 @@ func emission_prepare(compilation: Compilation) {
         let owner = function.declaration.get_parent()!
         if owner.kind is Class {
             // Even a field never selected by a body needs a complete C type.
-            let declaration: SyntaxNode = owner.declaration.get_child()!
-            var member = declaration.children.get_first()
-            while member != null {
-                let child: SyntaxNode = member!
-                member = child.parent.get_next()
-                if child.kind is Field {
-                    let field = child.declared_symbol.get_parent()!
-                    emission_record(program, field.semantic_type!)
-                }
+            let members = owner.member_scope.get_child()!
+            var slot = 0u64
+            while slot < members.fields.get_length() {
+                let field = members.fields.get_at(slot)
+                emission_record(program, field.semantic_type!)
+                slot += 1u64
             }
         }
         var item = function.nodes.get_first()

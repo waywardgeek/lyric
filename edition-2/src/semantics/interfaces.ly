@@ -175,7 +175,7 @@ func semantic_operation(function: SemanticSymbol) -> RelationshipOperation {
     if function.contributor.get_parent() == null || !(function.kind is SymbolKind.Function) {
         return RelationshipOperation.None
     }
-    let declaration: SyntaxNode = function.declaration.get_child()!
+    let declaration: SyntaxNode = function.declaration.get_first()!
     let name: SyntaxNode = declaration.children.get_first()!
     let part: SyntaxNode = name.parent.get_next()!
     if part.kind is SyntaxKind.Modifier {
@@ -287,7 +287,7 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
     if !(name.kind is SyntaxKind.Name) || binding.children.get_count() > 3 {
         return Result<unit>.Err(semantic_unsupported(analysis, source, binding))
     }
-    let global = analysis.global_scope.get_child()!
+    let global = semantic_package_scope(source)
     let target = global.symbols.get(semantic_name(source, name))
     if target == null || !(target!.kind is SymbolKind.Interface) {
         return Result<unit>.Err(semantic_error(analysis, source, name.span.start,
@@ -307,7 +307,7 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
         }
     }
     let first_role = template.parameters.get_first()!
-    let marked = first_role.declaration.get_child()!.children.get_first() != null
+    let marked = first_role.declaration.get_first()!.children.get_first() != null
     if marked == (policy is RelationshipPolicy.None) {
         return Result<unit>.Err(semantic_error(analysis, source, name.span.start,
             304u32, "A relationship policy requires parent and child roles and vice versa."))
@@ -375,7 +375,7 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
 }
 
 func semantic_participant_role(parameter: SemanticSymbol) -> ParticipantRole {
-    let node = parameter.declaration.get_child()!
+    let node = parameter.declaration.get_first()!
     let marker = node.children.get_first()
     if marker == null {
         return ParticipantRole.Plain
@@ -428,7 +428,7 @@ func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
         current = endpoint.application.get_next()
     }
     // As in function specialization the private aliases replace the binders.
-    let root = semantic_copy_template(template.declaration.get_child()!)
+    let root = semantic_copy_template(template.declaration.get_first()!)
     application.syntax.insert(root)
     let table = analysis.compilation.get_parent()!.types.get_parent()!
     var cursor = root.children.get_first()
@@ -452,6 +452,7 @@ func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
                 let field = SemanticSymbol(members, node, semantic_name(source, node),
                     SymbolKind.Field, field_type, true)
                 application.contributions.append(field)
+                source.body_owners.prepend(field)
                 endpoint.contributed.prepend(field)
                 if semantic_body(field) != null {
                     return Result<unit>.Err(semantic_unsupported(analysis, source, node))

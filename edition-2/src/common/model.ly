@@ -11,6 +11,11 @@ class Compilation {
     unsafe_mode: bool
     debug_mode: bool
     class_layout: ClassLayout
+    // Directory programs select main.main, regardless of file order.
+    directory_input: bool
+    // Detach only isolated children. Destruction, unlike detachment, cascades.
+    func remove_source(self, source: SourceFile) -> bool
+    func remove_module(self, unit_module: SourceModule) -> bool
     func Compilation(self, types: CanonicalTypes, unsafe_mode: bool, debug_mode: bool, class_layout: ClassLayout)
 }
 
@@ -18,9 +23,8 @@ class Compilation {
 class SourceFile {
     path: string
     bytes: [u8]
-    // Direct counted holder; drafts are not retained in a source-wide arena.
-    syntax_root: SyntaxNode?
     func SourceFile(self, parent: Compilation, path: string)
+    final func retire_analysis(self)
     // Load once before scanning; false means open/read/close failed.
     func load(self) -> bool
     // Validate without output first. Emission is permitted only after success.
@@ -28,10 +32,48 @@ class SourceFile {
     // Unicode request data bypasses source bans; validate all lines before emit.
     func inspect_unicode(self, emit: bool) -> bool
 }
-relation relations.LinkedList<Compilation:source_files, SourceFile:sources> owns
+relation relations.DoublyLinkedList<Compilation:source_files, SourceFile:sources> owns
+
+// Physical loading unit, not a package. Discovery appends in first-seen order.
+class SourceModule {
+    final func retire_analysis(self)
+    directory: string
+    pub func get_hash(self) -> u64
+    pub func key_equals(self, key: [u8]) -> bool
+    func SourceModule(self, parent: Compilation, directory: string)
+    // Reject changes across compilations and duplicate attachments atomically.
+    func add_source(self, source: SourceFile) -> bool
+    func remove_source(self, source: SourceFile) -> bool
+    func add_importer(self, source: SourceFile) -> bool
+}
+relation relations.DoublyLinkedList<Compilation:modules, SourceModule:program> owns
+relation relations.DoublyLinkedList<SourceModule:residents, SourceFile:resident> refs
+
+// Temporary discovery extension. Search by normalized spelling only until
+// the closure is complete. Neither this index nor an import owns a module.
+class ModuleDiscovery {
+    func ModuleDiscovery(self)
+}
+relation relations.HashIndex<ModuleDiscovery:directories, SourceModule:discovery, [u8]> refs
+
+// One direct dependency per distinct source and target, not per spelling.
+// Neither endpoint owns the other. Losing either retires the dependency.
+class ModuleImport {
+    final func retire_analysis(self)
+    func ModuleImport(self, source: SourceFile, destination: SourceModule)
+}
+relation relations.DoublyLinkedList<SourceFile:imports, ModuleImport:importer> owns
+relation relations.DoublyLinkedList<SourceModule:importers, ModuleImport:destination> owns
+func source_imports(source: SourceFile, destination: SourceModule) -> bool
+
+// Discover into an empty compilation. A failed attempt leaves it empty.
+func load_program(program: Compilation, input: [u8]) -> Diagnostic
 
 // Value-like result: code zero means success. No source handle is retained.
 struct Diagnostic {
+    // A failure outlives the source graph. Success needs no path allocation.
+    path: [u8] = [],
+    message: [u8] = [],
     code: u32,
     offset: u64,
     line: u64,
@@ -40,6 +82,11 @@ struct Diagnostic {
 }
 
 // OS boundary only: counted bytes, no Unicode or diagnostic interpretation.
+extern "C" func host_working_directory(buffer: ref [u8]) -> i64
+extern "C" func host_path_kind(path: [u8]) -> i32
+// Paths include a terminal zero. Build returns -2 for cleanup failure.
+extern "C" func host_distinct_output(output: [u8], source: [u8]) -> i32
+extern "C" func host_build_executable(output: [u8], document: [u8]) -> i32
 extern "C" func host_arg_count() -> u64
 extern "C" func host_arg_size(index: u64) -> u64
 extern "C" func host_arg_copy(index: u64, target: ref [u8]) -> i32
@@ -62,3 +109,6 @@ func write_bytes(channel: u32, bytes: [u8]) -> bool
 func append_scalar(var target: [u8], scalar: u32)
 
 func append_json_span(var target: [u8], text: [u8], start: u64, length: u64)
+
+// The root retains no file; a top-level declaration reaches its source through it.
+relation relations.OneToOne<SourceFile:syntax_root, SyntaxNode:root_source> refs

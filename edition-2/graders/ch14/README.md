@@ -88,7 +88,9 @@ Chapter 12 nullable runner and Chapter 13 relationship runtime suites remain req
 
 Three retained compile-only cases require a successful
 known direct body, an exact LYC306 FunctionType refusal for function-valued
-parameters, and an exact LYC306 Function refusal for a missing body. Exit/stream
+parameters, and an exact LYC342 refusal for a missing body. Chapter 18 recognizes
+separate declarations, replacing Chapter 14’s LYC306 Function refusal without
+allowing a call whose effects cannot be checked. Exit/stream
 checks use `safety_calls.py`. No opaque-call or callback safety support is claimed.
 
 ## Required cumulative audit checkpoint

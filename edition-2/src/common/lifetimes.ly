@@ -30,6 +30,9 @@ relation relations.LinkedList<SemanticSymbol:lifetime_requirements, LifetimeRequ
 // Source functions and classes with generated destruction bodies both need
 // source positions and coverage checks, even when nobody calls them.
 relation relations.LinkedList<SourceFile:body_owners, SemanticSymbol:declaring_source> refs
+// Only separate bodies need another source. Access follows the contract;
+// body names and literal offsets belong to the implementing file.
+relation relations.LinkedList<SourceFile:implementations, SemanticSymbol:implementation_source> refs
 
 // An intrusive pending membership is also the queued bit. Scheduling an already
 // pending function is a no-op; removing it before analysis permits recursion to

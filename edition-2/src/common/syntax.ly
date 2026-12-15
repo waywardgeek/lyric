@@ -167,6 +167,8 @@ struct ParseResult {
     message: [u8],
 }
 func parse_syntax(source: SourceFile, expression: bool) -> ParseResult
+// Checking recovers obsolete field annotations for the stored-borrow diagnostic.
+func parse_input(source: SourceFile, expression: bool, checking: bool) -> ParseResult
 ffi func inspect_syntax(source: SourceFile, expression: bool) -> bool
 
 // Construct a textless single-child wrapper whose full span equals the child's.

@@ -108,16 +108,17 @@ func semantic_group(source: SourceFile, node: SyntaxNode) -> bool {
 
 // Search real enum member scopes without publishing bindings. Ambiguity is a
 // separate result: checking diagnoses it, while speculative discovery has no hint.
-func semantic_unique_variant(scope: SemanticScope, name: Sym,
+func semantic_unique_variant(source: SourceFile, name: Sym,
     var ambiguous: bool) -> SemanticSymbol? {
     ambiguous = false
     var selected: SemanticSymbol? = null
-    let global = scope.analysis.get_parent()!.global_scope.get_child()!
+    let global = semantic_package_scope(source)
     var current = global.symbols.get_first()
     while current != null {
         let candidate: SemanticSymbol = current!
         current = candidate.scope.get_next()
-        if candidate.kind is SymbolKind.Enum || candidate.kind is SymbolKind.EnumTemplate {
+        if ((candidate.kind is SymbolKind.Enum || candidate.kind is SymbolKind.EnumTemplate) &&
+            semantic_available(source, candidate)) {
             let variant = candidate.member_scope.get_child()!.symbols.get(name)
             if variant != null && variant!.kind is SymbolKind.Variant {
                 if selected != null {
@@ -137,16 +138,16 @@ func semantic_variant_hint(source: SourceFile, scope: SemanticScope,
     callee: SyntaxNode) -> SemanticSymbol? {
     let name = semantic_name(source, callee)
     if callee.kind is SyntaxKind.Name {
-        if scope_lookup_at(scope, name, callee.span.start.offset) != null {
+        if scope_lookup_at(source, scope, name, callee.span.start.offset) != null {
             return null
         }
         var ambiguous = false
-        return semantic_unique_variant(scope, name, ambiguous)
+        return semantic_unique_variant(source, name, ambiguous)
     }
     if callee.kind is SyntaxKind.Member {
         let base: SyntaxNode = callee.children.get_first()!
         if base.kind is SyntaxKind.Name {
-            let owner = scope_lookup_at(scope, semantic_name(source, base), base.span.start.offset)
+            let owner = scope_lookup_at(source, scope, semantic_name(source, base), base.span.start.offset)
             if owner != null && owner!.kind is SymbolKind.Enum {
                 let variant = owner!.member_scope.get_child()!.symbols.get(name)
                 if variant != null && variant!.kind is SymbolKind.Variant {
@@ -230,7 +231,7 @@ func semantic_hint_step(source: SourceFile, scope: SemanticScope,
     } else if node.kind is SyntaxKind.Cast {
         let target = node.children.get_last()!
         if target.kind is SyntaxKind.TypeName {
-            let symbol = scope_lookup_at(scope, semantic_name(source, target), target.span.start.offset)
+            let symbol = scope_lookup_at(source, scope, semantic_name(source, target), target.span.start.offset)
             if symbol != null {
                 if symbol!.kind is SymbolKind.Type {
                     node.semantic_hint = symbol!.semantic_type
@@ -254,7 +255,11 @@ func semantic_hint_step(source: SourceFile, scope: SemanticScope,
                 }
                 if declaration != null {
                     if declaration!.kind is SymbolKind.Field {
-                        node.semantic_hint = declaration!.semantic_type
+                        if semantic_accessible(source, declaration!) {
+                            node.semantic_hint = declaration!.semantic_type
+                        } else {
+                            declaration = null
+                        }
                     } else if declaration!.kind is SymbolKind.Namespace {
                         node.semantic_hint = receiver.semantic_hint
                     }
@@ -293,7 +298,7 @@ func semantic_hint_step(source: SourceFile, scope: SemanticScope,
             node.semantic_hint = canonical_type(table, ScalarKind.Bool)
         }
     } else if node.kind is SyntaxKind.Name {
-        let symbol = scope_lookup_at(scope, semantic_name(source, node), node.span.start.offset)
+        let symbol = scope_lookup_at(source, scope, semantic_name(source, node), node.span.start.offset)
         if symbol != null {
             if (symbol!.kind is SymbolKind.Local) || (symbol!.kind is SymbolKind.Parameter) {
                 declaration = symbol
@@ -303,7 +308,7 @@ func semantic_hint_step(source: SourceFile, scope: SemanticScope,
     } else if node.kind is SyntaxKind.Call {
         let callee: SyntaxNode = node.children.get_first()!
         if callee.kind is SyntaxKind.Name {
-            let symbol = scope_lookup_at(scope, semantic_name(source, callee), callee.span.start.offset)
+            let symbol = scope_lookup_at(source, scope, semantic_name(source, callee), callee.span.start.offset)
             if symbol != null {
                 if (symbol!.kind is SymbolKind.Function || symbol!.kind is SymbolKind.Class) {
                     declaration = symbol
@@ -573,11 +578,16 @@ func semantic_enum_owner(analysis: SemanticAnalysis, source: SourceFile,
     if base.kind is SyntaxKind.Generic {
         plain = base.children.get_first()!
     }
-    if !(plain.kind is SyntaxKind.Name) {
+    if !(plain.kind is SyntaxKind.Name || plain.kind is SyntaxKind.Member) {
         return Result<unit>.Ok(())
     }
-    let named = scope_lookup_at(scope, semantic_name(source, plain), plain.span.start.offset)
+    let named = semantic_type_symbol(analysis, source, scope, plain)
     if named == null {
+        // A qualified specialization before a dot cannot be a runtime receiver.
+        if base.kind is SyntaxKind.Generic && plain.kind is SyntaxKind.Member {
+            return Result<unit>.Err(semantic_error(analysis, source, plain.span.start,
+                301u32, "Unavailable enum qualifier."))
+        }
         return Result<unit>.Ok(())
     }
     if named!.kind is SymbolKind.Enum {
@@ -609,6 +619,17 @@ func semantic_check_qualifier(analysis: SemanticAnalysis, source: SourceFile,
         let base: SyntaxNode = name.children.get_first()!
         semantic_enum_owner(analysis, source, scope, base, subject)?
         let binding = base.binding.get_child()
+        // A bridge can return an enum without granting access to its name.
+        if binding == null {
+            var plain: SyntaxNode = base
+            if base.kind is SyntaxKind.Generic {
+                plain = base.children.get_first()!
+            }
+            if plain.kind is SyntaxKind.Member {
+                return Result<unit>.Err(semantic_error(analysis, source, plain.span.start,
+                    301u32, "Unavailable enum qualifier."))
+            }
+        }
         if binding == null || binding!.symbol.get_parent() != subject.class_symbol.get_child() {
             return Result<unit>.Err(semantic_error(analysis, source, name.span.start,
                 304u32, "Variant qualifier does not match the subject's enum."))
@@ -639,9 +660,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, table: CanonicalTypes, node: SyntaxNode,
     expected: SemanticType?) -> Result<SemanticFact> {
     if !(semantic_acquisition(source, node) is Acquisition.Value) {
-        let mode = semantic_acquisition(source, node)
-        let selected = semantic_acquired_node(source, node)
-        return semantic_reference(analysis, source, scope, selected, mode)
+        return semantic_foreign_marker(analysis, source, node)
     }
     if (node.kind is SyntaxKind.If || node.kind is SyntaxKind.MatchType ||
         node.kind is SyntaxKind.Match) {
@@ -675,6 +694,10 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             if field == null || !(field!.kind is SymbolKind.Field) {
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,
                     input.span.start, 329u32, "Unknown struct field."))
+            }
+            if !semantic_accessible(source, field!) {
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    input.span.start, 301u32, "Unavailable field."))
             }
             let previous = field!.uses.get_first()
             if previous != null {
@@ -790,7 +813,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
     }
     if node.kind is SyntaxKind.Name {
         let name = semantic_name(source, node)
-        let symbol = scope_lookup_at(scope, name, node.span.start.offset)
+        let symbol = scope_lookup_at(source, scope, name, node.span.start.offset)
         if symbol == null {
             let spelling = name.get_name()
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -821,7 +844,12 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
 // privileges of the concrete class that happens to store its members.
 func semantic_method_access(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, callee: SyntaxNode, method: SemanticSymbol) -> Result<unit> {
-    let declaration = method.declaration.get_child()
+    let declaration = method.declaration.get_first()
+    if (declaration != null && method.scope.get_parent()!.class_owner.get_parent() != null &&
+        !semantic_accessible(source, method)) {
+        return Result<unit>.Err(semantic_error(analysis, source, semantic_position(source, callee),
+            301u32, "Unavailable method."))
+    }
     if declaration == null || !semantic_private_method(method.declaring_source.get_parent()!, declaration!) {
         return Result<unit>.Ok(())
     }
@@ -864,7 +892,7 @@ func semantic_called_variant(analysis: SemanticAnalysis, source: SourceFile,
         }
     } else if callee.kind is SyntaxKind.Name {
         let name = semantic_name(source, callee)
-        if scope_lookup_at(scope, name, callee.span.start.offset) != null {
+        if scope_lookup_at(source, scope, name, callee.span.start.offset) != null {
             return Result<unit>.Ok(())
         }
         if expected != null && expected!.kind is ScalarKind.Enum {
@@ -890,7 +918,7 @@ func semantic_called_variant(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Ok(())
     }
     var ambiguous = false
-    let selected = semantic_unique_variant(scope, name, ambiguous)
+    let selected = semantic_unique_variant(source, name, ambiguous)
     if ambiguous {
         let spelling = name.get_name()
         return Result<unit>.Err(semantic_error(analysis, source,
@@ -917,7 +945,7 @@ func semantic_variant_call(analysis: SemanticAnalysis, source: SourceFile,
     let fields = variant.member_scope.get_child()!
     // A typeof expression can select this variant while its own payload
     // types are being checked. The resolved prefix is not the declared arity.
-    let declaration: SyntaxNode = variant.declaration.get_child()!
+    let declaration: SyntaxNode = variant.declaration.get_first()!
     let required = semantic_variant_arity(declaration)
     if !called && required != 0u64 {
         let spelling = variant.name.get_name()
@@ -952,26 +980,63 @@ func semantic_variant_call(analysis: SemanticAnalysis, source: SourceFile,
     return Result<SemanticFact>.Ok(SemanticFact(variant.semantic_type!, ValueCategory.Value, absent))
 }
 
+// An unavailable package must not shadow an ordinary receiver. Finding an
+// available source here does not authorize members from other modules.
+func semantic_package_visible(source: SourceFile, group: SemanticPackage) -> bool {
+    var member = group.members.get_first()
+    while member != null {
+        let file: SourceFile = member!
+        if semantic_file_available(source, file) {
+            return true
+        }
+        member = file.logical_package.get_next()
+    }
+    return false
+}
+
 func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, expected: SemanticType?) -> Result<SemanticFact> {
     let callee: SyntaxNode = node.children.get_first()!
+    var named = callee
+    if callee.kind is SyntaxKind.Generic {
+        named = callee.children.get_first()!
+    }
+    var qualified: SemanticSymbol? = null
+    if named.kind is SyntaxKind.Member {
+        let prefix: SyntaxNode = named.children.get_first()!
+        let group = semantic_qualifier(analysis, source, prefix)
+        if group != null && semantic_package_visible(source, group!) {
+            let first = semantic_qualifier_base(prefix)
+            if scope_lookup_at(source, scope, semantic_name(source, first), first.span.start.offset) != null {
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    prefix.span.start, 302u32, "Ambiguous package qualifier."))
+            }
+            qualified = semantic_package_member(source, group!, semantic_name(source, named))
+            if qualified == null {
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    semantic_position(source, named), 301u32, "Unavailable package member."))
+            }
+        }
+    }
     var inferred_variant = false
-    semantic_called_variant(analysis, source, scope, callee, expected, inferred_variant)?
+    if qualified == null {
+        semantic_called_variant(analysis, source, scope, callee, expected, inferred_variant)?
+    }
     let binding = callee.binding.get_child()
     if binding != null && binding!.symbol.get_parent()!.kind is SymbolKind.Variant {
         return semantic_variant_call(analysis, source, scope, node, binding!.symbol.get_parent()!, inferred_variant)
     }
     var selected_method: SemanticSymbol? = null
     // Type selection has no runtime receiver, not even a synthetic empty value.
-    if callee.kind is SyntaxKind.Member {
+    if qualified == null && callee.kind is SyntaxKind.Member {
         let base: SyntaxNode = callee.children.get_first()!
         if base.kind is SyntaxKind.Name {
-            let symbol = scope_lookup_at(scope, semantic_name(source, base), base.span.start.offset)
+            let symbol = scope_lookup_at(source, scope, semantic_name(source, base), base.span.start.offset)
             if symbol != null && symbol!.kind is SymbolKind.Struct {
                 let member = symbol!.member_scope.get_child()!.symbols.get(semantic_name(source, callee))
                 if member != null && member!.kind is SymbolKind.Function {
                     semantic_signature(analysis, member!.declaring_source.get_parent()!,
-                        member!.declaration.get_child()!)?
+                        member!.declaration.get_first()!)?
                 }
                 if (member == null || !(member!.kind is SymbolKind.Function) ||
                     semantic_has_receiver(member!)) {
@@ -983,7 +1048,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             }
         }
     }
-    if callee.kind is SyntaxKind.Member && selected_method == null {
+    if qualified == null && callee.kind is SyntaxKind.Member && selected_method == null {
         let receiver: SyntaxNode = callee.children.get_first()!
         let receiver_fact = semantic_expression(analysis, source, scope, receiver, null)?
         if receiver_fact.semantic_type.kind is ScalarKind.Array {
@@ -1035,22 +1100,20 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         semantic_method_access(analysis, source, scope, callee, member!)?
         // A query can reach a later method before its receiver is installed.
         semantic_signature(analysis, member!.declaring_source.get_parent()!,
-            member!.declaration.get_child()!)?
+            member!.declaration.get_first()!)?
         if record {
             if !semantic_has_receiver(member!) {
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,
                     semantic_position(source, callee), 304u32, "Static method requires a type name."))
             }
-            let required_mode = member!.parameters.get_first()!.acquisition
-            let mode = semantic_acquisition(source, semantic_unwrap(receiver))
-            if required_mode is Acquisition.Value {
-                if !member!.parameters.get_first()!.read_only_storage {
-                    semantic_writable(analysis, source, receiver, receiver_fact)?
-                }
-            } else if !((required_mode is Acquisition.Ref && mode is Acquisition.Ref) ||
-                (required_mode is Acquisition.ConstRef && mode is Acquisition.ConstRef)) {
-                return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                    semantic_position(source, receiver), 325u32, "Receiver acquisition does not match."))
+            let formal = member!.parameters.get_first()!
+            let required_mode = formal.acquisition
+            if required_mode is Acquisition.Ref {
+                let plain = semantic_unwrap(receiver)
+                semantic_existing_place(analysis, source, plain)?
+                semantic_reference_access(analysis, source, plain, receiver_fact, required_mode)?
+            } else if !formal.read_only_storage {
+                semantic_writable(analysis, source, receiver, receiver_fact)?
             }
         }
         // Fields can be initialized individually, but a method receives the
@@ -1061,17 +1124,16 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         }
         selected_method = member
     }
-    var named = callee
-    if callee.kind is SyntaxKind.Generic {
-        named = callee.children.get_first()!
-    }
-    if !(named.kind is SyntaxKind.Name) && selected_method == null {
+    if qualified == null && !(named.kind is SyntaxKind.Name) && selected_method == null {
         return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, callee))
     }
     let name = semantic_name(source, named)
-    var function: SemanticSymbol? = selected_method
+    var function: SemanticSymbol? = qualified
     if function == null {
-        function = scope_lookup_at(scope, name, node.span.start.offset)
+        function = selected_method
+    }
+    if function == null {
+        function = scope_lookup_at(source, scope, name, node.span.start.offset)
     }
     if function == null {
         let spelling = name.get_name()
@@ -1083,7 +1145,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         let target = function!
         // Built-ins are callable without a source declaration.
         let origin = target.declaring_source.get_parent()
-        let syntax = target.declaration.get_child()
+        let syntax = target.declaration.get_first()
         let parent = node.parent.get_parent()
         let direct = parent != null && parent!.kind is SyntaxKind.Iterable
         if !direct && origin != null && syntax != null && semantic_generator(origin!, syntax!) {
@@ -1123,7 +1185,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     // Built-ins already have signatures and no declaring source.
     if (selected_method == null && function!.kind is SymbolKind.Function &&
         function!.builtin is BuiltinKind.None) {
-        semantic_signature(analysis, function!.declaring_source.get_parent()!, function!.declaration.get_child()!)?
+        semantic_signature(analysis, function!.declaring_source.get_parent()!, function!.declaration.get_first()!)?
     }
     let result_type = function!.semantic_type
     if function!.kind is SymbolKind.Class {
@@ -1134,7 +1196,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_position(source, callee), 329u32,
                 f"Class '{spelling}' has no constructor."))
         }
-        semantic_signature(analysis, function!.declaring_source.get_parent()!, function!.declaration.get_child()!)?
+        semantic_signature(analysis, function!.declaring_source.get_parent()!, function!.declaration.get_first()!)?
     }
     if !(function!.kind is SymbolKind.Function) {
         return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, callee))
@@ -1185,15 +1247,6 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     return Result<SemanticFact>.Ok(result)
 }
 
-// During migration the signature distinguishes a declaration modifier from
-// an older explicit acquisition. Both select the same storage in IR.
-func semantic_parameter_modifier(target: SemanticSymbol) -> bool {
-    let declaration = target.declaration.get_child()
-    if declaration == null { return false }
-    let annotation = declaration!.children.get_first()
-    return annotation != null && annotation!.kind is SyntaxKind.Modifier
-}
-
 // A reference preserves storage identity. Only a value may widen.
 func semantic_input(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, value: SyntaxNode, target: SemanticSymbol) -> Result<SemanticFact> {
@@ -1220,19 +1273,23 @@ func semantic_call_input(analysis: SemanticAnalysis, source: SourceFile,
 }
 
 // Inference has no contextual type yet, but the acquisition contract is known.
+// Only a foreign call can consume an explicit marker. It is never a value,
+// including during generic inference or checking a builtin argument.
+func semantic_foreign_marker(analysis: SemanticAnalysis, source: SourceFile,
+    node: SyntaxNode) -> Result<SemanticFact> {
+    return Result<SemanticFact>.Err(semantic_error(analysis, source,
+        node.span.start, 325u32, "Explicit ref arguments require a foreign call."))
+}
+
 func semantic_acquire_input(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, value: SyntaxNode, target: SemanticSymbol, expected: SemanticType?) -> Result<SemanticFact> {
     let mode = semantic_acquisition(source, value)
-    let required_mode = target.acquisition
-    if required_mode is Acquisition.Ref && semantic_parameter_modifier(target) {
-        return semantic_reference(analysis, source, scope, value, required_mode)
+    if !(mode is Acquisition.Value) {
+        return semantic_foreign_marker(analysis, source, value)
     }
-    if (!(required_mode is Acquisition.Value)
-        && !((required_mode is Acquisition.Ref && mode is Acquisition.Ref)
-            || (required_mode is Acquisition.ConstRef && mode is Acquisition.ConstRef))) {
-        return Result<SemanticFact>.Err(semantic_error(analysis, source,
-            semantic_position(source, value), 325u32,
-            "Reference argument requires explicit ref storage."))
+    let required_mode = target.acquisition
+    if required_mode is Acquisition.Ref {
+        return semantic_reference(analysis, source, scope, value, required_mode)
     }
     return semantic_expression(analysis, source, scope, value, expected)
 }

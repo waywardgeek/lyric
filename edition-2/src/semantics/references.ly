@@ -54,16 +54,21 @@ func semantic_single_assignment(symbol: SemanticSymbol) -> bool {
 
 // Check the existing place, never manufacture a temporary to satisfy ref.
 // The ordinary expression checker establishes initialization and use bindings.
-func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
-    scope: SemanticScope, node: SyntaxNode, mode: Acquisition) -> Result<SemanticFact> {
-    let plain = semantic_unwrap(node)
+// A method receiver is checked before we know its parameter mode. Share
+// the storage rules without checking the receiver expression a second time.
+func semantic_existing_place(analysis: SemanticAnalysis, source: SourceFile,
+    plain: SyntaxNode) -> Result<unit> {
     if (!(plain.kind is SyntaxKind.Name) && !(plain.kind is SyntaxKind.Index) &&
         !(plain.kind is SyntaxKind.Member)) {
-        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+        return Result<unit>.Err(semantic_error(analysis, source,
             semantic_position(source, plain), 327u32,
-            "ref requires an existing place."))
+            "Borrowing requires an existing place."))
     }
-    let fact = semantic_expression(analysis, source, scope, plain, null)?
+    return Result<unit>.Ok(())
+}
+
+func semantic_reference_access(analysis: SemanticAnalysis, source: SourceFile,
+    plain: SyntaxNode, fact: SemanticFact, mode: Acquisition) -> Result<unit> {
     // Permission follows the selected storage, even for a field whose receiver
     // is a computed expression rather than a named local.
     if mode is Acquisition.Ref && fact.read_only_storage {
@@ -80,7 +85,7 @@ func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_writable(analysis, source, plain, fact)?
             }
         }
-        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+        return Result<unit>.Err(semantic_error(analysis, source,
             semantic_position(source, plain), 323u32,
             "Cannot acquire writable ref from const ref storage."))
     }
@@ -88,11 +93,20 @@ func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
         let symbol = plain.binding.get_child()!.symbol.get_parent()!
         if semantic_single_assignment(symbol) || semantic_match_slot(symbol) {
             let spelling = symbol.name.get_name()
-            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            return Result<unit>.Err(semantic_error(analysis, source,
                 semantic_position(source, plain), 308u32,
                 f"Cannot modify immutable binding '{spelling}'."))
         }
     }
+    return Result<unit>.Ok(())
+}
+
+func semantic_reference(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, node: SyntaxNode, mode: Acquisition) -> Result<SemanticFact> {
+    let plain = semantic_unwrap(node)
+    semantic_existing_place(analysis, source, plain)?
+    let fact = semantic_expression(analysis, source, scope, plain, null)?
+    semantic_reference_access(analysis, source, plain, fact, mode)?
     let integer = copy fact.integer
     let selected = SemanticFact(fact.semantic_type, ValueCategory.Place, integer)
     selected.read_only_storage = fact.read_only_storage || mode is Acquisition.ConstRef

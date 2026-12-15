@@ -8,6 +8,16 @@ const TYPE_FN: [u8] = "fn"
 const TYPE_ARROW: [u8] = "->"
 const TYPE_BAR: [u8] = "|"
 
+// Keep syntax inspection strict. Only field checking needs the obsolete
+// prefix tree, including inside a tuple or array, to diagnose LYC343.
+func parse_field_type(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+    let saved = state.recovering_field
+    state.recovering_field = state.checking
+    let result = parse_type(source, state, true)
+    state.recovering_field = saved
+    return result
+}
+
 // The recursion guard belongs to full type entries, not named-type leaves.
 // Union members use a loop; nested arrays, groups, and prefixes consume depth.
 func parse_type(source: SourceFile, var state: ParseState,
@@ -24,9 +34,8 @@ func parse_type_body(source: SourceFile, var state: ParseState,
     allow_union: bool) -> Result<SyntaxNode> {
     let start = parse_position(source, state)
     var result: SyntaxNode? = null
-    if (parse_at(source, state, TYPE_REF)
-        || parse_at(source, state, TYPE_CONST)
-        || parse_at(source, state, TYPE_GEN)) {
+    if (parse_at(source, state, TYPE_GEN) || (state.recovering_field &&
+        (parse_at(source, state, TYPE_REF) || parse_at(source, state, TYPE_CONST)))) {
         var saved = parse_checkpoint(state)
         let operation = parse_current(source, state)
         state.index = state.index + 1u64

@@ -57,7 +57,7 @@ def run(command, root, seconds):
     return result.stdout
 
 
-def build_probe(probe, compare):
+def build_probe(probe, compare, *, interactive=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('candidate', type=Path)
     args = parser.parse_args()
@@ -75,12 +75,15 @@ def build_probe(probe, compare):
             target = work / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             if relative == Path('src/main.ly'):
-                shutil.copyfile(Path(__file__).with_name(probe), target)
+                shutil.copyfile(Path(__file__).parent / probe, target)
             else:
                 shutil.copyfile(root / relative, target)
         run(['bash', 'build.sh'], work, 180)
-        output = run([f'build/O{opt}/lyric'], work, 60)
-        compare(output, work)
+        command = [f'build/O{opt}/lyric']
+        if interactive:
+            compare(command, work)
+        else:
+            compare(run(command, work, 60), work)
     return opt
 
 

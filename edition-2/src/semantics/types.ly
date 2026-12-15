@@ -313,7 +313,7 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
             // Static questions include inactive alternatives. Runtime cleanup will
             // instead select exactly one payload using the stored tag.
             let owner = current.class_symbol.get_child()!
-            var variant = owner.declaration.get_child()!.children.get_first()
+            var variant = owner.declaration.get_first()!.children.get_first()
             while variant != null {
                 let syntax: SyntaxNode = variant!
                 if syntax.kind is SyntaxKind.Variant {
@@ -401,7 +401,7 @@ func semantic_release_classes(t: SemanticType, classes: [SemanticSymbol]) {
 
 func semantic_variant_tag(variant: SemanticSymbol) -> u64 {
     let owner = variant.scope.get_parent()!.class_owner.get_parent()!
-    var current = owner.declaration.get_child()!.children.get_first()
+    var current = owner.declaration.get_first()!.children.get_first()
     var tag = 0u64
     while current != null {
         let syntax: SyntaxNode = current!
@@ -608,7 +608,7 @@ func semantic_injection_variant(actual: SemanticType, expected: SemanticType) ->
     }
     let owner = expected.class_symbol.get_child()!
     var selected: SemanticSymbol? = null
-    var current = owner.declaration.get_child()!.children.get_first()
+    var current = owner.declaration.get_first()!.children.get_first()
     while current != null {
         let syntax: SyntaxNode = current!
         current = syntax.parent.get_next()

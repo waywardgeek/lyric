@@ -195,7 +195,7 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_unsupported(analysis, source, node))
     }
     let name = semantic_name(source, target)
-    let found = scope_lookup_at(scope, name, target.span.start.offset)
+    let found = scope_lookup_at(source, scope, name, target.span.start.offset)
     if found == null {
         let spelling = name.get_name()
         return Result<unit>.Err(semantic_error(analysis, source,
@@ -968,7 +968,7 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
                     // No expression means no operand to inject into a tagged result.
                     let wanted = semantic_type_name(return_type)
                     return Result<bool>.Err(semantic_error(analysis, source,
-                        semantic_position(source, function!.declaration.get_child()!),
+                        semantic_position(source, function!.declaration.get_first()!),
                         304u32, f"Expected {wanted}, got unit."))
                 }
                 semantic_complete_constructor(analysis, source, function!, statement)?
@@ -1041,14 +1041,14 @@ func semantic_check_producer(analysis: SemanticAnalysis, source: SourceFile,
     if node.has_text || semantic_recursive_producer(function, producer) {
         return Result<unit>.Err(semantic_unsupported(analysis, source, call))
     }
-    let origin = producer.declaring_source.get_parent()
+    let origin = semantic_body_source(producer)
     let expansion = semantic_expand_producer(analysis, producer, node)
     if expansion == null {
         return Result<unit>.Err(semantic_unsupported(analysis, source, node))
     }
     semantic_expansion_parameters(expansion!)
     let clone = expansion!.declaration.get_child()!
-    semantic_block(analysis, origin!, clone.function_scope.get_child()!, clone,
+    semantic_block(analysis, origin, clone.function_scope.get_child()!, clone,
         semantic_body(clone)!, null, false)?
 
     return Result<unit>.Ok(())
@@ -1071,7 +1071,7 @@ func semantic_for(analysis: SemanticAnalysis, source: SourceFile, scope: Semanti
         if callee.binding.get_child() != null {
             let selected = callee.binding.get_child()!.symbol.get_parent()!
             let origin = selected.declaring_source.get_parent()
-            let syntax = selected.declaration.get_child()
+            let syntax = selected.declaration.get_first()
             if origin != null && syntax != null && semantic_generator(origin!, syntax!) {
                 semantic_check_producer(analysis, source, function, node, input, selected)?
             }
@@ -1176,25 +1176,21 @@ func semantic_while_body(analysis: SemanticAnalysis, source: SourceFile,
 // prepared parameter scope supplies lexical lookup independently of membership.
 func semantic_function_body(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode) -> Result<unit> {
-    // Only a checked consumption supplies a consumer for the yield site.
-    if semantic_generator(source, declaration) {
-        return Result<unit>.Ok(())
-    }
     let function = declaration.declared_symbol.get_parent()!
     let body = semantic_body(function)
     if body == null {
-        let owner = function.scope.get_parent()!.class_owner.get_parent()
-        if owner != null && owner!.kind is SymbolKind.Struct {
-            return Result<unit>.Err(semantic_error(analysis, source,
-                declaration.span.start, 342u32, "Missing struct method implementation."))
-        }
-        return Result<unit>.Err(semantic_unsupported(analysis, source, declaration))
+        return Result<unit>.Err(semantic_error(analysis, source,
+            declaration.span.start, 342u32, "Missing function implementation."))
+    }
+    // Only a checked consumption supplies a consumer for the yield site.
+    if semantic_generator(source, declaration) {
+        return Result<unit>.Ok(())
     }
     let constructor = semantic_constructor(function)
     if constructor != null {
         semantic_reset_fields(constructor!, true)
     }
-    let checked = semantic_block(analysis, source,
+    let checked = semantic_block(analysis, semantic_body_source(function),
         function.function_scope.get_child()!, function, body!, null, false)
     // Capture every error before resetting constructor-only field flow state.
     var completion = Result<unit>.Ok(())
@@ -1241,10 +1237,10 @@ func semantic_finish_unions(analysis: SemanticAnalysis, completed: bool) -> Resu
     if problem != null {
         let declaration = problem!.class_symbol.get_child()
         var source: SourceFile = compilation.source_files.get_first()!
-        var site: SyntaxNode = source.syntax_root!
+        var site: SyntaxNode = source.syntax_root.get_child()!
         if declaration != null {
             source = declaration!.declaring_source.get_parent()!
-            site = declaration!.declaration.get_child()!
+            site = declaration!.declaration.get_first()!
         }
         return Result<unit>.Err(semantic_error(analysis, source, site.span.start,
             306u32, "Unsupported storage in a union alternative."))
@@ -1267,26 +1263,44 @@ func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit
 func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Result<unit> {
     semantic_declarations(analysis)?
     let compilation = analysis.compilation.get_parent()!
-    let global = analysis.global_scope.get_child()!
     if executable {
-        let main_symbol = scope_lookup(global, std.sym("main"))
-        let source = compilation.source_files.get_first()!
+        let first = compilation.source_files.get_first()
+        if first == null {
+            analysis.diagnostic = ParseResult {
+                code: 305u32,
+                position: Position { offset: 0u64, line: 1u64, column: 1u64 },
+                message: "Executable requires a main function.",
+            }
+            return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, ""))
+        }
+        let source = first!
+        let name = std.sym("main")
+        var group: SemanticPackage? = source.logical_package.get_parent()
+        if compilation.directory_input {
+            group = analysis.packages.get(name)
+        }
+        var main_symbol: SemanticSymbol? = null
+        if group != null {
+            main_symbol = group!.declarations.get_child()!.symbols.get(name)
+        }
         if main_symbol == null || !(main_symbol!.kind is SymbolKind.Function) {
             return Result<unit>.Err(semantic_error(analysis, source,
-                semantic_position(source, source.syntax_root!), 305u32,
+                semantic_position(source, source.syntax_root.get_child()!), 305u32,
                 "Executable requires a main function."))
         }
         let entry = main_symbol!
-        if entry.parameters.get_count() != 0u64 || !(entry.semantic_type!.kind is ScalarKind.Unit) {
-            return Result<unit>.Err(semantic_error(analysis, source,
-                semantic_position(source, entry.declaration.get_child()!), 305u32,
+        if entry.parameters.get_count() != 0u64 || entry.semantic_type == null || !(entry.semantic_type!.kind is ScalarKind.Unit) {
+            let file = entry.declaring_source.get_parent()!
+            return Result<unit>.Err(semantic_error(analysis, file,
+                semantic_position(file, entry.declaration.get_first()!), 305u32,
                 "main must have no parameters and return unit."))
         }
+        analysis.entry.insert(entry)
     }
     var current_source: SourceFile? = compilation.source_files.get_first()
     while current_source != null {
         let source = current_source!
-        var current: SyntaxNode? = source.syntax_root!.children.get_first()
+        var current: SyntaxNode? = source.syntax_root.get_child()!.children.get_first()
         while current != null {
             let declaration: SyntaxNode = current!
             if declaration.kind is SyntaxKind.Class || declaration.kind is SyntaxKind.Struct {
@@ -1321,7 +1335,7 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
         while entry != null {
             let method = entry!
             if method.kind is SymbolKind.Function {
-                semantic_function_body(analysis, method.declaring_source.get_parent()!, method.declaration.get_child()!)?
+                semantic_function_body(analysis, method.declaring_source.get_parent()!, method.declaration.get_first()!)?
             }
             entry = method.application.get_next()
         }
@@ -1333,7 +1347,7 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
         let instance = pending!
         let concrete = instance.declaration.get_child()!
         if concrete.kind is SymbolKind.Function {
-            semantic_function_body(analysis, concrete.declaring_source.get_parent()!, concrete.declaration.get_child()!)?
+            semantic_function_body(analysis, concrete.declaring_source.get_parent()!, concrete.declaration.get_first()!)?
         }
         pending = instance.discovery.get_next()
     }

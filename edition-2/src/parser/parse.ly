@@ -6,9 +6,18 @@ const PARSE_NEWLINE: [u8] = "\n"
 // Publish only a complete successful tree. The source remains live throughout
 // parsing and all byte-span resolution; nodes do not retain source storage.
 func parse_syntax(source: SourceFile, expression: bool) -> ParseResult {
-    source.syntax_root = null
+    return parse_input(source, expression, false)
+}
+
+func parse_input(source: SourceFile, expression: bool, checking: bool) -> ParseResult {
+    let old_root: SyntaxNode? = source.syntax_root.get_child()
+    if old_root != null {
+        source.syntax_root.remove(old_root!)
+    }
     let position = Position { offset: 0u64, line: 1u64, column: 1u64 }
     var state = ParseState {
+        checking: checking,
+        recovering_field: false,
         index: 0u64,
         half_close: false,
         depth: 0u64,
@@ -50,9 +59,9 @@ func parse_syntax(source: SourceFile, expression: bool) -> ParseResult {
     if state.code == 0u32 && root != null {
         if expression {
             let wrapper = syntax_wrap_child(SyntaxKind.Expression, root!)
-            source.syntax_root = wrapper
+            source.syntax_root.insert(wrapper)
         } else {
-            source.syntax_root = root
+            source.syntax_root.insert(root!)
         }
     }
     return ParseResult {

@@ -54,16 +54,33 @@ Start with the existing Compilation and its ordered source list. Add a
 compilation-owned module object with resident-file and importer collections. A
 source retains its module and direct imports. Every relationship operation updates
 both ends before returning and validates both endpoints before changing either.
-`SourceModule.Destroy` detaches its resident files and incoming importer links;
-it does not destroy the files. `Compilation.RemoveModule` only removes ownership
-after both collections are empty; it refuses a still-linked module without changing
-either endpoint. Compilation still owns and destroys its files exactly once.
+A resident is a borrowed file, not a child to destroy. A direct import, in
+contrast, depends on **both** its source file and its target module. Give each
+endpoint an owning doubly linked list of these edges. Destroy either endpoint
+and the edge disappears from the other in constant time. Neither endpoint
+owns the other. Detaching a resident does not erase its imports. Refuse to
+remove a still-linked module from compilation ownership. Fold repeated imports
+in discovery; the underlying operation still refuses duplicate attachment.
 
-Discovery requires an empty compilation. Normalize module directory paths, use a
-local queue and lookup map to visit each module once, and parse its immediate
-`.ly` files in ordinal order. Queue explicitly imported directories until the
-closure is complete. A cycle in this loading graph is legal. Do not recursively
-include arbitrary subdirectories, download modules, or invent a manifest.
+Changing the graph can invalidate a checked program even when no handle
+is dangling. Removing a direct import, for example, can make a previously
+legal call inaccessible. Validate the operation first: a refused duplicate
+must leave the **same** analysis attached. Before an accepted change, retire
+the compilation's analysis. For destruction, use the source, module or import
+edge's final hook while its parent links still exist. The first hook clears
+the analysis link; later hooks in the cascade find nothing to retire. Leave
+unlinking to generated cleanup. Observe the surviving compilation, never a
+saved handle to a retired analysis.
+
+Start `load_program` with an empty compilation. Normalize the root directory
+and index it **before** reading imports, even for a single-file root. Otherwise
+a cycle back to that directory can accidentally load the file's neighbors.
+Use a temporary `HashIndex` borrowing modules by normalized directory bytes:
+a quoted path is a genuine lookup key. Compare full keys on collisions.
+The compilation's append-ordered module list already supplies a queue. Read
+the successor **after** processing each module: processing the old tail may
+have appended the next module. Sort immediate `.ly` names in ordinal order
+before appending sources. Do not recurse through arbitrary subdirectories.
 
 Resolve every quoted import relative to the selected program root, even when the
 import occurs in a nested module. Single-file input loads only that file and its
@@ -71,11 +88,10 @@ explicit imports; it must not sweep in adjacent experiments. Its parent director
 is the import root. Lexical path normalization is not proof that symlink aliases
 identify the same physical directory.
 
-Keep the map and queue local to discovery. The durable graph is the existing
-Compilation, its modules, and its sources—not a parallel registry of filenames.
-On a parse or I/O failure, destroy the partial graph so the compilation can be
-retried. Return the original parse diagnostic. Diagnostics carry their own source
-path as value data, so formatting them never substitutes the entry file's path.
+Retire the temporary index on every exit. On failure, save the diagnostic
+with an independent copy of the offending path, then empty the compilation
+of sources and modules. Retry on that same compilation. An imported parse
+error must not acquire the entry file's name during rollback.
 
 ## Parse package identities, not a directory convention
 
@@ -135,7 +151,14 @@ Use the package's existing source memberships and each file's module/import
 relationships for this check; no second visibility registry is needed.
 
 A visible package and lexical declaration with the same qualifier are still
-ambiguous. Once a visible package qualifier is selected, check the requested
+ambiguous. For `library.model.answer()`, resolve the **whole** package
+path `library.model`, but look up **only the first name** `library` as a
+possible lexical receiver. A visible parameter named `library` competes
+with that visible package even though the path has two components. Report
+LYC302 at the qualifier before resolving `answer`. A chain rooted in a call
+or index is a receiver expression, not a package path.
+
+Once a visible package qualifier is selected, check the requested
 member's module availability and privacy as before: rejection must not fall back
 to an unrelated receiver expression. Package visibility does not expose all its
 contributing modules, and an alias does not widen visibility.
@@ -187,6 +210,16 @@ complete member scope, not only the first declaration's syntax. The runtime spli
 class test initializes fields from two contributions, calls the combined method,
 and observes its final hook during explicit destruction.
 
+Use the canonical member scope's `fields` for IR field labels and C layout
+preparation. Walk every physical slot once, not just the first header's children
+or the fields mentioned by instructions. An unused `(i32, i32)` field in a
+second header still needs a tuple definition before C can declare the slot.
+An array can mask the mistake: generated cleanup touches it, incidentally
+registering its type. A plain integer pair needs no cleanup.
+Do not use the IR inspection type list as a layout inventory. It starts at
+node types and follows their elements and components, not the fields behind
+a class handle. An unused pair can be absent there and still be required in C.
+
 Counted contributions use the same complete layout and cleanup rules. In the
 runtime check, a `value class` owns two counted leaf fields declared in different
 files. A copied alias keeps the parent alive; leaving the helper runs its final
@@ -211,6 +244,12 @@ Ordinary top-level functions and struct/class methods share this mechanism. Clas
 constructors and final hooks also use it; their normal initialization and cleanup
 rules still apply. Distinct body-local parameter symbols remain useful, but their
 spellings must match the declaration, just as types and reference modes must.
+The two sides must also agree on whether `self` has a type annotation.
+For example, `get(self)` cannot implement `get(self: Point)` or vice versa,
+even when both resolve to the same type and permission. Follow the contract
+parameter's declaration link and compare annotation presence before resolving
+an explicit body type. No extra receiver flag is needed.
+
 Earlier retained tests permitting renamed parameters have been migrated rather
 than silently tolerated.
 
@@ -221,21 +260,19 @@ modes. These are syntax-level obligations even when nobody calls the template.
 Concrete parameter and result types are compared when the template is specialized;
 we do not invent source-text type equality or a second symbolic type system.
 
-Specialization clones the declaration first, then the separate implementation,
-retaining each node's original source. The first root remains the callable's
-contract. Both trees belong to the specialization's existing owned node collection;
-a nullable implementation-root role identifies the second tree without owning it
-again. Strip the generic header from both roots because they use the same concrete
-type bindings. Attach the cloned body through the ordinary reciprocal implementation
-relationship before checking the concrete signature.
+Clone the contract for the specialization. For a separate body, clone its
+implementation too. The concrete symbol retains counted syntax through its
+`declaration` and `implementation` relationships. There is no additional
+collection of owned nodes. Keep a local counted root during checking; publish
+the implementation link only on successful binding. A rejected signature may
+therefore leave no such link. Verify retirement through retained syntax whose
+backlinks must clear, never by dereferencing a destroyed symbol.
 
-Contract parameters and body parameters remain distinct symbols. The contract's
-parameter scope inherits the specialized function scope so result types can resolve
-concrete type parameters, while its own parameters determine contract `typeof`
-expressions. Check the separate result immediately after the concrete signature,
-before a caller consumes that result type; waiting for a later queue pass can let
-an invalid result surface as an unrelated caller error. The regular queue uses the
-same result validator. Generic methods remain outside this increment.
+Give contract and body separate parameter scopes under the same concrete type
+bindings. Each `typeof(value)` must resolve its own parameter, not one from
+the other tree. Use `semantic_bind_body` while completing the signature, before
+the caller can use its result. Otherwise a bad result can surface as an unrelated
+caller error. Generic methods remain outside this increment.
 
 Generic argument inference also resolves names in the declaration file. For
 `func extract<T>(item: local.Box<T>) -> T`, resolve `local.Box` through that
@@ -244,10 +281,29 @@ generic template and inferring `T`. Do not flatten the member chain into a bare
 name, or use the caller's aliases and imports. The caller supplies the argument
 type, not permission for the declaration to name another module's types.
 
-Retirement destroys the concrete declaration before the cloned syntax, detaching
-its implementation relationship first. Removing a derived node also clears the
-implementation-root role when applicable. The node collection remains the sole
-owner of both syntax trees.
+## Keep each offset with its file
+
+Use `declaring_source` for the contract and `semantic_body_source` for the
+executable body, including during C emission. The hub-and-spoke walkthrough
+exposed a failure that successful binding did not: a checked arithmetic site
+in Worker indexed Common's shorter source. A longer file could instead have
+silently supplied the wrong operator.
+
+`gen T` and `T` describe different callable kinds even on an unused template.
+Compare that fact early. Count syntactic yields on the bound definition, not
+the empty header. Diagnose a bad count at the contract; a missing implementation
+is a contract error, not a zero-yield definition. Clone the actual definition
+for each expansion. Read generic binder names from the contract file.
+
+One expanded function may use both files repeatedly. Schedule `LowerStep.Source`
+with the existing lowering work. Evaluate arguments in the caller, switch to
+the producer for its statements and yielded expression, enter the consumer's
+file for its inline block, then restore the producer. Restore the caller when
+generation ends. Push work in reverse execution order. For later reads outside
+that walk, including emitted check locations, `semantic_site_source` follows
+the enclosing function, with a fallback for defaults. To expose accidental
+success, pad the producer beyond the length of the caller and check the sum
+**after** iteration; an assertion inside an unvisited loop proves nothing.
 
 ## Select one entry point, then use it everywhere
 
@@ -270,7 +326,11 @@ sharing the driver's loading path.
 
 Keep compilation orchestration in the driver. Build a real compiler executable named `lyric`, not a shell wrapper that rebuilds the compiler on every invocation. The original C# edition used a framework-dependent .NET apphost and kept `Lyric.dll` for inspection and grader entry points; that packaging is historical, not a required mechanism for the Lyric implementation. Preserve the inspection interfaces and migrate their invocation at chapter entry.
 
-`lyric INPUT [-o OUTPUT]` defaults to the input file path with its final suffix removed: `lyric foo.ly` produces `foo`, and `lyric src/foo.part.ly` produces `src/foo.part`. Directory input defaults to `a.out`. Explicit `-o OUTPUT` overrides either default. Emit temporary C through the real
+`lyric INPUT [-o OUTPUT]` defaults to the input file path with its final suffix removed: `lyric foo.ly` produces `foo`, and `lyric src/foo.part.ly` produces `src/foo.part`. Directory input defaults to `a.out`. Edition 2 also uses `a.out` for a file
+without a suffix: stripping nothing would name the source itself. Explicit
+`-o OUTPUT` overrides the default, but must not identify any loaded source.
+Check filesystem identity, not just path spelling: a hard link has a second
+name for the same file. Emit temporary C through the real
 backend, invoke `cc` directly with an argument list, drain its output streams, and
 wait for completion. Only a successful toolchain result may replace the requested
 output. Preserve an existing output on compiler or toolchain failure. Clean up
@@ -279,100 +339,64 @@ temporary artifacts and report cleanup failures explicitly. Toolchain failure us
 
 Compilation never executes the output. Bootstrap/build prerequisites, C-toolchain availability, source compilation, output production, and running that output are separate facts. No installation or PATH modification is needed for the chapter's demonstration.
 
-## Exercises and verification (draft completion boundary)
+## Exercises and verification
 
-**Historical Edition 1 invocation recipe.** Run from the repository root with Python 3, an installed .NET 10 SDK, and `cc`.
-Set `DOTNET` to that SDK's executable and `CANDIDATE` to the absolute implementation
-root. Supply your implementation to the independent graders; do not edit their
-expectations to fit it. The Python graders own comparisons; thin C# observers
-exercise the candidate's actual components. At chapter entry, align these commands and thin observation adapters with the accepted Lyric predecessor. Exercise the actual candidate components and retain the existing comparison contracts; these .NET commands are not claimed to run a Lyric candidate.
-
-For a fresh candidate, restore the prerequisite project offline first. The compiler
-has no external package dependencies; the installed SDK supplies its framework
-references. Keep restore state inside the candidate and clear package sources so
-this step cannot silently download dependencies:
+Run from `edition-2` with the approved matching bootstrap and library.
+Set `LYRIC_BOOTSTRAP` to the absolute DLL path and `DOTNET` to the approved
+fast launcher (inserts `--fast` after the operation). Use the existing offline
+PEG setup, Python 3 and `cc`. Probe builds copy tracked compiler sources;
+check that no required source is missing. Use fresh build outputs.
 
 ```sh
-export DOTNET_CLI_HOME="$CANDIDATE/.dotnet-home"
-export NUGET_PACKAGES="$CANDIDATE/.nuget-packages"
-export DOTNET_GENERATE_ASPNET_CERTIFICATE=false
-cat > "$CANDIDATE/NuGet.offline.config" <<'EOF'
-<configuration><packageSources><clear /></packageSources></configuration>
-EOF
-"$DOTNET" restore "$CANDIDATE/compiler/Lyric.csproj" \
-    --configfile "$CANDIDATE/NuGet.offline.config" --nologo || exit 1
-```
-
-Then run the public graders from their published repository root:
-
-```sh
-for grader in diagnostics module_model discovery package_model package_check; do
-    python3 "graders/ch17/$grader.py" \
-        --candidate-root "$CANDIDATE" --dotnet "$DOTNET" || exit 1
-done
-"$DOTNET" build "$CANDIDATE/compiler" --no-restore --nologo --tl:off -c Debug
-python3 graders/ch17/cli_check.py "$DOTNET" \
-    "$CANDIDATE/compiler/bin/Debug/net10.0/Lyric.dll"
-python3 graders/ch17/native_cli.py \
-    --compiler "$CANDIDATE/compiler/bin/Debug/net10.0/lyric" \
-    --dotnet-root "$(dirname "$DOTNET")"
-```
-
-The offline build uses the prerequisite restore artifacts created above;
-these commands do not authorize fetching dependencies. Read
-[the public grader contract](../graders/ch17/README.md) for syntax/PEG commands,
-stream comparisons, timeouts, fixture visibility, and each grader's evidence
-boundary. A negative case passes only for its specified located diagnostic, not
-any nonzero exit. Native execution tests check exit status, stdout, and stderr.
-
-Implement discovery/rollback and lifecycle relationships first, then package
-collection and access, then contributions and body binding, and finally the CLI.
-Retain earlier behavior and run the cumulative repository checks as well as the
-standalone Chapter 17 suites; the original `make test` target alone ended at Chapter
-15. In particular, reject mixed `class`/`value class` contributions in either
-source order without weakening duplicate-member checks. Preserve both generic
-contract and body syntax during specialization; reject header mismatches before
-use and concrete signature mismatches before publishing the specialized result.
-A caller imports the declaration module, not the implementation-body module.
-Exercise package qualification in types, calls, enum tests, and patterns, including
-private and transitively loaded but unimported declarations.
-
-From the same repository root, run the cumulative checks and the retained
-Chapter 17 suites against both candidate configurations:
-
-```sh
-make -C "$CANDIDATE" test DOTNET="$DOTNET" || exit 1
-for configuration in Debug Release; do
-    DLL="$CANDIDATE/compiler/bin/$configuration/net10.0/Lyric.dll"
-    python3 graders/ch16/generators.py "$DOTNET" "$DLL" || exit 1
-    python3 graders/ch16/array_iteration.py "$DOTNET" "$DLL" || exit 1
+set -e
+export LYRIC_CANDIDATE_ROOT="$(cd .. && pwd)"
+export NODE_PATH="$LYRIC_CANDIDATE_ROOT/tools/peg/node_modules"
+for OPT in 0 2; do
+    export OPT
+    bash build.sh
+    compiler="$PWD/build/O$OPT/lyric"
+    LYRIC_LEXER_COMMAND=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$compiler")
+    export LYRIC_LEXER_COMMAND
+    node tools/peg/test.mjs graders/ch17/syntax.json
+    python3 graders/ch03/recognition.py --fixtures graders/ch17/syntax.json -- "$compiler"
+    python3 graders/ch03/trees.py -- "$compiler"
+    for probe in diagnostics module discovery package package_check; do
+        python3 "graders/ch17/${probe}_native.py" .
+    done
+    python3 graders/ch17/cli_check.py "$compiler"
+    python3 graders/ch17/native_cli.py --compiler "$compiler"
+    python3 graders/ch16/generators.py "$compiler"
+    python3 graders/ch16/array_iteration.py "$compiler"
 done
 ```
 
-These retained checks supplement, rather than replace, the Chapter 18 graders
-above. Completion requires all applicable current and retained checks. The
-authoring record separately documents the completed reviews, assisted
-reconstruction, and Bill's executed walkthrough acceptance.
+Read the [grader contract](../graders/ch17/README.md). Python compares actual
+observations; the Lyric probes do not supply expected answers. Check discovery
+and rollback before visibility, then class and contract links before execution.
+The package program must print `777EFMDSXBVCLL` without a newline at both C
+optimization levels. Those levels are separate from the compiler build above.
+Run the retained cumulative checks too. Retry `--check src/main.ly` and record
+the first unsupported construct. A successful parse or fast bootstrap build
+is not a successful lifetime check of the compiler.
 
 ## Take it for a Spin
 
-The working [hub-and-spoke example](../examples/ch17/README.md) places all Counter
+The working [hub-and-spoke example](../../examples/ch17/README.md) places all Counter
 state and declarations in Common. The worker imports Common and implements the
 bodies. A separate composition file loads the worker, while the caller imports
 only Common. Both module files use the same package; directory and package
 identity are visibly different.
 
-Historical Edition 1 walkthrough command, after building from the repository root (align the Lyric executable path at chapter entry):
+From `edition-2`, after the build:
 
-```{.sh style="break-inside: avoid; page-break-inside: avoid;"}
+```sh
 work=$(mktemp -d) || exit 1
-./compiler/bin/Debug/net10.0/lyric examples/ch17/hub-spoke -o "$work/counter" || exit 1
+./build/O0/lyric ../examples/ch17/hub-spoke -o "$work/counter" || exit 1
 "$work/counter" || exit 1
 rm -rf "$work"
 ```
 
-Set `DOTNET_ROOT` to your existing .NET installation if the framework-dependent
-apphost cannot locate it. The compiler command produces the executable but does not run it; invoking it
+The compiler produces the executable without running it. Invoking it
 prints `seven` and a newline. The program explicitly destroys its Counter. The
 last command removes only this walkthrough's temporary output directory. There
 are no network requests, credentials, services, or paid external effects.
@@ -381,4 +405,6 @@ are no network requests, credentials, services, or paid external effects.
 exit zero and empty stderr. Bill subsequently ran and accepted it. The fresh
 student also reported its own walkthrough; agent-run evidence remains distinct
 from Bill's human-use acceptance.
-The revised Lyric invocation remains to be aligned and exercised at chapter entry.
+
+The Edition 2 O0 walkthrough also printed exactly `seven` and a newline in a
+separate execution. This was an agent run, not new human acceptance.

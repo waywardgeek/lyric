@@ -33,13 +33,13 @@ CASES = [
     func use() { let (box,_)=(Box(),true); assert(box.n==7); print("live") }
     func main() { use(); print("done") }
     """, b'livedropdone'),
-    ('destructure-once', """func make(n:ref i32)->(i32,(bool,i32)) {
+    ('destructure-once', """func make(var n:i32)->(i32,(bool,i32)) {
         n+=1
         return (7,(true,9))
     }
     func main() {
         var calls=0
-        let (a,(flag,b))=make(ref calls)
+        let (a,(flag,b))=make(calls)
         assert(calls==1)
         assert(a==7)
         assert(flag)
@@ -81,10 +81,10 @@ CASES = [
         assert(value.1.0==3)
         print("ok")
     }''', b'ok'),
-    ('tuple-snapshots', '''func change(x:ref i32)->i32 { x=9; return 2 }
+    ('tuple-snapshots', '''func change(var x:i32)->i32 { x=9; return 2 }
     func main() {
         var x=1
-        let pair=(x,change(ref x),x)
+        let pair=(x,change(x),x)
         assert(pair.0==1)
         assert(pair.1==2)
         assert(pair.2==9)
@@ -106,30 +106,30 @@ CASES = [
         assert(duplicate.1)
         print("ok")
     }''', b'ok'),
-    ('tuple-component-borrow', '''func inc(x:ref i32) { x+=1 }
+    ('tuple-component-borrow', '''func inc(var x:i32) { x+=1 }
     func main() {
         var pair=(3,4)
-        inc(ref pair.1)
+        inc(pair.1)
         assert(pair.0==3)
         assert(pair.1==5)
         print("ok")
     }''', b'ok'),
-    ('tuple-nested-borrow', '''func inc(x:ref i32) { x+=1 }
-    func forward(value:ref ((i32,bool),i32)) { inc(ref value.0.0) }
+    ('tuple-nested-borrow', '''func inc(var x:i32) { x+=1 }
+    func forward(var value:((i32,bool),i32)) { inc(value.0.0) }
     func main() {
         var value=((7,true),9)
-        forward(ref value)
+        forward(value)
         assert(value.0.0==8)
         assert(value.0.1)
         assert(value.1==9)
         print("ok")
     }''', b'ok'),
     ('tuple-array-last-use', '''func main() {
-        var value=([1,2],true)
-        let item=ref value.0[0]
-        assert(item==1)
+        var value=([[1],[2]],true)
+        let item=value.0[0]
+        assert(item[0]==1)
         value.0.resize(3)
-        assert(value.0[2]==0)
+        assert(len(value.0[2])==0)
         print("ok")
     }''', b'ok'),
     ('tuple-ordinary-copy', '''class Item {
@@ -231,8 +231,8 @@ FINALIZER = ('value class Drop { func Drop(self) {}; '
 # The object is used before that cleanup here, so these are valid controls.
 CASES.append(('tuple-partial-holder-valid', OBJECT + FINALIZER + '''func use() {
     var pair=([1],Drop())
-    let alias=ref pair.0
-    let forwarded=ref alias
+    let alias=pair.0
+    let forwarded=alias
     forwarded=[]
     pair.0.resize(0)
     let item=Item()
@@ -259,11 +259,11 @@ NEGATIVE_CASES = [
     }
     func main() { let result=make(); assert(result.n==7) }
     ''', 'LYC330'),
-    ('tuple-direct-immutable', 'func main() { let owner=(1,true); let pair=const ref owner; pair.0=2 }', 'LYC308'),
+    ('tuple-direct-immutable', 'func change(const pair:(i32,bool)) { pair.0=2 }; func main() { change((1,true)) }', 'LYC308'),
     ('tuple-direct-type', 'func main() { var pair=(1,true); pair.0=false }', 'LYC304'),
     ('tuple-partial-alias-empty', OBJECT + FINALIZER + '''func make()->Item {
         var pair=([1],Drop())
-        let alias=ref pair.0
+        let alias=pair.0
         alias=[]
         return Item()
     }
@@ -271,8 +271,8 @@ NEGATIVE_CASES = [
     ''', 'LYC330'),
     ('tuple-partial-alias-forward', OBJECT + FINALIZER + '''func make()->Item {
         var pair=([1],Drop())
-        let alias=ref pair.0
-        let forwarded=ref alias
+        let alias=pair.0
+        let forwarded=alias
         forwarded=[]
         return Item()
     }
@@ -287,7 +287,7 @@ NEGATIVE_CASES = [
     ''', 'LYC330'),
     ('tuple-partial-alias-resize', OBJECT + FINALIZER + '''func make()->Item {
         var pair=([1],Drop())
-        let alias=ref pair.0
+        let alias=pair.0
         alias.resize(0)
         return Item()
     }
@@ -331,8 +331,8 @@ NEGATIVE_CASES = [
     ('tuple-shape', 'func main() { let x:(i32,bool)=(1,) }', 'LYC304'),
     ('tuple-component-type', 'func main() { let x:(i32,bool)=(1,2) }', 'LYC304'),
     ('tuple-order', 'func use(x:(i32,bool)) {}; func main() { use((true,1)) }', 'LYC304'),
-    ('tuple-array-invalidated', 'func main() { var value=([1,2],true); let item=ref value.0[0]; value.0.resize(3); assert(item==1) }', 'LYC326'),
-    ('tuple-immutable-borrow', 'func inc(x:ref i32) { x+=1 }; func main() { let owner=(1,2); let pair=const ref owner; inc(ref pair.0) }', 'LYC308'),
+    ('tuple-array-invalidated', 'func main() { var value=([[1],[2]],true); let item=value.0[0]; value.0.resize(3); assert(item[0]==1) }', 'LYC326'),
+    ('tuple-immutable-borrow', 'func inc(var x:i32) { x+=1 }; func change(const pair:(i32,i32)) { inc(pair.0) }; func main() { change((1,2)) }', 'LYC308'),
 ]
 
 

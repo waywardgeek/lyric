@@ -125,9 +125,9 @@ Compound assignment similarly reads the old destination value before evaluating 
 
 Writable nested indexing traverses the original descriptors without copying them. Capture each selected address before evaluating the next effectful index. Select an assignment destination before evaluating its RHS. Reading an indexed aggregate ordinarily borrows that selected storage; explicit `copy` creates independent recursive value storage.
 
-A `let ref` fixes its target, not the referent’s contents. Passing it to another reference parameter forwards the address. Ordinary aggregate reads through it borrow; explicit copies snapshot the owned contents. Replacing an array through it releases the old value in the original slot, but leaving the reference’s scope must not release that slot.
-
-An ordinary array alias also fixes the selected descriptor:
+An array alias fixes the selected descriptor. Passing it to another array
+parameter forwards the address. Replacing the array releases the old contents
+in the original slot. Leaving the alias’s scope must not release that slot.
 
 ```lyric
 func use() -> i32 {
@@ -141,7 +141,7 @@ func use() -> i32 {
 This returns 8. `b` still denotes the same slot. The assignment replaces the
 slot’s contents, not the alias. A reference to the old element cannot survive
 that replacement. The same write is legal for an owning `let` array, but not
-through a `const ref` or a view derived from one. Keep scalar single-assignment
+through a `const` parameter or a view derived from one. Keep scalar single-assignment
 checks separate from storage permissions, including when checking loop writes
 and acquiring a writable reference.
 
@@ -178,7 +178,7 @@ Register a conditional's result holder in the enclosing scope only after lowerin
 
 ### Calls have contracts, not one universal ownership rule
 
-Do not infer permission from the absence of `ref`. In `func change(xs: [i32])`, `xs` is a mutable borrow. After `let b = const ref a`, reject `change(b)` at `b` even if the current body never writes. Check permission after matching types. `change(copy b)` instead lends a fresh owner for the call. Byte output is a read-only builtin, not an ordinary mutable parameter.
+Do not infer permission from the call spelling. In `func change(xs: [i32])`, `xs` is a mutable borrow. Inside `func forward(const a: [i32])`, after `let b = a`, reject `change(b)` at `b` even if the current body never writes. Check permission after matching types. `change(copy b)` instead lends a fresh owner for the call. Byte output is a read-only builtin, not an ordinary mutable parameter.
 
 Evaluate arguments left to right. A return inside a later argument must still clean earlier evaluated owners.
 
@@ -223,7 +223,7 @@ Use three bounded passes:
 
 **Operations.** Check arity, categories, exact types, and semantic identities. Calls use actual parameter scopes and reference roles. A graph may execute numerically in a permissive evaluator and still be malformed here. Constants require matching payloads: absent for unit, Boolean for bool, and representable Integer for an integer type. Byte-array payloads belong to NewArray. Give test fixtures real payloads too, so an unrelated malformed constant cannot mask the defect being tested.
 
-An edit can preserve type and lifetime but lose permission. In `func forward(a: [i32], b: const ref [i32]) { change(a) }`, redirect the argument of `change` to `b`. Both addresses are available. Only `a` permits a mutable borrow. Refuse publication with empty output, leave the edit intact, then redirect back to `a` and publish again.
+An edit can preserve type and lifetime but lose permission. In `func forward(a: [i32], const b: [i32]) { change(a) }`, redirect the argument of `change` to `b`. Both addresses are available. Only `a` permits a mutable borrow. Refuse publication with empty output, leave the edit intact, then redirect back to `a` and publish again.
 
 Check each named writable borrow against its own input. That lets a consumer stop at the nearest named binding instead of retracing every alias. Follow anonymous captures and indexed selections through their first operand. Reject missing inputs and bound the walk by the function’s node count: even unreachable edits undergo operation checks and may contain cycles. Check writes, releases and mutable arguments, but allow a direct store to initialize a scalar local. Initialization does not grant permission to lend an immutable scalar for writing.
 
@@ -246,20 +246,20 @@ These passes do **not** prove full alias-sensitive holder liveness, storage init
 Put lowering immediately after declaration, type and definite-assignment checking. Validate the candidate, solve its effects and check lifetimes **before** `--check` succeeds or inspection or C can publish. Recheck after edits. Never let a partially migrated path skip the negative checks. Once converted, retire the syntax lifetime traversal: analysis and emission must agree because both read the same operations, including the cleanup on each exit.
 
 ```lyric
-func before(a: [i32], slot: ref i32) {
+func before(a: [i32], var slot: i32) {
     slot = 7
     a.push(8)
 }
-func after(a: [i32], slot: ref i32) {
+func after(a: [i32], var slot: i32) {
     a.push(8)
     slot = 7
 }
 ```
 
-Given `var a = [1]`, either call can pass `a, ref a[0]` to its parameters as far as types and definition order are concerned. `before` finishes using the address before growth. Reject `after(a, ref a[0])` at the call with `LYC326`. With a slot in an unrelated array it can succeed. Both functions grow their first parameter. A list of mutated parameters alone cannot tell them apart.
+Given `var a = [1]`, either call can pass `a, a[0]` to its parameters as far as types and definition order are concerned. `before` finishes using the address before growth. Reject `after(a, a[0])` at the call with `LYC326`. With a slot in an unrelated array it can succeed. Both functions grow their first parameter. A list of mutated parameters alone cannot tell them apart.
 
 1. Follow storage definitions, fixed aliases and selections to their actual root and index depth. Check an older alias before acquiring through it. A fresh acquisition starts a new history for that occurrence only. Loading a scalar ends the storage dependency of that snapshot. A copy owns separate backing. Do not infer liveness from matching bits or a later regrowth.
-2. At a possible backing mutation, invalidate deeper selections of that root, even with spare capacity. Replacing `a[0]` leaves its descriptor slot in place but invalidates an old `ref a[0][0]`. A scalar write does neither. Protect selected assignment targets through RHS evaluation and method receivers through argument evaluation: report `LYC324` at an invalidator during active selection. Otherwise diagnose a stale use with `LYC326`, not a mutation after last use. Recheck an index receiver after its index runs and earlier reference arguments after later arguments run.
+2. At a possible backing mutation, invalidate deeper selections of that root, even with spare capacity. Replacing `a[0]` leaves its descriptor slot in place but invalidates a previously selected slot at `a[0][0]`. A scalar write does neither. Protect selected assignment targets through RHS evaluation and method receivers through argument evaluation: report `LYC324` at an invalidator during active selection. Otherwise diagnose a stale use with `LYC326`, not a mutation after last use. Recheck an index receiver after its index runs and earlier reference arguments after later arguments run.
 3. Export mutations by function, storage root and depth. Record directional requirements for potentially overlapping formal paths used after each effect. Substitute actual roots and depths at calls; check ordered requirements before applying the callee’s outgoing mutations. Use the checked calls to schedule dependents when facts grow. Remove a pending function before processing so recursion can enqueue it again. Converge summaries before diagnosing callers.
 4. Restore incoming facts for each alternative; join continuing paths only. Grow a loop header from entry, normal backedges and continues to a fixed point. Join false exits with breaks, each after its own cleanup. Do not carry scratch from a failed check into the next function. Walk fixed IR, changing facts, not creating or destroying instructions. Save the result before clearing scratch on every exit. An executed `FreeArray` destroys runtime storage, not an `IrNode`.
 
@@ -309,7 +309,11 @@ Now walk the ordered execution tree. Emit the opening action and descend to the 
 
 An If opens a C conditional. Entering Else switches arms. Each Yield assigns the If result and jumps to the label after the conditional. A loop instead has test, body and exit labels: the condition’s Yield branches to body or exit, and closing the loop jumps back to the test. Break and Continue use their actual target’s labels. These are C implementation details, not arbitrary jump edges added to our IR. Return restores the runtime frame after the already-emitted cleanup and leaves the function. Do not add another scope-cleanup policy.
 
-Follow a read-only scalar alias through both passes. In `func read(x: const ref i32) -> i32 { let y = const ref x; return y }`, declare **both** the parameter and the local pointer as `const int32_t *`. The assignment between them copies an address, not an integer. An unqualified local pointer would discard the qualifier; `int32_t * const` would protect the pointer instead of the integer. Use the same test on each binding’s semantic symbol. For arrays, C’s `const` on a descriptor alone cannot protect the elements behind its data pointer. Lyric must enforce inherited read-only access through projections itself.
+Contrast `func read(const x: i32) -> i32 { let y = x; return y }` with
+`func first(const x: [i32]) -> i32 { let y = x; return y[0] }`.
+The scalar `y` saves an integer. The array `y` forwards the descriptor address
+and inherits read-only access. Qualify the pointee, not just the pointer.
+For arrays, C’s `const` on a descriptor alone cannot protect the elements behind its data pointer. Lyric must enforce inherited read-only access through projections itself.
 
 Reuse numerical helpers rather than relying on C promotions. Preserve negative-versus-unsigned comparison behavior, checked shift counts, wrapping operations, diagnostics, and stack-trace locations. Emit all source body prototypes before definitions to support recursion.
 

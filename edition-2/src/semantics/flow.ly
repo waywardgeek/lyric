@@ -33,7 +33,7 @@ func assignment_step(scope: SemanticScope, step: AssignmentStep,
     // assignment state and must not add scanning work to every branch stage.
     let global = scope.analysis.get_parent()!.global_scope.get_child()!
     var current: SemanticScope? = scope
-    while current != null && current != global {
+    while current != null && current != global && current!.logical_package.get_parent() == null {
         let owner = current!
         var entry: SemanticSymbol? = assignment_first(owner)
         while entry != null {
@@ -113,7 +113,7 @@ func loop_validate(scope: SemanticScope, source: SourceFile) -> Result<unit> {
     var name: Sym? = null
     var order = 0u64
     var position = Position { offset: 0u64, line: 1u64, column: 1u64 }
-    while current != null && current != global {
+    while current != null && current != global && current!.logical_package.get_parent() == null {
         let owner = current!
         var entry = assignment_first(owner)
         while entry != null {
@@ -146,7 +146,7 @@ func loop_step(scope: SemanticScope, source: SourceFile, step: LoopStep) -> Resu
     }
     let global = scope.analysis.get_parent()!.global_scope.get_child()!
     var current: SemanticScope? = scope
-    while current != null && current != global {
+    while current != null && current != global && current!.logical_package.get_parent() == null {
         let owner = current!
         var entry = assignment_first(owner)
         while entry != null {

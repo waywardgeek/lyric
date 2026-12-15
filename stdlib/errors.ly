@@ -50,12 +50,12 @@ pub struct Status {
     }
 
     // Queries borrow existing storage read-only, including immutable match
-    // bindings. Callers acquire it explicitly: (const ref status).is_ok().
-    pub func is_ok(self: const ref Status) -> bool {
+    // bindings. The method declares the borrow; callers write status.is_ok().
+    pub func is_ok(const self: Status) -> bool {
         return self.details == null
     }
 
-    pub func code(self: const ref Status) -> StatusCode {
+    pub func code(const self: Status) -> StatusCode {
         if self.details == null {
             return StatusCode.Ok
         }
@@ -64,7 +64,7 @@ pub struct Status {
 
     // Array value semantics return an independent message, not writable access
     // to shared error details. Success has an empty diagnostic message.
-    pub func message(self: const ref Status) -> [u8] {
+    pub func message(const self: Status) -> [u8] {
         if self.details == null {
             return []
         }

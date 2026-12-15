@@ -37,7 +37,7 @@ func emission_translation_unit(compilation: Compilation, var output: [u8]) -> Re
     }
     // Two passes: every signature precedes every body, including forward calls.
     let analysis = compilation.analysis.get_child()!
-    let entry = scope_lookup(analysis.global_scope.get_child()!, std.sym("main"))!
+    let entry = analysis.entry.get_child()!
     let program = analysis.ir.get_child()!
     // Records can embed handles; class storage can embed records.
     var body = program.functions.get_first()
@@ -89,7 +89,7 @@ func emission_function(var output: [u8], body_ir: IrFunction, entry: SemanticSym
                        prototype: bool) -> Result<unit> {
     let function = body_ir.declaration.get_parent()!
     let source = function.declaring_source.get_parent()!
-    let node = function.declaration.get_child()!
+    let node = function.declaration.get_first()!
     if prototype && function == entry {
         append_text(output, "static const ly_site ly_entry_site = ")
         emission_site(output, source, node)
@@ -139,7 +139,9 @@ func emission_function(var output: [u8], body_ir: IrFunction, entry: SemanticSym
         append_json(quoted_name, function.name.get_name())
         emission_quote(output, quoted_name)
         append_text(output, ", ly_active};\n    ly_active = &frame;\n")
-        emission_body(output, source, body_ir)?
+        // The prototype names the contract, but checked operation offsets
+        // belong to the implementation, possibly in another module.
+        emission_body(output, semantic_body_source(function), body_ir)?
         append_text(output, "}\n")
     }
     return Result<unit>.Ok(())

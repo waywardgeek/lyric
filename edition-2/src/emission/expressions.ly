@@ -2,10 +2,11 @@ package compiler
 import "common"
 
 func emission_site(var output: [u8], source: SourceFile, node: SyntaxNode) {
-    let position = semantic_position(source, node)
+    let origin = semantic_site_source(source, node)
+    let position = semantic_position(origin, node)
     append_text(output, "(ly_site){")
     var quoted: [u8] = []
-    append_json(quoted, source.path)
+    append_json(quoted, origin.path)
     emission_quote(output, quoted)
     append_text(output, f", UINT64_C({position.line}), UINT64_C({position.column})}}")
 }

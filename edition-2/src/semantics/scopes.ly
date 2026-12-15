@@ -15,7 +15,7 @@ func SemanticAnalysis.SemanticAnalysis(self, compilation: Compilation) {
     // live on syntax. Clear them before a new failure can leave stale results.
     var source: SourceFile? = compilation.source_files.get_first()
     while source != null {
-        let root: SyntaxNode? = source!.syntax_root
+        let root: SyntaxNode? = source!.syntax_root.get_child()
         if root != null {
             var node: SyntaxNode = root!
             do {
@@ -35,6 +35,21 @@ func SemanticAnalysis.SemanticAnalysis(self, compilation: Compilation) {
         }
         source = source!.sources.get_next()
     }
+}
+
+func PackageAlias.PackageAlias(self, file: SourceFile, target: SemanticPackage, name: Sym) {
+    self.name = name
+    let inserted = file.aliases.try_insert(self, name)
+    assert(inserted)
+    target.incoming_aliases.append(self)
+}
+
+pub func PackageAlias.get_hash(self) -> u64 {
+    return self.name.get_hash()
+}
+
+pub func PackageAlias.key_equals(self, key: Sym) -> bool {
+    return self.name == key
 }
 
 func SemanticScope.SemanticScope(self, analysis: SemanticAnalysis, parent: SemanticScope?, owner: SemanticSymbol?) {
@@ -89,7 +104,7 @@ func SemanticSymbol.SemanticSymbol(self, scope: SemanticScope, declaration: Synt
     let inserted = scope.symbols.try_insert(self, name)
     assert(inserted)
     if declaration != null {
-        self.declaration.insert(declaration!)
+        self.declaration.append(declaration!)
     }
 }
 
@@ -109,10 +124,48 @@ pub func SemanticSymbol.key_equals(self, key: Sym) -> bool {
 }
 
 func scope_lookup(scope: SemanticScope, name: Sym) -> SemanticSymbol? {
-    return scope_lookup_at(scope, name, 18446744073709551615u64)
+    return scope_lookup_at(null, scope, name, 18446744073709551615u64)
 }
 
-func scope_lookup_at(scope: SemanticScope, name: Sym, offset: u64) -> SemanticSymbol? {
+// Loading another file does not lend us that file's imports.
+func semantic_available(source: SourceFile, symbol: SemanticSymbol) -> bool {
+    if symbol.kind is SymbolKind.Class {
+        return semantic_class_visible(source, symbol, false)
+    }
+    let owner = symbol.declaring_source.get_parent()
+    return owner != null && semantic_file_available(source, owner!)
+}
+
+// One and the same header must satisfy both availability and export.
+func semantic_class_visible(source: SourceFile, symbol: SemanticSymbol, require_export: bool) -> bool {
+    var part: SyntaxNode? = symbol.declaration.get_first()
+    while part != null {
+        let header: SyntaxNode = part!
+        let root: SyntaxNode? = header.parent.get_parent()
+        if root != null {
+            let owner = root!.root_source.get_parent()
+            if owner != null && semantic_file_available(source, owner!) {
+                let last = header.children.get_last()
+                if !require_export || (last != null && last!.kind is SyntaxKind.Visibility) {
+                    return true
+                }
+            }
+        }
+        part = header.declared_symbol.get_next()
+    }
+    return false
+}
+
+func semantic_file_available(source: SourceFile, owner: SourceFile) -> bool {
+    if owner == source {
+        return true
+    }
+    let module = owner.resident.get_parent()
+    return (module != null &&
+        (source.resident.get_parent() == module || source_imports(source, module!)))
+}
+
+func scope_lookup_at(source: SourceFile?, scope: SemanticScope, name: Sym, offset: u64) -> SemanticSymbol? {
     var current: SemanticScope? = scope
     while current != null {
         let found = current!.symbols.get(name)
@@ -122,7 +175,7 @@ func scope_lookup_at(scope: SemanticScope, name: Sym, offset: u64) -> SemanticSy
             if symbol.kind is SymbolKind.Local {
                 // A destructured leaf identifies the symbol, but visibility
                 // starts only after the whole initializer, just as for a name.
-                var declaration: SyntaxNode = symbol.declaration.get_child()!
+                var declaration: SyntaxNode = symbol.declaration.get_first()!
                 while (!(declaration.kind is SyntaxKind.Binding) &&
                     !(declaration.kind is SyntaxKind.Patterns) &&
                     // A loop binding is visible in the body, not in its own name.
@@ -131,6 +184,8 @@ func scope_lookup_at(scope: SemanticScope, name: Sym, offset: u64) -> SemanticSy
                 }
                 let end = declaration.span.start.offset + declaration.span.byte_length
                 visible = offset >= end
+            } else if source != null && current!.logical_package.get_parent() != null {
+                visible = semantic_available(source!, symbol)
             }
             if visible {
                 return symbol
@@ -206,4 +261,59 @@ func semantic_explicit_parameters(function: SemanticSymbol) -> SemanticSymbol? {
         return first!.parameter_function.get_next()
     }
     return first
+}
+
+func SemanticAnalysis.create_package(self, name: Sym) -> SemanticPackage? {
+    if self.packages.get(name) != null {
+        return null
+    }
+    return SemanticPackage(self, name)
+}
+
+func SemanticAnalysis.remove_package(self, group: SemanticPackage) -> bool {
+    if (group.run.get_parent() != self || group.declarations.get_child() != null ||
+        group.members.get_first() != null || group.incoming_aliases.get_first() != null) {
+        return false
+    }
+    self.packages.remove(group)
+    return true
+}
+
+func SemanticPackage.SemanticPackage(self, analysis: SemanticAnalysis, name: Sym) {
+    self.name = name
+    let inserted = analysis.packages.try_insert(self, name)
+    assert(inserted)
+}
+
+pub func SemanticPackage.get_hash(self) -> u64 {
+    return self.name.get_hash()
+}
+
+pub func SemanticPackage.key_equals(self, key: Sym) -> bool {
+    return self.name.equals(key)
+}
+
+func SemanticPackage.add_source(self, source: SourceFile) -> bool {
+    let analysis = self.run.get_parent()
+    if analysis == null || source.logical_package.get_parent() != null {
+        return false
+    }
+    let program = source.sources.get_parent()
+    if program == null || program!.analysis.get_child() != analysis {
+        return false
+    }
+    self.members.append(source)
+    return true
+}
+
+func SemanticPackage.attach_scope(self, scope: SemanticScope) -> bool {
+    let analysis = self.run.get_parent()
+    if analysis == null || scope.analysis.get_parent() != analysis {
+        return false
+    }
+    if self.declarations.get_child() != null || scope.logical_package.get_parent() != null {
+        return false
+    }
+    self.declarations.insert(scope)
+    return true
 }

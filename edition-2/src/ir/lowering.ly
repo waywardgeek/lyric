@@ -13,7 +13,7 @@ func ir_define_storage(region: IrNode, symbol: SemanticSymbol, var owners: [IrNo
         kind = IrKind.Borrow
     }
     let storage = IrNode(region.function.get_parent()!, kind, IrRole.None,
-        IrResult.Address, symbol.semantic_type, symbol.declaration.get_child())
+        IrResult.Address, symbol.semantic_type, symbol.declaration.get_first())
     ir_select(storage, symbol)?
     return ir_complete(region, storage, owners)
 }
@@ -36,7 +36,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
     var current: SourceFile? = compilation.source_files.get_first()
     while current != null {
         let source = current!
-        var declaration: SyntaxNode? = source.syntax_root!.children.get_first()
+        var declaration: SyntaxNode? = source.syntax_root.get_child()!.children.get_first()
         while declaration != null {
             let node: SyntaxNode = declaration!
             declaration = node.parent.get_next()
@@ -44,7 +44,9 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
                 node.declared_symbol.get_parent()!.kind is SymbolKind.Function) {
                 ir_declare_body(program, node)?
             } else if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
-                if node.kind is SyntaxKind.Class {
+                // One destructor per symbol, but methods from every header.
+                if (node.kind is SyntaxKind.Class &&
+                    node.declared_symbol.get_parent()!.declaration.get_first() == node) {
                     ir_declare_body(program, node)?
                 }
                 var member: SyntaxNode? = node.children.get_first()
@@ -67,7 +69,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
         while entry != null {
             let method = entry!
             if method.kind is SymbolKind.Function {
-                ir_declare_body(program, method.declaration.get_child()!)?
+                ir_declare_body(program, method.declaration.get_first()!)?
             }
             entry = method.application.get_next()
         }
@@ -78,7 +80,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
         let instance = pending!
         let concrete = instance.declaration.get_child()!
         if concrete.kind is SymbolKind.Function {
-            ir_declare_body(program, concrete.declaration.get_child()!)?
+            ir_declare_body(program, concrete.declaration.get_first()!)?
         }
         pending = instance.discovery.get_next()
     }
@@ -90,7 +92,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
     Block, InlineBlock, ArrayLoop, AdvanceArray, Generation, InitializeParameter, FinishParameter, Statement, Expression, Address, Input, Choice, MatchStart, MatchArm, MatchBranch, ResultValue, FinishResult, FinishBinding,
-    Membership, BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
+    Source, Membership, BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
 struct LowerTask {
     step: LowerStep,
@@ -553,7 +555,7 @@ func ir_cleanup_roles(body: IrNode, owner: SemanticSymbol, receiver: IrNode,
 
 func ir_destruction(body: IrNode, owner: SemanticSymbol, unit_type: SemanticType) -> Result<unit> {
     let function = body.function.get_parent()!
-    let origin = owner.declaration.get_child()!
+    let origin = owner.declaration.get_first()!
     let slot = IrNode(function, IrKind.Local, IrRole.None, IrResult.Address, owner.semantic_type, origin)
     ir_append(body, slot)?
     let receiver = IrNode(function, IrKind.Load, IrRole.None, IrResult.Value, owner.semantic_type, origin)
@@ -574,7 +576,7 @@ func ir_destruction(body: IrNode, owner: SemanticSymbol, unit_type: SemanticType
         let field = members.fields.get_at(index)
         // The attachment owns one reference, not one per structural link.
         if !semantic_managed_handle(field) && semantic_owned_contents(field.semantic_type!) {
-            let node = field.declaration.get_child()!
+            let node = field.declaration.get_first()!
             let place = IrNode(function, IrKind.SelectField, IrRole.None, IrResult.Place,
                 field.semantic_type, node)
             ir_select(place, field)?
@@ -808,8 +810,8 @@ func ir_match_test(region: IrNode, pattern: SyntaxNode, subject: IrNode,
     } else if pattern.kind is SyntaxKind.PatternLiteral || pattern.kind is SyntaxKind.PatternNegative {
         let checked = pattern.fact!
         if checked.semantic_type.kind is Array {
-            let source = function.declaration.get_parent()!.declaring_source.get_parent()!
-            let token = semantic_literal_token(source, pattern)
+            let source = semantic_body_source(function.declaration.get_parent()!)
+            let token = semantic_literal_token(semantic_site_source(source, pattern), pattern)
             let test = IrNode(function, IrKind.BytesEqual, IrRole.None, IrResult.Value, boolean, pattern)
             test.literal = IrLiteral.Bytes(std.sym(token.value))
             ir_operand(test, subject)?
@@ -1082,7 +1084,7 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
                 return
             }
             let method = callee.binding.get_child()!.symbol.get_parent()!
-            if semantic_has_receiver(method) {
+            if semantic_constructor(method) == null && semantic_has_receiver(method) {
                 let call = IrNode(function, IrKind.Call, IrRole.None, IrResult.Value, selected, expression)
                 ir_select(call, method)?
                 schedule_exit(work, LowerStep.FinishResult, region, expression, len(owners))
@@ -1162,7 +1164,7 @@ func ir_counter_store(region: IrNode, site: SyntaxNode, counter: IrNode,
 
 func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<unit> {
     let declaration = function.declaration.get_parent()!
-    let source = declaration.declaring_source.get_parent()!
+    var source = semantic_body_source(declaration)
     let table = source.sources.get_parent()!.types.get_parent()!
     let unit_type = canonical_type(table, ScalarKind.Unit)
     let boolean = canonical_type(table, ScalarKind.Bool)
@@ -1367,7 +1369,11 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 ir_define_storage(region, formal, owners)?
                 ir_operand(formal.ir_users.get_first()!, value!)?
             }
+            Source => {
+                source = semantic_site_source(source, node)
+            }
             Generation => {
+                source = semantic_site_source(source, node)
                 let producer = node.expansion.get_child()!.declaration.get_child()!
                 if semantic_body(producer)!.semantic_continues {
                     ir_cleanup(region, owners, task.depth, null)?
@@ -1418,6 +1424,8 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                             ir_append(boundary, inside)?
                             schedule_exit(work, LowerStep.Generation, inside, node, len(owners))
                             schedule_statements(work, inside, semantic_body(producer)!)
+                            // Arguments run first, in the caller. Switch only for the body.
+                            schedule(work, LowerStep.Source, inside, semantic_body(producer)!)
                             let pattern: SyntaxNode = node.children.get_first()!
                             let iterable: SyntaxNode = pattern.parent.get_next()!
                             let first = producer.parameters.get_first()
@@ -1433,7 +1441,10 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                         let site: SyntaxNode = ir_generation_site(node)!
                         let pattern: SyntaxNode = site.children.get_first()!
                         let binding = pattern.declared_symbol.get_parent()!
+                        // LIFO: bind in the producer, visit in the consumer, then resume.
+                        schedule(work, LowerStep.Source, region, node)
                         schedule(work, LowerStep.InlineBlock, region, site.children.get_last()!)
+                        schedule(work, LowerStep.Source, region, site)
                         schedule_initialization(work, region, binding, node.children.get_first()!, owners)?
                     }
                     Return => {

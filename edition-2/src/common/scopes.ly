@@ -17,7 +17,39 @@ class SemanticAnalysis {
     // Requires no attached analysis. Attaches this fresh run, then clears
     // accepted facts on surviving syntax; the caller destroys the old run first.
     func SemanticAnalysis(self, compilation: Compilation)
+    // Null on duplicate; never replace an existing declaration scope.
+    func create_package(self, name: Sym) -> SemanticPackage?
+    // Detach only an empty package owned by this run.
+    func remove_package(self, group: SemanticPackage) -> bool
 }
+
+// The complete dotted spelling identifies one package per analysis. A file
+// keeps its loading identity across checks, but not its package membership.
+class SemanticPackage {
+    name: Sym
+    // Requires a fresh name. Use create_package for checked admission.
+    func SemanticPackage(self, analysis: SemanticAnalysis, name: Sym)
+    pub func get_hash(self) -> u64
+    pub func key_equals(self, key: Sym) -> bool
+    // Attach both ends only for a vacant endpoint in the same run.
+    func add_source(self, source: SourceFile) -> bool
+    func attach_scope(self, scope: SemanticScope) -> bool
+}
+relation relations.HashIndex<SemanticAnalysis:packages, SemanticPackage:run, Sym> owns
+relation relations.DoublyLinkedList<SemanticPackage:members, SourceFile:logical_package> refs
+relation relations.OneToOne<SemanticPackage:declarations, SemanticScope:logical_package> refs
+
+// Each local alias names one complete package. Either endpoint retiring
+// removes the alias, even when the file survives to be checked again.
+class PackageAlias {
+    name: Sym
+    // Requires a vacant spelling and a target in the file's analysis.
+    func PackageAlias(self, file: SourceFile, target: SemanticPackage, name: Sym)
+    pub func get_hash(self) -> u64
+    pub func key_equals(self, key: Sym) -> bool
+}
+relation relations.HashIndex<SourceFile:aliases, PackageAlias:file, Sym> owns
+relation relations.DoublyLinkedList<SemanticPackage:incoming_aliases, PackageAlias:target> owns
 
 // Analysis owns every scope; the lexical relation is navigation, not a second
 // registry or ownership chain. Supply the function for a parameter scope or the
@@ -134,6 +166,7 @@ relation relations.OneToOne<Compilation:analysis, SemanticAnalysis:compilation> 
 relation relations.LinkedList<SemanticAnalysis:scopes, SemanticScope:analysis> owns
 // Scopes owns lifetime; this distinct role identifies the global namespace.
 relation relations.OneToOne<SemanticAnalysis:global_scope, SemanticScope:global_analysis> refs
+relation relations.OneToOne<SemanticAnalysis:entry, SemanticSymbol:entry_analysis> refs
 relation relations.OneToOne<SemanticAnalysis:diagnostic_source, SourceFile:diagnostic_analysis> refs
 // The scope index owns parameter symbols. This ordered view preserves argument
 // position without duplicating symbols or relying on hash iteration order.
@@ -154,12 +187,14 @@ relation relations.OneToOne<SemanticSymbol:finalizer, SemanticSymbol:finalizer_o
 // Analysis owns the scope. This membership retains its counted block; the
 // structural block-to-scope backlink does not retain the ordinary scope.
 relation relations.OneToOne<SemanticScope:block, SyntaxNode:block_scope> refs
-relation relations.OneToOne<SemanticSymbol:declaration, SyntaxNode:declared_symbol> refs
+relation relations.TailLinked<SemanticSymbol:declaration, SyntaxNode:declared_symbol> refs
 // A qualified implementation supplies syntax, never a second callable.
 relation relations.OneToOne<SemanticSymbol:implementation, SyntaxNode:implemented_symbol> refs
 // Resolve the nearest function, including a separately implemented method.
 func semantic_statement_function(statement: SyntaxNode) -> SemanticSymbol?
 func semantic_body(function: SemanticSymbol) -> SyntaxNode?
+func semantic_body_source(function: SemanticSymbol) -> SourceFile
+func semantic_site_source(fallback: SourceFile, node: SyntaxNode) -> SourceFile
 relation relations.OneToOne<SyntaxNode:binding, IdentifierBinding:identifier> owns
 relation relations.LinkedList<SemanticSymbol:uses, IdentifierBinding:symbol> owns
 
@@ -168,7 +203,7 @@ relation relations.LinkedList<SemanticSymbol:uses, IdentifierBinding:symbol> own
 func scope_lookup(scope: SemanticScope, name: Sym) -> SemanticSymbol?
 // Source lookup excludes locals until their complete initializer has ended.
 // A visible symbol with unknown type still prevents fallback to an outer name.
-func scope_lookup_at(scope: SemanticScope, name: Sym, offset: u64) -> SemanticSymbol?
+func scope_lookup_at(source: SourceFile?, scope: SemanticScope, name: Sym, offset: u64) -> SemanticSymbol?
 // Accepted identifiers already have NFC spelling. Intern the source span once
 // at the caller's name-resolution boundary, then pass the permanent key.
 func semantic_name(source: SourceFile, node: SyntaxNode) -> Sym
