@@ -165,10 +165,28 @@ func example() {
 }
 ```
 
-`var` on a parameter requires a writable slot of exactly the declared type.
-The caller just names the slot. `const` permits reading but not writing through
-that parameter. A scalar argument is still a snapshot; an aggregate parameter
-still borrows. Calls evaluate arguments once, left to right.
+For a scalar like `i32`, a plain parameter takes a snapshot. Use `var` to
+write back to the caller’s slot. The caller writes `increment(n)` either way.
+
+**A plain array parameter already borrows writable storage.** Adding `var`
+requires the caller to supply an existing writable slot of exactly the declared
+type. It doesn't give the function any extra write permissions.
+
+| Array parameter | `items: [i32]` | `var items: [i32]` | `const items: [i32]` |
+| --- | --- | --- | --- |
+| Read an element | Yes | Yes | Yes |
+| Modify an element | Yes | Yes | No |
+| Append an element | Yes | Yes | No |
+| Replace the whole array with `items = [7]` | Yes | Yes | No |
+| Accept existing writable storage | Yes | Yes | Yes |
+| Accept read-only storage | No | No | Yes |
+| Accept a temporary such as `[1]` or `copy a` | Yes | No | Yes |
+
+With `process(a)`, both writable forms change the caller’s array. With
+`process(copy a)`, a plain parameter works on an independent temporary.
+Choose `var` for an output buffer like `file.read(buffer)`: filling a
+throwaway copy would lose the result. Choose `const` when you only read.
+Calls evaluate arguments once, left to right.
 
 For a counted class handle passed by value, including `self`, the caller
 keeps the evaluated object alive through the call. The callee borrows it.
@@ -363,6 +381,12 @@ That `relation` declaration does a lot:
 - It gives every `Group` an `items` list and every `Item` a `group` back-reference.
 - The `owns` keyword means the Group is responsible for destroying its Items.
 - Generated teardown handles detachment and destruction automatically.
+
+Read `Group:items` as “on a Group, use the role `items`.” In
+`group.items.append(item)`, **`group` is `self`** and `item` is the child
+argument. In `item.group.get_parent()`, **`item` is `self`** and `group`
+is the child-side role. The middle word selects the relationship; it isn't
+a separate collection object. Use the parent role to add or remove a child.
 
 **Let relationships manage object lifetimes.** Generated teardown removes
 memberships, destroys owned children, and cleans up fields. A `final` function
@@ -656,7 +680,6 @@ operations, but not built-in hashing or ordering capabilities.
 
 These examples use revised Lyric. For `file.read(buffer)`, the declaration
 `var bytes: [u8]` tells you that the method can write into the caller’s buffer.
-The older bootstrap library spells that call `file.read(ref buffer)`.
 
 Everything below is imported from the `std` package family. The root `std`
 declarations (`Result`, `Status`, `StatusCode`, `Sym`, capabilities) are

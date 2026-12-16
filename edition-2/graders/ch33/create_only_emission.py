@@ -51,16 +51,21 @@ def main():
                     # Select the actual class runtime stem, not a fixture-specific ID.
                     allocation_lines = [
                         line for line in emitted.stdout.splitlines()
-                        if source.name.encode() in line and b'_allocate(' in line
+                        if source.name.encode() in line and b'_new(' in line
                     ]
-                    stems = re.findall(rb'\b(ly_\w+)_allocate\(', b'\n'.join(allocation_lines))
+                    stems = re.findall(rb'\b(ly_c\d+)_new\(', b'\n'.join(allocation_lines))
                     assert stems, 'no fixture class allocator found'
                     stem = set(stems)
                     assert len(stem) == 1, stem
                     name = next(iter(stem))
-                    for suffix in (b'_destroy', b'_destroy_body', b'_retain', b'_release'):
-                        present = re.search(rb'\b' + re.escape(name + suffix) + rb'\(', emitted.stdout) is not None
-                        assert present == (policy == 'value'), (suffix, present)
+                    # Native release calls f<ID> directly outside debug mode.
+                    counted = policy == 'value'
+                    helpers = [(name + b'_destroy', counted and '--debug' in flags),
+                               (b'f' + name[4:], counted),
+                               (name + b'_retain', counted), (name + b'_release', counted)]
+                    for helper, expected in helpers:
+                        present = re.search(rb'\b' + re.escape(helper) + rb'\(', emitted.stdout) is not None
+                        assert present == expected, (helper, present)
                     c_source = root / (label + '.c')
                     c_source.write_bytes(emitted.stdout)
                     for optimization in ('-O0', '-O2'):

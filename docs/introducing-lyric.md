@@ -466,8 +466,8 @@ Integer overflow is checked in safe code. When you *want* wrapping, Lyric gives
 you explicit operators: `!+`, `!-`, `!*`. Suffix your literals when types
 are ambiguous: `0u64`, `1.0f32`.
 
-`assert(condition)` takes exactly one argument. `print` and `println` take bytes;
-use interpolation (covered below) for other types. Add `pub` to make a
+`assert(condition)` takes exactly one argument. `print` displays a value;
+`println` adds a newline. Use interpolation for labels and padding. Add `pub` to make a
 declaration public. `if` can produce a value:
 `let sign = if negative { -1 } else { 1 }`.
 
@@ -499,10 +499,28 @@ func example() {
 }
 ```
 
-`var` on a parameter requires a writable slot of exactly the declared type.
-The caller just names the slot. `const` permits reading but not writing through
-that parameter. A scalar argument is still a snapshot; an aggregate parameter
-still borrows. Calls evaluate arguments once, left to right.
+For a scalar like `i32`, a plain parameter takes a snapshot. Use `var` to
+write back to the caller’s slot. The caller writes `increment(n)` either way.
+
+**A plain array parameter already borrows writable storage.** Adding `var`
+requires the caller to supply an existing writable slot of exactly the declared
+type. It doesn't give the function any extra write permissions.
+
+| Array parameter | `items: [i32]` | `var items: [i32]` | `const items: [i32]` |
+| --- | --- | --- | --- |
+| Read an element | Yes | Yes | Yes |
+| Modify an element | Yes | Yes | No |
+| Append an element | Yes | Yes | No |
+| Replace the whole array with `items = [7]` | Yes | Yes | No |
+| Accept existing writable storage | Yes | Yes | Yes |
+| Accept read-only storage | No | No | Yes |
+| Accept a temporary such as `[1]` or `copy a` | Yes | No | Yes |
+
+With `process(a)`, both writable forms change the caller’s array. With
+`process(copy a)`, a plain parameter works on an independent temporary.
+Choose `var` for an output buffer like `file.read(buffer)`: filling a
+throwaway copy would lose the result. Choose `const` when you only read.
+Calls evaluate arguments once, left to right.
 
 For a counted class handle passed by value, including `self`, the caller
 keeps the evaluated object alive through the call. The callee borrows it.
@@ -595,7 +613,7 @@ second block for a simple post-test loop. Lyric reserves `break` and `continue`
 but has neither statement. Use `if` to filter work or return a search result
 from a helper.
 
-A plain `for` copies each element into an immutable binding. `for ref` aliases
+On arrays, a plain `for` copies each element into an immutable binding. `for ref` aliases
 the actual slots, so you can mutate in place. (There's no `for const ref`.)
 Don't resize or replace the array's backing while you're iterating over it.
 Use manual indexing when each iteration needs to reacquire storage after
@@ -698,6 +716,12 @@ That `relation` declaration does a lot:
 - The `owns` keyword means the Group is responsible for destroying its Items.
 - Generated teardown handles detachment and destruction automatically.
 
+Read `Group:items` as “on a Group, use the role `items`.” In
+`group.items.append(item)`, **`group` is `self`** and `item` is the child
+argument. In `item.group.get_parent()`, **`item` is `self`** and `group`
+is the child-side role. The middle word selects the relationship; it isn't
+a separate collection object. Use the parent role to add or remove a child.
+
 **Let relationships manage object lifetimes.** Generated teardown removes
 memberships, destroys owned children, and cleans up fields. A `final` function
 runs *before* teardown. Use it for external cleanup, like closing a file.
@@ -769,6 +793,19 @@ Inside the relationship, structural links (including parent backlinks) and
 scalar participant parameters and locals borrow. Relationship authors must
 not use a borrowed child after its last reference is released.
 
+### Visiting children
+
+Write `for item in group.items() { inspect(item) }`. The role `items` comes
+from `Group:items`, not from the list implementation. This is shorthand for
+`group.items.each()`; without a label use `group.each()`.
+
+Unlike a copied array element, the visit **borrows** the child. You can change
+ordinary data through it. The visit adds no reference count. Keep membership
+stable: a linked traversal reads `next` **after** your body. The checker rejects
+possible destruction of any instance of the child class during a visit, even
+through a helper, even in another group. For deletion, reacquire a child from
+the surviving parent on each pass instead.
+
 ### Relationship Families
 
 Each family gives participants different navigation and storage characteristics:
@@ -827,11 +864,23 @@ compares `Sym` identities. No rehashing, no spelling-byte comparison on lookup.
 This is a natural relationship, not an auxiliary object imitating a dictionary.
 Avoiding local maps does **not** mean replacing indexes with linear scans.
 
+**Temporary handle stacks are different from persistent object links.** A bounded,
+non-destructive pass may use an array of ordinary object handles as algorithmic
+scratch when the objects' owner remains alive throughout the pass. Creating more
+objects of that type does not itself destroy existing handles. No operation in
+the call chain may destroy those objects, including implicit parent teardown or
+failure cleanup. Clear the stack before retiring its objects. Keep the buffer in
+the pass context rather than process-global state; reset its logical length between
+uses while reusing capacity where useful. Do not keep a borrow into an array slot
+across a push or resize that can relocate its storage. This exception is not a
+substitute for maintained persistent relationships or a translation of sets/maps.
+
 Rule of thumb — three cases: a fact about an object belongs on that object; a
 parent/child relationship needing keyed lookup uses `HashIndex`; a standalone
 hash table needs a demonstrated reason. Indexes must compare complete keys
 despite collisions. Byte buffers and value arrays are fine; unmanaged
-collections of object handles are not.
+collections of object handles are not suitable persistent relationships. The
+bounded temporary-stack case above has a different, explicitly limited lifetime.
 
 ### Algorithm State as Temporary Class Extensions
 
@@ -965,7 +1014,6 @@ operations, but not built-in hashing or ordering capabilities.
 
 These examples use revised Lyric. For `file.read(buffer)`, the declaration
 `var bytes: [u8]` tells you that the method can write into the caller’s buffer.
-The older bootstrap library spells that call `file.read(ref buffer)`.
 
 Everything below is imported from the `std` package family. The root `std`
 declarations (`Result`, `Status`, `StatusCode`, `Sym`, capabilities) are
@@ -1143,7 +1191,26 @@ println(f"hex={42u32:08x}")
 println(f"value={1.25f64:.3f}")
 ```
 
-Interpolated strings build an owned byte array. Fields format left to right.
+`print`, `println`, `to_string` and a default interpolation field use the
+same display. The destination does not choose the argument's type:
+
+```lyric
+println([65, 66])                 // [65, 66]
+println([65u8, 66u8])             // AB
+println((42, true, "hello"))      // (42, true, "hello")
+println(Result<i32>.Ok(42))       // Result.Ok(42)
+```
+
+Top-level bytes go out unchanged. Inside values they're quoted, with `\"`,
+`\\` and uppercase escapes like `\x00` and `\xFF`. A record prints as
+`Point { x: 10, y: 20 }` in declaration order. A class shows its logical
+fields too, including private relationship links. A link shows just the
+class name or `null`: `Node { next: Node }`, not the rest of the list.
+Don't print a whole object if some of its fields are confidential.
+
+Interpolation captures all fields once from left to right **before** converting
+those snapshots into an owned byte array. Edition 2 adds general display in
+Chapter 23; float display, even inside composites, follows in Chapter 29.
 
 | Presentation | Meaning |
 | --- | --- |
@@ -1228,10 +1295,11 @@ variadics, callbacks, or `long double`.
 ## Safe Mode and What's Deliberately Missing
 
 Lyric defaults to safe mode with checked arithmetic, bounds checking, and
-assertion evaluation. `unsafe` removes those dynamic checks — including
-**assertion evaluation and its side effects**. It doesn't waive typing, static
-lifetime rules, or mandatory allocation-integrity checks. Don't put required
-work inside assertions.
+assertion failure reporting. Both modes evaluate assertion conditions once,
+including their side effects. `unsafe` suppresses failure on false, not typing,
+static lifetime rules or mandatory allocation-integrity checks. The older
+bootstrap still skips unsafe assertion arguments; keep required compiler work
+outside assertions when building with it.
 
 And here's what Lyric deliberately doesn't have:
 
@@ -1240,7 +1308,7 @@ And here's what Lyric deliberately doesn't have:
 - Async or concurrency primitives
 - General slice syntax
 - Fallible constructors
-- Method generators
+- General method generators (relationship parents can yield their children)
 - Ordered hash collections
 
 These aren't oversights — they're boundaries. Consult the assigned chapter

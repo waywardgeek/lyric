@@ -94,7 +94,7 @@ create_only class Name {
         table.item.insert(self)
     }
 }
-impl relations.OneToOne<Table:item, Name:table> refs
+relation relations.OneToOne<Table:item, Name:table> refs
 func main() {
     let table=Table()
     let name=Name(table,7)
@@ -111,7 +111,7 @@ class Item {
     func Item(self, table:Table) { table.item.insert(self) }
     final func finish(self) { print("drop") }
 }
-impl relations.OneToOne<Table:item, Item:table> owns
+relation relations.OneToOne<Table:item, Item:table> owns
 func main() {
     let table=Table()
     let item=Item(table)
@@ -126,7 +126,7 @@ NEGATIVE.extend([
 alias std.relations as relations
 class Table { func Table(self) {} }
 create_only class Name { func Name(self) {} }
-impl relations.OneToOne<Table:item, Name:table> owns
+relation relations.OneToOne<Table:item, Name:table> owns
 func main() {}
 """, 'LYC304'),
     ('create-only-mixed-policy', 'value create_only class Name {}\nfunc main() {}', 'LYC201'),
@@ -137,12 +137,13 @@ func main() { let name=Name<i32>(7); name.destroy() }
 """, 'LYC304'),
     # Permanent identity does not stabilize movable SoA field backing.
     ('create-only-interior-borrow-growth', """
-create_only class Name { code:i32; func Name(self,code:i32) { self.code=code } }
+struct Code { number:i32 }
+create_only class Name { code:Code; func Name(self,code:i32) { self.code=Code { number:code } } }
 func main() {
     let name=Name(7)
-    let code=ref name.code
+    let code=name.code
     let next=Name(8)
-    print(f"{code}")
+    print(f"{code.number}")
 }
 """, 'LYC326'),
 ])
