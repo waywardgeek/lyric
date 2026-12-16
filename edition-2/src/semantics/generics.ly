@@ -471,6 +471,7 @@ func semantic_instance_symbol(analysis: SemanticAnalysis, source: SourceFile, sc
                 let expanded = semantic_expand_nominals(analysis, instance)
                 analysis.expanding_nominals = false
                 expanded?
+                semantic_discover_relations(analysis, instance)?
             }
         }
     } else if template.kind is SymbolKind.EnumTemplate && !(callee.kind is SyntaxKind.TypeApplication) {
@@ -525,7 +526,7 @@ func semantic_match_shape(source: SourceFile, scope: SemanticScope,
                 binder!.semantic_type = value
             }
         } else if node.kind is SyntaxKind.TypeApplication {
-            if !(value.kind is ScalarKind.Enum) {
+            if value.class_symbol.get_child() == null {
                 return false
             }
             let instance = value.class_symbol.get_child()!.specialization.get_parent()

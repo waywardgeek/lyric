@@ -1,4 +1,4 @@
-# Chapter 32 public grader contract
+# Chapter 33 public grader contract (retained ch32 directory)
 
 All cases in these five Python files are **retained**. Their literal case names
 are stable identifiers; there are no chapter-only checks. Python is outside the
@@ -20,20 +20,14 @@ public. Do not modify graders to accommodate an implementation defect.
   copied key enumeration, constant-hash keys, normal finalizer effects, private
   key and private capability method refusals, unsupported float keys.
 
-Run from the repository root. Use the existing .NET 10 SDK and native C compiler (`clang` by default, or `CC`); do not
-install or download dependencies silently. The SDK and implementation DLL are
-**two separate positional arguments**. A supplied compiler must have its runtime
-and standard library beside it in the normal CLI layout. To test this reference,
-build locally first so library sources are copied beside the DLL:
+From Edition 2 set `COMPILER` to the absolute native executable with its
+adjacent library. The two positional arguments are launcher and executable:
 
 ```sh
 set -eu
-DOTNET=/Users/bill/.local/share/ensemble-dotnet10/dotnet
-DOTNET_GENERATE_ASPNET_CERTIFICATE=false "$DOTNET" build compiler/Lyric.csproj \
-  -c Release --no-restore --nologo --tl:off
-DLL=compiler/bin/Release/net10.0/Lyric.dll
+: "${COMPILER:?provide the native compiler path}"
 for grader in relationship_parameters generic_implementations array_defaults hash_index dict; do
-    python3 "graders/ch32/$grader.py" "$DOTNET" "$DLL"
+    python3 "graders/ch32/$grader.py" /usr/bin/env "$COMPILER"
 done
 ```
 
@@ -55,7 +49,7 @@ calls are used.
 ## Earlier regressions and evidence limits
 
 The cross-module inheritance privacy correction also extends retained
-`graders/ch31/visibility.py`; run it with the same SDK and DLL arguments. During
+`graders/ch31/visibility.py`; run it with the same launcher and executable. During
 construction, selected Chapter 30 ArrayList/OneToOne/list executions and Chapter
 31 structural/inherited/annotation executions were replayed. These selections
 are bounded evidence, not a replacement for the full retained suite.
@@ -70,24 +64,18 @@ records the actual runs and failures separately from this public contract.
 
 ## Retained argument-dependency model check
 
-`argument_model.py` additionally checks two real compiler-model observations:
-refusing type-side detachment from a live instance without mutation, and retiring
-the instance when its canonical type dependency is destroyed. These are separate
-from the 24 program execution cases and 20 compile refusals above.
-
-Run from the candidate repository root:
+From Edition 2, with `DOTNET` set to the operation-first fast launcher and
+`LYRIC_BOOTSTRAP` to the pinned bootstrap DLL, run for each compiler build:
 
 ```sh
-python3 graders/ch32/argument_model.py "$DOTNET" .
+for OPT in 0 2; do OPT=$OPT python3 graders/ch32/argument_model.py .; done
 ```
 
-Unlike the program graders, its second argument is a **candidate source root**, not
-a DLL. It compiles those compiler sources with a small test-only C# observation
-adapter; Python parses stdout as JSON and compares the resulting object to the
-expected two-key Boolean map. JSON whitespace and key order are not compared;
-extra keys or non-JSON output fail. Build and observer must exit
-zero; observer stderr must be empty and both named observations must be true.
-Package sources are cleared for the temporary offline build (180-second bound);
-the observer has a 60-second bound. The adapter reads actual private model state
-through partial members, without replacing construction or destruction. It does
-not establish general leak freedom or experimentally cover construction rollback.
+The argument is a candidate source root. The Chapter 16 builder substitutes
+`argument_probe.ly` for the entry point, builds the real compiler model (180 s),
+and runs it (60 s). Both require exit zero and empty stderr. Python checks the
+exact two named JSON Booleans, independently of the 24 executions and 20 refusals.
+The first checks refusal of live type-side detach without mutation. In place of
+Edition 1's destruction of a canonical type, two analyses share permanent `i32`.
+Retiring the older one must leave only the newer application's argument linked;
+retiring both must leave none. This is not a construction rollback or leak test.

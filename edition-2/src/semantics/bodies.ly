@@ -1376,33 +1376,46 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
         }
         current_source = source.sources.get_next()
     }
-    var active = analysis.applications.get_first()
-    while active != null {
-        let application = active!
-        var entry = application.contributions.get_first()
-        while entry != null {
-            let method = entry!
-            if method.kind is SymbolKind.Function {
-                semantic_function_body(analysis, method.declaring_source.get_parent()!, method.declaration.get_first()!)?
-            }
-            entry = method.application.get_next()
+    // Either kind of body can discover more of the other kind. Recheck
+    // the last processed links, not the entire lists, after each drain.
+    var last_application: MultiClassInstantiation? = null
+    var last_instance: GenericSpecialization? = null
+    do {
+        var active = analysis.applications.get_first()
+        if last_application != null {
+            active = last_application!.analysis.get_next()
         }
-        active = application.analysis.get_next()
-    }
-    // Checking the tail may append work. Advance only after the body returns.
-    var pending = analysis.instances.get_first()
-    while pending != null {
-        let instance = pending!
-        let concrete = instance.declaration.get_child()!
-        if concrete.kind is SymbolKind.Function {
-            semantic_function_body(analysis, concrete.declaring_source.get_parent()!, concrete.declaration.get_first()!)?
-        } else if concrete.kind is SymbolKind.Class || concrete.kind is SymbolKind.Struct {
-            for root in concrete.declaration() {
-                semantic_member_bodies(analysis, root)?
+        while active != null {
+            let application = active!
+            for method in application.contributions() {
+                if method.kind is SymbolKind.Function {
+                    let file = method.declaring_source.get_parent()!
+                    let declaration = method.declaration.get_first()!
+                    semantic_signature(analysis, file, declaration)?
+                    semantic_function_body(analysis, file, declaration)?
+                }
             }
+            last_application = application
+            active = application.analysis.get_next()
         }
-        pending = instance.discovery.get_next()
-    }
+        var pending = analysis.instances.get_first()
+        if last_instance != null {
+            pending = last_instance!.discovery.get_next()
+        }
+        while pending != null {
+            let instance = pending!
+            let concrete = instance.declaration.get_child()!
+            if concrete.kind is SymbolKind.Function {
+                semantic_function_body(analysis, concrete.declaring_source.get_parent()!, concrete.declaration.get_first()!)?
+            } else if concrete.kind is SymbolKind.Class || concrete.kind is SymbolKind.Struct {
+                for root in concrete.declaration() {
+                    semantic_member_bodies(analysis, root)?
+                }
+            }
+            last_instance = instance
+            pending = instance.discovery.get_next()
+        }
+    } while analysis.applications.get_last() != last_application
     semantic_instance_layouts(analysis)?
     // Only now do we have every use and its resolved callee. Follow the
     // field's reverse links instead of revisiting every expression.

@@ -1018,13 +1018,45 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
     return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, node))
 }
 
+// A library cannot import its future clients. Only their exported operations
+// on actual type arguments become available, never their package names.
+func semantic_bound_method(scope: SemanticScope, method: SemanticSymbol) -> bool {
+    let lexical = semantic_enclosing_function(scope)
+    if lexical == null || !semantic_exported(method) {
+        return false
+    }
+    let target = method.scope.get_parent()!.class_owner.get_parent()!.semantic_type!
+    let caller = semantic_authority(lexical!)
+    let application = caller.application.get_parent()
+    if application != null {
+        for argument in application!.arguments() {
+            if argument.argument_type.get_parent() == target {
+                return true
+            }
+        }
+        return false
+    }
+    let owner = caller.scope.get_parent()!.class_owner.get_parent()
+    if owner != null {
+        let instance = owner!.specialization.get_parent()
+        if instance != null {
+            for argument in instance!.arguments {
+                if argument == target {
+                    return true
+                }
+            }
+        }
+    }
+    return false
+}
+
 // A contribution shares its application with the other roles, not the
 // privileges of the concrete class that happens to store its members.
 func semantic_method_access(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, callee: SyntaxNode, method: SemanticSymbol) -> Result<unit> {
     let declaration = method.declaration.get_first()
     if (declaration != null && method.scope.get_parent()!.class_owner.get_parent() != null &&
-        !semantic_accessible(source, method)) {
+        !semantic_accessible(source, method) && !semantic_bound_method(scope, method)) {
         return Result<unit>.Err(semantic_error(analysis, source, semantic_position(source, callee),
             301u32, "Unavailable method."))
     }

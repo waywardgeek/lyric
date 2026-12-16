@@ -90,7 +90,7 @@ class Graph {
 class Node {
     func Node(self, graph: Graph) { graph.slot.insert(self) }
 }
-impl KeyedSlot<Graph:slot, Node:owner, i32> owns
+relation KeyedSlot<Graph:slot, Node:owner, i32> owns
 func main() {
     var graph = Graph()
     var node = Node(graph)
@@ -147,9 +147,9 @@ NEGATIVE_CASES = [
     (
         "relationship-duplicate-implementation-still-rejected",
         CONTRACT + PROGRAM.replace(
-            "impl KeyedSlot<Graph:slot, Node:owner, i32> owns",
-            "impl KeyedSlot<Graph:slot, Node:owner, i32> owns\n"
-            "impl KeyedSlot<Graph:slot, Node:owner, i32> owns",
+            "relation KeyedSlot<Graph:slot, Node:owner, i32> owns",
+            "relation KeyedSlot<Graph:slot, Node:owner, i32> owns\n"
+            "relation KeyedSlot<Graph:slot, Node:owner, i32> owns",
         ),
         "LYC302",
     ),

@@ -15,6 +15,7 @@ class SemanticAnalysis {
     unevaluated: bool
     // Only the active member walk can finish nominal requests appended at its tail.
     expanding_nominals: bool
+    relation_discovery: RelationDiscovery
     next_loop_write: u64
     // Requires no attached analysis. Attaches this fresh run, then clears
     // accepted facts on surviving syntax; the caller destroys the old run first.

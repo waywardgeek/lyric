@@ -946,7 +946,7 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
     // must not consume an unchecked result while the body waits in the queue.
     if instance != null {
         let template = instance!.template.get_parent()!
-        semantic_constraints(analysis, source, inputs, template)?
+        semantic_constraints(analysis, source, inputs, template.declaration.get_first()!)?
         let implementation = template.implementation.get_child()
         if implementation != null {
             let file = semantic_body_source(template)
@@ -1680,6 +1680,10 @@ func semantic_accessible(source: SourceFile, symbol: SemanticSymbol) -> bool {
     if owner.logical_package.get_parent() == source.logical_package.get_parent() {
         return true
     }
+    return semantic_exported(symbol)
+}
+
+func semantic_exported(symbol: SemanticSymbol) -> bool {
     let last = symbol.declaration.get_first()!.children.get_last()
     return last != null && last!.kind is SyntaxKind.Visibility
 }
@@ -1792,7 +1796,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
         let file = source!
         for node in file.syntax_root.get_child()!.children() {
             if node.kind is SyntaxKind.Impl {
-                semantic_bind_interface(analysis, file, node)?
+                semantic_relation(analysis, file, node)?
             } else if node.kind is SyntaxKind.Constant {
                 semantic_global_type(analysis, node.declared_symbol.get_parent()!)?
             } else if node.kind is SyntaxKind.Global {
@@ -1811,6 +1815,8 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
         }
         source = file.sources.get_next()
     }
+    analysis.relation_discovery = RelationDiscovery.Ready
+    semantic_discover_relations(analysis, analysis.instances.get_first())?
     semantic_layouts(analysis)?
     source = compilation.source_files.get_first()
     while source != null {

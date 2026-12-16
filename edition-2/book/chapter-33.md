@@ -4,7 +4,7 @@
 
 `MultiClassArgument` binds one declaration-position argument to its canonical
 `SemanticType`. The relationship instance owns the binding; the type retains a
-reverse dependency so retirement cannot leave an instance using a destroyed type.
+reverse dependency so a surviving type can identify exactly its live uses.
 Arguments include both class participants and ordinary types such as the key.
 `ParticipantBinding` remains the existing, separate endpoint model: a key type is
 not an extra parent or child and must not receive relationship-private privileges.
@@ -65,21 +65,23 @@ still apply; do not use a blanket struct prohibition as a substitute for them.
 
 Keep an ordered binding for every argument, including the endpoints. Canonical
 argument identities participate in instance matching and lifetime dependencies.
-Maintain the type's reverse dependency and the instance's owning list together,
-with rollback on failed attachment. Destroying a binding retires its live instance;
-instance retirement drains bindings and contributions without repeated destruction.
-A depended-on type is not an unused unlinked type.
+In Edition 2 canonical types are permanent. Applications are not. Append a
+`MultiClassArgument` to its application's owning `arguments` list and link it
+into its type's nonowning `dependencies`. A private splice maintains both
+neighbors and clears the child's links. Public `try_remove` must first refuse a
+wrong parent or a child still attached to its instance, without changing either
+end. A detached construction can roll back; generated child teardown calls the
+private splice directly. A general-purpose list would expose unconditional
+removal. Doubly linked dependencies avoid scanning newer analyses' uses when
+retiring an older one.
 
-Guard type-side removal before changing either endpoint. A published binding
-cannot detach while its instance is live: refusal leaves its type backlink, the
-type's dependency collection, and the instance's owning collection unchanged.
-Permit removal during attachment rollback before the binding has an instance,
-or after both the instance and binding have entered retirement. This distinction
-preserves rollback without permitting a live relationship to lose a dependency.
-
-Do not change `ParticipantBinding.Position` into a syntax index. Translate a
-compressed participant position through `ParticipantParameterIndex` when reading
-a declaration parameter. Ordinary arguments cannot have endpoint labels or class
+Keep endpoint order separate from argument order. For `K, parent P, child C`,
+argument zero is K but endpoint zero is P. Link each participant argument to
+its `ParticipantBinding`; ordinary arguments have no such link. Compare every
+canonical argument in key order and read the label through that optional link.
+Comparing endpoints alone would disagree with the hash. Inspect all parameter
+markers rather than assuming the first parameter determines the policy.
+Ordinary arguments cannot have endpoint labels or class
 contributions and do not receive participant views. Preserve existing all-class
 interfaces when no explicit roles distinguish ordinary arguments.
 
@@ -98,15 +100,33 @@ either endpoint and is rejected in this increment. Match nominal patterns by
 canonical template identity and recursively match arguments. Repeated occurrences
 must infer the same type. A nonmatching endpoint is not a compiler error.
 
-Use a checker-local discovery queue, not a persistent second template registry.
-Publish a canonical nominal identity before recursive discovery, finish its
-ordinary members, then enqueue it. Drain earlier discoveries once declarations
-are available, and enqueue later specializations too. A re-entry guard allows
-binding one endpoint to discover the other without recursively duplicating the
-same relationship. Resolve substitutions in a temporary declaration-parented
-scope, then send the concrete arguments through the normal relationship binder.
-Persistent contributed scopes belong to the admitted instance, not that temporary
-scope. Destroy temporary scopes on rejection as well as success.
+In `semantic_relation`, register each endpoint pattern on the class template it
+names. Resolve fixed leaves now: `Pair<T,bool>` must not match `Pair<i32,i32>`.
+Binders stay open. During `semantic_match_shape` a repeated variable must agree
+with its first occurrence. A mismatch skips this pattern, not the whole class.
+
+Use the growing list of specializations as the queue. While collecting declarations,
+finish ordinary members but defer relationships. Once ready, start at the oldest
+specialization; later drains start at the newly discovered one. While draining,
+requesting the partner expands its ordinary members immediately, but leaves its
+relationship work for the same walk. Read the successor **after** binding.
+Unlike the C# walk at `9bcdfcf`, this visits only patterns on the concrete
+class's template, not every relation in the program. It still allocates a scope
+per candidate. This is a cost argument, not a timing result.
+
+Parent that scope lexically under the declaring package, but attach it to the
+requesting specialization for depth accounting. Otherwise each new partner
+could start a fresh depth budget. Resolve concrete arguments on a fresh syntax
+copy so one match's bindings cannot stick to the next. Keep the original node
+as the source identity. Destroy the substitution scope on either outcome;
+contributed scopes must not depend on it.
+
+A child first mentioned in a signature worked when eight body-first programs
+crashed. The late contributions had missed the signature pass. Require a
+checked signature before checking a contributed body. Both a specialization
+and a contribution can create more work of the other kind. Keep the last
+processed item in each list and resume at its successor until both tails have
+been reached. Do not restart at the head.
 
 Repeated discovery of the same source implementation reuses its instance; a
 second source implementation declaring the same relationship remains a duplicate.
@@ -200,8 +220,8 @@ while attached. Explicit repositioning and ordered traversal are deferred.
 `stdlib/dict.ly` supplies ordinary generic classes, not compiler-recognized Dict
 objects. Entry construction copies key and value before calling index insertion,
 then attaches the weak enumeration membership. Store the insertion Boolean and
-assert it separately: unsafe compilation may erase an assertion's condition,
-so an assertion must not perform required insertion effects.
+assert it separately. Edition 2 evaluates assertions even in unsafe mode, but
+the historical bootstrap may skip them. Insertion is required in either mode.
 
 `set` looks up the key. If present, assign `copy value` to that same entry's
 public value; ordinary assignment releases the old value and preserves entry
@@ -224,10 +244,8 @@ both. Do not weaken lifetime rules just to accommodate a cross-parent fixture.
 ## Exercises and completion
 
 Implement the compiler prerequisites, library and documented boundaries above.
-The visible graders live outside the compiler under `graders/ch32/`. The original C#
-harness imports the library beside its supplied DLL. At chapter entry, migrate
-that invocation to the Lyric candidate while preserving selection of its actual
-library assets, rather than an unrelated installed library.
+The visible graders live outside the compiler under `graders/ch32/`. Use the native compiler with its adjacent library. The retained drivers use
+`/usr/bin/env` as launcher and the absolute executable as their second argument.
 The [grader contract](../graders/ch32/README.md) lists retained cases, comparisons,
 commands and the bounded regression selection. Read it rather than treating any
 nonzero exit or crash as an expected rejection.
@@ -240,35 +258,28 @@ The development record preserves failures, corrections, and input identities.
 This is historical evidence, not an Edition 2 run; human Chapter 33 walkthrough
 acceptance and student reconstruction were not recorded at that boundary.
 
-The retained argument-dependency model check is also required. Its original
-C# adapter command below is historical; migrate the adapter at chapter entry
-while preserving observations of the real candidate model:
+Run the retained model probe from Edition 2 with the configured fast bootstrap:
 
 ```sh
-python3 graders/ch32/argument_model.py "$DOTNET" .
+for OPT in 0 2; do OPT=$OPT python3 graders/ch32/argument_model.py .; done
 ```
 
-In that original command, the second argument is the candidate source root, not
-the compiler DLL. Python
-checks observations from the real compiler model: live dependency detachment
-must refuse without changing either endpoint, and type-driven retirement must
-clear the instance's argument bindings. This is a focused lifecycle check, not a
-claim of general leak freedom. See the grader contract for its offline build and
-comparison rules.
+The original C# probe destroyed a canonical type. With permanent identities,
+test the actual retirement boundary instead. Verify refusal without mutation,
+then check the same fixture twice on one type store. Retire the older analysis
+first. Inspect the shared `i32` and the second analysis: the remaining argument
+must be the second application's third argument, not merely one surviving link.
+After both retire the type must have no dependencies. Never inspect dead objects.
+This does not test construction rollback or prove general leak freedom.
 
 ## Take it for a Spin
 
-This is the original Edition 1 walkthrough recipe, using its .NET 10 SDK and
-native C compiler. At chapter entry, migrate build and invocation to the Lyric
-candidate while retaining the program and expected observations. It uses no
-credentials or network service and does not install the compiler. Historical
-commands, from the repository root:
+From Edition 2, set `COMPILER` to the absolute native executable beside its
+`stdlib` directory. This builds a disposable client without installing anything.
 
 ```sh
 set -eu
-DOTNET=/Users/bill/.local/share/ensemble-dotnet10/dotnet
-DOTNET_GENERATE_ASPNET_CERTIFICATE=false "$DOTNET" build compiler/Lyric.csproj \
-  -c Release --no-restore --nologo --tl:off
+: "${COMPILER:?provide the native compiler path}"
 work=$(mktemp -d /tmp/lyric-ch32.XXXXXX)
 trap 'rm -rf "$work"' EXIT
 cat > "$work/main.ly" <<'LYRIC'
@@ -290,7 +301,7 @@ func main() {
     words.destroy()
 }
 LYRIC
-"$DOTNET" compiler/bin/Release/net10.0/Lyric.dll "$work/main.ly" -o "$work/demo"
+"$COMPILER" "$work/main.ly" -o "$work/demo"
 "$work/demo"
 ```
 
@@ -303,7 +314,4 @@ true 0
 ```
 
 The first line demonstrates identity-preserving update, the second demonstrates
-key-copy independence, and the third observes removal. The extracted program and
-published shell block were executed successfully during Edition 1 construction. Expected
-stdout above describes the program; the preceding SDK build also prints its build
-report. Bill's human walkthrough acceptance remains pending.
+key-copy independence, and the third observes removal. Human walkthrough acceptance is separate.

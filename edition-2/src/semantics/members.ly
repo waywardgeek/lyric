@@ -22,7 +22,7 @@ func semantic_reset_fields(owner: SemanticSymbol, entering: bool) {
         let t = field.semantic_type!
         let application = field.application.get_parent()
         let bookkeeping = (application != null && !(application!.policy is RelationshipPolicy.None) &&
-            (t.kind is Bool || semantic_numeric_scalar(t.kind)))
+            (t.kind is Bool || t.kind is Array || semantic_numeric_scalar(t.kind)))
         let initialized = (entering && (bookkeeping || semantic_managed_buffer(field) ||
             (t.kind is Nullable && semantic_managed_link(field))))
         field.definitely_assigned = initialized

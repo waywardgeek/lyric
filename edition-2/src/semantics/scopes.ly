@@ -4,6 +4,7 @@ import "common"
 func SemanticAnalysis.SemanticAnalysis(self, compilation: Compilation) {
     self.unevaluated = false
     self.expanding_nominals = false
+    self.relation_discovery = RelationDiscovery.Collecting
     self.next_loop_write = 0u64
     self.diagnostic = ParseResult {
         code: 0u32,

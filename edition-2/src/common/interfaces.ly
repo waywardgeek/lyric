@@ -2,9 +2,12 @@ package compiler
 alias std.relations as relations
 
 enum RelationshipPolicy { None; Owns; Refs; }
+// A class specialization need only consider its own endpoint patterns.
+relation relations.TailLinked<SemanticSymbol:patterns, SyntaxNode:pattern_template> refs
+enum RelationDiscovery { Collecting; Ready; Draining; }
 enum ParticipantRole { Plain; Parent; Child; }
 
-// Transient lookup values. After admission the ordered endpoints are the key.
+// Transient lookup values. After admission the ordered arguments are the key.
 struct EndpointKey {
     concrete: SemanticType
     label: Sym?
@@ -17,14 +20,97 @@ struct ApplicationKey {
 
 // The caller resolves every argument against this analysis and checks for a
 // duplicate before constructing the template and analysis co-owned instance.
+relation relations.LinkedList<SyntaxNode:admissions, MultiClassInstantiation:origin> refs
 class MultiClassInstantiation {
     policy: RelationshipPolicy
     hash_value: u64
     func MultiClassInstantiation(self, analysis: SemanticAnalysis,
-        template: SemanticSymbol, key: ApplicationKey)
+        template: SemanticSymbol, key: ApplicationKey, origin: SyntaxNode)
     pub func get_hash(self) -> u64
     pub func key_equals(self, key: ApplicationKey) -> bool
 }
+
+// The instance owns every argument, in declaration order. The permanent
+// type sees current dependencies but does not keep any analysis alive.
+class MultiClassArgument {
+    func MultiClassArgument(self, instance: MultiClassInstantiation, concrete: SemanticType)
+}
+relation relations.TailLinked<MultiClassInstantiation:arguments, MultiClassArgument:instance> owns
+// A general list would expose unconditional removal. Only a detached
+// argument may roll back. Generated teardown has its own private path.
+interface ArgumentDependencies<parent P, child C> {
+    class P {
+        first: C?
+
+        func get_first(self) -> C? {
+            return self.first
+        }
+
+        add func prepend(self, child: C) {
+            prepare {
+                assert(child.parent == null)
+            }
+            child.parent = self
+            child.next = self.first
+            if self.first != null {
+                self.first!.previous = child
+            }
+            self.first = child
+        }
+
+        func try_remove(self, child: C) -> bool {
+            if child.parent != self || child.instance.get_parent() != null {
+                return false
+            }
+            self.unlink(child)
+            return true
+        }
+
+        private remove func unlink(self, child: C) {
+            prepare {
+                assert(child.parent == self)
+            }
+            if child.previous == null {
+                self.first = child.next
+            } else {
+                child.previous!.next = child.next
+            }
+            if child.next != null {
+                child.next!.previous = child.previous
+            }
+            child.parent = null
+            child.previous = null
+            child.next = null
+        }
+
+        partial refs destroy(self) {
+            while self.first != null {
+                self.unlink(self.first!)
+            }
+        }
+    }
+    class C {
+        parent: P?
+        previous: C?
+        next: C?
+
+        func get_parent(self) -> P? {
+            return self.parent
+        }
+
+        func get_next(self) -> C? {
+            return self.next
+        }
+
+        partial refs destroy(self) {
+            if self.parent != null {
+                self.parent!.unlink(self)
+            }
+        }
+    }
+}
+relation ArgumentDependencies<SemanticType:dependencies, MultiClassArgument:argument_type> refs
+relation relations.OneToOne<MultiClassArgument:endpoint, ParticipantBinding:argument> refs
 
 // Write protection covers all contributed handle storage. Only scalar
 // participant links borrow their targets instead of owning them.
