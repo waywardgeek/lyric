@@ -177,6 +177,10 @@ func semantic_fresh_aggregate(source: SourceFile, node: SyntaxNode) -> bool {
         || plain.kind is SyntaxKind.MatchType || plain.kind is SyntaxKind.Match) {
         return true
     }
+    // Propagation secures the Ok payload as a value, not a slot in the Result.
+    if plain.kind is SyntaxKind.Postfix && semantic_text(source, plain, "?") {
+        return true
+    }
     return plain.kind is SyntaxKind.Unary && semantic_text(source, plain, "copy")
 }
 

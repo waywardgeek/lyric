@@ -105,6 +105,7 @@ func SemanticSymbol.SemanticSymbol(self, scope: SemanticScope, declaration: Synt
     self.checking_bases = false
     self.initializer_state = SignatureState.Pending
     self.counted_class = false
+    self.permanent_class = false
     self.acquisition = Acquisition.Value
     self.read_only_storage = false
     self.owns_aggregate = false

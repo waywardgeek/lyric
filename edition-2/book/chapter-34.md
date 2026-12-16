@@ -25,7 +25,7 @@ A table that merely promises to outlive its clients is not enough for ordinary d
 
 ## 1. Establish the lifetime policy before building the interner
 
-The policy belongs to the class declaration. Chapter 3 already recognizes `create_only` as an alternative to `value`, not a second combinable modifier. Put the shared `IsCreateOnlyClass()` declaration beside the existing counted-policy query and implement it from the declaration modifier. A second policy registry would duplicate an authoritative fact.
+The policy belongs to the class declaration. Chapter 3 already recognizes `create_only` as an alternative to `value`, not a second combinable modifier. Read the single header modifier when declaring the class. Keep `permanent_class` beside `counted_class` on `SemanticSymbol`, including concrete generic instances. A class is ordinary only when both flags are false; never infer ordinary lifetime from the absence of counting alone.
 
 Check all contributions to a class for agreement. Preserve the existing duplicate/contribution diagnostic contract (`LYC302`); policy misuse such as destroying a permanent object or declaring its finalizer is `LYC304`. A finalizer that silently never runs is not acceptable.
 
@@ -51,7 +51,7 @@ This increment is single-threaded. Permanence is neither synchronization nor pay
 
 Add `stdlib/sym.ly` in package `std`. Declare public create-only `Sym` with private `name:[u8]` and `hash:u64`. Its constructor is not public. It takes the table and text, copies the text, computes the cached hash, then establishes its own `refs` membership through the table's index.
 
-Initialize the payload before publishing the relationship. Evaluate `try_insert` into a local before asserting its success: unsafe execution can erase assertions, including argument effects. The insertion must not disappear with the assertion.
+Initialize the payload before publishing the relationship. Evaluate `try_insert` into a local before asserting its success: the older bootstrap can erase argument effects in unsafe builds. Chapter 28 native unsafe builds still evaluate the argument once. The insertion must not disappear with the assertion.
 
 Expose these public operations:
 
@@ -94,6 +94,16 @@ Symbol tests exercise runtime/literal identity, independent names, empty and zer
 
 These checks do not prove universal memory safety, concurrency, OS reclamation, or a performance advantage. A prior full-suite pass on Chapter 33 is not a cumulative pass on this changed compiler. The development notes retain the focused receipts and setup failures. The original code and text reviews completed, and their justified corrections were incorporated. Human walkthrough acceptance remained deferred; no student reconstruction was performed. These are Edition 1 receipts, not verification of the Lyric implementation.
 
+### Native construction lessons
+
+A destructor is not a class inventory. Omitting permanent teardown first exposed a validator that required every class to have a destruction function. Fixing validation then exposed missing C declarations and allocators. In `ir_live_nominal`, check the permanent declaration's analysis and reciprocal type link and require **absence** of teardown. In `emission_classes`, follow each source's body owners to concrete class symbols, including specializations, once per class rather than once per header. Use this walk for field layouts, declarations and storage. Give permanent classes and unused fields labels too; clear those labels when retiring the numbering. Do not skip methods on later contributions.
+
+The retained graders exposed two ways to mistake a convenient witness for an identity. Chapter 10 inferred class IDs only from destruction functions, missing `Sym` and `SymTab`. Keep checking destruction owners, but also collect non-null `ownerClass` IDs from source methods (struct methods report null). Compare type records against these independent witnesses. All 24 malformed controls still failed. Chapter 13 looked for a globally unique `remove`. The library now supplies another one. Find the unique injected `same_child` helper, then select `append` and `remove` by its owner and their names before checking their borrowing behavior.
+
+For a literal, bind the Symbol node to the exported root-library function, not to a caller-relative namesake. Its first child is argument zero. The native effect checker sees the resulting ordinary IR call. Both `prepare` fixtures refused at the interning expression (LYC308, line 4, column 34, byte 128). Permanent identity does not make insertion pure.
+
+Compiling the compiler revealed two independent integration errors. `semantic_fresh_aggregate` must recognize postfix `?`: extracting a successful struct produces a value. Asking for the address of the propagation expression instead reached “Expected named reference”. And a direct load of the visited child already has a lifetime guarantee throughout later arguments and the call. In both call lowering and validation, match its declaration to the enclosing relationship consumer through `ir_visiting`. An extra temporary owner's release looked like possible destruction. Do not extend this exemption to field loads, saved owners or returns. The three getter controls passed after correction; the next whole-program check still reported LYC330 in generic specialization. This is not self-hosting evidence.
+
 ### Edition 2 bootstrap note — relationship visits after Chapter 23
 
 The C# bootstrap rejected even an unused parent generator with LYC306.
@@ -132,22 +142,23 @@ lifetime analysis and does not establish a native compiler self-check.
 
 Start from Chapter 33 plus the accepted allocation-guard correction. Implement the policy, library, and literal integration described above. Preserve the earlier allocation, ownership, relationship, capability, and ordinary-call contracts. Read the public fixtures and harness; do not alter expected behavior to obtain a pass.
 
-From the repository root, with an installed .NET 10 SDK, Python 3, Node, a C11 compiler (`CC`, default `clang`), and the repository's already-installed offline PEG dependency:
-
-Original Edition 1 command recipe; migrate build and invocation at chapter entry without changing the program or required observations. No Edition 2 execution is claimed here.
+Run from `edition-2` with each native compiler build (O0 and O2), its adjacent library including `sym.ly`, Python 3, a C11 compiler and Node with the existing offline PEG dependency. The two launcher arguments let the original harness run a native executable without a DLL. The grammar comes from the parent tree, the lexer from the candidate.
 
 ```sh
-DOTNET=${DOTNET:-dotnet}
-"$DOTNET" build compiler/Lyric.csproj -c Release --no-restore --nologo --tl:off
-DLL="$PWD/compiler/bin/Release/net10.0/Lyric.dll"
-python3 graders/ch33/create_only.py "$DOTNET" "$DLL"
-python3 graders/ch33/interning.py "$DOTNET" "$DLL"
-python3 graders/ch33/create_only_emission.py "$DOTNET" "$DLL"
-python3 graders/ch33/symbol_layouts.py "$DOTNET" "$DLL"
-LYRIC_COMMAND="$DOTNET $DLL" node tools/peg/test.mjs graders/ch33/syntax.json
+set -eu
+: "${COMPILER:?Set COMPILER to the absolute path of the native lyric executable}"
+export LYRIC_CANDIDATE_ROOT="$(cd .. && pwd)"
+export NODE_PATH="$LYRIC_CANDIDATE_ROOT/tools/peg/node_modules"
+LYRIC_LEXER_COMMAND=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$COMPILER")
+export LYRIC_LEXER_COMMAND
+python3 graders/ch33/create_only.py /usr/bin/env "$COMPILER"
+python3 graders/ch33/interning.py /usr/bin/env "$COMPILER"
+python3 graders/ch33/create_only_emission.py /usr/bin/env "$COMPILER"
+python3 graders/ch33/symbol_layouts.py /usr/bin/env "$COMPILER"
+node tools/peg/test.mjs graders/ch33/syntax.json
 ```
 
-Every command must exit zero and every case must pass. `symbol_layouts.py` includes the default Symbol suite; `symbols.py` is also available as a faster single-layout diagnostic. The original commands supply the candidate DLL, not an installed unrelated compiler, and stage adjacent runtime and standard-library inputs. At chapter entry, migrate that invocation to the Lyric candidate while preserving selection of its actual library assets; editing `stdlib/sym.ly` without selecting the changed file does not test that change. Do not download missing prerequisites silently.
+All commands and cases must pass. `symbol_layouts.py` includes the default suite. Do not install missing prerequisites silently.
 
 These are the new required checks, not a substitute for the applicable retained suite through Chapter 33. Cumulative execution for the changed compiler is not certified by this draft. No student or broad campaign is implied by publishing the commands.
 
@@ -155,14 +166,10 @@ These are the new required checks, not a substitute for the applicable retained 
 
 This local walkthrough writes only a temporary source and executable, then removes them. It uses no credentials or network services. Interned names remain allocated for the short executable's lifetime. It does not install the compiler or alter an existing installation.
 
-Run from the repository root after the build above:
-
-Original Edition 1 command recipe; migrate build and invocation at chapter entry without changing the program or required observations. No Edition 2 execution is claimed here.
+From `edition-2`, with the same `COMPILER`:
 
 ```sh
 set -eu
-DOTNET=${DOTNET:-dotnet}
-DLL="$PWD/compiler/bin/Release/net10.0/Lyric.dll"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 cat > "$WORK/main.ly" <<'LYRIC'
@@ -183,7 +190,7 @@ func main() {
     println(f"empty is present: {present}")
 }
 LYRIC
-"$DOTNET" "$DLL" "$WORK/main.ly" -o "$WORK/demo"
+"$COMPILER" "$WORK/main.ly" -o "$WORK/demo"
 "$WORK/demo"
 ```
 

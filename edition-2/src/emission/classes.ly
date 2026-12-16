@@ -148,6 +148,9 @@ func emission_columns(var output: [u8], members: SemanticScope, reserve: bool) {
 // Only a saved handle crosses the call to the IR destruction body. Spell the
 // metadata selection again on reclamation: a hook can grow its own class.
 func emission_class_lifetime(var output: [u8], owner: SemanticSymbol, compilation: Compilation) {
+    if owner.permanent_class {
+        return
+    }
     let id = owner.output_id
     let debug = compilation.debug_mode
     let aos = compilation.class_layout is Aos

@@ -259,20 +259,14 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
     let entry = analysis.entry.get_child()!
     let program = analysis.ir.get_child()!
     // Records can embed handles; class storage can embed records.
-    var body = program.functions.get_first()
-    while body != null {
-        let item: IrFunction = body!
-        body = item.program.get_next()
-        let owner = item.declaration.get_parent()!
-        if owner.kind is Class {
-            let id = owner.output_id
-            if compilation.debug_mode {
-                append_text(output, f"typedef uint64_t ly_c{id};\n")
-            } else if compilation.class_layout is ClassLayout.Aos {
-                append_text(output, f"typedef struct ly_c{id}_record *ly_c{id};\n")
-            } else {
-                append_text(output, f"typedef uint32_t ly_c{id};\n")
-            }
+    for owner in emission_classes(program) {
+        let id = owner.output_id
+        if compilation.debug_mode {
+            append_text(output, f"typedef uint64_t ly_c{id};\n")
+        } else if compilation.class_layout is ClassLayout.Aos {
+            append_text(output, f"typedef struct ly_c{id}_record *ly_c{id};\n")
+        } else {
+            append_text(output, f"typedef uint32_t ly_c{id};\n")
         }
     }
     emission_records(program, output, shared)
@@ -290,15 +284,9 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
             append_text(output, f"static {storage} g{binding.output_id};\n")
         }
     }
-    body = program.functions.get_first()
-    while body != null {
-        let item: IrFunction = body!
-        body = item.program.get_next()
-        let owner = item.declaration.get_parent()!
-        if owner.kind is Class {
-            emission_class_storage(output, owner, compilation)
-            emission_class_lifetime(output, owner, compilation)
-        }
+    for owner in emission_classes(program) {
+        emission_class_storage(output, owner, compilation)
+        emission_class_lifetime(output, owner, compilation)
     }
     emission_record_helpers(program, output)
     var pass = 0u64

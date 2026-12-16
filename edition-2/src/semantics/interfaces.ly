@@ -613,7 +613,8 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
     var position = 0u64
     for part in key.parts {
         if (policy is RelationshipPolicy.Owns && semantic_participant_role(role!) is ParticipantRole.Child &&
-            part.concrete.class_symbol.get_child()!.counted_class) {
+            (part.concrete.class_symbol.get_child()!.counted_class ||
+                part.concrete.class_symbol.get_child()!.permanent_class)) {
             return Result<unit>.Err(semantic_error(analysis, source, name.span.start,
                 304u32, "An owning relationship requires an ordinary child."))
         }
@@ -854,7 +855,11 @@ func MultiClassInstantiation.MultiClassInstantiation(self, analysis: SemanticAna
         let argument = MultiClassArgument(self, part.concrete)
         let kind = semantic_participant_role(role!)
         if key.policy is RelationshipPolicy.None || !(kind is ParticipantRole.Plain) {
-            let endpoint = ParticipantBinding(self, part.concrete.class_symbol.get_child()!,
+            let participant: SemanticSymbol = part.concrete.class_symbol.get_child()!
+            if key.policy is RelationshipPolicy.Owns && kind is ParticipantRole.Child {
+                assert(!participant.counted_class && !participant.permanent_class)
+            }
+            let endpoint = ParticipantBinding(self, participant,
                 part.label, kind)
             argument.endpoint.insert(endpoint)
         }

@@ -367,6 +367,14 @@ func ir_live_nominal(leaf: SemanticType, function: IrFunction) -> Result<unit> {
     }
     if leaf.kind is Class {
         let owner = leaf.class_symbol.get_child()
+        // Permanent classes have no teardown body to witness program ownership.
+        if owner != null && owner!.permanent_class {
+            if (owner!.semantic_type != leaf || owner!.ir_body.get_child() != null ||
+                !ir_same_analysis(function.program.get_parent()!, owner!)) {
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid permanent IR class"))
+            }
+            return Result<unit>.Ok(())
+        }
         if owner == null || owner!.ir_body.get_child() == null {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Detached IR class type"))
         }
@@ -907,7 +915,19 @@ func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: Semanti
     return false
 }
 
-func ir_participant_call(caller: IrFunction, formal: SemanticSymbol) -> bool {
+func ir_participant_call(call: IrNode, formal: SemanticSymbol, argument: IrNode) -> bool {
+    // The visit already forbids destruction through later arguments and the
+    // call. Only the child itself has this protection, not a projected field.
+    if argument.kind is Load && argument.operands.get_count() == 1u64 {
+        let address = argument.operands.get_first()!.definition.get_parent()
+        if address != null && address!.kind is Local && address!.symbol.get_parent() != null {
+            let binding = address!.symbol.get_parent()!.declaration.get_first()
+            if binding != null && ir_visiting(call, formal.semantic_type, binding) {
+                return true
+            }
+        }
+    }
+    let caller = call.function.get_parent()!
     let target = formal.parameter_function.get_parent()!
     return (caller.declaration.get_parent()!.application.get_parent() == target.application.get_parent() &&
         semantic_participant_slot(formal, target))
@@ -948,7 +968,7 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
             return false
         }
         if (ir_counted(formal.semantic_type!) && !ir_borrowed_storage(formal) && !ir_owner(argument) &&
-            !(ir_observation(argument) && ir_participant_call(function, formal))) {
+            !(ir_observation(argument) && ir_participant_call(node, formal, argument))) {
             // Generated teardown loads self under the runtime destruction hold.
             if (!(argument.kind is Load) || (target.finalizer_owner.get_parent() == null &&
                 semantic_fragment_owner(target) == null)) {

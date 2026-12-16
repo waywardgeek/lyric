@@ -45,12 +45,12 @@ func ir_validate_program(program: IrProgram) -> Result<unit> {
             let producer = (symbol.kind is SymbolKind.Function &&
                 semantic_generator(source, symbol.declaration.get_first()!))
             let external = semantic_foreign(symbol)
-            if (producer || external) && body != null {
-                return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected generator or external IR function"))
+            if (producer || external || symbol.permanent_class) && body != null {
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected generator, external or permanent class IR body"))
             }
             if ((symbol.kind is SymbolKind.Function || symbol.kind is SymbolKind.Class ||
                 (symbol.kind is SymbolKind.Field && semantic_body(symbol) != null)) &&
-                !producer && !external && symbol.expansion.get_parent() == null &&
+                !producer && !external && !symbol.permanent_class && symbol.expansion.get_parent() == null &&
                 (body == null || body!.program.get_parent() != program)) {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing IR function"))
             }
@@ -64,7 +64,7 @@ func ir_validate_program(program: IrProgram) -> Result<unit> {
         }
         let owner = declaration!
         if owner.kind is Class {
-            if (owner.member_scope.get_child() == null || owner.semantic_type == null ||
+            if (owner.permanent_class || owner.member_scope.get_child() == null || owner.semantic_type == null ||
                 owner.nominal_type.get_parent() != owner.semantic_type) {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid destruction owner"))
             }

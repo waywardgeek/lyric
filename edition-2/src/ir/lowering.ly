@@ -33,7 +33,8 @@ func ir_declare_body(program: IrProgram, node: SyntaxNode) -> Result<unit> {
 func ir_declare_members(program: IrProgram, node: SyntaxNode) -> Result<unit> {
     // One destructor per symbol, but methods from every header.
     if (node.kind is SyntaxKind.Class &&
-        node.declared_symbol.get_parent()!.declaration.get_first() == node) {
+        node.declared_symbol.get_parent()!.declaration.get_first() == node &&
+        !node.declared_symbol.get_parent()!.permanent_class) {
         ir_declare_body(program, node)?
     }
     for part in node.children() {
@@ -1608,7 +1609,8 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
         value = empty
         return
     }
-    if ((selected.kind is Class && !(expression.kind is SyntaxKind.Name || expression.kind is SyntaxKind.Call)) ||
+    if ((selected.kind is Class && !(expression.kind is SyntaxKind.Name || expression.kind is SyntaxKind.Call ||
+        expression.kind is SyntaxKind.Symbol)) ||
         (selected.kind is Array && !(expression.kind is SyntaxKind.Array ||
         expression.kind is SyntaxKind.Call || expression.kind is SyntaxKind.Unary))) {
         return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar expression"))
@@ -1653,6 +1655,11 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
         kind = IrKind.NewStruct
         let name: SyntaxNode = argument!
         argument = name.parent.get_next()
+    } else if expression.kind is SyntaxKind.Symbol {
+        // No written callee: keep the first child as argument zero.
+        target = expression.binding.get_child()!.symbol.get_parent()!
+        kind = IrKind.Call
+        formal = target!.parameters.get_first()
     } else if expression.kind is SyntaxKind.Call {
         let callee: SyntaxNode = argument!
         let binding = callee.binding.get_child()
@@ -2553,7 +2560,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                         ir_operand(consumer, value!)?
                     } else if parameter.semantic_type != null {
                         ir_wrap(region, parameter.semantic_type!, value, owners)?
-                        if (!ir_participant_call(function, parameter)) {
+                        if (!ir_participant_call(consumer, parameter, value!)) {
                             ir_protect(region, value, owners)?
                         }
                         ir_value_input(region, consumer, value!, parameter.semantic_type!)?

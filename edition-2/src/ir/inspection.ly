@@ -182,6 +182,15 @@ func ir_label(symbol: SemanticSymbol, var last: u64, clear: bool) {
     }
 }
 
+func ir_label_fields(owner: SemanticSymbol, var last: u64, clear: bool) {
+    let members = owner.member_scope.get_child()!
+    var slot = 0u64
+    while slot < members.fields.get_length() {
+        ir_label(members.fields.get_at(slot), last, clear)
+        slot += 1u64
+    }
+}
+
 func ir_labels(program: IrProgram, clear: bool) -> u64 {
     if clear {
         ir_clear_types(program)
@@ -192,12 +201,7 @@ func ir_labels(program: IrProgram, clear: bool) -> u64 {
         ir_label(owner, last, clear)
         // Layout includes unused fields too. Give each its own spelling.
         if owner.kind is Class {
-            let members = owner.member_scope.get_child()!
-            var slot = 0u64
-            while slot < members.fields.get_length() {
-                ir_label(members.fields.get_at(slot), last, clear)
-                slot += 1u64
-            }
+            ir_label_fields(owner, last, clear)
         }
         var number = 0u64
         for node in function.nodes() {
@@ -208,6 +212,16 @@ func ir_labels(program: IrProgram, clear: bool) -> u64 {
             let symbol = node.symbol.get_parent()
             if symbol != null {
                 ir_label(symbol!, last, clear)
+            }
+        }
+    }
+    // No teardown function visits permanent classes. Include even unused fields.
+    let compilation = program.analysis.get_parent()!.compilation.get_parent()!
+    for source in compilation.source_files() {
+        for owner in source.body_owners() {
+            if owner.kind is Class && owner.permanent_class {
+                ir_label(owner, last, clear)
+                ir_label_fields(owner, last, clear)
             }
         }
     }

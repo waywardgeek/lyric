@@ -528,7 +528,7 @@ func ir_active_receiver(slot: IrNode?, value: IrNode) -> bool {
 // The consumer borrows the child even on a path that immediately returns.
 // Crossing a cloned producer resumes the search at its expansion site, not
 // inside that site's consumer. An outer visit can still be suspended there.
-func ir_visiting(node: IrNode, affected: SemanticSymbol) -> bool {
+func ir_visiting(node: IrNode, affected: SemanticType?, binding: SyntaxNode?) -> bool {
     var current = node.origin
     while current != null {
         let child: SyntaxNode = current!
@@ -539,7 +539,8 @@ func ir_visiting(node: IrNode, affected: SemanticSymbol) -> bool {
                 current = ir_generation_site(child)
             } else if parent.expansion.get_child() != null && parent.children.get_last() == child {
                 let producer = parent.expansion.get_child()!.producer.get_parent()!
-                if producer.application.get_parent() != null && producer.semantic_type == affected.semantic_type {
+                if (producer.application.get_parent() != null && producer.semantic_type == affected &&
+                    (binding == null || parent.children.get_first() == binding)) {
                     return true
                 }
             }
@@ -553,7 +554,7 @@ func ir_visiting(node: IrNode, affected: SemanticSymbol) -> bool {
 func ir_class_effect(function: IrFunction, node: IrNode, affected: SemanticSymbol,
     cause: LifetimeCause) -> Result<unit> {
     let destroys = cause is Destruction
-    if destroys && ir_visiting(node, affected) {
+    if destroys && ir_visiting(node, affected.semantic_type, null) {
         return ir_object_error(function, node)
     }
     let ends_instance = destroys && !affected.counted_class

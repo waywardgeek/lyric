@@ -149,6 +149,7 @@ class SemanticSymbol {
     // Temporary constant dependency walk, cleared even on refusal.
     initializer_state: SignatureState
     counted_class: bool
+    permanent_class: bool
     acquisition: Acquisition
     // Borrowed aggregate locals preserve access permission from their initializer.
     // A fresh copy owns writable storage even when its input is read-only.

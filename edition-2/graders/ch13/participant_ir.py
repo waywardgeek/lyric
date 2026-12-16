@@ -30,7 +30,14 @@ def main():
             print("FAIL inspection", result.stderr.decode())
             return 1
         functions = json.loads(result.stdout)["functions"]
-        removes = [function for function in functions if function["name"] == "remove"]
+        helpers = [function for function in functions if function["name"] == "same_child"]
+        assert len(helpers) == 1
+        # Library relationships may contribute identically named methods.
+        # The injected helper identifies this fixture's parent independently.
+        owner = helpers[0]["ownerClass"]
+        assert type(owner) is int
+        methods = [function for function in functions if function["ownerClass"] == owner]
+        removes = [function for function in methods if function["name"] == "remove"]
         assert len(removes) == 1
         nodes = removes[0]["nodes"]
         parameters = [node for node in nodes
@@ -43,7 +50,7 @@ def main():
                for node in nodes):
             print("FAIL participant parameter still released/transferred as an owner")
             return 1
-        appends = [function for function in functions if function["name"] == "append"]
+        appends = [function for function in methods if function["name"] == "append"]
         assert len(appends) == 1
         append_nodes = appends[0]["nodes"]
         append_children = [node for node in append_nodes
@@ -76,8 +83,6 @@ def main():
                for node in append_nodes):
             print("FAIL structural nullable conversion creates or releases ownership")
             return 1
-        helpers = [function for function in functions if function["name"] == "same_child"]
-        assert len(helpers) == 1
         helper_nodes = helpers[0]["nodes"]
         locals_ = [node for node in helper_nodes
                    if node["kind"] == "Local" and node["symbol"] == "saved"]

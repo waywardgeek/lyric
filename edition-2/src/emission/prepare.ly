@@ -362,6 +362,18 @@ func emission_package_storage(program: IrProgram) -> gen SemanticSymbol {
     }
 }
 
+// Class storage follows declarations, not the subset with teardown bodies.
+func emission_classes(program: IrProgram) -> gen SemanticSymbol {
+    let compilation = program.analysis.get_parent()!.compilation.get_parent()!
+    for source in compilation.source_files() {
+        for owner in source.body_owners() {
+            if owner.kind is Class {
+                yield owner
+            }
+        }
+    }
+}
+
 func emission_prepare(compilation: Compilation) {
     // Rebuild from the current graph, including literals introduced by edits.
     while compilation.constants.get_first() != null {
@@ -375,18 +387,17 @@ func emission_prepare(compilation: Compilation) {
         binding.output_id = global_id
         emission_record(program, binding.semantic_type!)
     }
-    for function in program.functions() {
-        let owner = function.declaration.get_parent()!
-        if owner.kind is Class {
-            // Even a field never selected by a body needs a complete C type.
-            let members = owner.member_scope.get_child()!
-            var slot = 0u64
-            while slot < members.fields.get_length() {
-                let field = members.fields.get_at(slot)
-                emission_record(program, field.semantic_type!)
-                slot += 1u64
-            }
+    for owner in emission_classes(program) {
+        // Even a field never selected by a body needs a complete C type.
+        let members = owner.member_scope.get_child()!
+        var slot = 0u64
+        while slot < members.fields.get_length() {
+            let field = members.fields.get_at(slot)
+            emission_record(program, field.semantic_type!)
+            slot += 1u64
         }
+    }
+    for function in program.functions() {
         for node in function.nodes() {
             let selected = node.semantic_type.get_parent()
             if selected != null && (semantic_aggregate(selected!.kind) || selected!.kind is Enum || selected!.kind is Union) {

@@ -1012,6 +1012,28 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             return Result<SemanticFact>.Ok(fact)
         }
     }
+    if node.kind is SyntaxKind.Symbol {
+        // A local named sym cannot redirect a literal. Its only child is the raw spelling.
+        let root = analysis.packages.get(`std`)
+        if root != null {
+            let selected = root!.declarations.get_child()!.symbols.get(`sym`)
+            if (selected != null && selected!.kind is SymbolKind.Function &&
+                semantic_library_binding(selected!, `sym`)) {
+                let function = selected!
+                let origin = function.declaring_source.get_parent()!
+                let declaration: SyntaxNode = function.declaration.get_first()!
+                semantic_signature(analysis, origin, declaration)?
+                if (function.parameters.get_count() == 1u32 && !semantic_foreign(function) &&
+                    !semantic_generator(origin, declaration)) {
+                    IdentifierBinding(analysis, node, function)
+                    return semantic_call_arguments(analysis, source, scope, node.children.get_first(),
+                        function, function.semantic_type!, false)
+                }
+            }
+        }
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            node.span.start, 306u32, "Symbol literals require the standard-library sym function."))
+    }
     if node.kind is SyntaxKind.Call {
         return semantic_call(analysis, source, scope, node, expected)
     }
@@ -1319,6 +1341,11 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                     return Result<SemanticFact>.Err(semantic_error(analysis, source,
                         semantic_position(source, callee), 303u32, "Destruction expects no arguments."))
                 }
+                if owner.permanent_class {
+                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                        semantic_position(source, callee), 304u32,
+                        "Permanent objects cannot be destroyed."))
+                }
                 if owner.counted_class {
                     return Result<SemanticFact>.Err(semantic_error(analysis, source,
                         semantic_position(source, callee), 331u32,
@@ -1515,22 +1542,29 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         return Result<SemanticFact>.Ok(SemanticFact(
             function!.semantic_type!, ValueCategory.Value, absent))
     }
-    var argument: SyntaxNode? = callee.parent.get_next()
-    var parameter: SemanticSymbol? = semantic_explicit_parameters(function!)
+    return semantic_call_arguments(analysis, source, scope, callee.parent.get_next(),
+        function!, result_type!, inferred)
+}
+
+func semantic_call_arguments(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, first: SyntaxNode?, function: SemanticSymbol,
+    result_type: SemanticType, inferred: bool) -> Result<SemanticFact> {
+    var argument: SyntaxNode? = first
+    var parameter: SemanticSymbol? = semantic_explicit_parameters(function)
     while argument != null {
         let value: SyntaxNode = argument!
         let fact = semantic_call_input(analysis, source, scope, value, parameter!, inferred)?
         // Ordinary aggregate parameters borrow mutably, unlike byte output builtins.
         if (parameter!.acquisition is Acquisition.Value && !parameter!.read_only_storage &&
-            semantic_aggregate(parameter!.semantic_type!.kind) && function!.builtin is BuiltinKind.None) {
+            semantic_aggregate(parameter!.semantic_type!.kind) && function.builtin is BuiltinKind.None) {
             semantic_writable(analysis, source, value, fact)?
         }
         argument = value.parent.get_next()
         parameter = parameter!.parameter_function.get_next()
     }
     let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
-    let result = SemanticFact(result_type!, ValueCategory.Value, absent)
-    semantic_observe_view(result, function!.participant_view.get_parent())
+    let result = SemanticFact(result_type, ValueCategory.Value, absent)
+    semantic_observe_view(result, function.participant_view.get_parent())
     return Result<SemanticFact>.Ok(result)
 }
 

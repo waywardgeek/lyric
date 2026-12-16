@@ -381,7 +381,7 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
         } else if current.kind is Class {
             let owner: SemanticSymbol = current.class_symbol.get_child()!
             if query is Ordinary {
-                found = !owner.counted_class && (affected == null || affected == owner)
+                found = !owner.counted_class && !owner.permanent_class && (affected == null || affected == owner)
             } else if query is CallsUser {
                 // Follow generated destruction, not every class reachable by a link.
                 if owner.counted_class {
@@ -616,7 +616,7 @@ func semantic_union_problem(domain: SemanticType, completed: bool) -> SemanticTy
         } else if current.kind is Class || current.kind is Nullable {
             let base = if current.kind is Nullable { current.element.get_parent()! } else { current }
             let declaration = base.class_symbol.get_child()
-            if declaration == null || !declaration!.counted_class {
+            if declaration == null || (!declaration!.counted_class && !declaration!.permanent_class) {
                 problem = base
             }
         } else if !(current.kind is Unit || current.kind is Enum) {

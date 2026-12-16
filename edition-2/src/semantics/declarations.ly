@@ -928,6 +928,10 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                 declaration.span.start, 333u32,
                 "A final hook must take only self and return unit."))
         }
+        if owner.permanent_class {
+            return Result<unit>.Err(semantic_error(analysis, source,
+                declaration.span.start, 304u32, "Permanent objects cannot have final hooks."))
+        }
         if owner.finalizer.get_child() != null {
             return Result<unit>.Err(semantic_error(analysis, source,
                 declaration.span.start, 333u32, "A class may have only one final hook."))
@@ -1018,7 +1022,7 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
                 let initializer = SemanticScope(analysis, global, field, null)
             }
         } else if (!(node.kind is SyntaxKind.DiscardResult || node.kind is SyntaxKind.Visibility) &&
-            !(node.kind is SyntaxKind.Modifier && symbol.counted_class)) {
+            !(node.kind is SyntaxKind.Modifier && (symbol.counted_class || symbol.permanent_class))) {
             return Result<unit>.Err(semantic_error(analysis, source,
                 node.span.start, 306u32, "Unsupported semantic construct: Class."))
         }
@@ -1236,7 +1240,16 @@ func semantic_class_storage(analysis: SemanticAnalysis, owner: SemanticSymbol) -
                 return Result<unit>.Err(semantic_error(analysis, file,
                     field.span.start, 304u32, "Unmanaged ordinary handles cannot be stored in fields."))
             }
-            if (!record && !(handle && member.semantic_type == leaf) && !(leaf.kind is Bool) &&
+            // An array owns its slots, not the permanent objects named by them.
+            var allowed_handle = handle && member.semantic_type == leaf
+            if handle && !allowed_handle {
+                var target = leaf
+                if leaf.kind is Nullable {
+                    target = leaf.element.get_parent()!
+                }
+                allowed_handle = target.class_symbol.get_child()!.permanent_class
+            }
+            if (!record && !allowed_handle && !(leaf.kind is Bool) &&
                     !(leaf.kind is NativePointer) && !semantic_numeric_scalar(leaf.kind)) {
                 return Result<unit>.Err(semantic_error(analysis, file,
                     field.span.start, 306u32, "Unsupported semantic construct: Field."))
@@ -1403,13 +1416,16 @@ func semantic_declare_shell(analysis: SemanticAnalysis, file: SourceFile,
         let header = node.children.get_first()
         let counted = (node.kind is SyntaxKind.Class && header != null &&
             header!.kind is SyntaxKind.Modifier && semantic_text(file, header!, "value"))
+        let permanent = (header != null && header!.kind is SyntaxKind.Modifier &&
+            semantic_text(file, header!, "create_only"))
         if node.kind is SyntaxKind.Class {
             let previous = global.symbols.get(name)
             if previous != null && (previous!.kind is SymbolKind.Class ||
                 previous!.kind is SymbolKind.ClassTemplate) {
                 // Only a current top-level header in this package can contribute.
                 // Refuse before publishing either endpoint or collecting members.
-                if (previous!.counted_class != counted || !semantic_same_parameters(previous!, file, node) ||
+                if (previous!.counted_class != counted || previous!.permanent_class != permanent ||
+                    !semantic_same_parameters(previous!, file, node) ||
                     node.declared_symbol.get_parent() != null ||
                     global.analysis.get_parent() != analysis || file.sources.get_parent() == null ||
                     file.sources.get_parent() != analysis.compilation.get_parent() ||
@@ -1434,6 +1450,7 @@ func semantic_declare_shell(analysis: SemanticAnalysis, file: SourceFile,
             }
             let template = SemanticSymbol(global, node, name, template_kind, null, false)
             template.counted_class = counted
+            template.permanent_class = permanent
             file.body_owners.prepend(template)
             let namespace = SemanticScope(analysis, null, template, null)
             return Result<unit>.Ok(())
@@ -1449,6 +1466,7 @@ func semantic_declare_shell(analysis: SemanticAnalysis, file: SourceFile,
         let symbol = SemanticSymbol(global, node, name, kind, nominal, false)
         // Earlier fields may need the ownership policy of this class.
         symbol.counted_class = counted
+        symbol.permanent_class = permanent
         nominal.class_symbol.insert(symbol)
         // Visibility needs the declaring file even for types without executable bodies.
         file.body_owners.prepend(symbol)

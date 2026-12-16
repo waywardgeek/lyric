@@ -164,6 +164,7 @@ func GenericSpecialization.GenericSpecialization(self, analysis: SemanticAnalysi
         }
         let concrete = SemanticSymbol(scope, root, template.name, kind, nominal, false)
         concrete.counted_class = template.counted_class
+        concrete.permanent_class = template.permanent_class
         for contribution in contributions {
             concrete.declaration.append(contribution)
         }
