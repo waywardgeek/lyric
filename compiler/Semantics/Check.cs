@@ -4722,7 +4722,8 @@ internal sealed partial class Compilation
             {
                 Fail(node, "LYC329", $"No field '{Text(node)}' exists on {SemanticTypes.Name(receiverType)}.");
             }
-            if (!field!.IsDeclarationAccessible(node.Source))
+            // Scalar relationship links are readable. WritableRoot still protects their slots.
+            if (!field!.IsDeclarationAccessible(node.Source) && !field.IsManagedHandle())
             {
                 Fail(node, "LYC301", "Unknown or inaccessible field.");
             }
@@ -6061,7 +6062,7 @@ internal sealed partial class Compilation
                         // Preview must not expose an inaccessible field. The
                         // ordinary checker supplies the located diagnostic.
                         if (field?.Kind == SymbolKind.Field &&
-                            field.IsDeclarationAccessible(node.Source))
+                            (field.IsDeclarationAccessible(node.Source) || field.IsManagedHandle()))
                         {
                             hint = field.Type;
                             view = field.ParticipantView;

@@ -138,6 +138,21 @@ the matching library with the fast bootstrap. The compiler built against
 that pair and passed the 82 source-reader checks. That build skipped host
 lifetime analysis and does not establish a native compiler self-check.
 
+### Crossover bootstrap note — reading relationship links
+
+The original `9bcdfcf` bootstrap and native compiler refused `group.items.first`
+across packages (LYC301) while accepting `get_first()`. Before migrating the
+compiler itself, allow resolved scalar participant links in both the C# field
+checker and its type preview (`compiler/Semantics/Check.cs`, `IsManagedHandle`),
+matching Chapter 31's native `semantic_field`. Do not change writable-slot
+checks or expose the backing buffer. Build a separate Release bootstrap with
+its matching library, retaining the previous bundle. It accepted direct and
+getter controls, refused both endpoint assignments and the `var` alias with
+LYC308, and kept the buffer inaccessible (LYC301). With byte interpolation
+for the older print API, ordinary child mutation printed `8` and the saved
+counted child printed `1X` across removal. These are client tests, not a
+native fixed point. Use `--fast` when building the compiler itself.
+
 ## Exercises
 
 Start from Chapter 33 plus the accepted allocation-guard correction. Implement the policy, library, and literal integration described above. Preserve the earlier allocation, ownership, relationship, capability, and ordinary-call contracts. Read the public fixtures and harness; do not alter expected behavior to obtain a pass.

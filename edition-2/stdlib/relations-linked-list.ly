@@ -14,6 +14,7 @@ pub interface LinkedList<parent P, child C> {
             }
         }
 
+        // Deprecated: read .first directly.
         pub func get_first(self) -> C? {
             return self.first
         }
@@ -103,10 +104,12 @@ pub interface LinkedList<parent P, child C> {
         parent: P?
         next: C?
 
+        // Deprecated: read .parent directly.
         pub func get_parent(self) -> P? {
             return self.parent
         }
 
+        // Deprecated: read .next directly.
         pub func get_next(self) -> C? {
             return self.next
         }

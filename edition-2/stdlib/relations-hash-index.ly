@@ -204,6 +204,7 @@ pub interface HashIndex<parent P, child C, K> {
     class C {
         parent: P?
         slot: u64
+        // Deprecated: read .parent directly.
         pub func get_parent(self) -> P? {
             return self.parent
         }

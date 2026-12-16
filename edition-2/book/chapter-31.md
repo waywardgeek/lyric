@@ -39,8 +39,8 @@ then build four related structures with the same admission and teardown rules.
 The library is ordinary Lyric. The compiler recognizes participant storage and
 membership operations; it does not replace these algorithms with hidden containers.
 
-Keep links private. Export the interfaces and operations, and provide read-only
-navigation. Every add validates detached membership before mutation. Every remove
+Expose scalar participant links for reading. Keep their slots protected and
+export the operations that maintain them. Every add validates detached membership before mutation. Every remove
 validates the exact current membership, updates both ends, and leaves release
 accounting to the designated operation. An owned child's finalizer sees its
 membership: do not detach it before calling its destructor.
@@ -76,8 +76,18 @@ as other declarations. Preserve package availability, privacy and interface-kind
 validation. Do not special-case the text `std.relations`, and do not make copied
 private declarations public merely by placing them in the library directory.
 
-Private links prevent clients from stranding a backlink. The exported getters
-return selected handles or scalar observations, never a writable buffer alias.
+In `semantic_field`, allow cross-package reads of `semantic_managed_handle`
+fields. Check the resolved role and application, not the name. Keep the separate
+`semantic_managed_link` write check: only code of the exact application can
+change its slots. A client can write `graph.nodes.first!.value = 8` when the
+child field is writable. It cannot assign `graph.nodes.first` or pass it as a
+`var` slot. The array buffer, bookkeeping and unrelated payloads do not gain
+public access. Saving a counted handle still requires ordinary ownership.
+
+The library's direct forwarding getters are deprecated, not removed. Prefer
+`.child`, `.parent`, `.first`, `.last`, `.next` and `.previous` where present.
+Keep methods that compute a result: for example, HashIndex searches occupied
+slots in `get_first()` and `get_next()`; it has no such fields.
 
 ## Keep the designated child explicit
 
@@ -131,15 +141,15 @@ both neighbors and whichever endpoint changes. `insert_after(child, null)` means
 prepend; `insert_before(child, null)` means append. Removal reconnects both
 neighbors, updates the endpoints when needed, and clears all three child links.
 
-The linked structures expose `get_first`, `get_parent`, `get_next`, `get_count`,
-and checked `get_at`. TailLinked and DoublyLinkedList also expose `get_last`;
-DoublyLinkedList exposes `get_previous`. Counting and indexed lookup walk the
+The linked structures expose `first`, `parent`, `next`, `get_count()` and
+checked `get_at`. TailLinked and DoublyLinkedList also expose `last`;
+DoublyLinkedList exposes `previous`. Counting and indexed lookup walk the
 chain. `get_at` asserts that the position exists; it is not a nullable search.
 
 OneToOne is smaller but has two admission checks: both the parent slot and the
 child backlink must be empty. Checking only the child can overwrite an existing
 membership and strand its backlink. Removal validates both ends before clearing
-them. Navigation uses `get_child` and `get_parent`.
+them. Navigation uses `child` and `parent`.
 
 ## Make ArrayList dense
 
@@ -168,7 +178,7 @@ Removing the last child skips the swap. Removal is constant-time apart from any
 cleanup caused by releasing the removed membership. Insertion only appends;
 there is no public resize that creates holes. `get_length` reports membership
 count, and `get_at` returns the checked child at an existing index. On the child,
-`get_parent` reports membership and `get_index` reports its current slot. Index
+`parent` reports membership and `get_index` reports its current slot. Index
 zero alone does not mean attached; inspect the parent link.
 
 ## Separate buffer ownership from membership
@@ -347,7 +357,7 @@ func main() {
     let c = Node(graph, 30)
     graph.nodes.remove(b)
     print(f"count={graph.nodes.get_length()}; last={graph.nodes.get_at(1u64).value}; index={c.graph.get_index()}\n")
-    if b.graph.get_parent() == null { print("removed child is detached\n") }
+    if b.graph.parent == null { print("removed child is detached\n") }
     graph.nodes.append(b)
     for node in graph.nodes() {
         print(f" {node.value}")

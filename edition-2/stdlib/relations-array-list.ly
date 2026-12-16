@@ -72,6 +72,7 @@ pub interface ArrayList<parent P, child C> {
         parent: P?
         index: u64
 
+        // Deprecated: read .parent directly.
         pub func get_parent(self) -> P? {
             return self.parent
         }

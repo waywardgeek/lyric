@@ -207,7 +207,9 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
             semantic_position(source, node), 306u32, "Methods must be called."))
     }
-    if !semantic_accessible(source, field!) {
+    // A relationship exposes scalar role links for navigation, not its
+    // buffers or payloads. Write authority is checked separately below.
+    if !semantic_accessible(source, field!) && !semantic_managed_handle(field!) {
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
             semantic_position(source, node), 301u32, "Unavailable field."))
     }

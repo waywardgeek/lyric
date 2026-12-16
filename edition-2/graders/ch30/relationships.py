@@ -31,7 +31,7 @@ func main() {
     print(f"{graph.nodes.get_length()};{child.graph.get_index()};")
     graph.nodes.append(child)
     graph.destroy()
-    if child.graph.get_parent() == null { print("detached;") }
+    if child.graph.parent == null { print("detached;") }
     child.destroy()
 }
 """, b"0;0;0;detached;7"),
@@ -42,7 +42,7 @@ class Graph { pub func Graph(self) {} }
 class Node {
     pub func Node(self) {}
     final func finish(self) {
-        if self.graph.get_parent() != null { print("attached;") }
+        if self.graph.parent != null { print("attached;") }
     }
 }
 relation relations.ArrayList<Graph:nodes, Node:graph> owns
@@ -66,7 +66,7 @@ func main() {
     graph.nodes.append(c)
     graph.nodes.remove(a)
     print(f"{graph.nodes.get_length()};{c.graph.get_index()};{graph.nodes.get_at(0u64).value};{a.graph.get_index()};")
-    if a.graph.get_parent() == null { print("detached;") }
+    if a.graph.parent == null { print("detached;") }
     graph.nodes.remove(b)
     graph.nodes.append(a)
     graph.nodes.append(b)
@@ -116,19 +116,19 @@ func main() {
     graph.nodes.prepend(a)
     graph.nodes.insert_before(b, c)
     print(f"{graph.nodes.get_count()};{graph.nodes.get_at(0).value}{graph.nodes.get_at(1).value}{graph.nodes.get_at(2).value}{graph.nodes.get_at(3).value};")
-    var forward = graph.nodes.get_first()
+    var forward = graph.nodes.first
     while forward != null {
         print(f"{forward!.value}")
-        forward = forward!.graph.get_next()
+        forward = forward!.graph.next
     }
     print(";")
-    var backward = graph.nodes.get_last()
+    var backward = graph.nodes.last
     while backward != null {
         print(f"{backward!.value}")
-        backward = backward!.graph.get_previous()
+        backward = backward!.graph.previous
     }
     print(";")
-    print(f"{d.graph.get_previous()!.value}{c.graph.get_previous()!.value}{b.graph.get_previous()!.value};")
+    print(f"{d.graph.previous!.value}{c.graph.previous!.value}{b.graph.previous!.value};")
     graph.nodes.remove(b)
     graph.nodes.insert_after(b, c)
     graph.destroy()
@@ -143,7 +143,7 @@ func fill(graph:Graph) {
     graph.nodes.insert_after(second, first)
 }
 func remove_last(graph:Graph) {
-    let child = graph.nodes.get_last()!
+    let child = graph.nodes.last!
     graph.nodes.remove(child)
 }
 func main() {
@@ -157,7 +157,7 @@ func main() {
 """, b"held;2removed;1"),
     ("library-finalizer-sees-membership", PREFIX.replace(
         'print(f"{self.value}")',
-        'if self.graph.get_parent() != null { print("attached;") }'
+        'if self.graph.parent != null { print("attached;") }'
     ) + """
 relation relations.LinkedList<Graph:nodes, Node:graph> owns
 func main() {
@@ -176,15 +176,15 @@ func main() {
     graph.nodes.append(first)
     graph.nodes.insert_after(last, first)
     graph.nodes.insert_after(middle, first)
-    print(f"{graph.nodes.get_first()!.value}{first.graph.get_next()!.value}{graph.nodes.get_last()!.value};")
+    print(f"{graph.nodes.first!.value}{first.graph.next!.value}{graph.nodes.last!.value};")
     graph.nodes.remove(last)
-    print(f"{graph.nodes.get_last()!.value};")
+    print(f"{graph.nodes.last!.value};")
     graph.nodes.remove(first)
     graph.nodes.remove(middle)
-    if graph.nodes.get_first() == null { print("empty;") }
-    if graph.nodes.get_last() == null { print("empty;") }
+    if graph.nodes.first == null { print("empty;") }
+    if graph.nodes.last == null { print("empty;") }
     graph.nodes.prepend(last)
-    print(f"{graph.nodes.get_last()!.value};")
+    print(f"{graph.nodes.last!.value};")
     graph.nodes.append(first)
     graph.nodes.append(middle)
     graph.destroy()
@@ -200,11 +200,11 @@ func main() {
     graph.nodes.insert_after(last, null)
     graph.nodes.prepend(first)
     graph.nodes.insert_after(middle, first)
-    print(f"{graph.nodes.get_first()!.value}{first.graph.get_next()!.value}{middle.graph.get_next()!.value};")
+    print(f"{graph.nodes.first!.value}{first.graph.next!.value}{middle.graph.next!.value};")
     graph.nodes.remove(middle)
-    if middle.graph.get_parent() == null { print("detached;") }
+    if middle.graph.parent == null { print("detached;") }
     graph.nodes.remove(last)
-    if first.graph.get_next() == null { print("tail;") }
+    if first.graph.next == null { print("tail;") }
     graph.nodes.prepend(last)
     graph.nodes.prepend(middle)
     graph.destroy()
@@ -216,7 +216,7 @@ func main() {
     let graph = Graph()
     let node = Node(5)
     graph.member.insert(node)
-    print(f"{graph.member.get_child()!.value};")
+    print(f"{graph.member.child!.value};")
     graph.destroy()
 }
 """, b"5;5"),
@@ -227,11 +227,11 @@ func main() {
     let first = Node(6)
     graph.member.insert(first)
     first.destroy()
-    if graph.member.get_child() == null { print("empty;") }
+    if graph.member.child == null { print("empty;") }
     let second = Node(7)
     graph.member.insert(second)
     graph.destroy()
-    if second.owner.get_parent() == null { print("detached;") }
+    if second.owner.parent == null { print("detached;") }
     second.destroy()
 }
 """, b"6empty;detached;7"),
@@ -243,7 +243,7 @@ func main() {
     let second = Node(2)
     graph.nodes.append(first)
     graph.nodes.append(second)
-    print(f"{graph.nodes.get_first()!.value}{graph.nodes.get_last()!.value};")
+    print(f"{graph.nodes.first!.value}{graph.nodes.last!.value};")
     graph.destroy()
 }
 """, b"12;12"),
@@ -254,7 +254,7 @@ func main() {
     let node = Node(3)
     graph.nodes.append(node)
     graph.destroy()
-    if node.graph.get_parent() == null { print("detached;") }
+    if node.graph.parent == null { print("detached;") }
     node.destroy()
 }
 """, b"detached;3"),
@@ -267,10 +267,10 @@ func main() {
     graph.nodes.append(node)
     graph.selected.append(node)
     graph.nodes.remove(node)
-    if node.graph.get_parent() == null { print("removed;") }
-    if node.selection.get_parent() != null { print("selected;") }
+    if node.graph.parent == null { print("removed;") }
+    if node.selection.parent != null { print("selected;") }
     node.destroy()
-    if graph.selected.get_first() == null { print("empty;") }
+    if graph.selected.first == null { print("empty;") }
     graph.destroy()
 }
 """, b"removed;selected;4empty;"),

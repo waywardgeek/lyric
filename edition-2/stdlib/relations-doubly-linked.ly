@@ -15,10 +15,12 @@ pub interface DoublyLinkedList<parent P, child C> {
             }
         }
 
+        // Deprecated: read .first directly.
         pub func get_first(self) -> C? {
             return self.first
         }
 
+        // Deprecated: read .last directly.
         pub func get_last(self) -> C? {
             return self.last
         }
@@ -160,14 +162,17 @@ pub interface DoublyLinkedList<parent P, child C> {
         previous: C?
         next: C?
 
+        // Deprecated: read .parent directly.
         pub func get_parent(self) -> P? {
             return self.parent
         }
 
+        // Deprecated: read .previous directly.
         pub func get_previous(self) -> C? {
             return self.previous
         }
 
+        // Deprecated: read .next directly.
         pub func get_next(self) -> C? {
             return self.next
         }
