@@ -21,7 +21,36 @@ Do not first recreate the tangled implementation in order to refactor it. The
 existing canonical symbols, checked facts, diagnostics, evaluation order, and
 runtime operations remain authoritative.
 
-The following map shows execution phases, not classes or ownership relationships:
+## Where to start in Edition 2
+
+Follow one function from its checked body to its generated code:
+
+- `src/semantics/bodies.ly` checks the source in its lexical scope. Definite
+  assignment belongs here. The later question “is this alias still valid?”
+  needs the actual sequence of stores, calls, transfers and cleanup.
+- In `src/ir/lowering.ly`, `ir_lower` assembles functions. `ir_lower_function`
+  schedules one body. Reuse owner-stack capacity, not entries: clear the stack
+  before propagating a failure. A function must never inherit a previous
+  function’s pending cleanup.
+- `ir_check` in `src/ir/effects.ly` first calls `ir_validate`. Follow
+  `src/ir/validation.ly` through structural checks, opcode contracts in
+  `operations.ly`, then execution checks. A well-typed instruction can still
+  read a holder after it has been emptied.
+- The structured IR already supplies control flow. Do not build another graph.
+  `ir_walk_storage` interprets the same body in discovery and validation.
+  Distinguish a local loop’s backedge from a change to a function summary:
+  only the latter needs the [dependency queue](#which-bodies-need-another-visit).
+  Compare a move with a release: both empty the holder, but only release
+  can invoke the old contents’ finalizers. Neither operation is a test of
+  whether an alias into that storage is still valid.
+- In `src/emission/prepare.ly`, follow `emission_prepare` into the layout
+  inventory and `emission_records` through its growing list. Discovery must
+  find types behind pointers; ordering complete definitions must not treat
+  pointers as inline fields. Reuse the names assigned during discovery.
+
+The remaining extraction notes describe how Edition 1 reached these boundaries.
+Read its helper names and graph operations as historical examples, not additional
+Lyric interfaces. The C# map shows phases, not ownership:
 
 ```text
 Compilation.Check
@@ -178,32 +207,47 @@ step. This is not an opportunity to change the fixed-point algorithm, optimize
 storage, or alter conservative rejection behavior. A newly discovered correctness
 problem requires its own agreed correction, not an undocumented refactoring fix.
 
-For interprocedural summary convergence, alternate forward and reverse complete
-sweeps of the existing function order. Continue until a complete sweep changes
-no summary. The original Ryu integration demonstrated that forward-only sweeps
-propagated information slowly through deep helper chains. Alternating direction
-keeps the same authoritative summaries and conservative result without adding
-a dependency scheduler. This is the measured scheduling correction from Chapter
-28, not permission to change joins, local graph solving, or diagnostic timing.
+### Which bodies need another visit?
+
+Suppose `main` calls `parse`, which calls `grow`. If `grow` discovers that it
+can invalidate an argument, `parse` may now export a new effect too. Nothing
+about this discovery requires a second visit to an unrelated `print_banner`.
+Edition 1 alternated complete forward and reverse sweeps to propagate facts
+along long chains. Edition 2 keeps the dependency queue from Chapters 7, 8
+and 12. Do not add a second scheduler.
+
+1. In `src/ir/effects.ly`, `ir_discover_storage` schedules every IR function
+   once, including bodies with no callers. `SemanticAnalysis.lifetime_pending`
+   borrows declarations. Its reverse link tells `lifetime_schedule` whether
+   a visit is already pending, so multiple calls can share one revisit.
+2. Remove the first declaration **before** walking its body. A recursive call
+   can then schedule that same declaration again. Run `ir_walk_storage` for
+   discovery and, for borrowed formals, examine requirements per effect.
+   Clear walk state between passes without erasing the shared summaries.
+3. Schedule dependents when a new effect or requirement is attached or when
+   `writes_links` first becomes true. A lookup that finds an existing fact
+   does not justify another visit. In `src/semantics/lifetimes.ly`,
+   `lifetime_schedule_callers` follows `ir_users` to the enclosing functions,
+   so redirected calls use their current targets.
+4. Account for implicit calls too. A class owns its destruction body. Follow
+   its `lifetime_effects` back to functions recording `Destruction`, including
+   releases that can run a finalizer without an explicit call. Allocation
+   alone is not such a dependency.
+
+Finite summaries only grow. That establishes termination, but an empty queue
+establishes convergence **only if every dependency is covered**. For each new
+kind of effect, ask who reads it and what will wake that reader if it changes.
+After discovery, `ir_check_storage` checks restrictions and validates in program
+order, not queue order. `ir_check` drains remaining memberships, clears link-write
+flags and destroys temporary effects and their requirements even on failure.
 
 ## 5. Make interprocedural convergence an explicit phase
 
-After all function bodies and concrete layouts have been checked, call the
-interprocedural phase with the analysis and the function-to-body map. This phase
-creates the summary tables, repeatedly analyzes functions until those summaries
-stop growing, prepares transitive restrictions, and performs final validation.
-
-Keep the table identities and order unchanged. In particular, the absence of an
-established returning path is not an identity replacement: prematurely publishing
-an unchanged target could contaminate recursive or forward-call summaries.
-Contained-reference exit information includes invalidation causes and expiration,
-not only target paths. Initializer graphs use result positions rather than handles
-from a particular graph build.
-
-The phase remains inside the existing semantic failure boundary. Extracting it
-must not publish partial success, reorder diagnostics, or bypass rollback. Its
-only required outer inputs are the analysis and checked bodies; its finalizer and
-relationship preparation state stays inside the phase.
+Use the checked bodies and their validated IR directly. Keep discovery and
+final diagnosis separate. A missing fact during discovery is not proof that a
+callee preserves a target. Do not publish success until the final checks pass.
+Edition 1 also tracked references stored in records; Edition 2 rejects such
+fields at declaration. Do not rebuild those historical summary tables.
 
 Finish with a source-seam review. Move comments with the operations they explain.
 A block-reachability comment left above a void generator-loop checker was misleading
@@ -297,7 +341,10 @@ The required retained verification is:
 3. The four suites in the [retained grader contract](../graders/fixit-copy/README.md):
    `focused`, `later`, `layouts`, and `model-syntax`.
 
-The linked command blocks are historical C# invocation recipes. At chapter entry,
+Use the native blocks in both linked guides. The historical `make test` and
+.NET inventory identify retained cases, not the executable to test. Run the
+Chapter 26 native campaign on O0 and O2, including the source observers and
+independent PEG checks, and run the walkthrough below against each build. At chapter entry,
 reconcile their invocation with the accepted Lyric predecessor while preserving
 the listed checks and their purposes; do not invent a replacement launcher here.
 Use the resulting public commands with your own compiler, public-grader, and
@@ -314,31 +361,26 @@ independent reconstruction, and human use are separate from these automated chec
 
 ## Take it for a Spin
 
-This historical Edition 1 walkthrough uses an already built Chapter 27 compiler with its adjacent
-standard library. It creates a disposable native program, runs it, and removes the
-workspace. It needs Python 3, the existing .NET SDK, and a working C compiler; it
-performs no network access or installation. Set DOTNET and COMPILER to your own
-absolute paths first. Adapt this invocation at chapter entry for the Lyric
-candidate; no such invocation has been verified here. The program demonstrates unchanged default borrowing and
-explicit-copy independence, not a performance result.
+Set `COMPILER` to the absolute path of a built native compiler with its
+adjacent library. This checks shared storage and explicit independence, not
+allocation counts or speed. It needs a shell and the C toolchain.
 
 ```sh
 set -eu
-: "${DOTNET:?Set DOTNET to the dotnet executable}"
-: "${COMPILER:?Set COMPILER to the built Lyric.dll}"
+: "${COMPILER:?Set COMPILER to the native executable}"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cat > "$work/main.ly" <<'LYRIC'
 func main() {
     let owner = [10i32, 20i32]
-    let alias = owner
+    let view = owner
     let independent = copy owner
-    alias[0] = 30i32
+    view[0] = 30i32
     assert(owner[0] == 30i32)
     assert(independent[0] == 10i32)
 }
 LYRIC
-"$DOTNET" "$COMPILER" "$work/main.ly" -o "$work/program"
+"$COMPILER" "$work/main.ly" -o "$work/program"
 "$work/program"
 printf 'Borrow and copy behavior preserved.\n'
 ```

@@ -52,11 +52,20 @@ Automatically loading Ryu also makes its function bodies part of ordinary checki
 
 The Edition 1 lifetime phase in `compiler/Semantics/LifetimeEffects.cs` computes shared interprocedural summaries to a fixed point. A forward-only sweep can run against the direction in which facts need to travel. On this fixture, instrumentation observed 1,027 sweeps of 1,106 bodies: most rounds changed only one summary while rechecking unrelated library functions. Convergence alone consumed about 71.8 seconds.
 
-Audit the alternating complete forward and reverse sweeps introduced in Chapter 27. Keep a temporary traversal order of the existing live functions, visit every function during convergence, and reverse that order after each sweep. The original C# implementation obtained that order from `bodies.Keys`; the container name is not part of the Lyric contract. This list is temporary traversal state, not a second owner of the function model or a copied summary. All effect dictionaries and graph summaries remain the same authoritative objects.
+In Edition 1, alternating complete forward and reverse sweeps let facts travel
+along a chain in either direction. Because summaries only grew, a complete
+unchanged sweep established convergence. Final diagnosis still used body order.
 
-The reason this is sound is monotonicity: effect, obligation, target, and cause sets only gain members; summary flags only become true. An entire sweep that adds nothing establishes the fixed point regardless of direction. Do not stop after a changing sweep, skip functions on an assumed call dependency, or change the final validation order. Keep the existing final diagnostic pass in original body order. Alternating direction is a small ordering improvement, not an optimal dependency scheduler; arbitrary graphs may still require multiple rounds.
+The isolated C# alternate-order experiment reduced this fixture to five sweeps and about 1.2 seconds of total checking. Preserve the unchanged retained generic grader—including its timeout—and the broader lifetime regressions as acceptance checks. Do not raise a deadline to hide avoidable work, or treat a faster diagnostic experiment as full compiler verification.
 
-The isolated alternate-order experiment reduced this fixture to five sweeps and about 1.2 seconds of total checking. Preserve the unchanged retained generic grader—including its timeout—and the broader lifetime regressions as acceptance checks. Do not raise a deadline to hide avoidable work, or treat a faster diagnostic experiment as full compiler verification.
+For Edition 2, audit [Chapter 27’s dependency queue](chapter-27.md#which-bodies-need-another-visit)
+instead. Seed every body once. When a summary grows, follow the IR users or
+implicit destruction dependencies back to the affected functions. Remove a
+pending function before its walk so recursion can schedule it again. Keep the
+final diagnostic pass in program order. On a long helper chain this avoids
+rechecking unrelated bodies at every step, but finding dependents costs work
+and a heavily shared helper can wake many callers. The C# timings above do
+not measure the Lyric queue.
 
 ## Typed formatter contracts
 
