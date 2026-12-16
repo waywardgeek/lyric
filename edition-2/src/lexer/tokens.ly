@@ -16,7 +16,7 @@ func Token.Token(self, source: SourceFile, kind: TokenKind, span: Span,
 // every iteration: destroying a token also removes its generated membership.
 func clear_tokens(source: SourceFile) {
     // Re-lexing invalidates the accepted tree before replacing its token stream.
-    let old_root: SyntaxNode? = source.syntax_root.get_child()
+    let old_root: SyntaxNode? = source.syntax_root.child
     if old_root != null {
         source.syntax_root.remove(old_root!)
     }

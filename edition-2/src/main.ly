@@ -323,7 +323,7 @@ func report_analysis(analysis: SemanticAnalysis, fallback: [u8]) {
         let written = write_bytes(2u32, fallback)
         return
     }
-    let file = analysis.diagnostic_source.get_child()
+    let file = analysis.diagnostic_source.child
     if file == null {
         report_location("<program>", diagnostic.position, diagnostic.code, diagnostic.message)
     } else {
@@ -375,7 +375,7 @@ ffi func compile_input(compilation: Compilation, path: [u8], library_mode: bool,
     var header: [u8] = []
     var document: [u8] = []
     if ir_mode {
-        ir_write_checked(analysis.ir.get_child()!, document)
+        ir_write_checked(analysis.ir.child!, document)
     } else if emit_mode {
         match emission_native(compilation, document, header, header_only) {
             Ok(ignored) => {}
@@ -442,14 +442,14 @@ func default_executable(path: [u8], directory_input: bool) -> [u8] {
 // Check the whole loaded closure, not just the spelling of the entry path.
 ffi func publish_executable(compilation: Compilation, destination: [u8], document: [u8], header: [u8], library: [u8], inputs: [u8]) -> i32 {
     destination.push(0u8)
-    var file = compilation.source_files.get_first()
+    var file = compilation.source_files.first
     while file != null {
         var terminated = copy file!.path
         terminated.push(0u8)
         if host_distinct_output(destination, terminated) == 0 {
             return -1
         }
-        file = file!.sources.get_next()
+        file = file!.sources.next
     }
     var arguments: [u8] = []
     if !source_adapters(library, arguments) {

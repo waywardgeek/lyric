@@ -15,15 +15,15 @@ func observe_load(program: Compilation, diagnostic: Diagnostic) {
     append_number(code, diagnostic.code as u64)
     println(code)
     println(diagnostic.path)
-    var file = program.source_files.get_first()
+    var file = program.source_files.first
     while file != null {
         let source = file!
         println(source.path)
-        println(source.resident.get_parent()!.directory)
-        file = source.sources.get_next()
+        println(source.resident.parent!.directory)
+        file = source.sources.next
     }
     println("modules")
-    var current = program.modules.get_first()
+    var current = program.modules.first
     while current != null {
         let owner = current!
         println(owner.directory)
@@ -32,7 +32,7 @@ func observe_load(program: Compilation, diagnostic: Diagnostic) {
         } else {
             println("program")
         }
-        current = owner.program.get_next()
+        current = owner.program.next
     }
     println("end")
 }

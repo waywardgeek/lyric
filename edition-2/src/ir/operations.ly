@@ -6,7 +6,7 @@ func ir_native_record_input(symbol: SemanticSymbol) -> bool {
     if symbol.semantic_type == null || !(symbol.semantic_type!.kind is Struct) {
         return false
     }
-    let target = symbol.parameter_function.get_parent()
+    let target = symbol.parameter_function.parent
     return target != null && semantic_foreign(target!)
 }
 
@@ -19,23 +19,23 @@ func ir_borrowed_storage(symbol: SemanticSymbol) -> bool {
 
 func ir_counted(t: SemanticType) -> bool {
     if t.kind is Nullable {
-        return t.element.get_parent()!.class_symbol.get_child()!.counted_class
+        return t.element.parent!.class_symbol.child!.counted_class
     }
-    return t.kind is Class && t.class_symbol.get_child()!.counted_class
+    return t.kind is Class && t.class_symbol.child!.counted_class
 }
 
 func ir_borrowed_participant(symbol: SemanticSymbol, function: IrFunction) -> bool {
-    let syntax = symbol.declaration.get_first()
+    let syntax = symbol.declaration.first
     if syntax != null {
         let declaration: SyntaxNode = syntax!
-        let parent = declaration.parent.get_parent()
+        let parent = declaration.parent.parent
         // Only the visit itself borrows, never a saved copy inside the consumer.
-        if (parent != null && parent!.expansion.get_child() != null &&
-            parent!.children.get_first() == syntax) {
-            let producer = parent!.expansion.get_child()!.producer.get_parent()!
-            return producer.application.get_parent() != null
+        if (parent != null && parent!.expansion.child != null &&
+            parent!.children.first == syntax) {
+            let producer = parent!.expansion.child!.producer.parent!
+            return producer.application.parent != null
         }
-        if symbol.participant_view.get_parent() == null {
+        if symbol.participant_view.parent == null {
             return false
         }
         let lexical = semantic_statement_function(syntax!)
@@ -43,18 +43,18 @@ func ir_borrowed_participant(symbol: SemanticSymbol, function: IrFunction) -> bo
             return semantic_participant_slot(symbol, lexical!)
         }
     }
-    return semantic_participant_slot(symbol, function.declaration.get_parent()!)
+    return semantic_participant_slot(symbol, function.declaration.parent!)
 }
 
 // Only transparent aliases carry a slot policy through to a new address.
 // A direct participant buffer is the one exception for indexed slots.
 func ir_participant_slot(address: IrNode) -> bool {
-    let function = address.function.get_parent()!
+    let function = address.function.parent!
     var current = address
     var indexed = false
     var remaining = function.nodes.get_count()
     while remaining != 0u32 {
-        let symbol = current.symbol.get_parent()
+        let symbol = current.symbol.parent
         if (current.kind is SelectField || current.kind is Local ||
             (current.kind is Borrow && current.operands.get_count() == 0u64)) {
             if symbol == null {
@@ -63,10 +63,10 @@ func ir_participant_slot(address: IrNode) -> bool {
             if !(current.kind is SelectField) {
                 return !indexed && ir_borrowed_participant(symbol!, function)
             }
-            if symbol!.application.get_parent() == null {
+            if symbol!.application.parent == null {
                 return false
             }
-            var declaration = function.declaration.get_parent()!
+            var declaration = function.declaration.parent!
             if current.origin != null {
                 let lexical = semantic_statement_function(current.origin!)
                 if lexical != null {
@@ -75,7 +75,7 @@ func ir_participant_slot(address: IrNode) -> bool {
             }
             if indexed {
                 let authority = semantic_authority(declaration)
-                return (symbol!.application.get_parent() == authority.application.get_parent() &&
+                return (symbol!.application.parent == authority.application.parent &&
                     semantic_managed_buffer(symbol!))
             }
             return semantic_participant_slot(symbol!, declaration)
@@ -87,8 +87,8 @@ func ir_participant_slot(address: IrNode) -> bool {
         } else if (!(current.kind is Borrow || current.kind is AddressOf) || current.operands.get_count() != 1u64) {
             return false
         }
-        let input = current.operands.get_first()!.definition.get_parent()
-        if input == null || input!.function.get_parent() != function {
+        let input = current.operands.first!.definition.parent
+        if input == null || input!.function.parent != function {
             return false
         }
         current = input!
@@ -101,7 +101,7 @@ func ir_owning_binding(symbol: SemanticSymbol, function: IrFunction) -> bool {
     if symbol.semantic_type!.kind is Enum || symbol.semantic_type!.kind is Union {
         // Value parameters borrow the caller's protected snapshot. Local tagged
         // bindings own independently copied contents, not aggregate aliases.
-        return (symbol.acquisition is Value && symbol.parameter_function.get_parent() == null &&
+        return (symbol.acquisition is Value && symbol.parameter_function.parent == null &&
             semantic_owned_contents(symbol.semantic_type!))
     }
     if !ir_counted(symbol.semantic_type!) {
@@ -117,24 +117,24 @@ func ir_owning_binding(symbol: SemanticSymbol, function: IrFunction) -> bool {
 
 func ir_owner(node: IrNode) -> bool {
     if node.kind is Local {
-        let symbol = node.symbol.get_parent()
-        return symbol != null && symbol!.semantic_type != null && ir_owning_binding(symbol!, node.function.get_parent()!)
+        let symbol = node.symbol.parent
+        return symbol != null && symbol!.semantic_type != null && ir_owning_binding(symbol!, node.function.parent!)
     }
     if !(node.result is Value) {
         return false
     }
     if node.kind is EnumPayload || node.kind is UnionPayload {
-        return semantic_owned_contents(node.semantic_type.get_parent()!)
+        return semantic_owned_contents(node.semantic_type.parent!)
     }
-    if ir_counted(node.semantic_type.get_parent()!) {
+    if ir_counted(node.semantic_type.parent!) {
         if node.kind is WrapNullable || node.kind is UnwrapNullable {
-            let first = node.operands.get_first()
-            return first != null && first!.definition.get_parent()!.kind is Move
+            let first = node.operands.first
+            return first != null && first!.definition.parent!.kind is Move
         }
         return (node.kind is Ref || node.kind is NewObject || node.kind is Call ||
             node.kind is CallInitializer || node.kind is If || node.kind is NullHandle)
     }
-    let t = node.semantic_type.get_parent()!
+    let t = node.semantic_type.parent!
     if t.kind is Enum || t.kind is Union {
         return (semantic_owned_contents(t) && (node.kind is EnumValue || node.kind is UnionValue || node.kind is Copy ||
             node.kind is Call || node.kind is CallInitializer || node.kind is If))
@@ -154,14 +154,14 @@ func ir_observation(node: IrNode) -> bool {
 
 func ir_array_temporary(node: IrNode) -> bool {
     let kind = node.kind
-    return (node.result is Value && node.semantic_type.get_parent()!.kind is Array &&
+    return (node.result is Value && node.semantic_type.parent!.kind is Array &&
         (kind is NewArray || kind is EnumPayload || kind is UnionPayload || kind is Copy || kind is Call || kind is CallInitializer || kind is If))
 }
 
 // One attachment, not every structural field, holds a counted child.
 func ir_membership(declaration: SemanticSymbol) -> RelationshipOperation {
     let operation = semantic_operation(declaration)
-    if operation is None || !(declaration.application.get_parent()!.policy is Refs) {
+    if operation is None || !(declaration.application.parent!.policy is Refs) {
         return RelationshipOperation.None
     }
     let child = semantic_operation_child(declaration)
@@ -183,7 +183,7 @@ func ir_valid_membership(declaration: SemanticSymbol, first: IrNode?) -> bool {
     var cursor = first
     while cursor != null {
         let node: IrNode = cursor!
-        cursor = node.parent.get_next()
+        cursor = node.parent.next
         if node.kind is MembershipRetain || node.kind is MembershipRelease {
             if charged || (operation is Add) != (node.kind is MembershipRetain) {
                 return false
@@ -196,7 +196,7 @@ func ir_valid_membership(declaration: SemanticSymbol, first: IrNode?) -> bool {
         } else {
             var site = node.origin
             while site != null && site != block && !(site!.kind is Prepare) {
-                site = site!.parent.get_parent()
+                site = site!.parent.parent
             }
             if site != null && site!.kind is Prepare {
                 if charged {
@@ -213,39 +213,39 @@ func ir_valid_membership(declaration: SemanticSymbol, first: IrNode?) -> bool {
 // Check all definitions before consulting their types through operands. A
 // consumer can precede its inputs in arena order, even in a valid function.
 func ir_validate_operations(function: IrFunction) -> Result<unit> {
-    let declaration = function.declaration.get_parent()!
-    let root: IrNode = function.body.get_child()!
-    var address = root.children.get_first()
-    var parameter = declaration.parameters.get_first()
+    let declaration = function.declaration.parent!
+    let root: IrNode = function.body.child!
+    var address = root.children.first
+    var parameter = declaration.parameters.first
     while parameter != null {
         let formal: SemanticSymbol = parameter!
-        if address == null || address!.symbol.get_parent() != formal || !(formal.kind is Parameter) {
+        if address == null || address!.symbol.parent != formal || !(formal.kind is Parameter) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing IR parameter address"))
         }
         let storage: IrNode = address!
-        address = storage.parent.get_next()
-        parameter = formal.parameter_function.get_next()
+        address = storage.parent.next
+        parameter = formal.parameter_function.next
     }
     if !ir_valid_membership(declaration, address) {
         return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid membership accounting order"))
     }
-    let source = declaration.declaring_source.get_parent()!
-    let table = source.sources.get_parent()!.types.get_parent()!
-    var cursor = function.nodes.get_first()
+    let source = declaration.declaring_source.parent!
+    let table = source.sources.parent!.types.parent!
+    var cursor = function.nodes.first
     while cursor != null {
         let node: IrNode = cursor!
-        let selected = node.semantic_type.get_parent()
+        let selected = node.semantic_type.parent
         if node.result is None {
             if selected != null {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Unexpected IR result type"))
             }
-        } else if (selected == null || selected!.table.get_parent() != table ||
+        } else if (selected == null || selected!.table.parent != table ||
             !(semantic_aggregate(selected!.kind) || selected!.kind is Enum || selected!.kind is Union || selected!.kind is Class || selected!.kind is Nullable || selected!.kind is Bool || selected!.kind is NativePointer || selected!.kind is Unit ||
             semantic_float(selected!.kind) || semantic_integer_width(selected!.kind) != 0u64)) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR result type"))
         } else if semantic_aggregate(selected!.kind) || selected!.kind is Enum || selected!.kind is Union || selected!.kind is Class || selected!.kind is Nullable {
             // Even an empty array needs the live policy of every nominal leaf.
-            let program = function.program.get_parent()!
+            let program = function.program.parent!
             var next = program.output_types.get_length()
             ir_nominal_component(selected!, function)?
             while next < program.output_types.get_length() {
@@ -257,17 +257,17 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 if record.kind is Enum {
                     // Validate every alternative, not only the constructed tag.
                     // Payload scopes are the authority for field order and types.
-                    let owner = record.class_symbol.get_child()!
-                    for syntax in owner.declaration.get_first()!.children() {
+                    let owner = record.class_symbol.child!
+                    for syntax in owner.declaration.first!.children() {
                         if syntax.kind is SyntaxKind.Variant {
-                            let variant = syntax.declared_symbol.get_parent()
+                            let variant = syntax.declared_symbol.parent
                             if (variant == null || !(variant!.kind is Variant) ||
                                 variant!.semantic_type != record ||
-                                variant!.scope.get_parent() != owner.member_scope.get_child() ||
-                                variant!.member_scope.get_child() == null) {
+                                variant!.scope.parent != owner.member_scope.child ||
+                                variant!.member_scope.child == null) {
                                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR enum variant"))
                             }
-                            let fields = variant!.member_scope.get_child()!
+                            let fields = variant!.member_scope.child!
                             var index = 0u64
                             while index < fields.fields.get_length() {
                                 let field = fields.fields.get_at(index)
@@ -288,16 +288,16 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
                 }
             }
         }
-        cursor = node.function.get_next()
+        cursor = node.function.next
     }
-    cursor = function.nodes.get_first()
+    cursor = function.nodes.first
     while cursor != null {
         let node: IrNode = cursor!
         if node.kind is Leave {
-            let target = node.target.get_parent()
-            var ancestor = node.parent.get_parent()
+            let target = node.target.parent
+            var ancestor = node.parent.parent
             while ancestor != null && ancestor != target {
-                ancestor = ancestor!.parent.get_parent()
+                ancestor = ancestor!.parent.parent
             }
             if ancestor == null {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "IR leave target does not enclose leave"))
@@ -309,7 +309,7 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
             }
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid scalar IR operation"))
         }
-        cursor = node.function.get_next()
+        cursor = node.function.next
     }
     return Result<unit>.Ok(())
 }
@@ -319,67 +319,67 @@ func ir_validate_operations(function: IrFunction) -> Result<unit> {
 func ir_nominal_component(component: SemanticType, function: IrFunction) -> Result<unit> {
     let leaf = semantic_array_leaf(component)
     ir_live_nominal(leaf, function)?
-    if (leaf.kind is Tuple || leaf.kind is Struct || leaf.kind is Enum || leaf.kind is Union) && leaf.type_output.get_parent() == null {
-        function.program.get_parent()!.output_types.append(leaf)
+    if (leaf.kind is Tuple || leaf.kind is Struct || leaf.kind is Enum || leaf.kind is Union) && leaf.type_output.parent == null {
+        function.program.parent!.output_types.append(leaf)
     }
     return Result<unit>.Ok(())
 }
 
 func ir_package_scope(analysis: SemanticAnalysis, symbol: SemanticSymbol) -> bool {
-    let scope = symbol.scope.get_parent()
-    if scope == null || scope!.analysis.get_parent() != analysis {
+    let scope = symbol.scope.parent
+    if scope == null || scope!.analysis.parent != analysis {
         return false
     }
-    let group = scope!.logical_package.get_parent()
-    return group != null && group!.run.get_parent() == analysis
+    let group = scope!.logical_package.parent
+    return group != null && group!.run.parent == analysis
 }
 
 func ir_live_nominal(leaf: SemanticType, function: IrFunction) -> Result<unit> {
     if leaf.kind is Struct || leaf.kind is Enum {
-        let symbol = leaf.class_symbol.get_child()
-        let program = function.program.get_parent()!
-        let analysis = program.analysis.get_parent()!
+        let symbol = leaf.class_symbol.child
+        let program = function.program.parent!
+        let analysis = program.analysis.parent!
         if (symbol == null ||
             !((leaf.kind is Struct && symbol!.kind is Struct) || (leaf.kind is Enum && symbol!.kind is Enum)) ||
-            symbol!.semantic_type != leaf || symbol!.declaration.get_first() == null ||
-            symbol!.scope.get_parent() == null || symbol!.member_scope.get_child() == null) {
+            symbol!.semantic_type != leaf || symbol!.declaration.first == null ||
+            symbol!.scope.parent == null || symbol!.member_scope.child == null) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR nominal type"))
         }
         if !ir_package_scope(analysis, symbol!) {
-            let instance = symbol!.specialization.get_parent()
-            if (instance == null || instance!.discovery.get_parent() != analysis ||
-                symbol!.scope.get_parent()!.instance.get_parent() != instance ||
-                instance!.template.get_parent() == null ||
-                (leaf.kind is Struct && !(instance!.template.get_parent()!.kind is StructTemplate)) ||
-                (leaf.kind is Enum && !(instance!.template.get_parent()!.kind is EnumTemplate)) ||
-                !ir_package_scope(analysis, instance!.template.get_parent()!)) {
+            let instance = symbol!.specialization.parent
+            if (instance == null || instance!.discovery.parent != analysis ||
+                symbol!.scope.parent!.instance.parent != instance ||
+                instance!.template.parent == null ||
+                (leaf.kind is Struct && !(instance!.template.parent!.kind is StructTemplate)) ||
+                (leaf.kind is Enum && !(instance!.template.parent!.kind is EnumTemplate)) ||
+                !ir_package_scope(analysis, instance!.template.parent!)) {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR specialized nominal type"))
             }
         }
     }
     if leaf.kind is Nullable {
-        let base = leaf.element.get_parent()
+        let base = leaf.element.parent
         if (base == null || !(base!.kind is Class) ||
-            base!.table.get_parent() != leaf.table.get_parent()) {
+            base!.table.parent != leaf.table.parent) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid nullable base"))
         }
         return ir_live_nominal(base!, function)
     }
     if leaf.kind is Class {
-        let owner = leaf.class_symbol.get_child()
+        let owner = leaf.class_symbol.child
         // Permanent classes have no teardown body to witness program ownership.
         if owner != null && owner!.permanent_class {
-            if (owner!.semantic_type != leaf || owner!.ir_body.get_child() != null ||
-                !ir_same_analysis(function.program.get_parent()!, owner!)) {
+            if (owner!.semantic_type != leaf || owner!.ir_body.child != null ||
+                !ir_same_analysis(function.program.parent!, owner!)) {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid permanent IR class"))
             }
             return Result<unit>.Ok(())
         }
-        if owner == null || owner!.ir_body.get_child() == null {
+        if owner == null || owner!.ir_body.child == null {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Detached IR class type"))
         }
-        let body: IrFunction = owner!.ir_body.get_child()!
-        if body.program.get_parent() != function.program.get_parent() {
+        let body: IrFunction = owner!.ir_body.child!
+        if body.program.parent != function.program.parent {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Foreign IR class type"))
         }
     }
@@ -388,14 +388,14 @@ func ir_live_nominal(leaf: SemanticType, function: IrFunction) -> Result<unit> {
 
 func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     let kind = node.kind
-    let selected = node.semantic_type.get_parent()
+    let selected = node.semantic_type.parent
     if (selected != null && selected!.kind is Array &&
         !(ir_array_temporary(node) || kind is Borrow || kind is AddressOf || kind is Local || kind is Global || kind is StaticConstant ||
             kind is Move ||
             kind is SelectNative || kind is SelectIndex || kind is SelectTuple || kind is SelectStruct || kind is SelectField)) {
         return false
     }
-    let symbol = node.symbol.get_parent()
+    let symbol = node.symbol.parent
     let count = node.operands.get_count()
     let indexed_union = kind is UnionValue || kind is UnionIs || kind is UnionPayload
     if !(kind is Constant || kind is NewArray || kind is BytesEqual || kind is SelectTuple || indexed_union) && !(node.literal is None) {
@@ -405,17 +405,17 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         return false
     }
     if kind is MembershipRetain || kind is MembershipRelease {
-        let function = node.function.get_parent()!
+        let function = node.function.parent!
         if (!(node.result is None) || symbol != null || count != 1u64 ||
-            node.parent.get_parent() != function.body.get_child() || ir_membership(declaration) is None) {
+            node.parent.parent != function.body.child || ir_membership(declaration) is None) {
             return false
         }
         let child = semantic_operation_child(declaration)!
-        return node.operands.get_first()!.definition.get_parent() == child.ir_users.get_first()
+        return node.operands.first!.definition.parent == child.ir_users.first
     }
     if kind is Global || kind is StaticConstant {
-        let program = node.function.get_parent()!.program.get_parent()!
-        let analysis = program.analysis.get_parent()
+        let program = node.function.parent!.program.parent!
+        let analysis = program.analysis.parent
         return (count == 0u64 && node.result is Address && selected != null &&
             symbol != null && symbol!.semantic_type == selected &&
             ((kind is Global && symbol!.kind is SymbolKind.Global) ||
@@ -427,25 +427,25 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         if selected != null && selected!.kind is ScalarKind.U64 {
             let site = node.origin
             return (count == 0u64 && node.result is Address && site != null &&
-                site!.kind is SyntaxKind.For && site!.expansion.get_child() == null)
+                site!.kind is SyntaxKind.For && site!.expansion.child == null)
         }
         return (declaration.kind is Class && count == 0u64 && node.result is Address &&
             selected == declaration.semantic_type &&
-            node == node.function.get_parent()!.body.get_child()!.children.get_first())
+            node == node.function.parent!.body.child!.children.first)
     }
     if kind is NewObject {
         if (count != 0u64 || !(node.result is Value) || symbol == null ||
-            !(symbol!.kind is Class) || symbol!.nominal_type.get_parent() != selected) {
+            !(symbol!.kind is Class) || symbol!.nominal_type.parent != selected) {
             return false
         }
         // Do not publish an allocation without its initialization. The call
         // checks the reverse direction, including its actual receiver.
-        let next = node.parent.get_next()
+        let next = node.parent.next
         if next == null || !(next!.kind is Call) {
             return false
         }
         let call: IrNode = next!
-        let target = call.symbol.get_parent()
+        let target = call.symbol.parent
         return target != null && target!.kind is Function && semantic_constructor(target!) == symbol
     }
     if kind is DestroyObject {
@@ -453,44 +453,44 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             count != 1u64 || !(node.result is Value && selected!.kind is Unit)) {
             return false
         }
-        let receiver: IrNode = node.operands.get_first()!.definition.get_parent()!
-        return receiver.result is Value && receiver.semantic_type.get_parent() == symbol!.nominal_type.get_parent()
+        let receiver: IrNode = node.operands.first!.definition.parent!
+        return receiver.result is Value && receiver.semantic_type.parent == symbol!.nominal_type.parent
     }
     if kind is ReclaimObject {
         return (declaration.kind is Class && symbol == declaration && node.result is None &&
-            count == 1u64 && node.operands.get_first()!.definition.get_parent() ==
-                node.function.get_parent()!.body.get_child()!.children.get_first())
+            count == 1u64 && node.operands.first!.definition.parent ==
+                node.function.parent!.body.child!.children.first)
     }
     if kind is SelectField || kind is SelectStruct {
         if (symbol == null || !(symbol!.kind is Field) || selected != symbol!.semantic_type ||
             count != 1u64) {
             return false
         }
-        let receiver: IrNode = node.operands.get_first()!.definition.get_parent()!
-        let physical = symbol!.field_scope.get_parent()
+        let receiver: IrNode = node.operands.first!.definition.parent!
+        let physical = symbol!.field_scope.parent
         if physical == null { return false }
-        let owner = physical!.class_owner.get_parent()
+        let owner = physical!.class_owner.parent
         if kind is SelectStruct {
             return (owner != null && owner!.kind is Struct && node.result is Address &&
-                symbol!.field_scope.get_parent() == owner!.member_scope.get_child() &&
+                symbol!.field_scope.parent == owner!.member_scope.child &&
                 (receiver.result is Value || receiver.result is Address) &&
-                receiver.semantic_type.get_parent() == owner!.nominal_type.get_parent())
+                receiver.semantic_type.parent == owner!.nominal_type.parent)
         }
         return (node.result is Place && receiver.result is Value && owner != null && owner!.kind is Class &&
-            receiver.semantic_type.get_parent() == owner!.nominal_type.get_parent())
+            receiver.semantic_type.parent == owner!.nominal_type.parent)
     }
     if kind is Borrow && symbol == null {
         if count != 1u64 || !(node.result is Address) { return false }
-        let captured: IrNode = node.operands.get_first()!.definition.get_parent()!
-        return captured.result is Address && captured.semantic_type.get_parent() == selected
+        let captured: IrNode = node.operands.first!.definition.parent!
+        return captured.result is Address && captured.semantic_type.parent == selected
     }
     if kind is CallInitializer {
         if (symbol == null || !(symbol!.kind is Field) || symbol!.semantic_type != selected ||
             count != 0u64 || !(node.result is Value)) {
             return false
         }
-        let body = symbol!.ir_body.get_child()
-        return body != null && body!.program.get_parent() == node.function.get_parent()!.program.get_parent()
+        let body = symbol!.ir_body.child
+        return body != null && body!.program.parent == node.function.parent!.program.parent
     }
     if kind is Call || kind is Local || kind is Borrow {
         if symbol == null || symbol!.semantic_type != selected {
@@ -501,7 +501,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
                 return false
             }
             let target: SemanticSymbol = symbol!
-            var hook_owner = target.finalizer_owner.get_parent()
+            var hook_owner = target.finalizer_owner.parent
             if hook_owner == null {
                 hook_owner = semantic_fragment_owner(target)
             }
@@ -510,9 +510,9 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             }
             // Constructor effects assume self cannot alias an older object.
             if semantic_constructor(target) != null {
-                let previous = node.parent.get_previous()
+                let previous = node.parent.previous
                 return (previous != null && previous!.kind is NewObject && count != 0u64 &&
-                    node.operands.get_first()!.definition.get_parent() == previous)
+                    node.operands.first!.definition.parent == previous)
             }
             return true
         }
@@ -524,16 +524,16 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             !(node.result is Value) || count != 1u64) {
             return false
         }
-        let fields = symbol!.field_scope.get_parent()
-        if fields == null || fields != symbol!.scope.get_parent() {
+        let fields = symbol!.field_scope.parent
+        if fields == null || fields != symbol!.scope.parent {
             return false
         }
-        let variant = fields!.class_owner.get_parent()
-        let subject: IrNode = node.operands.get_first()!.definition.get_parent()!
-        let nominal = subject.semantic_type.get_parent()
+        let variant = fields!.class_owner.parent
+        let subject: IrNode = node.operands.first!.definition.parent!
+        let nominal = subject.semantic_type.parent
         return (subject.result is Value && nominal != null && nominal!.kind is Enum &&
             variant != null && variant!.kind is SymbolKind.Variant && variant!.semantic_type == nominal &&
-            variant!.scope.get_parent()!.class_owner.get_parent() == nominal!.class_symbol.get_child())
+            variant!.scope.parent!.class_owner.parent == nominal!.class_symbol.child)
     }
     if kind is EnumIs {
         if (symbol == null || !(symbol!.kind is SymbolKind.Variant) ||
@@ -541,17 +541,17 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             !(node.result is Value) || count != 1u64) {
             return false
         }
-        let subject: IrNode = node.operands.get_first()!.definition.get_parent()!
-        let nominal = subject.semantic_type.get_parent()
+        let subject: IrNode = node.operands.first!.definition.parent!
+        let nominal = subject.semantic_type.parent
         return (subject.result is Value && nominal != null && nominal!.kind is Enum &&
             symbol!.semantic_type == nominal &&
-            symbol!.scope.get_parent()!.class_owner.get_parent() == nominal!.class_symbol.get_child())
+            symbol!.scope.parent!.class_owner.parent == nominal!.class_symbol.child)
     }
     if kind is EnumValue {
         if (symbol == null || !(symbol!.kind is SymbolKind.Variant) ||
             selected == null || !(selected!.kind is Enum) || !(node.result is Value) ||
             symbol!.semantic_type != selected ||
-            symbol!.scope.get_parent()!.class_owner.get_parent() != selected!.class_symbol.get_child()) {
+            symbol!.scope.parent!.class_owner.parent != selected!.class_symbol.child) {
             return false
         }
         // Persistent payloads cannot hide nonowning ordinary handles. Owned
@@ -559,15 +559,15 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         if semantic_ordinary_handle(selected!, null) {
             return false
         }
-        let fields = symbol!.member_scope.get_child()!
+        let fields = symbol!.member_scope.child!
         if count != fields.fields.get_length() {
             return false
         }
         var position = 0u64
         for slot in node.operands() {
-            let item: IrNode = slot.definition.get_parent()!
+            let item: IrNode = slot.definition.parent!
             let component = fields.fields.get_at(position).semantic_type!
-            if (!(item.result is Value) || item.semantic_type.get_parent() != component ||
+            if (!(item.result is Value) || item.semantic_type.parent != component ||
                 (semantic_owned_contents(component) && !(item.kind is Move))) {
                 return false
             }
@@ -595,10 +595,10 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
         var index = 0u64
         for slot in node.operands() {
-            let item: IrNode = slot.definition.get_parent()!
+            let item: IrNode = slot.definition.parent!
             let component = semantic_part(record, index)
-            if (!(item.result is Value) || item.semantic_type.get_parent() != component ||
-                (semantic_owned_contents(item.semantic_type.get_parent()!) && !(item.kind is Move))) {
+            if (!(item.result is Value) || item.semantic_type.parent != component ||
+                (semantic_owned_contents(item.semantic_type.parent!) && !(item.kind is Move))) {
                 return false
             }
             index += 1u64
@@ -609,22 +609,22 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         if !(node.result is Value && selected!.kind is ScalarKind.Bool && node.literal is Bytes && count == 1u64) {
             return false
         }
-        let array = node.operands.get_first()!.definition.get_parent()!
-        let array_type = array.semantic_type.get_parent()!
+        let array = node.operands.first!.definition.parent!
+        let array_type = array.semantic_type.parent!
         return (array.result is Value && !(array.kind is Move) && array_type.kind is ScalarKind.Array &&
-            array_type.element.get_parent()!.kind is ScalarKind.U8)
+            array_type.element.parent!.kind is ScalarKind.U8)
     }
     if kind is NewArray {
         if !(node.result is Value && selected!.kind is Array) {
             return false
         }
-        let element = selected!.element.get_parent()!
+        let element = selected!.element.parent!
         if !(node.literal is None) {
             return node.literal is Bytes && element.kind is ScalarKind.U8 && count == 0u64
         }
         for slot in node.operands() {
-            let item: IrNode = slot.definition.get_parent()!
-            if (!(item.result is Value) || item.semantic_type.get_parent() != element ||
+            let item: IrNode = slot.definition.parent!
+            if (!(item.result is Value) || item.semantic_type.parent != element ||
                 (semantic_owned_contents(element) && !(item.kind is Move))) {
                 return false
             }
@@ -642,9 +642,9 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     if count != (if pair { 2u64 } else { 1u64 }) {
         return false
     }
-    let first: IrOperand = node.operands.get_first()!
-    let input: IrNode = first.definition.get_parent()!
-    let source = input.semantic_type.get_parent()!
+    let first: IrOperand = node.operands.first!
+    let input: IrNode = first.definition.parent!
+    let source = input.semantic_type.parent!
     if indexed_union {
         if selected == null || !(node.result is Value && input.result is Value) || symbol != null {
             return false
@@ -655,7 +655,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
                 if !(domain.kind is Union) || negative || index >= domain.components.get_length() {
                     return false
                 }
-                let part = domain.components.get_at(index).target.get_parent()
+                let part = domain.components.get_at(index).target.parent
                 if kind is UnionValue {
                     return source == part && (!semantic_owned_contents(source) || input.kind is Move)
                 }
@@ -673,9 +673,9 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return false
         }
         if kind is WrapNullable {
-            return selected!.kind is Nullable && selected!.element.get_parent() == source
+            return selected!.kind is Nullable && selected!.element.parent == source
         }
-        return source.kind is Nullable && source.element.get_parent() == selected
+        return source.kind is Nullable && source.element.parent == selected
     }
     if kind is SelectTuple {
         if !(node.result is Address && source.kind is Tuple && (input.result is Address || input.result is Value)) {
@@ -687,7 +687,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
                     return false
                 }
                 let position = source.components.get_at(index)
-                return selected == position.target.get_parent()
+                return selected == position.target.parent
             }
             default => { return false }
         }
@@ -711,12 +711,12 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             node.uses.get_count() != 1u64) {
             return false
         }
-        let use: IrOperand = node.uses.get_first()!
-        let sink: IrNode = use.consumer.get_parent()!
+        let use: IrOperand = node.uses.first!
+        let sink: IrNode = use.consumer.parent!
         if sink.kind is WrapNullable || sink.kind is UnwrapNullable {
             return ir_counted(source)
         }
-        return sink.kind is Call || sink.kind is EnumValue || sink.kind is UnionValue || sink.kind is NewTuple || sink.kind is NewStruct || sink.kind is NewArray || sink.kind is Return || sink.kind is Yield || ((sink.kind is Store || sink.kind is ArrayPush) && sink.operands.get_last() == use)
+        return sink.kind is Call || sink.kind is EnumValue || sink.kind is UnionValue || sink.kind is NewTuple || sink.kind is NewStruct || sink.kind is NewArray || sink.kind is Return || sink.kind is Yield || ((sink.kind is Store || sink.kind is ArrayPush) && sink.operands.last == use)
     }
     let record_source = source.kind is Tuple || source.kind is Struct
     let tagged_source = source.kind is Enum || source.kind is Union
@@ -752,31 +752,31 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         return (input.result is Address || input.result is Place) && node.result is Value && selected == source
     }
     if pair {
-        let last: IrOperand = node.operands.get_last()!
-        let right: IrNode = last.definition.get_parent()!
+        let last: IrOperand = node.operands.last!
+        let right: IrNode = last.definition.parent!
         if !(right.result is Value) {
             return false
         }
-        let other = right.semantic_type.get_parent()!
+        let other = right.semantic_type.parent!
         if mutation {
             if !(node.result is Value && selected!.kind is Unit && input.result is Address && source.kind is Array &&
                 ir_writable(input)) {
                 return false
             }
             if kind is ArrayPush {
-                return other == source.element.get_parent() && (!semantic_owned_contents(other) || right.kind is Move)
+                return other == source.element.parent && (!semantic_owned_contents(other) || right.kind is Move)
             }
             return semantic_integer_width(other.kind) != 0u64
         }
         if kind is SelectNative {
             return (node.result is Address && source.kind is NativePointer &&
-                input.result is Value && right.result is Value && selected == source.element.get_parent() &&
+                input.result is Value && right.result is Value && selected == source.element.parent &&
                 !(selected!.kind is Opaque) && semantic_integer_width(other.kind) != 0u64)
         }
         if kind is SelectIndex {
             return (node.result is Address && source.kind is Array &&
                 (input.result is Address || input.result is Place || ir_array_temporary(input)) &&
-                selected == source.element.get_parent() && semantic_integer_width(other.kind) != 0u64)
+                selected == source.element.parent && semantic_integer_width(other.kind) != 0u64)
         }
         if kind is Store {
             return (node.result is None && (input.result is Address || input.result is Place) && source == other &&
@@ -797,15 +797,15 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             (!semantic_owned_contents(source) || input.kind is Move))
     }
     if kind is Yield {
-        let region: IrNode = node.parent.get_parent()!
+        let region: IrNode = node.parent.parent!
         if !(node.result is None) || region.role is Body {
             return false
         }
         if region.role is Condition {
             return source.kind is Bool
         }
-        let choice: IrNode = region.parent.get_parent()!
-        return source == choice.semantic_type.get_parent() && (!semantic_owned_contents(source) || input.kind is Move)
+        let choice: IrNode = region.parent.parent!
+        return source == choice.semantic_type.parent && (!semantic_owned_contents(source) || input.kind is Move)
     }
     if !(node.result is Value) {
         return false
@@ -842,20 +842,20 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
 // arity checking; reject missing inputs and cycles without trusting execution.
 func ir_writable(address: IrNode) -> bool {
     var current = address
-    var remaining = address.function.get_parent()!.nodes.get_count()
+    var remaining = address.function.parent!.nodes.get_count()
     while remaining != 0u32 {
-        let symbol = current.symbol.get_parent()
+        let symbol = current.symbol.parent
         if current.kind is Global || current.kind is Local || current.kind is Borrow && symbol != null {
             return symbol != null && !symbol!.read_only_storage && !semantic_single_assignment(symbol!)
         }
         if !(current.kind is Borrow || current.kind is SelectIndex || current.kind is SelectTuple || current.kind is SelectStruct) {
             return current.kind is SelectNative || current.kind is SelectField || current.kind is AddressOf || ir_array_temporary(current)
         }
-        let first = current.operands.get_first()
+        let first = current.operands.first
         if first == null {
             return false
         }
-        current = first!.definition.get_parent()!
+        current = first!.definition.parent!
         remaining -= 1u32
     }
     return false
@@ -864,12 +864,12 @@ func ir_writable(address: IrNode) -> bool {
 // Only an emitted function receives its parameters already initialized.
 // An expanded producer has a signature too, but its inputs are local stores.
 func ir_external_parameter(symbol: SemanticSymbol) -> bool {
-    let function = symbol.parameter_function.get_parent()
-    return function != null && function!.expansion.get_parent() == null
+    let function = symbol.parameter_function.parent
+    return function != null && function!.expansion.parent == null
 }
 
 func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: SemanticSymbol) -> bool {
-    if symbol.ir_users.get_first() != node || symbol.ir_users.get_last() != node {
+    if symbol.ir_users.first != node || symbol.ir_users.last != node {
         return false
     }
     let borrowed = ir_borrowed_storage(symbol)
@@ -878,39 +878,39 @@ func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: Semanti
     }
     let count = node.operands.get_count()
     if symbol.kind is Parameter && ir_external_parameter(symbol) {
-        return count == 0u64 && symbol.parameter_function.get_parent() == declaration
+        return count == 0u64 && symbol.parameter_function.parent == declaration
     }
     if (!(symbol.kind is Local) && !(symbol.kind is Parameter)) || count != (if borrowed { 1u64 } else { 0u64 }) {
         return false
     }
     if borrowed {
-        let address: IrNode = node.operands.get_first()!.definition.get_parent()!
-        if (!(address.result is Address) || address.semantic_type.get_parent() != symbol.semantic_type ||
+        let address: IrNode = node.operands.first!.definition.parent!
+        if (!(address.result is Address) || address.semantic_type.parent != symbol.semantic_type ||
             (!symbol.read_only_storage && !ir_writable(address))) {
             return false
         }
     }
-    var scope = symbol.scope.get_parent()
-    while scope != null && scope!.function.get_parent() == null {
-        scope = scope!.lexical_parent.get_parent()
+    var scope = symbol.scope.parent
+    while scope != null && scope!.function.parent == null {
+        scope = scope!.lexical_parent.parent
     }
     if scope == null {
         return false
     }
-    let owner = scope!.function.get_parent()!
-    if symbol.kind is Parameter && symbol.parameter_function.get_parent() != owner {
+    let owner = scope!.function.parent!
+    if symbol.kind is Parameter && symbol.parameter_function.parent != owner {
         return false
     }
-    let expansion = owner.expansion.get_parent()
+    let expansion = owner.expansion.parent
     if expansion == null {
         return owner == declaration
     }
-    var parent = node.parent.get_parent()
+    var parent = node.parent.parent
     while parent != null {
-        if parent!.kind is Scope && parent!.origin == expansion!.site.get_parent() {
+        if parent!.kind is Scope && parent!.origin == expansion!.site.parent {
             return true
         }
-        parent = parent!.parent.get_parent()
+        parent = parent!.parent.parent
     }
     return false
 }
@@ -919,48 +919,48 @@ func ir_participant_call(call: IrNode, formal: SemanticSymbol, argument: IrNode)
     // The visit already forbids destruction through later arguments and the
     // call. Only the child itself has this protection, not a projected field.
     if argument.kind is Load && argument.operands.get_count() == 1u64 {
-        let address = argument.operands.get_first()!.definition.get_parent()
-        if address != null && address!.kind is Local && address!.symbol.get_parent() != null {
-            let binding = address!.symbol.get_parent()!.declaration.get_first()
+        let address = argument.operands.first!.definition.parent
+        if address != null && address!.kind is Local && address!.symbol.parent != null {
+            let binding = address!.symbol.parent!.declaration.first
             if binding != null && ir_visiting(call, formal.semantic_type, binding) {
                 return true
             }
         }
     }
-    let caller = call.function.get_parent()!
-    let target = formal.parameter_function.get_parent()!
-    return (caller.declaration.get_parent()!.application.get_parent() == target.application.get_parent() &&
+    let caller = call.function.parent!
+    let target = formal.parameter_function.parent!
+    return (caller.declaration.parent!.application.parent == target.application.parent &&
         semantic_participant_slot(formal, target))
 }
 
 // A plain descriptor address would not protect backing across later inputs.
 func ir_buffer_lease(node: IrNode) -> bool {
-    if (!(node.kind is Borrow) || node.symbol.get_parent() != null ||
-        node.uses.get_count() != 1u64 || !(node.semantic_type.get_parent()!.kind is ScalarKind.Array)) {
+    if (!(node.kind is Borrow) || node.symbol.parent != null ||
+        node.uses.get_count() != 1u64 || !(node.semantic_type.parent!.kind is ScalarKind.Array)) {
         return false
     }
-    let use: IrOperand = node.uses.get_first()!
-    let call: IrNode = use.consumer.get_parent()!
-    return call.kind is Call && semantic_foreign(call.symbol.get_parent()!)
+    let use: IrOperand = node.uses.first!
+    let call: IrNode = use.consumer.parent!
+    return call.kind is Call && semantic_foreign(call.symbol.parent!)
 }
 
 func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
-    let function: IrFunction = node.function.get_parent()!
-    if (!(target.kind is Function) || !ir_local_or_primitive(function.program.get_parent()!, target)) {
+    let function: IrFunction = node.function.parent!
+    if (!(target.kind is Function) || !ir_local_or_primitive(function.program.parent!, target)) {
         return false
     }
     // An import has a checked parameter list, but no implementation scope or body.
-    if (!semantic_foreign(target) && (target.function_scope.get_child() == null ||
-        (target.builtin is None && target.ir_body.get_child() == null))) {
+    if (!semantic_foreign(target) && (target.function_scope.child == null ||
+        (target.builtin is None && target.ir_body.child == null))) {
         return false
     }
-    var input = node.operands.get_first()
-    var parameter = target.parameters.get_first()
+    var input = node.operands.first
+    var parameter = target.parameters.first
     while input != null && parameter != null {
         let slot: IrOperand = input!
-        let argument: IrNode = slot.definition.get_parent()!
+        let argument: IrNode = slot.definition.parent!
         let formal: SemanticSymbol = parameter!
-        if argument.semantic_type.get_parent() != formal.semantic_type {
+        if argument.semantic_type.parent != formal.semantic_type {
             return false
         }
         // A call observes protected handles without taking their ownership.
@@ -970,7 +970,7 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
         if (ir_counted(formal.semantic_type!) && !ir_borrowed_storage(formal) && !ir_owner(argument) &&
             !(ir_observation(argument) && ir_participant_call(node, formal, argument))) {
             // Generated teardown loads self under the runtime destruction hold.
-            if (!(argument.kind is Load) || (target.finalizer_owner.get_parent() == null &&
+            if (!(argument.kind is Load) || (target.finalizer_owner.parent == null &&
                 semantic_fragment_owner(target) == null)) {
                 return false
             }
@@ -991,8 +991,8 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
             !formal.read_only_storage && !ir_writable(argument)) {
             return false
         }
-        input = slot.consumer.get_next()
-        parameter = formal.parameter_function.get_next()
+        input = slot.consumer.next
+        parameter = formal.parameter_function.next
     }
     return input == null && parameter == null
 }
@@ -1050,16 +1050,16 @@ func ir_valid_binary(tag: IrOperator, left: SemanticType, right: SemanticType, r
 // the same holder can occur twice. Stop at the first possible effect, even
 // after the last observation: the holder could delay a finalizer until cleanup.
 func ir_simplify_ref(holder: IrNode) {
-    let source = holder.operands.get_first()!.definition.get_parent()!
+    let source = holder.operands.first!.definition.parent!
     if source.result is Value {
         return
     }
     var remaining = holder.uses.get_count()
-    var cursor = holder.parent.get_next()
+    var cursor = holder.parent.next
     while cursor != null {
         let step: IrNode = cursor!
         if step.kind is Unref {
-            if remaining == 1u32 && step.operands.get_first()!.definition.get_parent() == holder {
+            if remaining == 1u32 && step.operands.first!.definition.parent == holder {
                 // Preserve the definition and all observation links in place.
                 holder.kind = IrKind.Load
                 step.destroy()
@@ -1067,16 +1067,16 @@ func ir_simplify_ref(holder: IrNode) {
             return
         }
         if step.kind is Binary {
-            if step.operands.get_first()!.definition.get_parent() == holder {
+            if step.operands.first!.definition.parent == holder {
                 remaining -= 1u32
             }
-            if step.operands.get_last()!.definition.get_parent() == holder {
+            if step.operands.last!.definition.parent == holder {
                 remaining -= 1u32
             }
         } else if !(step.kind is Load || step.kind is Constant || step.kind is NullHandle) {
             return
         }
-        cursor = step.parent.get_next()
+        cursor = step.parent.next
     }
 }
 
@@ -1086,8 +1086,8 @@ func ir_simplify(program: IrProgram) {
             function.in_flight.append(node)
         }
         // Never carry a successor across a rewrite that may delete it.
-        while function.in_flight.get_first() != null {
-            let pending = function.in_flight.get_first()!
+        while function.in_flight.first != null {
+            let pending = function.in_flight.first!
             function.in_flight.remove(pending)
             if pending.kind is Ref {
                 ir_simplify_ref(pending)

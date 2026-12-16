@@ -41,29 +41,29 @@ ffi func main() {
     let foreign_fact = FormattingFact(other, foreign_site, options)
     let attached = formatter.add_formatter_use(fact)
     let stranded = analysis.remove_formatting_fact(fact)
-    report_use("attached", attached && !stranded && fact.analysis.get_parent() == analysis &&
-        fact.formatter.get_parent() == formatter && formatter.formatter_uses.get_count() == 1 &&
-        formatter.formatter_uses.get_first() == fact)
+    report_use("attached", attached && !stranded && fact.analysis.parent == analysis &&
+        fact.formatter.parent == formatter && formatter.formatter_uses.get_count() == 1 &&
+        formatter.formatter_uses.first == fact)
     let crossed = formatter.add_formatter_use(foreign_fact)
-    report_use("cross_analysis_atomic", !crossed && foreign_fact.formatter.get_parent() == null &&
-        formatter.formatter_uses.get_count() == 1 && formatter.formatter_uses.get_first() == fact)
+    report_use("cross_analysis_atomic", !crossed && foreign_fact.formatter.parent == null &&
+        formatter.formatter_uses.get_count() == 1 && formatter.formatter_uses.first == fact)
     let repeated = formatter.add_formatter_use(fact)
-    report_use("duplicate_atomic", !repeated && fact.formatter.get_parent() == formatter &&
-        formatter.formatter_uses.get_count() == 1 && formatter.formatter_uses.get_first() == fact)
+    report_use("duplicate_atomic", !repeated && fact.formatter.parent == formatter &&
+        formatter.formatter_uses.get_count() == 1 && formatter.formatter_uses.first == fact)
     let removed = formatter.remove_formatter_use(fact)
-    report_use("detached", removed && site.formatting.get_child() == fact &&
-        fact.formatter.get_parent() == null && formatter.formatter_uses.get_count() == 0)
+    report_use("detached", removed && site.formatting.child == fact &&
+        fact.formatter.parent == null && formatter.formatter_uses.get_count() == 0)
 
     // Only surviving parents can testify after either cascade.
     let restored = formatter.add_formatter_use(fact)
     fact.destroy()
     report_use("fact_destroy_detaches", restored && formatter.formatter_uses.get_count() == 0 &&
-        site.formatting.get_child() == null && analysis.formatting_facts.get_count() == 0)
+        site.formatting.child == null && analysis.formatting_facts.get_count() == 0)
     let replacement = FormattingFact(analysis, site, options)
     let selected = formatter.add_formatter_use(replacement)
     formatter.destroy()
     report_use("formatter_destroy_invalidates", selected && scope.symbols.get(name) == null &&
-        site.formatting.get_child() == null && analysis.formatting_facts.get_count() == 0)
+        site.formatting.child == null && analysis.formatting_facts.get_count() == 0)
     second.destroy()
     first.destroy()
 }

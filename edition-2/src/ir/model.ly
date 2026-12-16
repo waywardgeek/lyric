@@ -4,7 +4,7 @@ import "common"
 // Check fallible edits before allocation. Constructors then establish all
 // memberships without an intervening failure that could publish half an edge.
 func ir_program(analysis: SemanticAnalysis) -> Result<unit> {
-    if analysis.compilation.get_parent() == null || analysis.ir.get_child() != null {
+    if analysis.compilation.parent == null || analysis.ir.child != null {
         return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "Invalid IR program owner"))
     }
     IrProgram(analysis)
@@ -16,8 +16,8 @@ func IrProgram.IrProgram(self, analysis: SemanticAnalysis) {
 }
 
 func ir_same_analysis(program: IrProgram, symbol: SemanticSymbol) -> bool {
-    let scope = symbol.scope.get_parent()
-    return scope != null && scope!.analysis.get_parent() == program.analysis.get_parent()!
+    let scope = symbol.scope.parent
+    return scope != null && scope!.analysis.parent == program.analysis.parent!
 }
 
 // A primitive signature can be referenced across analyses of the same type
@@ -26,22 +26,22 @@ func ir_local_or_primitive(program: IrProgram, symbol: SemanticSymbol) -> bool {
     if ir_same_analysis(program, symbol) {
         return true
     }
-    let scope = symbol.scope.get_parent()
+    let scope = symbol.scope.parent
     if scope == null || !(symbol.kind is Function) {
         return false
     }
-    let owner = scope!.type_owner.get_parent()
+    let owner = scope!.type_owner.parent
     if owner == null {
         return false
     }
-    let compilation = program.analysis.get_parent()!.compilation.get_parent()!
-    return owner!.table.get_parent() == compilation.types.get_parent()!
+    let compilation = program.analysis.parent!.compilation.parent!
+    return owner!.table.parent == compilation.types.parent!
 }
 
 func ir_function(program: IrProgram, declaration: SemanticSymbol) -> Result<unit> {
     if (!(declaration.kind is Function || declaration.kind is Class ||
-        (declaration.kind is Field && declaration.function_scope.get_child() != null)) ||
-        declaration.ir_body.get_child() != null || !ir_same_analysis(program, declaration)) {
+        (declaration.kind is Field && declaration.function_scope.child != null)) ||
+        declaration.ir_body.child != null || !ir_same_analysis(program, declaration)) {
         return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "Invalid IR declaration"))
     }
     IrFunction(program, declaration)
@@ -80,11 +80,11 @@ func IrNode.IrNode(self, function: IrFunction, kind: IrKind, role: IrRole,
 }
 
 func ir_detached(node: IrNode) -> bool {
-    return node.parent.get_parent() == null && node.body_owner.get_parent() == null
+    return node.parent.parent == null && node.body_owner.parent == null
 }
 
 func ir_body(function: IrFunction, root: IrNode) -> Result<unit> {
-    if function.body.get_child() != null || root.function.get_parent() != function || !ir_detached(root) {
+    if function.body.child != null || root.function.parent != function || !ir_detached(root) {
         return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "Invalid IR body attachment"))
     }
     if !(root.kind is Region) || !(root.role is Body) {
@@ -95,17 +95,17 @@ func ir_body(function: IrFunction, root: IrNode) -> Result<unit> {
 }
 
 func ir_append(parent: IrNode, child: IrNode) -> Result<unit> {
-    if child == parent || !ir_detached(child) || child.function.get_parent() != parent.function.get_parent() {
+    if child == parent || !ir_detached(child) || child.function.parent != parent.function.parent {
         return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "Invalid IR child attachment"))
     }
     // A new leaf cannot contain its parent. Only moving a subtree needs a walk.
-    if child.children.get_first() != null {
-        var ancestor: IrNode? = parent.parent.get_parent()
+    if child.children.first != null {
+        var ancestor: IrNode? = parent.parent.parent
         while ancestor != null {
             if ancestor == child {
                 return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "IR tree cycle"))
             }
-            ancestor = ancestor!.parent.get_parent()
+            ancestor = ancestor!.parent.parent
         }
     }
     parent.children.append(child)
@@ -114,8 +114,8 @@ func ir_append(parent: IrNode, child: IrNode) -> Result<unit> {
 
 // Permit assembly before nesting. Validate ancestry on the finished tree.
 func ir_target(leave: IrNode, scope: IrNode) -> Result<unit> {
-    if (!(leave.kind is Leave) || !(scope.kind is Scope) || leave.target.get_parent() != null ||
-        leave.function.get_parent() != scope.function.get_parent()) {
+    if (!(leave.kind is Leave) || !(scope.kind is Scope) || leave.target.parent != null ||
+        leave.function.parent != scope.function.parent) {
         return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "Invalid IR transfer target"))
     }
     scope.transfers.prepend(leave)
@@ -123,8 +123,8 @@ func ir_target(leave: IrNode, scope: IrNode) -> Result<unit> {
 }
 
 func ir_select(node: IrNode, symbol: SemanticSymbol) -> Result<unit> {
-    let program = node.function.get_parent()!.program.get_parent()!
-    if node.symbol.get_parent() != null || !ir_local_or_primitive(program, symbol) {
+    let program = node.function.parent!.program.parent!
+    if node.symbol.parent != null || !ir_local_or_primitive(program, symbol) {
         return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "Invalid IR symbol"))
     }
     symbol.ir_users.append(node)
@@ -132,7 +132,7 @@ func ir_select(node: IrNode, symbol: SemanticSymbol) -> Result<unit> {
 }
 
 func ir_input_allowed(consumer: IrNode, definition: IrNode) -> bool {
-    return !(definition.result is None) && consumer.function.get_parent() == definition.function.get_parent()
+    return !(definition.result is None) && consumer.function.parent == definition.function.parent
 }
 
 func ir_operand(consumer: IrNode, definition: IrNode) -> Result<unit> {
@@ -150,10 +150,10 @@ func IrOperand.IrOperand(self, consumer: IrNode, definition: IrNode) {
 }
 
 func ir_redirect(operand: IrOperand, definition: IrNode) -> Result<unit> {
-    if !ir_input_allowed(operand.consumer.get_parent()!, definition) {
+    if !ir_input_allowed(operand.consumer.parent!, definition) {
         return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "Invalid IR replacement"))
     }
-    let previous = operand.definition.get_parent()
+    let previous = operand.definition.parent
     if previous != definition {
         if previous != null {
             previous!.uses.remove(operand)

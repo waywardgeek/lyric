@@ -4,7 +4,7 @@ package compiler
 import "common"
 
 func semantic_constructor(function: SemanticSymbol) -> SemanticSymbol? {
-    let owner = function.scope.get_parent()!.class_owner.get_parent()
+    let owner = function.scope.parent!.class_owner.parent
     if owner != null && owner!.kind is SymbolKind.Class && function.name == owner!.name {
         return owner
     }
@@ -12,7 +12,7 @@ func semantic_constructor(function: SemanticSymbol) -> SemanticSymbol? {
 }
 
 func semantic_reset_fields(owner: SemanticSymbol, entering: bool) {
-    let members = owner.member_scope.get_child()!
+    let members = owner.member_scope.child!
     var index = 0u64
     while index < members.fields.get_length() {
         let field = members.fields.get_at(index)
@@ -20,7 +20,7 @@ func semantic_reset_fields(owner: SemanticSymbol, entering: bool) {
         // Allocation supplies detached links, empty buffers and zeroed
         // relationship bookkeeping, not defaults for ordinary class fields.
         let t = field.semantic_type!
-        let application = field.application.get_parent()
+        let application = field.application.parent
         let bookkeeping = (application != null && !(application!.policy is RelationshipPolicy.None) &&
             (t.kind is Bool || t.kind is Array || semantic_numeric_scalar(t.kind)))
         let initialized = (entering && (bookkeeping || semantic_managed_buffer(field) ||
@@ -38,7 +38,7 @@ func semantic_complete_constructor(analysis: SemanticAnalysis, source: SourceFil
     if owner == null {
         return Result<unit>.Ok(())
     }
-    let members = owner!.member_scope.get_child()!
+    let members = owner!.member_scope.child!
     var index = 0u64
     while index < members.fields.get_length() {
         let field = members.fields.get_at(index)
@@ -60,11 +60,11 @@ func semantic_receiver(node: SyntaxNode) -> SyntaxNode {
     var plain = semantic_unwrap(node)
     // A real field can hold another object of exactly the same class.
     while plain.kind is SyntaxKind.Member {
-        let label = plain.binding.get_child()
-        if label == null || !(label!.symbol.get_parent()!.kind is SymbolKind.Namespace) {
+        let label = plain.binding.child
+        if label == null || !(label!.symbol.parent!.kind is SymbolKind.Namespace) {
             return plain
         }
-        plain = semantic_unwrap(plain.children.get_first()!)
+        plain = semantic_unwrap(plain.children.first!)
     }
     return plain
 }
@@ -72,12 +72,12 @@ func semantic_receiver(node: SyntaxNode) -> SyntaxNode {
 func semantic_self_constructor(node: SyntaxNode) -> SemanticSymbol? {
     let plain = semantic_receiver(node)
     if plain.kind is SyntaxKind.Name {
-        let binding = plain.binding.get_child()
+        let binding = plain.binding.child
         if binding != null {
-            let symbol = binding!.symbol.get_parent()!
-            let function = symbol.parameter_function.get_parent()
+            let symbol = binding!.symbol.parent!
+            let function = symbol.parameter_function.parent
             if function != null {
-                if function!.parameters.get_first() == symbol {
+                if function!.parameters.first == symbol {
                     if semantic_constructor(function!) != null {
                         return function
                     }
@@ -95,11 +95,11 @@ func semantic_self_use(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Ok(())
     }
     var selected: SyntaxNode = node
-    var parent = selected.parent.get_parent()
+    var parent = selected.parent.parent
     while (parent != null && ((parent!.kind is SyntaxKind.Group) ||
         (parent!.kind is SyntaxKind.Expression))) {
         selected = parent!
-        parent = selected.parent.get_parent()
+        parent = selected.parent.parent
     }
     if parent != null && parent!.kind is SyntaxKind.Member {
         return Result<unit>.Ok(())
@@ -132,24 +132,24 @@ func semantic_tuple_index(source: SourceFile, node: SyntaxNode, arity: u64) -> u
 func semantic_member(receiver: SyntaxNode, owner: SemanticSymbol, name: Sym) -> SemanticSymbol? {
     // Keep the counted syntax owner alive while following its ordinary binding.
     let plain = semantic_unwrap(receiver)
-    let binding = plain.binding.get_child()
+    let binding = plain.binding.child
     if binding != null {
-        let selected = binding!.symbol.get_parent()!
+        let selected = binding!.symbol.parent!
         if selected.kind is SymbolKind.Namespace {
-            return selected.member_scope.get_child()!.symbols.get(name)
+            return selected.member_scope.child!.symbols.get(name)
         }
     }
-    return semantic_role_member(owner, receiver.fact!.participant_view.get_parent(), name)
+    return semantic_role_member(owner, receiver.fact!.participant_view.parent, name)
 }
 
 // An inferred role may use ordinary class members. An explicit namespace
 // has already selected its one scope and never falls back here.
 func semantic_role_member(owner: SemanticSymbol, endpoint: ParticipantBinding?,
     name: Sym) -> SemanticSymbol? {
-    let members = owner.member_scope.get_child()!
+    let members = owner.member_scope.child!
     if endpoint != null && endpoint!.label != null {
         let namespace = members.symbols.get(endpoint!.label!)!
-        let member = namespace.member_scope.get_child()!.symbols.get(name)
+        let member = namespace.member_scope.child!.symbols.get(name)
         if member != null {
             return member
         }
@@ -159,7 +159,7 @@ func semantic_role_member(owner: SemanticSymbol, endpoint: ParticipantBinding?,
 
 func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, read_value: bool) -> Result<SemanticFact> {
-    let receiver: SyntaxNode = node.children.get_first()!
+    let receiver: SyntaxNode = node.children.first!
     let receiver_fact = receiver.fact!
     let tuple = receiver_fact.semantic_type
     if tuple.kind is Tuple {
@@ -170,7 +170,7 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_position(source, node), 304u32, "Invalid tuple position."))
         }
         let position = tuple.components.get_at(index)
-        let fact = SemanticFact(position.target.get_parent()!, ValueCategory.Place,
+        let fact = SemanticFact(position.target.parent!, ValueCategory.Place,
             IntegerConstant { present: false, negative: false, magnitude: 0u64 })
         fact.read_only_storage = receiver_fact.read_only_storage
         node.fact = fact
@@ -180,7 +180,7 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
             semantic_position(source, node), 304u32, "Unwrap the nullable receiver before selecting a member."))
     }
-    let owner = receiver_fact.semantic_type.class_symbol.get_child()
+    let owner = receiver_fact.semantic_type.class_symbol.child
     let name = semantic_name(source, node)
     var field: SemanticSymbol? = null
     if owner != null {
@@ -199,7 +199,7 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
         let view = SemanticFact(receiver_fact.semantic_type, ValueCategory.Value,
             IntegerConstant { present: false, negative: false, magnitude: 0u64 })
         view.read_only_storage = receiver_fact.read_only_storage
-        semantic_observe_view(view, field!.contributor.get_parent())
+        semantic_observe_view(view, field!.contributor.parent)
         node.fact = view
         return Result<SemanticFact>.Ok(view)
     }
@@ -225,11 +225,11 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
     let category = if semantic_native_storage(node) { ValueCategory.Value } else { ValueCategory.Place }
     let fact = SemanticFact(field!.semantic_type!, category,
         IntegerConstant { present: false, negative: false, magnitude: 0u64 })
-    semantic_observe_view(fact, field!.participant_view.get_parent())
+    semantic_observe_view(fact, field!.participant_view.parent)
     fact.read_only_storage = receiver_fact.read_only_storage
     if semantic_managed_link(field!) {
         let function = semantic_enclosing_function(scope)
-        if function == null || semantic_authority(function!).application.get_parent() != field!.application.get_parent() {
+        if function == null || semantic_authority(function!).application.parent != field!.application.parent {
             fact.read_only_storage = true
         }
     }

@@ -6,9 +6,9 @@ import "common"
 func emission_record(program: IrProgram, selected: SemanticType) {
     var root = semantic_array_leaf(selected)
     if root.kind is NativePointer {
-        root = root.element.get_parent()!
+        root = root.element.parent!
     }
-    if (root.kind is Tuple || root.kind is Struct || root.kind is Enum || root.kind is Union) && root.type_output.get_parent() == null {
+    if (root.kind is Tuple || root.kind is Struct || root.kind is Enum || root.kind is Union) && root.type_output.parent == null {
         program.output_types.append(root)
     }
 }
@@ -17,10 +17,10 @@ func emission_record(program: IrProgram, selected: SemanticType) {
 // An array owns its descriptor backing regardless of its leaf policy.
 func emission_managed(t: SemanticType) -> bool {
     if t.kind is Nullable {
-        return t.element.get_parent()!.class_symbol.get_child()!.counted_class
+        return t.element.parent!.class_symbol.child!.counted_class
     }
     if t.kind is Class {
-        let owner: SemanticSymbol = t.class_symbol.get_child()!
+        let owner: SemanticSymbol = t.class_symbol.child!
         return owner.counted_class
     }
     return t.kind is Array || t.output_managed
@@ -40,7 +40,7 @@ func emission_copy_part(var output: [u8], part: SemanticType, place: [u8], site:
         var leaf = part
         var depth = 0u64
         while leaf.kind is Array {
-            leaf = leaf.element.get_parent()!
+            leaf = leaf.element.parent!
             depth += 1u64
         }
         let scalar = emission_storage_type(leaf)
@@ -67,7 +67,7 @@ func emission_drop_part(var output: [u8], part: SemanticType, place: [u8]) {
         var leaf = part
         var depth = 0u64
         while leaf.kind is Array {
-            leaf = leaf.element.get_parent()!
+            leaf = leaf.element.parent!
             depth += 1u64
         }
         if emission_managed(leaf) {
@@ -123,13 +123,13 @@ func emission_tagged_cases(var output: [u8], record: SemanticType, dropping: boo
         }
         return
     }
-    let owner = record.class_symbol.get_child()!
+    let owner = record.class_symbol.child!
     var tag = 0u64
-    for syntax in owner.declaration.get_first()!.children() {
+    for syntax in owner.declaration.first!.children() {
         if syntax.kind is SyntaxKind.Variant {
-            let symbol = syntax.declared_symbol.get_parent()!
+            let symbol = syntax.declared_symbol.parent!
             tag += 1u64
-            let fields = symbol.member_scope.get_child()!
+            let fields = symbol.member_scope.child!
             append_text(output, f"    case {tag}:\n")
             var field = 0u64
             while field < fields.fields.get_length() {
@@ -171,10 +171,10 @@ func emission_records(program: IrProgram, var output: [u8], shared: u64) {
         let record = program.output_types.get_at(index)
         append_text(output, f"typedef struct ly_t{index} ly_t{index};\n")
         if record.kind is Enum {
-            let owner = record.class_symbol.get_child()!
-            for syntax in owner.declaration.get_first()!.children() {
+            let owner = record.class_symbol.child!
+            for syntax in owner.declaration.first!.children() {
                 if syntax.kind is SyntaxKind.Variant {
-                    let fields = syntax.declared_symbol.get_parent()!.member_scope.get_child()!
+                    let fields = syntax.declared_symbol.parent!.member_scope.child!
                     var field = 0u64
                     while field < fields.fields.get_length() {
                         emission_record(program, fields.fields.get_at(field).semantic_type!)
@@ -208,13 +208,13 @@ func emission_define_record(record: SemanticType, var output: [u8]) {
     append_text(output, f"struct {name} {{\n")
     if record.kind is Enum {
         append_text(output, "    uint64_t tag;\n    union {\n")
-        let owner = record.class_symbol.get_child()!
+        let owner = record.class_symbol.child!
         var tag = 0u64
-        for syntax in owner.declaration.get_first()!.children() {
+        for syntax in owner.declaration.first!.children() {
             if syntax.kind is SyntaxKind.Variant {
-                let symbol = syntax.declared_symbol.get_parent()!
+                let symbol = syntax.declared_symbol.parent!
                 tag += 1u64
-                let fields = symbol.member_scope.get_child()!
+                let fields = symbol.member_scope.child!
                 append_text(output, "        struct {\n")
                 if fields.fields.get_length() == 0u64 {
                     append_text(output, "            uint8_t unused;\n")
@@ -281,15 +281,15 @@ func emission_record_default(var output: [u8], record: SemanticType) {
     append_text(output, f"static inline {name} {name}_default(void) {{\n    {name} value = {{0}};\n")
     var field = 0u64
     if record.kind is Enum {
-        let owner = record.class_symbol.get_child()!
-        var variant = owner.declaration.get_first()!.children.get_first()
+        let owner = record.class_symbol.child!
+        var variant = owner.declaration.first!.children.first
         while !(variant!.kind is SyntaxKind.Variant) {
             let skipped: SyntaxNode = variant!
-            variant = skipped.parent.get_next()
+            variant = skipped.parent.next
         }
         let first: SyntaxNode = variant!
-        let symbol = first.declared_symbol.get_parent()!
-        let fields = symbol.member_scope.get_child()!
+        let symbol = first.declared_symbol.parent!
+        let fields = symbol.member_scope.child!
         while field < fields.fields.get_length() {
             let initial = emission_default(fields.fields.get_at(field).semantic_type!)
             append_text(output, f"    value.payload.v1.f{field} = {initial};\n")
@@ -349,11 +349,11 @@ func emission_record_helpers(program: IrProgram, var output: [u8]) {
 
 // Visit mutable and constant storage in source order, including unused storage.
 func emission_package_storage(program: IrProgram) -> gen SemanticSymbol {
-    let compilation = program.analysis.get_parent()!.compilation.get_parent()!
+    let compilation = program.analysis.parent!.compilation.parent!
     for source in compilation.source_files() {
-        for node in source.syntax_root.get_child()!.children() {
+        for node in source.syntax_root.child!.children() {
             if node.kind is SyntaxKind.Global || node.kind is SyntaxKind.Constant {
-                let symbol = node.declared_symbol.get_parent()!
+                let symbol = node.declared_symbol.parent!
                 if semantic_package_storage(symbol) {
                     yield symbol
                 }
@@ -364,7 +364,7 @@ func emission_package_storage(program: IrProgram) -> gen SemanticSymbol {
 
 // Class storage follows declarations, not the subset with teardown bodies.
 func emission_classes(program: IrProgram) -> gen SemanticSymbol {
-    let compilation = program.analysis.get_parent()!.compilation.get_parent()!
+    let compilation = program.analysis.parent!.compilation.parent!
     for source in compilation.source_files() {
         for owner in source.body_owners() {
             if owner.kind is Class {
@@ -379,7 +379,7 @@ func emission_prepare(compilation: Compilation) {
     while compilation.constants.get_first() != null {
         compilation.constants.get_first()!.destroy()
     }
-    let program = compilation.analysis.get_child()!.ir.get_child()!
+    let program = compilation.analysis.child!.ir.child!
     // The g prefix gives storage its own C namespace, independent of IR uses.
     var global_id = 0u64
     for binding in emission_package_storage(program) {
@@ -389,7 +389,7 @@ func emission_prepare(compilation: Compilation) {
     }
     for owner in emission_classes(program) {
         // Even a field never selected by a body needs a complete C type.
-        let members = owner.member_scope.get_child()!
+        let members = owner.member_scope.child!
         var slot = 0u64
         while slot < members.fields.get_length() {
             let field = members.fields.get_at(slot)
@@ -399,7 +399,7 @@ func emission_prepare(compilation: Compilation) {
     }
     for function in program.functions() {
         for node in function.nodes() {
-            let selected = node.semantic_type.get_parent()
+            let selected = node.semantic_type.parent
             if selected != null && (semantic_aggregate(selected!.kind) || selected!.kind is Enum || selected!.kind is Union) {
                 emission_record(program, selected!)
             }

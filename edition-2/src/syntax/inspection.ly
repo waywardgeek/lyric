@@ -129,7 +129,7 @@ func syntax_kind_name(kind: SyntaxKind) -> [u8] {
 // Walk only this root's tree. Counted cursor holders preserve the current node;
 // maintained links supply traversal, not an auxiliary stack of object handles.
 ffi func inspect_syntax(source: SourceFile, expression: bool) -> bool {
-    let root: SyntaxNode = source.syntax_root.get_child()!
+    let root: SyntaxNode = source.syntax_root.child!
     var node: SyntaxNode = root
     var entering = true
     var output: [u8] = []
@@ -146,20 +146,20 @@ ffi func inspect_syntax(source: SourceFile, expression: bool) -> bool {
                 append_text(output, SYNTAX_NULL)
             }
             append_text(output, SYNTAX_CHILDREN)
-            let child: SyntaxNode? = node.children.get_first()
+            let child: SyntaxNode? = node.children.first
             entering = child != null
             if entering {
                 node = child!
             }
         } else {
             append_text(output, SYNTAX_CLOSE)
-            let next: SyntaxNode? = node.parent.get_next()
+            let next: SyntaxNode? = node.parent.next
             if next != null {
                 output.push(44u8)
                 node = next!
                 entering = true
             } else {
-                node = node.parent.get_parent()!
+                node = node.parent.parent!
             }
         }
     }

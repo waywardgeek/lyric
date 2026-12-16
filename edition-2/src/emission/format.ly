@@ -44,7 +44,7 @@ func emission_c_type(kind: ScalarKind) -> [u8] {
 // use the existing emission ordinal, not a second type-number registry.
 func emission_storage_type(semantic_type: SemanticType) -> [u8] {
     if semantic_type.kind is NativePointer {
-        let element = semantic_type.element.get_parent()!
+        let element = semantic_type.element.parent!
         if element.kind is Opaque {
             let name = emission_native_type(element)
             return f"struct {name} *"
@@ -57,11 +57,11 @@ func emission_storage_type(semantic_type: SemanticType) -> [u8] {
     }
     if semantic_type.kind is ScalarKind.Class || semantic_type.kind is ScalarKind.Nullable {
         let base = if semantic_type.kind is ScalarKind.Nullable {
-            semantic_type.element.get_parent()!
+            semantic_type.element.parent!
         } else {
             semantic_type
         }
-        let symbol = base.class_symbol.get_child()!
+        let symbol = base.class_symbol.child!
         return f"ly_c{symbol.output_id}"
     }
     return emission_c_type(semantic_type.kind)

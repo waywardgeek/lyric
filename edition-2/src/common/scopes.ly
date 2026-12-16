@@ -27,7 +27,7 @@ class SemanticAnalysis {
 
     // Explicit removal cannot strand a dependency outside its run.
     func remove_formatting_fact(self, fact: FormattingFact) -> bool {
-        if fact.analysis.get_parent() != self || fact.formatter.get_parent() != null {
+        if fact.analysis.parent != self || fact.formatter.parent != null {
             return false
         }
         self.formatting_facts.remove(fact)
@@ -182,10 +182,10 @@ class SemanticSymbol {
 
     // Publish both directions only for an unattached use in this run.
     func add_formatter_use(self, fact: FormattingFact) -> bool {
-        let scope = self.scope.get_parent()
-        let analysis = fact.analysis.get_parent()
-        if (scope == null || analysis == null || scope!.analysis.get_parent() != analysis ||
-            fact.formatter.get_parent() != null) {
+        let scope = self.scope.parent
+        let analysis = fact.analysis.parent
+        if (scope == null || analysis == null || scope!.analysis.parent != analysis ||
+            fact.formatter.parent != null) {
             return false
         }
         self.formatter_uses.prepend(fact)
@@ -194,7 +194,7 @@ class SemanticSymbol {
 
     // Detach without invalidating the site. Retirement instead destroys uses.
     func remove_formatter_use(self, fact: FormattingFact) -> bool {
-        if fact.formatter.get_parent() != self {
+        if fact.formatter.parent != self {
             return false
         }
         self.formatter_uses.remove(fact)

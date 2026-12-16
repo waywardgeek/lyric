@@ -15,8 +15,8 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
         // array can have a null data pointer; don't pass it to memcmp.
         match node.literal {
             Bytes(spelling) => {
-                let label = source.sources.get_parent()!.constants.get(spelling)!.ordinal
-                let array = node.operands.get_first()!.definition.get_parent()!.output_id
+                let label = source.sources.parent!.constants.get(spelling)!.ordinal
+                let array = node.operands.first!.definition.parent!.output_id
                 append_text(output, f"t{id} = t{array}.length == sizeof(c{label}) - 1 && ")
                 append_text(output, f"(!t{array}.length || memcmp(t{array}.data, c{label}, sizeof(c{label}) - 1) == 0);\n")
                 return Result<unit>.Ok(())
@@ -28,13 +28,13 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
         if node.origin == null {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing allocation site"))
         }
-        let element = node.semantic_type.get_parent()!.element.get_parent()!
+        let element = node.semantic_type.parent!.element.parent!
         let c_type = emission_storage_type(element)
         append_text(output, f"t{id} = ly_array_new(")
         match node.literal {
             Bytes(spelling) => {
                 // The C terminator isn't part of the mutable byte array.
-                let constant = source.sources.get_parent()!.constants.get(spelling)!
+                let constant = source.sources.parent!.constants.get(spelling)!
                 let label = constant.ordinal
                 append_text(output, f"sizeof(c{label}) - 1, 1, ")
                 emission_site(output, source, node.origin!)
@@ -48,7 +48,7 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
                 append_text(output, ");\n")
                 var index = 0u64
                 for slot in node.operands() {
-                    let value = slot.definition.get_parent()!.output_id
+                    let value = slot.definition.parent!.output_id
                     append_text(output, f"(({c_type} *)t{id}.data)[{index}] = t{value};\n")
                     index += 1u64
                 }
@@ -58,8 +58,8 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
         }
         return Result<unit>.Ok(())
     }
-    let holder: IrNode = node.operands.get_first()!.definition.get_parent()!
-    let array = holder.semantic_type.get_parent()!
+    let holder: IrNode = node.operands.first!.definition.parent!
+    let array = holder.semantic_type.parent!
     let place = emission_place(source, holder)
     if array.kind is Tuple || array.kind is Struct || array.kind is Enum || array.kind is Union {
         let name = emission_storage_type(array)
@@ -88,16 +88,16 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
         if node.origin == null && !(kind is FreeArray) {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing array operation site"))
         }
-        let last: IrNode = node.operands.get_last()!.definition.get_parent()!
+        let last: IrNode = node.operands.last!.definition.parent!
         let value = last.output_id
-        let element = array.element.get_parent()!
+        let element = array.element.parent!
         let c_type = emission_storage_type(element)
         if kind is SelectNative {
             // The wrapper, not an array descriptor, guarantees extent and lifetime.
             append_text(output, f"t{id} = &({place})[t{value}];\n")
         } else if kind is SelectIndex {
             append_text(output, f"t{id} = &(({c_type} *){place}.data)[ly_array_index({place}, (uint64_t)t{value}, ")
-            let signed = semantic_signed(last.semantic_type.get_parent()!.kind)
+            let signed = semantic_signed(last.semantic_type.parent!.kind)
             append_text(output, if signed { f"t{value} < 0" } else { "false" })
             append_text(output, ", ")
             emission_site(output, source, node.origin!)
@@ -121,7 +121,7 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
             var leaf = element
             var depth = 1u64
             while leaf.kind is Array {
-                leaf = leaf.element.get_parent()!
+                leaf = leaf.element.parent!
                 depth += 1u64
             }
             let managed = semantic_owned_contents(leaf)

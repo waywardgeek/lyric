@@ -75,8 +75,8 @@ func ir_operator(source: SourceFile, node: SyntaxNode) -> IrOperator {
 
 // A load is an execution event, not a deferred lookup of a mutable local.
 func ir_load(region: IrNode, origin: SyntaxNode, address: IrNode) -> Result<unit> {
-    let load = IrNode(region.function.get_parent()!, IrKind.Load, IrRole.None,
-        IrResult.Value, address.semantic_type.get_parent()!, origin)
+    let load = IrNode(region.function.parent!, IrKind.Load, IrRole.None,
+        IrResult.Value, address.semantic_type.parent!, origin)
     ir_operand(load, address)?
     return ir_append(region, load)
 }
@@ -85,14 +85,14 @@ func ir_load(region: IrNode, origin: SyntaxNode, address: IrNode) -> Result<unit
 // never changing the definition or type of an earlier snapshot.
 func ir_value_input(region: IrNode, consumer: IrNode, value: IrNode,
     expected: SemanticType) -> Result<unit> {
-    let actual = value.semantic_type.get_parent()!
+    let actual = value.semantic_type.parent!
     if actual == expected {
         return ir_operand(consumer, value)
     }
     if !semantic_can_widen(actual, expected) {
         return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid implicit IR conversion"))
     }
-    let conversion = IrNode(region.function.get_parent()!, IrKind.Convert, IrRole.None,
+    let conversion = IrNode(region.function.parent!, IrKind.Convert, IrRole.None,
         IrResult.Value, expected, value.origin)
     conversion.operation = IrOperator.Widen
     ir_operand(conversion, value)?

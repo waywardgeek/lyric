@@ -58,7 +58,7 @@ pub func SemanticType.get_hash(self) -> u64 {
     return self.hash_value
 }
 pub func SemanticType.key_equals(self, key: TypeKey) -> bool {
-    if (semantic_type_tag(self.kind) != key.tag || self.element.get_parent() != key.element ||
+    if (semantic_type_tag(self.kind) != key.tag || self.element.parent != key.element ||
         self.components.get_length() != len(key.parts)) {
         return false
     }
@@ -70,7 +70,7 @@ pub func SemanticType.key_equals(self, key: TypeKey) -> bool {
         // not distinguish a duplicate from a missing alternative.
         var position = 0u64
         while position < len(key.parts) {
-            self.components.get_at(position).target.get_parent()!.union_member = true
+            self.components.get_at(position).target.parent!.union_member = true
             position += 1u64
         }
         var equal = key.nominal == null
@@ -83,7 +83,7 @@ pub func SemanticType.key_equals(self, key: TypeKey) -> bool {
         if !equal {
             while position > 0u64 {
                 position -= 1u64
-                self.components.get_at(position).target.get_parent()!.union_member = false
+                self.components.get_at(position).target.parent!.union_member = false
             }
         }
         return equal
@@ -91,7 +91,7 @@ pub func SemanticType.key_equals(self, key: TypeKey) -> bool {
     var index = 0u64
     for part in key.parts {
         let position = self.components.get_at(index)
-        if position.target.get_parent() != part {
+        if position.target.parent != part {
             return false
         }
         index += 1u64
@@ -142,17 +142,17 @@ func canonical_type(table: CanonicalTypes, kind: ScalarKind) -> SemanticType {
 func canonical_pointer(analysis: SemanticAnalysis, element: SemanticType) -> SemanticType? {
     // Identity is permanent. Authority to use a nominal pointee comes from
     // its current declaration, even when a wrapper is already interned.
-    let program = analysis.compilation.get_parent()
-    if program == null || program!.types.get_parent() != element.table.get_parent() {
+    let program = analysis.compilation.parent
+    if program == null || program!.types.parent != element.table.parent {
         return null
     }
     if element.kind is ScalarKind.Opaque || element.kind is ScalarKind.Struct {
-        let declaration = element.class_symbol.get_child()
+        let declaration = element.class_symbol.child
         if declaration == null {
             return null
         }
-        let scope = declaration!.scope.get_parent()
-        if scope == null || scope!.analysis.get_parent() != analysis {
+        let scope = declaration!.scope.parent
+        if scope == null || scope!.analysis.parent != analysis {
             return null
         }
     } else if !semantic_numeric_scalar(element.kind) {
@@ -167,23 +167,23 @@ func canonical_array(element: SemanticType) -> SemanticType {
 }
 
 func semantic_has_array(element: SemanticType) -> bool {
-    var current = element.wrappers.get_first()
+    var current = element.wrappers.first
     while current != null {
-        if current!.kind is ScalarKind.Nullable && current!.wrappers.get_first() != null {
+        if current!.kind is ScalarKind.Nullable && current!.wrappers.first != null {
             // Only arrays can wrap an already nullable class.
             return true
         }
         if current!.kind is ScalarKind.Array {
             return true
         }
-        current = current!.element.get_next()
+        current = current!.element.next
     }
     return false
 }
 
 func semantic_wrapper(element: SemanticType, kind: ScalarKind) -> SemanticType {
     assert(kind is ScalarKind.Array || kind is ScalarKind.NativePointer || (kind is ScalarKind.Nullable && element.kind is ScalarKind.Class))
-    let table = element.table.get_parent()!
+    let table = element.table.parent!
     var key = semantic_type_key(kind)
     key.element = element
     let existing = table.entries.get(key)
@@ -205,7 +205,7 @@ func canonical_union(table: CanonicalTypes, key: TypeKey) -> SemanticType? {
         return null
     }
     for part in key.parts {
-        if part.table.get_parent() != table {
+        if part.table.parent != table {
             return null
         }
     }
@@ -216,7 +216,7 @@ func canonical_union(table: CanonicalTypes, key: TypeKey) -> SemanticType? {
         if part.kind is ScalarKind.Union {
             var index = 0u64
             while index < part.components.get_length() {
-                let leaf = part.components.get_at(index).target.get_parent()!
+                let leaf = part.components.get_at(index).target.parent!
                 if !leaf.union_member {
                     leaf.union_member = true
                     flat.parts.push(leaf)
@@ -247,7 +247,7 @@ func canonical_tuple(table: CanonicalTypes, key: TypeKey) -> SemanticType? {
         return null
     }
     for part in key.parts {
-        if part.table.get_parent() != table {
+        if part.table.parent != table {
             return null
         }
     }
@@ -298,7 +298,7 @@ func SemanticFact.SemanticFact(self, semantic_type: SemanticType,
 func semantic_array_leaf(t: SemanticType) -> SemanticType {
     var leaf = t
     while leaf.kind is Array {
-        leaf = leaf.element.get_parent()!
+        leaf = leaf.element.parent!
     }
     return leaf
 }
@@ -330,7 +330,7 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
     if !(t.kind is Class || t.kind is Nullable || t.kind is Enum || t.kind is Union) && !semantic_aggregate(t.kind) {
         return query is NonStatic && !semantic_numeric_scalar(t.kind) && !(t.kind is Bool)
     }
-    let table = t.table.get_parent()!
+    let table = t.table.parent!
     var cursor = 0u64
     var found = false
     table.query_types.append(t)
@@ -351,8 +351,8 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
             if query is Owned && current.kind is Array {
                 found = true
             } else if !(query is MissingDefault) {
-                let element = current.element.get_parent()!
-                if element.query_table.get_parent() == null {
+                let element = current.element.parent!
+                if element.query_table.parent == null {
                     table.query_types.append(element)
                 }
             }
@@ -360,44 +360,44 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
             // Only the first variant supplies an inert default. Ownership and
             // lifetime queries must still account for all possible variants.
             var selected_default = false
-            let owner = current.class_symbol.get_child()!
-            var variant = owner.declaration.get_first()!.children.get_first()
+            let owner = current.class_symbol.child!
+            var variant = owner.declaration.first!.children.first
             while variant != null && !selected_default {
                 let syntax: SyntaxNode = variant!
                 if syntax.kind is SyntaxKind.Variant {
                     selected_default = query is MissingDefault
-                    let fields = syntax.declared_symbol.get_parent()!.member_scope.get_child()!
+                    let fields = syntax.declared_symbol.parent!.member_scope.child!
                     var position = 0u64
                     while position < fields.fields.get_length() {
                         let part = fields.fields.get_at(position).semantic_type!
-                        if part.query_table.get_parent() == null {
+                        if part.query_table.parent == null {
                             table.query_types.append(part)
                         }
                         position += 1u64
                     }
                 }
-                variant = syntax.parent.get_next()
+                variant = syntax.parent.next
             }
         } else if current.kind is Class {
-            let owner: SemanticSymbol = current.class_symbol.get_child()!
+            let owner: SemanticSymbol = current.class_symbol.child!
             if query is Ordinary {
                 found = !owner.counted_class && !owner.permanent_class && (affected == null || affected == owner)
             } else if query is CallsUser {
                 // Follow generated destruction, not every class reachable by a link.
                 if owner.counted_class {
-                    found = owner.finalizer.get_child() != null
-                    var role = owner.roles.get_first()
+                    found = owner.finalizer.child != null
+                    var role = owner.roles.first
                     while role != null && !found {
                         let endpoint = role!
                         found = semantic_fragment(endpoint) != null
-                        role = endpoint.concrete.get_next()
+                        role = endpoint.concrete.next
                     }
-                    let members = owner.member_scope.get_child()!
+                    let members = owner.member_scope.child!
                     var position = 0u64
                     while position < members.fields.get_length() && !found {
                         let field = members.fields.get_at(position)
                         let part = field.semantic_type!
-                        if !semantic_managed_handle(field) && part.query_table.get_parent() == null {
+                        if !semantic_managed_handle(field) && part.query_table.parent == null {
                             table.query_types.append(part)
                         }
                         position += 1u64
@@ -414,7 +414,7 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
             var index = 0u64
             while index < semantic_part_count(current) {
                 let part = semantic_part(current, index)
-                if part.query_table.get_parent() == null {
+                if part.query_table.parent == null {
                     table.query_types.append(part)
                 }
                 index += 1u64
@@ -449,12 +449,12 @@ func semantic_release_classes(t: SemanticType, classes: [SemanticSymbol]) {
 }
 
 func semantic_variant_tag(variant: SemanticSymbol) -> u64 {
-    let owner = variant.scope.get_parent()!.class_owner.get_parent()!
+    let owner = variant.scope.parent!.class_owner.parent!
     var tag = 0u64
-    for syntax in owner.declaration.get_first()!.children() {
+    for syntax in owner.declaration.first!.children() {
         if syntax.kind is SyntaxKind.Variant {
             tag += 1u64
-            if syntax.declared_symbol.get_parent() == variant {
+            if syntax.declared_symbol.parent == variant {
                 return tag
             }
         }
@@ -466,21 +466,21 @@ func semantic_variant_tag(variant: SemanticSymbol) -> u64 {
 
 func semantic_part_count(record: SemanticType) -> u64 {
     if record.kind is Struct {
-        let owner = record.class_symbol.get_child()!
-        return owner.member_scope.get_child()!.fields.get_length()
+        let owner = record.class_symbol.child!
+        return owner.member_scope.child!.fields.get_length()
     }
     return record.components.get_length()
 }
 
 func semantic_part(record: SemanticType, index: u64) -> SemanticType {
     if record.kind is Struct {
-        let owner = record.class_symbol.get_child()!
-        let members = owner.member_scope.get_child()!
+        let owner = record.class_symbol.child!
+        let members = owner.member_scope.child!
         let field = members.fields.get_at(index)
         return field.semantic_type!
     }
     let part = record.components.get_at(index)
-    return part.target.get_parent()!
+    return part.target.parent!
 }
 
 func semantic_aggregate(kind: ScalarKind) -> bool {
@@ -539,14 +539,14 @@ func semantic_represents(kind: ScalarKind, value: IntegerConstant) -> bool {
 
 func semantic_same_class(left: SemanticType, right: SemanticType) -> bool {
     let base = if left.kind is ScalarKind.Nullable {
-        left.element.get_parent()!
+        left.element.parent!
     } else {
         left
     }
     if !(base.kind is ScalarKind.Class) {
         return false
     }
-    return right == base || (right.kind is ScalarKind.Nullable && right.element.get_parent() == base)
+    return right == base || (right.kind is ScalarKind.Nullable && right.element.parent == base)
 }
 
 // Injection is not arithmetic widening. An exact candidate and a nullable
@@ -555,7 +555,7 @@ func semantic_same_class(left: SemanticType, right: SemanticType) -> bool {
 func semantic_union_index(domain: SemanticType, selected: SemanticType) -> u64 {
     var index = 0u64
     while index < domain.components.get_length() {
-        if domain.components.get_at(index).target.get_parent() == selected {
+        if domain.components.get_at(index).target.parent == selected {
             return index
         }
         index += 1u64
@@ -565,7 +565,7 @@ func semantic_union_index(domain: SemanticType, selected: SemanticType) -> u64 {
 
 func semantic_payload_accepts(payload: SemanticType, actual: SemanticType) -> bool {
     return (payload == actual || (payload.kind is ScalarKind.Nullable &&
-        payload.element.get_parent() == actual))
+        payload.element.parent == actual))
 }
 
 // Unlike subset widening, even an exact candidate can be ambiguous.
@@ -589,7 +589,7 @@ func semantic_union_injection(domain: SemanticType, actual: SemanticType) -> u64
 // are necessarily available. The completed pass also follows struct fields.
 // Enum declarations independently check every variant, including unused ones.
 func semantic_union_problem(domain: SemanticType, completed: bool) -> SemanticType? {
-    let table = domain.table.get_parent()!
+    let table = domain.table.parent!
     var problem: SemanticType? = null
     table.query_types.append(domain)
     var cursor = 0u64
@@ -598,8 +598,8 @@ func semantic_union_problem(domain: SemanticType, completed: bool) -> SemanticTy
         cursor += 1u64
         if current.kind is Tuple || current.kind is Union || current.kind is Struct {
             if current.kind is Struct && completed {
-                let owner = current.class_symbol.get_child()
-                if owner == null || owner!.member_scope.get_child() == null {
+                let owner = current.class_symbol.child
+                if owner == null || owner!.member_scope.child == null {
                     problem = current
                 }
             }
@@ -607,22 +607,22 @@ func semantic_union_problem(domain: SemanticType, completed: bool) -> SemanticTy
                 var index = 0u64
                 while index < semantic_part_count(current) {
                     let part = semantic_part(current, index)
-                    if part.query_table.get_parent() == null {
+                    if part.query_table.parent == null {
                         table.query_types.append(part)
                     }
                     index += 1u64
                 }
             }
         } else if current.kind is Class || current.kind is Nullable {
-            let base = if current.kind is Nullable { current.element.get_parent()! } else { current }
-            let declaration = base.class_symbol.get_child()
+            let base = if current.kind is Nullable { current.element.parent! } else { current }
+            let declaration = base.class_symbol.child
             if declaration == null || (!declaration!.counted_class && !declaration!.permanent_class) {
                 problem = base
             }
         } else if !(current.kind is Unit || current.kind is Enum) {
             var leaf = current
             if current.kind is Array {
-                leaf = current.element.get_parent()!
+                leaf = current.element.parent!
             }
             if !(leaf.kind is Bool) && !semantic_numeric_scalar(leaf.kind) {
                 problem = current
@@ -644,7 +644,7 @@ func semantic_union_storage(domain: SemanticType) -> bool {
 }
 
 func semantic_variant_arity(declaration: SyntaxNode) -> u64 {
-    let payload = declaration.children.get_first()
+    let payload = declaration.children.first
     return if payload == null { 0u64 } else { payload!.children.get_count() }
 }
 
@@ -652,18 +652,18 @@ func semantic_injection_variant(actual: SemanticType, expected: SemanticType) ->
     if !(expected.kind is ScalarKind.Enum) || actual == expected {
         return null
     }
-    let owner = expected.class_symbol.get_child()!
+    let owner = expected.class_symbol.child!
     var selected: SemanticSymbol? = null
-    for syntax in owner.declaration.get_first()!.children() {
+    for syntax in owner.declaration.first!.children() {
         if syntax.kind is SyntaxKind.Variant && semantic_variant_arity(syntax) == 1u64 {
             // During typeof even a later candidate may still be unresolved.
             // Until every eligible type is known we cannot establish uniqueness.
-            let resolved = syntax.declared_symbol.get_parent()
+            let resolved = syntax.declared_symbol.parent
             if resolved == null {
                 return null
             }
             let variant = resolved!
-            let fields = variant.member_scope.get_child()!
+            let fields = variant.member_scope.child!
             if fields.fields.get_length() != 1u64 {
                 return null
             }
@@ -681,7 +681,7 @@ func semantic_injection_variant(actual: SemanticType, expected: SemanticType) ->
 
 func semantic_can_widen(source: SemanticType, destination: SemanticType) -> bool {
     if source.kind is ScalarKind.Class && destination.kind is ScalarKind.Nullable {
-        return destination.element.get_parent() == source
+        return destination.element.parent == source
     }
     if source == destination {
         return true
@@ -756,14 +756,14 @@ func semantic_next_name_part(var pending: [SemanticTypeComponent?], var result: 
             result.push(93u8)
         } else {
             let position: SemanticTypeComponent = entry!
-            let parent = position.container.get_parent()!
+            let parent = position.container.parent!
             let next = position.container.get_index() + 1u64
             if next < parent.components.get_length() {
                 result.push(44u8)
                 result.push(32u8)
                 let sibling = parent.components.get_at(next)
                 pending.push(sibling)
-                return sibling.target.get_parent()
+                return sibling.target.parent
             }
             if next == 1u64 {
                 result.push(44u8)
@@ -790,16 +790,16 @@ func semantic_type_name(semantic_type: SemanticType) -> [u8] {
         if current.kind is ScalarKind.Array {
             result.push(91u8)
             pending.push(null)
-            cursor = current.element.get_parent()!
+            cursor = current.element.parent!
         } else if current.kind is ScalarKind.Tuple {
             result.push(40u8)
             let first = current.components.get_at(0u64)
             pending.push(first)
-            cursor = first.target.get_parent()!
+            cursor = first.target.parent!
         } else {
             // Supported pointees are named or integral, never another wrapper.
             let name = if current.kind is ScalarKind.NativePointer {
-                let element = current.element.get_parent()!
+                let element = current.element.parent!
                 var spelling = "ptr<"
                 let inner = if element.nominal_name != null {
                     element.nominal_name!.get_name()
@@ -812,7 +812,7 @@ func semantic_type_name(semantic_type: SemanticType) -> [u8] {
                 spelling.push(62u8)
                 spelling
             } else if current.kind is ScalarKind.Nullable {
-                var spelling = current.element.get_parent()!.nominal_name!.get_name()
+                var spelling = current.element.parent!.nominal_name!.get_name()
                 spelling.push(63u8)
                 spelling
             } else if current.nominal_name != null {
@@ -835,20 +835,20 @@ func semantic_library_binding(symbol: SemanticSymbol, name: Sym) -> bool {
     if symbol.name != name {
         return false
     }
-    let scope = symbol.scope.get_parent()
+    let scope = symbol.scope.parent
     if scope == null {
         return false
     }
-    let group = scope!.logical_package.get_parent()
+    let group = scope!.logical_package.parent
     if group == null || group!.name != std.sym("std") {
         return false
     }
-    let source = symbol.declaring_source.get_parent()
+    let source = symbol.declaring_source.parent
     if source == null {
         return false
     }
-    let module = source!.resident.get_parent()
-    let last = symbol.declaration.get_first()!.children.get_last()
+    let module = source!.resident.parent
+    let last = symbol.declaration.first!.children.last
     return (module != null && module!.library &&
         last != null && last!.kind is SyntaxKind.Visibility)
 }
@@ -857,7 +857,7 @@ func semantic_status(value: SemanticType) -> bool {
     if !(value.kind is Struct) {
         return false
     }
-    let symbol = value.class_symbol.get_child()
+    let symbol = value.class_symbol.child
     return symbol != null && semantic_library_binding(symbol!, std.sym("Status"))
 }
 
@@ -865,15 +865,15 @@ func semantic_result_value(value: SemanticType) -> SemanticType? {
     if !(value.kind is Enum) {
         return null
     }
-    let symbol = value.class_symbol.get_child()
+    let symbol = value.class_symbol.child
     if symbol == null {
         return null
     }
-    let instance = symbol!.specialization.get_parent()
+    let instance = symbol!.specialization.parent
     if instance == null || len(instance!.arguments) != 1 {
         return null
     }
-    let template = instance!.template.get_parent()
+    let template = instance!.template.parent
     if template == null || !semantic_library_binding(template!, std.sym("Result")) {
         return null
     }

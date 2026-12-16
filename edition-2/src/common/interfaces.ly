@@ -59,7 +59,7 @@ interface ArgumentDependencies<parent P, child C> {
         }
 
         func try_remove(self, child: C) -> bool {
-            if child.parent != self || child.instance.get_parent() != null {
+            if child.parent != self || child.instance.parent != null {
                 return false
             }
             self.unlink(child)

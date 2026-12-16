@@ -120,7 +120,7 @@ func parse_file(source: SourceFile, var state: ParseState) -> Result<SyntaxNode>
     parse_skip_separators(source, state)
     while state.code == 0u32 && !parse_is_end(source, state) {
         // Leading separators are trivia. Only the first declaration can name the package.
-        if root.children.get_first() != null && parse_at(source, state, DECL_PACKAGE) {
+        if root.children.first != null && parse_at(source, state, DECL_PACKAGE) {
             return Result<SyntaxNode>.Err(parse_failure(source, state))
         }
         // Capture before dispatch so visibility and class modifiers are included.

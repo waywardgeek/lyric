@@ -21,14 +21,14 @@ func emission_primitive(var output: [u8], source: SourceFile, node: IrNode,
         let tag = if operation is Add { IrOperator.Add } else { IrOperator.Multiply }
         return emission_numeric(output, source, node, tag)
     } else {
-        let first: IrNode = node.operands.get_first()!.definition.get_parent()!
+        let first: IrNode = node.operands.first!.definition.parent!
         let left = first.output_id
-        if first.semantic_type.get_parent()!.kind is ScalarKind.Array {
+        if first.semantic_type.parent!.kind is ScalarKind.Array {
             let address = if emission_pointer(first) { "" } else { "&" }
             if operation is GetHash {
                 append_text(output, f"ly_bytes_hash({address}t{left})")
             } else {
-                let last: IrNode = node.operands.get_last()!.definition.get_parent()!
+                let last: IrNode = node.operands.last!.definition.parent!
                 let other = if emission_pointer(last) { "" } else { "&" }
                 let helper = if operation is Equals { "ly_bytes_equal" } else { "ly_bytes_less" }
                 append_text(output, f"{helper}({address}t{left}, {other}t{last.output_id})")
@@ -36,7 +36,7 @@ func emission_primitive(var output: [u8], source: SourceFile, node: IrNode,
         } else if operation is GetHash {
             append_text(output, f"(uint64_t)t{left}")
         } else {
-            let right = node.operands.get_last()!.definition.get_parent()!.output_id
+            let right = node.operands.last!.definition.parent!.output_id
             let comparison = if operation is Equals { "==" } else { "<" }
             append_text(output, f"t{left} {comparison} t{right}")
         }
@@ -47,13 +47,13 @@ func emission_primitive(var output: [u8], source: SourceFile, node: IrNode,
 // Operands are already evaluated snapshots. Even a compound store has a
 // separate numeric instruction, so no operator is recovered from source text.
 func emission_numeric(var output: [u8], source: SourceFile, node: IrNode, tag: IrOperator) -> Result<unit> {
-    let first: IrNode = node.operands.get_first()!.definition.get_parent()!
-    let last: IrNode = node.operands.get_last()!.definition.get_parent()!
+    let first: IrNode = node.operands.first!.definition.parent!
+    let last: IrNode = node.operands.last!.definition.parent!
     let left = first.output_id
     let right = last.output_id
-    let kind = node.semantic_type.get_parent()!.kind
-    let left_kind = first.semantic_type.get_parent()!.kind
-    let right_kind = last.semantic_type.get_parent()!.kind
+    let kind = node.semantic_type.parent!.kind
+    let left_kind = first.semantic_type.parent!.kind
+    let right_kind = last.semantic_type.parent!.kind
     let unary = node.kind is Unary
     if (tag is Widen || tag is Not ||
         tag is Cast && (semantic_float(left_kind) || semantic_float(kind))) {

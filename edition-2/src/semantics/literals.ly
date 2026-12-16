@@ -72,8 +72,8 @@ func semantic_integer(analysis: SemanticAnalysis, source: SourceFile,
         offset += 1u64
     }
 
-    let compilation = analysis.compilation.get_parent()!
-    let types = compilation.types.get_parent()!
+    let compilation = analysis.compilation.parent!
+    let types = compilation.types.parent!
     var selected = canonical_type(types, ScalarKind.I32)
     if offset < end {
         let signed = source.bytes[offset] == 105u8

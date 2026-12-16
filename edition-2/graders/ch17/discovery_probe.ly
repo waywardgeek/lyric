@@ -14,27 +14,27 @@ func probe_load(program: Compilation, path: [u8]) {
     let result = load_program(program, path)
     println(f"R{result.code}")
     println(result.path)
-    var modules = program.modules.get_first()
+    var modules = program.modules.first
     while modules != null {
         let owner: SourceModule = modules!
         print("M")
         println(owner.directory)
-        modules = owner.program.get_next()
+        modules = owner.program.next
     }
-    var files = program.source_files.get_first()
+    var files = program.source_files.first
     while files != null {
         let source: SourceFile = files!
         print("S")
         println(source.path)
-        println(source.resident.get_parent()!.directory)
-        var edges = source.imports.get_first()
+        println(source.resident.parent!.directory)
+        var edges = source.imports.first
         while edges != null {
             let edge: ModuleImport = edges!
             print("I")
-            println(edge.destination.get_parent()!.directory)
-            edges = edge.importer.get_next()
+            println(edge.destination.parent!.directory)
+            edges = edge.importer.next
         }
-        files = source.sources.get_next()
+        files = source.sources.next
     }
 }
 

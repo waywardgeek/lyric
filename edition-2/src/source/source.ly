@@ -34,8 +34,8 @@ func SourceModule.SourceModule(self, parent: Compilation, directory: string) {
 }
 
 func Compilation.remove_source(self, source: SourceFile) -> bool {
-    if (source.sources.get_parent() != self || source.resident.get_parent() != null ||
-        source.imports.get_first() != null) {
+    if (source.sources.parent != self || source.resident.parent != null ||
+        source.imports.first != null) {
         return false
     }
     source_retire_analysis(self)
@@ -44,8 +44,8 @@ func Compilation.remove_source(self, source: SourceFile) -> bool {
 }
 
 func Compilation.remove_module(self, unit_module: SourceModule) -> bool {
-    if (unit_module.program.get_parent() != self || unit_module.residents.get_first() != null ||
-        unit_module.importers.get_first() != null) {
+    if (unit_module.program.parent != self || unit_module.residents.first != null ||
+        unit_module.importers.first != null) {
         return false
     }
     source_retire_analysis(self)
@@ -54,38 +54,38 @@ func Compilation.remove_module(self, unit_module: SourceModule) -> bool {
 }
 
 func SourceModule.add_source(self, source: SourceFile) -> bool {
-    let owner = self.program.get_parent()
-    if owner == null || source.sources.get_parent() != owner || source.resident.get_parent() != null {
+    let owner = self.program.parent
+    if owner == null || source.sources.parent != owner || source.resident.parent != null {
         return false
     }
-    source_retire_analysis(self.program.get_parent())
+    source_retire_analysis(self.program.parent)
     self.residents.append(source)
     return true
 }
 
 func SourceModule.remove_source(self, source: SourceFile) -> bool {
-    if source.resident.get_parent() != self {
+    if source.resident.parent != self {
         return false
     }
-    source_retire_analysis(self.program.get_parent())
+    source_retire_analysis(self.program.parent)
     self.residents.remove(source)
     return true
 }
 
 func source_imports(source: SourceFile, destination: SourceModule) -> bool {
-    var edge = source.imports.get_first()
+    var edge = source.imports.first
     while edge != null {
-        if edge!.destination.get_parent() == destination {
+        if edge!.destination.parent == destination {
             return true
         }
-        edge = edge!.importer.get_next()
+        edge = edge!.importer.next
     }
     return false
 }
 
 func SourceModule.add_importer(self, source: SourceFile) -> bool {
-    let owner = self.program.get_parent()
-    if owner == null || source.sources.get_parent() != owner || source_imports(source, self) {
+    let owner = self.program.parent
+    if owner == null || source.sources.parent != owner || source_imports(source, self) {
         return false
     }
     let _ = ModuleImport(source, self)
@@ -93,7 +93,7 @@ func SourceModule.add_importer(self, source: SourceFile) -> bool {
 }
 
 func ModuleImport.ModuleImport(self, source: SourceFile, destination: SourceModule) {
-    source_retire_analysis(destination.program.get_parent())
+    source_retire_analysis(destination.program.parent)
     source.imports.append(self)
     destination.importers.append(self)
 }
@@ -405,7 +405,7 @@ func source_admit(program: Compilation, work: ModuleDiscovery, directory: [u8], 
 }
 
 func source_visit(work: ModuleDiscovery, root: [u8], owner: SourceModule, path: [u8]) -> Diagnostic {
-    let program = owner.program.get_parent()!
+    let program = owner.program.parent!
     let source = SourceFile(program, path)
     if !owner.add_source(source) || !source.load() {
         return source_result(4u32)
@@ -425,11 +425,11 @@ func source_visit(work: ModuleDiscovery, root: [u8], owner: SourceModule, path: 
 
     // Imports and tokens are both in source order. Reuse the decoded literal.
     var index = 0u64
-    var cursor = source.syntax_root.get_child()!.children.get_first()
+    var cursor = source.syntax_root.child!.children.first
     while cursor != null {
         let declaration: SyntaxNode = cursor!
         if declaration.kind is SyntaxKind.Import {
-            let offset = declaration.children.get_first()!.text_offset
+            let offset = declaration.children.first!.text_offset
             while source.tokens.get_at(index).span.start.offset < offset {
                 index += 1u64
             }
@@ -445,7 +445,7 @@ func source_visit(work: ModuleDiscovery, root: [u8], owner: SourceModule, path: 
                 return source_result(4u32)
             }
         }
-        cursor = declaration.parent.get_next()
+        cursor = declaration.parent.next
     }
     return source_result(0u32)
 }
@@ -586,7 +586,7 @@ func source_discover(program: Compilation, work: ModuleDiscovery, input: [u8], l
         if result.code != 0u32 {
             return result
         }
-        cursor = cursor!.program.get_next()
+        cursor = cursor!.program.next
     }
     // The owning list doubles as a FIFO. Visit before reading the successor:
     // an import in the last file can extend the list.
@@ -598,7 +598,7 @@ func source_discover(program: Compilation, work: ModuleDiscovery, input: [u8], l
             }
             return result
         }
-        cursor = cursor!.program.get_next()
+        cursor = cursor!.program.next
     }
     if !library {
         program.directory_input = kind != 0
@@ -616,7 +616,7 @@ func load_with_library(program: Compilation, input: [u8], directory: [u8]) -> Di
 
 func source_load_roots(program: Compilation, input: [u8],
                        include_library: bool, directory: [u8]) -> Diagnostic {
-    if program.source_files.get_first() != null || program.modules.get_first() != null {
+    if program.source_files.first != null || program.modules.first != null {
         return source_result(4u32)
     }
     let work = ModuleDiscovery()
@@ -633,11 +633,11 @@ func source_load_roots(program: Compilation, input: [u8],
     }
     work.destroy()
     if result.code != 0u32 {
-        while program.source_files.get_first() != null {
-            program.source_files.get_first()!.destroy()
+        while program.source_files.first != null {
+            program.source_files.first!.destroy()
         }
-        while program.modules.get_first() != null {
-            program.modules.get_first()!.destroy()
+        while program.modules.first != null {
+            program.modules.first!.destroy()
         }
     }
     return result
@@ -646,17 +646,17 @@ func source_load_roots(program: Compilation, input: [u8],
 // Even a file with no current package may have contributed checked facts.
 // Retire the whole run before generated cleanup detaches the source.
 func SourceFile.retire_analysis(self) {
-    source_retire_analysis(self.sources.get_parent())
+    source_retire_analysis(self.sources.parent)
 }
 
 func SourceModule.retire_analysis(self) {
-    source_retire_analysis(self.program.get_parent())
+    source_retire_analysis(self.program.parent)
 }
 
 func ModuleImport.retire_analysis(self) {
-    let target = self.destination.get_parent()
+    let target = self.destination.parent
     if target != null {
-        source_retire_analysis(target!.program.get_parent())
+        source_retire_analysis(target!.program.parent)
     }
 }
 
@@ -665,7 +665,7 @@ func ModuleImport.retire_analysis(self) {
 // a cascade can reach this helper again after the first hook cleared the link.
 func source_retire_analysis(program: Compilation?) {
     if program != null {
-        let analysis = program!.analysis.get_child()
+        let analysis = program!.analysis.child
         if analysis != null {
             analysis!.destroy()
         }

@@ -41,7 +41,7 @@ ffi func main() {
         Ok(_) => {}
     }
     let group = analysis.packages.get(std.sym("main"))!
-    let scope = group.declarations.get_child()!
+    let scope = group.declarations.child!
     let status = probe_return(scope, std.sym("status"))
     let number = probe_return(scope, std.sym("number"))
     let done = probe_return(scope, std.sym("done"))

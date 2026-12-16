@@ -91,7 +91,7 @@ func semantic_cast_fact(analysis: SemanticAnalysis, source: SourceFile,
     if from_float && semantic_integer_width(target.kind) != 0u64 && semantic_operator(source, node, "as") {
         // Range proof only: publishing an integer constant here would let
         // lowering discard the floating expression and the conversion.
-        if operand.floating_known && !analysis.compilation.get_parent()!.unsafe_mode {
+        if operand.floating_known && !analysis.compilation.parent!.unsafe_mode {
             let value = operand.floating
             let magnitude = if value < 0.0 { -value } else { value }
             // The exact bound 2^64 also excludes infinity and NaN before
@@ -120,7 +120,7 @@ func semantic_cast_fact(analysis: SemanticAnalysis, source: SourceFile,
         if semantic_operator(source, node, "!as") {
             integer = semantic_from_bits(semantic_low_bits(integer), target.kind)
         } else if !semantic_represents(target.kind, integer) {
-            if analysis.compilation.get_parent()!.unsafe_mode {
+            if analysis.compilation.parent!.unsafe_mode {
                 integer.present = false
                 return Result<SemanticFact>.Ok(SemanticFact(target, ValueCategory.Value, integer))
             }
@@ -157,7 +157,7 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_position(source, node), 313u32,
                 "Comparison requires compatible numeric operands."))
         }
-        let table = analysis.compilation.get_parent()!.types.get_parent()!
+        let table = analysis.compilation.parent!.types.parent!
         let boolean_type = canonical_type(table, ScalarKind.Bool)
         let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
         return Result<SemanticFact>.Ok(SemanticFact(boolean_type, ValueCategory.Value, absent))
@@ -170,7 +170,7 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
         }
         let width = semantic_integer_width(kind)
         if right.integer.present && (right.integer.negative || right.integer.magnitude >= width) {
-            if analysis.compilation.get_parent()!.unsafe_mode {
+            if analysis.compilation.parent!.unsafe_mode {
                 let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
                 return Result<SemanticFact>.Ok(SemanticFact(left_type, ValueCategory.Value, absent))
             }
@@ -254,7 +254,7 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
     // A known zero divisor is invalid even if the dividend is not constant.
     if (division || remainder) && right.integer.present && right.integer.magnitude == 0u64 {
         // Do not evaluate undefined arithmetic inside the compiler itself.
-        if analysis.compilation.get_parent()!.unsafe_mode {
+        if analysis.compilation.parent!.unsafe_mode {
             let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
             return Result<SemanticFact>.Ok(SemanticFact(selected!, ValueCategory.Value, absent))
         }
@@ -327,7 +327,7 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
             value.negative = false
         }
         if oversized || !semantic_represents(selected!.kind, value) {
-            if analysis.compilation.get_parent()!.unsafe_mode {
+            if analysis.compilation.parent!.unsafe_mode {
                 value.present = false
                 return Result<SemanticFact>.Ok(SemanticFact(selected!, ValueCategory.Value, value))
             }

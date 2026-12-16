@@ -7,7 +7,7 @@ import "common"
 // Lexical scopes track local bindings. A constructor also tracks every
 // physical field, including those looked up inside a role namespace.
 func assignment_first(owner: SemanticScope) -> SemanticSymbol? {
-    if owner.class_owner.get_parent() == null {
+    if owner.class_owner.parent == null {
         return owner.symbols.get_first()
     }
     if owner.fields.get_length() == 0u64 {
@@ -17,7 +17,7 @@ func assignment_first(owner: SemanticScope) -> SemanticSymbol? {
 }
 
 func assignment_next(owner: SemanticScope, symbol: SemanticSymbol) -> SemanticSymbol? {
-    if owner.class_owner.get_parent() == null {
+    if owner.class_owner.parent == null {
         return symbol.scope.get_next()
     }
     let next = symbol.field_scope.get_index() + 1u64
@@ -31,9 +31,9 @@ func assignment_step(scope: SemanticScope, step: AssignmentStep,
                      then_continues: bool, else_continues: bool) {
     // Exclude globals: unrelated function/type declarations cannot carry local
     // assignment state and must not add scanning work to every branch stage.
-    let global = scope.analysis.get_parent()!.global_scope.get_child()!
+    let global = scope.analysis.parent!.global_scope.child!
     var current: SemanticScope? = scope
-    while current != null && current != global && current!.logical_package.get_parent() == null {
+    while current != null && current != global && current!.logical_package.parent == null {
         let owner = current!
         var entry: SemanticSymbol? = assignment_first(owner)
         while entry != null {
@@ -115,13 +115,13 @@ func loop_write(analysis: SemanticAnalysis, symbol: SemanticSymbol, position: Po
 // HashIndex traversal is unordered: checking-order numbers select the same first
 // offending write regardless of slot order. They are not object identities.
 func loop_validate(scope: SemanticScope, source: SourceFile) -> Result<unit> {
-    let analysis = scope.analysis.get_parent()!
-    let global = analysis.global_scope.get_child()!
+    let analysis = scope.analysis.parent!
+    let global = analysis.global_scope.child!
     var current: SemanticScope? = scope
     var name: Sym? = null
     var order = 0u64
     var position = Position { offset: 0u64, line: 1u64, column: 1u64 }
-    while current != null && current != global && current!.logical_package.get_parent() == null {
+    while current != null && current != global && current!.logical_package.parent == null {
         let owner = current!
         var entry = assignment_first(owner)
         while entry != null {
@@ -152,9 +152,9 @@ func loop_step(scope: SemanticScope, source: SourceFile, step: LoopStep) -> Resu
     if step is LoopStep.Repeat {
         loop_validate(scope, source)?
     }
-    let global = scope.analysis.get_parent()!.global_scope.get_child()!
+    let global = scope.analysis.parent!.global_scope.child!
     var current: SemanticScope? = scope
-    while current != null && current != global && current!.logical_package.get_parent() == null {
+    while current != null && current != global && current!.logical_package.parent == null {
         let owner = current!
         var entry = assignment_first(owner)
         while entry != null {
@@ -204,12 +204,12 @@ func loop_step(scope: SemanticScope, source: SourceFile, step: LoopStep) -> Resu
 // Flow snapshots include constructor fields without making them lexical names.
 // The isolated member scope has no lexical parent, so this detour visits it once.
 func assignment_parent(scope: SemanticScope) -> SemanticScope? {
-    let function = scope.function.get_parent()
+    let function = scope.function.parent
     if function != null {
         let owner = semantic_constructor(function!)
         if owner != null {
-            return owner!.member_scope.get_child()
+            return owner!.member_scope.child
         }
     }
-    return scope.lexical_parent.get_parent()
+    return scope.lexical_parent.parent
 }

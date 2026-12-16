@@ -10,7 +10,7 @@ func semantic_prepare_pattern(source: SourceFile, scope: SemanticScope,
             semantic_prepare_pattern(source, scope, part, part, mutable_binding)
         }
     } else if pattern.kind is SyntaxKind.PatternName && pattern.children.get_count() == 1u64 {
-        let leaf: SyntaxNode = pattern.children.get_first()!
+        let leaf: SyntaxNode = pattern.children.first!
         if leaf.kind is SyntaxKind.Name {
             let name = semantic_name(source, leaf)
             if scope.symbols.get(name) == null {
@@ -25,20 +25,20 @@ func semantic_prepare_pattern(source: SourceFile, scope: SemanticScope,
 // push/pop membership remains stable even for declarations later in the block.
 func semantic_prepare_block(analysis: SemanticAnalysis, source: SourceFile,
     parent: SemanticScope, block: SyntaxNode) -> SemanticScope {
-    let existing = block.block_scope.get_parent()
+    let existing = block.block_scope.parent
     if existing != null {
         return existing!
     }
     let scope = SemanticScope(analysis, parent, null, null)
     scope.block.insert(block)
     // Preparation and structural work share one declaration inventory.
-    var current = block.children.get_first()
+    var current = block.children.first
     var resume: SyntaxNode? = null
     if current != null && current!.kind is SyntaxKind.Prepare {
         let prepare: SyntaxNode = current!
-        resume = prepare.parent.get_next()
-        let body: SyntaxNode = prepare.children.get_first()!
-        current = body.children.get_first()
+        resume = prepare.parent.next
+        let body: SyntaxNode = prepare.children.first!
+        current = body.children.first
     }
     while current != null || resume != null {
         if current == null {
@@ -46,11 +46,11 @@ func semantic_prepare_block(analysis: SemanticAnalysis, source: SourceFile,
             resume = null
         }
         let node: SyntaxNode = current!
-        current = node.parent.get_next()
+        current = node.parent.next
         if node.kind is SyntaxKind.Binding {
             // A plain name declares the statement's one symbol. Each nested
             // name needs a distinct declaration endpoint on its own leaf.
-            let pattern: SyntaxNode = node.children.get_first()!
+            let pattern: SyntaxNode = node.children.first!
             semantic_prepare_pattern(source, scope, pattern, node, semantic_text(source, node, "var"))
         }
     }
@@ -65,28 +65,28 @@ func semantic_preview_branch(source: SourceFile, parent: SemanticScope,
     if branch.kind is SyntaxKind.If {
         return semantic_preview_if(source, parent, table, branch)
     }
-    let analysis = parent.analysis.get_parent()!
+    let analysis = parent.analysis.parent!
     let scope = semantic_prepare_block(analysis, source, parent, branch)
     let unit_type = canonical_type(table, ScalarKind.Unit)
-    var current: SyntaxNode? = branch.children.get_first()
+    var current: SyntaxNode? = branch.children.first
     while current != null {
         let statement: SyntaxNode = current!
-        current = statement.parent.get_next()
+        current = statement.parent.next
         if statement.kind is SyntaxKind.Binding {
-            let symbol: SemanticSymbol? = statement.declared_symbol.get_parent()
+            let symbol: SemanticSymbol? = statement.declared_symbol.parent
             // Checking diagnoses duplicates and unsupported patterns.
             if symbol != null {
-                let pattern: SyntaxNode = statement.children.get_first()!
-                let value: SyntaxNode? = pattern.parent.get_next()
+                let pattern: SyntaxNode = statement.children.first!
+                let value: SyntaxNode? = pattern.parent.next
                 var hint: SemanticType? = null
                 if value != null && value!.kind is SyntaxKind.Annotation {
                     let annotation: SyntaxNode = value!
                     // Preserve the indexed element width before the destination can widen it.
-                    var type_node: SyntaxNode = semantic_acquired_node(source, annotation.children.get_first()!)
+                    var type_node: SyntaxNode = semantic_acquired_node(source, annotation.children.first!)
                     var depth = 0u64
                     while type_node.kind is SyntaxKind.ArrayType {
                         depth += 1u64
-                        type_node = type_node.children.get_first()!
+                        type_node = type_node.children.first!
                     }
                     if type_node.kind is SyntaxKind.TypeName {
                         let name = semantic_name(source, type_node)
@@ -115,7 +115,7 @@ func semantic_preview_branch(source: SourceFile, parent: SemanticScope,
         } else {
             var expression: SyntaxNode? = null
             if statement.kind is SyntaxKind.ExpressionStatement {
-                expression = statement.children.get_first()
+                expression = statement.children.first
             } else if statement.kind is SyntaxKind.If {
                 expression = statement
             }
@@ -142,10 +142,10 @@ func semantic_preview_branch(source: SourceFile, parent: SemanticScope,
 
 func semantic_preview_if(source: SourceFile, scope: SemanticScope,
     table: CanonicalTypes, node: SyntaxNode) -> SemanticPreview {
-    let condition: SyntaxNode = node.children.get_first()!
-    let then_arm: SyntaxNode = condition.parent.get_next()!
+    let condition: SyntaxNode = node.children.first!
+    let then_arm: SyntaxNode = condition.parent.next!
     let left = semantic_preview_branch(source, scope, table, then_arm)
-    let alternative: SyntaxNode? = then_arm.parent.get_next()
+    let alternative: SyntaxNode? = then_arm.parent.next
     var right = SemanticPreview{
         semantic_type: canonical_type(table, ScalarKind.Unit), continues: true}
     if alternative != null {

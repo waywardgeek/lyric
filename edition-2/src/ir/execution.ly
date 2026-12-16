@@ -40,7 +40,7 @@ func ir_restore_moves(var frames: [ExecutionFrame], undo: [u64], start: u64) {
 // Requires complete, locally valid IR. The function arena stays fixed.
 func ir_validate_execution(function: IrFunction) -> Result<unit> {
     var definitions: [IrNode] = []
-    let result = ir_walk_execution(function.body.get_child()!, definitions)
+    let result = ir_walk_execution(function.body.child!, definitions)
     ir_forget(definitions, 0u64)
     return result
 }
@@ -51,7 +51,7 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
     var pending = 0u64
     var local = 0u64
     var region = root
-    var cursor = region.children.get_first()
+    var cursor = region.children.first
     var finished = false
     var continuing = false
     while true {
@@ -87,8 +87,8 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
                     frames[top].continues = continuing
                     pending = frame.inherited
                     local = 0u64
-                    region = control.children.get_last()!
-                    cursor = region.children.get_first()
+                    region = control.children.last!
+                    cursor = region.children.first
                     finished = false
                 } else {
                     if frame.continues || !continuing {
@@ -116,8 +116,8 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
                 // The test can fail. Its definitions also reach the body.
                 frames[top].exit_depth = len(definitions)
                 frames[top].continues = true
-                region = control.children.get_last()!
-                cursor = region.children.get_first()
+                region = control.children.last!
+                cursor = region.children.first
                 finished = false
             } else {
                 ir_restore_moves(frames, undo, frame.undo)
@@ -142,27 +142,27 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
                 }
                 undo.truncate(write)
                 frames.truncate(top)
-                region = control.parent.get_parent()!
+                region = control.parent.parent!
                 if continuing {
                     finished = false
-                    cursor = control.parent.get_next()
+                    cursor = control.parent.next
                 }
             }
         } else {
             let node: IrNode = cursor!
-            cursor = node.parent.get_next()
+            cursor = node.parent.next
             for slot in node.operands() {
-                let definition: IrNode = slot.definition.get_parent()!
+                let definition: IrNode = slot.definition.parent!
                 if !definition.execution_available {
                     return Result<unit>.Err(Status.error(StatusCode.Internal, "IR definition has not executed"))
                 }
                 if definition.kind is Move {
-                    let owner = definition.parent.get_parent()!
+                    let owner = definition.parent.parent!
                     if owner == region {
                         local -= 1u64
                     } else {
                         var depth = len(frames)
-                        while depth > 0u64 && frames[depth - 1u64].control.parent.get_parent() != owner {
+                        while depth > 0u64 && frames[depth - 1u64].control.parent.parent != owner {
                             depth -= 1u64
                         }
                         if depth == 0u64 {
@@ -180,8 +180,8 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
                     exit_depth: len(definitions), continues: false,
                     outer: local, inherited: pending, undo: len(undo), split: len(undo) })
                 local = 0u64
-                region = node.children.get_first()!
-                cursor = region.children.get_first()
+                region = node.children.first!
+                cursor = region.children.first
             } else {
                 if node.kind is Move {
                     local += 1u64
@@ -194,7 +194,7 @@ func ir_walk_execution(root: IrNode, var definitions: [IrNode]) -> Result<unit> 
                     // Nested regions save their parent's local count in outer.
                     // No move from inside the scope may substitute for one
                     // inherited at entry, even if the totals match.
-                    let target = node.target.get_parent()!
+                    let target = node.target.parent!
                     var depth = len(frames) - 1u64
                     while frames[depth].control != target {
                         if frames[depth].outer != 0u64 {

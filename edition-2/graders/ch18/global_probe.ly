@@ -18,15 +18,15 @@ func probe_address(owner: Compilation, path: [u8]) -> IrNode? {
         Err(error) => { return null }
         Ok(_) => {}
     }
-    let program = analysis.ir.get_child()!
-    var function = program.functions.get_first()
+    let program = analysis.ir.child!
+    var function = program.functions.first
     while function != null {
-        var node = function!.nodes.get_first()
+        var node = function!.nodes.first
         while node != null {
             if node!.kind is Global { return node }
-            node = node!.function.get_next()
+            node = node!.function.next
         }
-        function = function!.program.get_next()
+        function = function!.program.next
     }
     return null
 }
@@ -39,9 +39,9 @@ func probe_validation(program: IrProgram) {
 }
 
 func probe_globals(address: IrNode, other: IrNode) -> Result<unit> {
-    let program = address.function.get_parent()!.program.get_parent()!
-    let original = address.symbol.get_parent()!
-    let scope = original.scope.get_parent()!
+    let program = address.function.parent!.program.parent!
+    let original = address.symbol.parent!
+    let scope = original.scope.parent!
     let entry = scope.symbols.get(`main`)!
     let flag = scope.symbols.get(`flag`)!
     probe_validation(program)
@@ -55,14 +55,14 @@ func probe_globals(address: IrNode, other: IrNode) -> Result<unit> {
     flag.ir_users.remove(address)
 
     // An occupied address would reject even a same-analysis attachment.
-    let foreign = other.symbol.get_parent()!
-    let first = foreign.ir_users.get_first()
+    let foreign = other.symbol.parent!
+    let first = foreign.ir_users.first
     let count = foreign.ir_users.get_count()
     match ir_select(address, foreign) {
         Ok(_) => { println("attached") }
         Err(error) => {
-            let unchanged = (address.symbol.get_parent() == null && foreign.ir_users.get_first() == first &&
-                foreign.ir_users.get_count() == count && other.symbol.get_parent() == foreign)
+            let unchanged = (address.symbol.parent == null && foreign.ir_users.first == first &&
+                foreign.ir_users.get_count() == count && other.symbol.parent == foreign)
             print(error.message())
             println(f":{unchanged}")
         }

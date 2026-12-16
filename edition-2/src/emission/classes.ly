@@ -6,7 +6,7 @@ import "common"
 func emission_class_storage(var output: [u8], object_class: SemanticSymbol,
     compilation: Compilation) {
     let id = object_class.output_id
-    let members = object_class.member_scope.get_child()!
+    let members = object_class.member_scope.child!
     let aos = compilation.class_layout is ClassLayout.Aos
     let debug = compilation.debug_mode
     if aos && debug {
@@ -193,7 +193,7 @@ func emission_class_lifetime(var output: [u8], owner: SemanticSymbol, compilatio
         } else {
             append_text(output, f"    (void)f{id}(value, site);\n}}\n")
         }
-        let nominal: SemanticType = owner.nominal_type.get_parent()!
+        let nominal: SemanticType = owner.nominal_type.parent!
         if semantic_has_array(nominal) {
             emission_managed_arrays(output, nominal)
         }
@@ -286,13 +286,13 @@ func emission_managed_arrays(var output: [u8], leaf: SemanticType) {
 func emission_place(source: SourceFile, node: IrNode) -> [u8] {
     let id = node.output_id
     if node.kind is SelectField {
-        let receiver: IrNode = node.operands.get_first()!.definition.get_parent()!
-        let field = node.symbol.get_parent()!.output_id
-        let compilation = source.sources.get_parent()!
+        let receiver: IrNode = node.operands.first!.definition.parent!
+        let field = node.symbol.parent!.output_id
+        let compilation = source.sources.parent!
         let aos = compilation.class_layout is Aos
         var place = f"t{receiver.output_id}"
         if compilation.debug_mode {
-            let owner = receiver.semantic_type.get_parent()!.class_symbol.get_child()!.output_id
+            let owner = receiver.semantic_type.parent!.class_symbol.child!.output_id
             var site: [u8] = []
             if node.origin != null {
                 emission_site(site, source, node.origin!)
@@ -307,7 +307,7 @@ func emission_place(source: SourceFile, node: IrNode) -> [u8] {
         if aos {
             return f"{place}->f{field}"
         }
-        let c_type = emission_storage_type(node.semantic_type.get_parent()!)
+        let c_type = emission_storage_type(node.semantic_type.parent!)
         return f"(({c_type} *)ly_f{field}.data)[{place}]"
     }
     if emission_pointer(node) {
@@ -320,8 +320,8 @@ func emission_object(var output: [u8], source: SourceFile, node: IrNode) -> Resu
     let kind = node.kind
     let id = node.output_id
     if kind is ReclaimObject {
-        let owner = node.symbol.get_parent()!.output_id
-        let slot = node.operands.get_first()!.definition.get_parent()!.output_id
+        let owner = node.symbol.parent!.output_id
+        let slot = node.operands.first!.definition.parent!.output_id
         append_text(output, f"ly_c{owner}_reclaim(t{slot}, site);\n")
         return Result<unit>.Ok(())
     }
@@ -329,13 +329,13 @@ func emission_object(var output: [u8], source: SourceFile, node: IrNode) -> Resu
         return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing object operation site"))
     }
     if kind is NewObject {
-        let owner = node.symbol.get_parent()!.output_id
+        let owner = node.symbol.parent!.output_id
         append_text(output, f"t{id} = ly_c{owner}_new(")
     } else {
-        let input: IrNode = node.operands.get_first()!.definition.get_parent()!
-        let t = input.semantic_type.get_parent()!
-        let nominal = if t.kind is Nullable { t.element.get_parent()! } else { t }
-        let owner = nominal.class_symbol.get_child()!.output_id
+        let input: IrNode = node.operands.first!.definition.parent!
+        let t = input.semantic_type.parent!
+        let nominal = if t.kind is Nullable { t.element.parent! } else { t }
+        let owner = nominal.class_symbol.child!.output_id
         let place = emission_place(source, input)
         if kind is DestroyObject {
             append_text(output, f"t{id} = ly_c{owner}_destroy({place}, ")

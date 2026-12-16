@@ -3,7 +3,7 @@ import "common"
 
 func emission_program(compilation: Compilation, var output: [u8]) -> Result<unit> {
     output.truncate(0u64)
-    let program = compilation.analysis.get_child()!.ir.get_child()!
+    let program = compilation.analysis.child!.ir.child!
     ir_check(program)?
     return emission_checked(compilation, output)
 }
@@ -15,7 +15,7 @@ func emission_checked(compilation: Compilation, var output: [u8]) -> Result<unit
 
 func emission_native(compilation: Compilation, var output: [u8], var header: [u8], header_only: bool) -> Result<unit> {
     output.truncate(0u64)
-    let program = compilation.analysis.get_child()!.ir.get_child()!
+    let program = compilation.analysis.child!.ir.child!
     ir_labels(program, false)
     emission_header(compilation, header)
     if header_only {
@@ -56,9 +56,9 @@ func emission_escape_name(var output: [u8], bytes: [u8]) {
 func emission_native_type(t: SemanticType) -> [u8] {
     if t.kind is ScalarKind.Unit { return "void" }
     if !(t.kind is Struct || t.kind is Opaque) { return emission_c_type(t.kind) }
-    let owner: SemanticSymbol = t.class_symbol.get_child()!
-    let scope = owner.scope.get_parent()!
-    let group: SemanticPackage = scope.logical_package.get_parent()!
+    let owner: SemanticSymbol = t.class_symbol.child!
+    let scope = owner.scope.parent!
+    let group: SemanticPackage = scope.logical_package.parent!
     var name = "ly_native_"
     emission_escape_name(name, group.name.get_name())
     append_text(name, "__")
@@ -73,7 +73,7 @@ func emission_header(compilation: Compilation, var header: [u8]) {
     append_text(header, "#ifndef LYRIC_NATIVE_H\n#define LYRIC_NATIVE_H\n#include <stdint.h>\n")
     var prototypes: [u8] = []
     emission_externals(compilation, header, prototypes)
-    let program = compilation.analysis.get_child()!.ir.get_child()!
+    let program = compilation.analysis.child!.ir.child!
     var index = 0u64
     while index < program.output_types.get_length() {
         let record = program.output_types.get_at(index)
@@ -106,7 +106,7 @@ func emission_external_type(var header: [u8], t: SemanticType) -> [u8] {
     if !(t.kind is NativePointer) {
         return emission_native_type(t)
     }
-    let element = t.element.get_parent()!
+    let element = t.element.parent!
     let name = emission_native_type(element)
     if element.kind is Opaque {
         // Keep the tag at file scope. C11 permits identical typedefs.
@@ -116,7 +116,7 @@ func emission_external_type(var header: [u8], t: SemanticType) -> [u8] {
 }
 
 func emission_externals(compilation: Compilation, var header: [u8], var output: [u8]) {
-    let program = compilation.analysis.get_child()!.ir.get_child()!
+    let program = compilation.analysis.child!.ir.child!
     for source in compilation.source_files() {
         for symbol in source.body_owners() {
             if semantic_foreign(symbol) {
@@ -124,7 +124,7 @@ func emission_externals(compilation: Compilation, var header: [u8], var output: 
                 let result = emission_external_type(header, symbol.semantic_type!)
                 let name = symbol.name.get_name()
                 append_text(output, f"extern {result} {name}(")
-                var parameter = symbol.parameters.get_first()
+                var parameter = symbol.parameters.first
                 if parameter == null {
                     append_text(output, "void")
                 }
@@ -139,7 +139,7 @@ func emission_externals(compilation: Compilation, var header: [u8], var output: 
                         emission_record(program, formal.semantic_type!)
                         append_text(output, emission_external_type(header, formal.semantic_type!))
                     }
-                    parameter = formal.parameter_function.get_next()
+                    parameter = formal.parameter_function.next
                     if parameter != null {
                         append_text(output, ", ")
                     }
@@ -164,10 +164,10 @@ func emission_static_value(var backing: [u8], var serial: u64,
     var node = expression
     while node.kind is SyntaxKind.Group || node.kind is SyntaxKind.Name || node.kind is SyntaxKind.Member {
         if node.kind is SyntaxKind.Group {
-            node = node.children.get_first()!
+            node = node.children.first!
         } else {
-            let symbol = node.binding.get_child()!.symbol.get_parent()!
-            node = semantic_initializer(symbol.declaration.get_first()!)
+            let symbol = node.binding.child!.symbol.parent!
+            node = semantic_initializer(symbol.declaration.first!)
         }
     }
     let fact = node.fact!
@@ -200,7 +200,7 @@ func emission_static_value(var backing: [u8], var serial: u64,
         if count == 0u64 {
             append_text(output, "{NULL, 0, 0}")
         } else {
-            let element = emission_storage_type(fact.semantic_type.element.get_parent()!)
+            let element = emission_storage_type(fact.semantic_type.element.parent!)
             serial += 1u64
             append_text(backing, f"static const {element} ly_data{serial}[{count}] = ")
             append_text(backing, data)
@@ -215,7 +215,7 @@ func emission_static_value(var backing: [u8], var serial: u64,
         }
         append_text(output, "}")
     } else if width is ScalarKind.Struct {
-        let members = fact.semantic_type.class_symbol.get_child()!.member_scope.get_child()!
+        let members = fact.semantic_type.class_symbol.child!.member_scope.child!
         append_text(output, "{")
         if members.fields.get_length() == 0u64 {
             append_text(output, "0")
@@ -223,12 +223,12 @@ func emission_static_value(var backing: [u8], var serial: u64,
         for field in members.fields() {
             // Explicit fields are complete and unique, but source order
             // need not match the record's physical layout.
-            let name: SyntaxNode = node.children.get_first()!
-            var input: SyntaxNode = name.parent.get_next()!
-            while input.binding.get_child()!.symbol.get_parent()! != field {
-                input = input.parent.get_next()!
+            let name: SyntaxNode = node.children.first!
+            var input: SyntaxNode = name.parent.next!
+            while input.binding.child!.symbol.parent! != field {
+                input = input.parent.next!
             }
-            emission_static_value(backing, serial, output, input.children.get_first()!)?
+            emission_static_value(backing, serial, output, input.children.first!)?
             append_text(output, ",")
         }
         append_text(output, "}")
@@ -239,7 +239,7 @@ func emission_static_value(var backing: [u8], var serial: u64,
 }
 
 func emission_translation_unit(compilation: Compilation, var output: [u8], header: [u8]) -> Result<unit> {
-    let shared = compilation.analysis.get_child()!.ir.get_child()!.output_types.get_length()
+    let shared = compilation.analysis.child!.ir.child!.output_types.get_length()
     append_text(output, header)
     emission_prepare(compilation)
     if compilation.optimization == 0 || compilation.debug_mode {
@@ -255,9 +255,9 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
         append_text(output, ";\n")
     }
     // Two passes: every signature precedes every body, including forward calls.
-    let analysis = compilation.analysis.get_child()!
-    let entry = analysis.entry.get_child()!
-    let program = analysis.ir.get_child()!
+    let analysis = compilation.analysis.child!
+    let entry = analysis.entry.child!
+    let program = analysis.ir.child!
     // Records can embed handles; class storage can embed records.
     for owner in emission_classes(program) {
         let id = owner.output_id
@@ -275,7 +275,7 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
         let storage = emission_storage_type(binding.semantic_type!)
         if binding.kind is SymbolKind.Constant {
             var initializer: [u8] = []
-            let expression = semantic_initializer(binding.declaration.get_first()!)
+            let expression = semantic_initializer(binding.declaration.first!)
             emission_static_value(output, serial, initializer, expression)?
             append_text(output, f"static const {storage} g{binding.output_id} = ")
             append_text(output, initializer)
@@ -312,9 +312,9 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
 
 func emission_function(var output: [u8], body_ir: IrFunction, entry: SemanticSymbol,
                        prototype: bool) -> Result<unit> {
-    let function = body_ir.declaration.get_parent()!
-    let source = function.declaring_source.get_parent()!
-    let node = function.declaration.get_first()!
+    let function = body_ir.declaration.parent!
+    let source = function.declaring_source.parent!
+    let node = function.declaration.first!
     if prototype && function == entry {
         append_text(output, "static const ly_site ly_entry_site = ")
         emission_site(output, source, node)
@@ -326,18 +326,18 @@ func emission_function(var output: [u8], body_ir: IrFunction, entry: SemanticSym
         if prototype {
             return Result<unit>.Ok(())
         }
-        let root: IrNode = body_ir.body.get_child()!
-        let receiver = root.children.get_first()!.output_id
+        let root: IrNode = body_ir.body.child!
+        let receiver = root.children.first!.output_id
         let id = function.output_id
         append_text(output, f"static ly_unit f{id}(ly_c{id} t{receiver}, ly_site site")
     } else {
         let c_type = emission_storage_type(function.semantic_type!)
         append_text(output, f"static {c_type} f{function.output_id}(")
-        var parameter: SemanticSymbol? = function.parameters.get_first()
+        var parameter: SemanticSymbol? = function.parameters.first
         while parameter != null {
             let symbol = parameter!
             let parameter_type = emission_storage_type(symbol.semantic_type!)
-            if parameter != function.parameters.get_first() {
+            if parameter != function.parameters.first {
                 append_text(output, ", ")
             }
             if emission_const_scalar(symbol) {
@@ -345,14 +345,14 @@ func emission_function(var output: [u8], body_ir: IrFunction, entry: SemanticSym
             }
             append_text(output, parameter_type)
             // The validated storage definition selects the calling convention.
-            let storage: IrNode = symbol.ir_users.get_first()!
+            let storage: IrNode = symbol.ir_users.first!
             if storage.kind is IrKind.Borrow {
                 append_text(output, " *")
             }
             append_text(output, f" t{storage.output_id}")
-            parameter = symbol.parameter_function.get_next()
+            parameter = symbol.parameter_function.next
         }
-        if function.parameters.get_first() == null {
+        if function.parameters.first == null {
             append_text(output, "void")
         }
     }
@@ -383,18 +383,18 @@ func emission_local(var output: [u8], node: IrNode) {
         return
     }
     // Only the destructor receiver already has an incoming C declaration.
-    if (node.kind is Local && node.symbol.get_parent() == null &&
-        node.semantic_type.get_parent()!.kind is Class) {
+    if (node.kind is Local && node.symbol.parent == null &&
+        node.semantic_type.parent!.kind is Class) {
         return
     }
-    let symbol = node.symbol.get_parent()
+    let symbol = node.symbol.parent
     if symbol != null && ir_external_parameter(symbol!) {
         return
     }
     if node.kind is IrKind.Borrow && symbol != null && emission_const_scalar(symbol!) {
         append_text(output, "const ")
     }
-    let c_type = emission_storage_type(node.semantic_type.get_parent()!)
+    let c_type = emission_storage_type(node.semantic_type.parent!)
     let pointer = if emission_pointer(node) { "*" } else { "" }
     append_text(output, f"{c_type} {pointer}t{node.output_id};\n")
 }
@@ -403,16 +403,16 @@ func emission_local(var output: [u8], node: IrNode) {
 // parent and next-sibling navigation supply the return path without a work list.
 func emission_body(var output: [u8], source: SourceFile, function: IrFunction) -> Result<unit> {
     append_text(output, "/* Body emitted from validated structured IR. */\n")
-    var cursor = function.nodes.get_first()
+    var cursor = function.nodes.first
     while cursor != null {
         emission_local(output, cursor!)
-        cursor = cursor!.function.get_next()
+        cursor = cursor!.function.next
     }
-    cursor = function.body.get_child()
+    cursor = function.body.child
     while cursor != null {
         let current = cursor!
         emission_instruction(output, source, current)?
-        cursor = current.children.get_first()
+        cursor = current.children.first
         if cursor == null {
             cursor = emission_close_regions(output, current)
         }
@@ -430,11 +430,11 @@ func emission_close_regions(var output: [u8], leaf: IrNode) -> IrNode? {
         } else if current.kind is While {
             append_text(output, f"goto test{current.output_id};\ndone{current.output_id}: ;\n")
         }
-        let sibling = current.parent.get_next()
+        let sibling = current.parent.next
         if sibling != null {
             return sibling
         }
-        cursor = current.parent.get_parent()
+        cursor = current.parent.parent
     }
     return null
 }
@@ -445,8 +445,8 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
     if kind is Region {
         if node.role is Else {
             append_text(output, "} else {\n")
-        } else if node.role is Body && node.parent.get_parent() != null {
-            let loop: IrNode = node.parent.get_parent()!
+        } else if node.role is Body && node.parent.parent != null {
+            let loop: IrNode = node.parent.parent!
             if loop.kind is While {
                 append_text(output, f"body{loop.output_id}: ;\n")
             }
@@ -454,27 +454,27 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
     } else if kind is Scope {
         append_text(output, "{\n")
     } else if kind is Leave {
-        let target = node.target.get_parent()!
+        let target = node.target.parent!
         append_text(output, f"goto done{target.output_id};\n")
     } else if kind is While {
         append_text(output, f"test{id}: ;\n")
     } else if kind is StaticConstant {
         // Only the internal pointer loses its qualifier, never the storage.
-        let binding = node.symbol.get_parent()!
+        let binding = node.symbol.parent!
         let storage = emission_storage_type(binding.semantic_type!)
         append_text(output, f"t{id} = ({storage} *)&g{binding.output_id};\n")
     } else if kind is Global {
-        let binding = node.symbol.get_parent()!
+        let binding = node.symbol.parent!
         append_text(output, f"t{id} = &g{binding.output_id};\n")
     } else if kind is Local {
-        let symbol = node.symbol.get_parent()
+        let symbol = node.symbol.parent
         if symbol == null || ir_external_parameter(symbol!) {
             return Result<unit>.Ok(())
         }
-        if node.semantic_type.get_parent()!.kind is Class {
+        if node.semantic_type.parent!.kind is Class {
             append_text(output, f"t{id} = 0;\n")
-        } else if semantic_owned_contents(node.semantic_type.get_parent()!) {
-            let name = emission_storage_type(node.semantic_type.get_parent()!)
+        } else if semantic_owned_contents(node.semantic_type.parent!) {
+            let name = emission_storage_type(node.semantic_type.parent!)
             append_text(output, f"t{id} = ({name}){{0}};\n")
         }
     } else if kind is SelectField {
@@ -487,8 +487,8 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
     } else if kind is NullHandle {
         append_text(output, f"t{id} = 0;\n")
     } else if kind is WrapNullable || kind is UnwrapNullable {
-        let saved = node.operands.get_first()!.definition.get_parent()!.output_id
-        if kind is UnwrapNullable && !source.sources.get_parent()!.unsafe_mode {
+        let saved = node.operands.first!.definition.parent!.output_id
+        if kind is UnwrapNullable && !source.sources.parent!.unsafe_mode {
             append_text(output, f"if (!t{saved}) ly_fail(\"LYR013\", ")
             emission_site(output, source, node.origin!)
             append_text(output, ", \"null handle unwrap\");\n")
@@ -499,25 +499,25 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         match node.literal {
             None => { append_text(output, "(ly_unit){0}") }
             Floating(value) => {
-                let width = node.semantic_type.get_parent()!.kind
+                let width = node.semantic_type.parent!.kind
                 emission_float_literal(output, value, width)
             }
             Boolean(value) => { append_text(output, if value { "true" } else { "false" }) }
             Integer(negative, magnitude) => {
                 let number = IntegerConstant { present: true, negative: negative, magnitude: magnitude }
-                emission_integer(output, number, node.semantic_type.get_parent()!.kind)
+                emission_integer(output, number, node.semantic_type.parent!.kind)
             }
             Bytes(spelling) => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid constant")) }
         }
         append_text(output, ";\n")
     } else if kind is SelectStruct {
-        let receiver: IrNode = node.operands.get_first()!.definition.get_parent()!
+        let receiver: IrNode = node.operands.first!.definition.parent!
         let place = emission_place(source, receiver)
-        let field = node.symbol.get_parent()!
+        let field = node.symbol.parent!
         let index = field.field_scope.get_index()
         append_text(output, f"t{id} = &({place}).item{index};\n")
     } else if kind is SelectTuple {
-        let receiver: IrNode = node.operands.get_first()!.definition.get_parent()!
+        let receiver: IrNode = node.operands.first!.definition.parent!
         let place = emission_place(source, receiver)
         match node.literal {
             Integer(negative, index) => {
@@ -526,7 +526,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
             default => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing tuple position")) }
         }
     } else if kind is UnionValue || kind is UnionIs || kind is UnionPayload {
-        let item: IrNode = node.operands.get_first()!.definition.get_parent()!
+        let item: IrNode = node.operands.first!.definition.parent!
         match node.literal {
             Integer(negative, index) => {
                 // IR indexes canonical components from zero. A C holder with
@@ -540,40 +540,40 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
                 } else {
                     var site: [u8] = []
                     emission_site(site, source, node.origin!)
-                    if !source.sources.get_parent()!.unsafe_mode {
+                    if !source.sources.parent!.unsafe_mode {
                         append_text(output, f"if (t{item.output_id}.tag != {tag}) ly_fail(\"LYR014\", {site}, \"wrong union alternative\");\n")
                     }
                     append_text(output, f"t{id} = t{item.output_id}.payload.f{index};\n")
-                    emission_copy_part(output, node.semantic_type.get_parent()!, f"t{id}", site)
+                    emission_copy_part(output, node.semantic_type.parent!, f"t{id}", site)
                 }
             }
             default => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing union position")) }
         }
     } else if kind is EnumPayload {
-        let subject: IrNode = node.operands.get_first()!.definition.get_parent()!
-        let field = node.symbol.get_parent()!
-        let variant = field.field_scope.get_parent()!.class_owner.get_parent()!
+        let subject: IrNode = node.operands.first!.definition.parent!
+        let field = node.symbol.parent!
+        let variant = field.field_scope.parent!.class_owner.parent!
         let tag = semantic_variant_tag(variant)
         let index = field.field_scope.get_index()
         var site: [u8] = []
         emission_site(site, source, node.origin!)
-        if !source.sources.get_parent()!.unsafe_mode {
+        if !source.sources.parent!.unsafe_mode {
             append_text(output, f"if (t{subject.output_id}.tag != {tag}) ly_fail(\"LYR014\", {site}, \"wrong enum variant\");\n")
         }
         append_text(output, f"t{id} = t{subject.output_id}.payload.v{tag}.f{index};\n")
         emission_copy_part(output, field.semantic_type!, f"t{id}", site)
     } else if kind is EnumIs {
-        let subject: IrNode = node.operands.get_first()!.definition.get_parent()!
-        let tag = semantic_variant_tag(node.symbol.get_parent()!)
+        let subject: IrNode = node.operands.first!.definition.parent!
+        let tag = semantic_variant_tag(node.symbol.parent!)
         append_text(output, f"t{id} = t{subject.output_id}.tag == {tag};\n")
     } else if kind is EnumValue {
-        let variant = node.symbol.get_parent()!
+        let variant = node.symbol.parent!
         let tag = semantic_variant_tag(variant)
         // Both implicit injection and explicit Err arrive here. The validated
         // Status has one nullable counted handle; null would mean success.
-        if (tag == 2 && !source.sources.get_parent()!.unsafe_mode &&
-            semantic_result_value(node.semantic_type.get_parent()!) != null) {
-            let status: IrNode = node.operands.get_first()!.definition.get_parent()!
+        if (tag == 2 && !source.sources.parent!.unsafe_mode &&
+            semantic_result_value(node.semantic_type.parent!) != null) {
+            let status: IrNode = node.operands.first!.definition.parent!
             var site: [u8] = []
             emission_site(site, source, node.origin!)
             append_text(output, f"if (!t{status.output_id}.item0) ly_fail(\"LYR015\", {site}, \"Result.Err requires a non-OK status\");\n")
@@ -582,29 +582,29 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         // publishing its tag; zero remains the internal empty-holder state.
         var position = 0u64
         for slot in node.operands() {
-            let item: IrNode = slot.definition.get_parent()!
+            let item: IrNode = slot.definition.parent!
             append_text(output, f"t{id}.payload.v{tag}.f{position} = t{item.output_id};\n")
             position += 1u64
         }
         append_text(output, f"t{id}.tag = {tag};\n")
     } else if kind is NewStruct || kind is NewTuple {
-        if node.operands.get_first() == null {
+        if node.operands.first == null {
             append_text(output, f"t{id}.unused = 0;\n")
         }
         // All component expressions have already executed in source order.
         var index = 0u64
         for slot in node.operands() {
-            let item: IrNode = slot.definition.get_parent()!
+            let item: IrNode = slot.definition.parent!
             append_text(output, f"t{id}.item{index} = t{item.output_id};\n")
             index += 1u64
         }
     } else if kind is Call || kind is CallInitializer {
-        let target = node.symbol.get_parent()!
+        let target = node.symbol.parent!
         if target.builtin is MulWideU64 {
             // Argument instructions already ran in source order. Fill the tuple in place.
-            let first = node.operands.get_first()!
-            let left: IrNode = first.definition.get_parent()!
-            let right: IrNode = node.operands.get_last()!.definition.get_parent()!
+            let first = node.operands.first!
+            let left: IrNode = first.definition.parent!
+            let right: IrNode = node.operands.last!.definition.parent!
             append_text(output, f"ly_mul_wide_u64(t{left.output_id}, t{right.output_id}, &t{id}.item0, &t{id}.item1);\n")
             return Result<unit>.Ok(())
         }
@@ -613,7 +613,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         if !no_value {
             append_text(output, f"t{id} = ")
         }
-        if target.scope.get_parent()!.type_owner.get_parent() != null {
+        if target.scope.parent!.type_owner.parent != null {
             emission_primitive(output, source, node, target.builtin)?
             append_text(output, ";\n")
             return Result<unit>.Ok(())
@@ -626,13 +626,13 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
                 append_text(output, f"f{target.output_id}(")
             }
             for slot in node.operands() {
-                let argument: IrNode = slot.definition.get_parent()!
-                if slot != node.operands.get_first() {
+                let argument: IrNode = slot.definition.parent!
+                if slot != node.operands.first {
                     append_text(output, ", ")
                 }
                 if external {
                     let place = emission_place(source, argument)
-                    if argument.semantic_type.get_parent()!.kind is ScalarKind.Array {
+                    if argument.semantic_type.parent!.kind is ScalarKind.Array {
                         append_text(output, f"({place}).data, ({place}).length")
                     } else {
                         append_text(output, place)
@@ -648,7 +648,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
             if node.origin == null {
                 return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing builtin call site"))
             }
-            let argument: IrNode = node.operands.get_first()!.definition.get_parent()!
+            let argument: IrNode = node.operands.first!.definition.parent!
             if target.builtin is F32Bits || target.builtin is F64Bits {
                 let helper = if target.builtin is F32Bits { "ly_f32_bits" } else { "ly_f64_bits" }
                 append_text(output, f"{helper}(t{argument.output_id}, ")
@@ -666,10 +666,10 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
             append_text(output, f"t{id} = (ly_unit){{0}};\n")
         }
     } else if kind is Unary || kind is Binary || kind is Convert {
-        let destination = node.semantic_type.get_parent()!.kind
-        let input: IrNode = node.operands.get_first()!.definition.get_parent()!
-        if (kind is Convert && semantic_float(input.semantic_type.get_parent()!.kind) &&
-            semantic_integer_width(destination) != 0u64 && !source.sources.get_parent()!.unsafe_mode) {
+        let destination = node.semantic_type.parent!.kind
+        let input: IrNode = node.operands.first!.definition.parent!
+        if (kind is Convert && semantic_float(input.semantic_type.parent!.kind) &&
+            semantic_integer_width(destination) != 0u64 && !source.sources.parent!.unsafe_mode) {
             // Check the truncated value, never a rounded integer maximum.
             let width = semantic_integer_width(destination)
             let signed = semantic_signed(destination)
@@ -690,18 +690,18 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
     } else if (kind is If || kind is Return || kind is Yield || kind is Store ||
         kind is Load || kind is AddressOf || kind is Borrow) {
         // A parameter Borrow already is the incoming pointer.
-        if node.operands.get_first() == null {
+        if node.operands.first == null {
             return Result<unit>.Ok(())
         }
-        let input: IrNode = node.operands.get_first()!.definition.get_parent()!
+        let input: IrNode = node.operands.first!.definition.parent!
         let value = input.output_id
         if kind is If {
             append_text(output, f"if (t{value}) {{\n")
         } else if kind is Return {
             append_text(output, f"\n#if LY_TRACE\nly_current_frame = frame.previous;\n#endif\nreturn t{value};\n")
         } else if kind is Yield {
-            let region: IrNode = node.parent.get_parent()!
-            let owner = region.parent.get_parent()!.output_id
+            let region: IrNode = node.parent.parent!
+            let owner = region.parent.parent!.output_id
             if region.role is Condition {
                 append_text(output, f"if (t{value}) goto body{owner};\ngoto done{owner};\n")
             } else {
@@ -713,7 +713,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         } else {
             let selected = emission_place(source, input)
             if kind is Store {
-                let right = node.operands.get_last()!.definition.get_parent()!.output_id
+                let right = node.operands.last!.definition.parent!.output_id
                 append_text(output, f"{selected} = t{right};\n")
             } else {
                 append_text(output, f"t{id} = {selected};\n")

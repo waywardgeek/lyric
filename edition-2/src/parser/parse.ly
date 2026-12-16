@@ -10,7 +10,7 @@ func parse_syntax(source: SourceFile, expression: bool) -> ParseResult {
 }
 
 func parse_input(source: SourceFile, expression: bool, checking: bool) -> ParseResult {
-    let old_root: SyntaxNode? = source.syntax_root.get_child()
+    let old_root: SyntaxNode? = source.syntax_root.child
     if old_root != null {
         source.syntax_root.remove(old_root!)
     }

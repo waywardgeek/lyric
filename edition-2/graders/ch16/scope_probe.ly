@@ -49,32 +49,32 @@ func emit_case(compilation: Compilation, program: IrProgram, name: [u8]) -> Resu
 // Each original condition is just a constant and its Yield. The function
 // owns both, so removing the region alone would leave detached instructions.
 func make_scope(body: IrNode) -> Result<unit> {
-    var cursor = body.children.get_first()
+    var cursor = body.children.first
     while cursor != null && !(cursor!.kind is While) {
         let current: IrNode = cursor!
-        cursor = current.parent.get_next()
+        cursor = current.parent.next
     }
     let scope = cursor!
-    let condition = scope.children.get_first()!
-    while condition.children.get_last() != null {
-        condition.children.get_last()!.destroy()
+    let condition = scope.children.first!
+    while condition.children.last != null {
+        condition.children.last!.destroy()
     }
     condition.destroy()
     scope.kind = IrKind.Scope
-    let leave = IrNode(scope.function.get_parent()!, IrKind.Leave, IrRole.None, IrResult.None, null, scope.origin)
-    ir_append(scope.children.get_first()!, leave)?
+    let leave = IrNode(scope.function.parent!, IrKind.Leave, IrRole.None, IrResult.None, null, scope.origin)
+    ir_append(scope.children.first!, leave)?
     return ir_target(leave, scope)
 }
 
 func find_instruction(body: IrNode, kind: IrKind) -> IrNode {
-    var cursor = body.children.get_first()
+    var cursor = body.children.first
     while cursor != null {
         let node: IrNode = cursor!
         if ((kind is Scope && node.kind is Scope) || (kind is Move && node.kind is Move) ||
             (kind is Constant && node.kind is Constant) || (kind is Binary && node.kind is Binary)) {
             return node
         }
-        cursor = node.parent.get_next()
+        cursor = node.parent.next
     }
     return cursor!
 }
@@ -82,27 +82,27 @@ func find_instruction(body: IrNode, kind: IrKind) -> IrNode {
 func exercise(compilation: Compilation) -> Result<unit> {
     let analysis = SemanticAnalysis(compilation)
     semantic_check(analysis, true)?
-    let program = analysis.ir.get_child()!
-    let function = program.functions.get_first()!
-    let root = function.body.get_child()!
+    let program = analysis.ir.child!
+    let function = program.functions.first!
+    let root = function.body.child!
     make_scope(root)?
     let outer = find_instruction(root, IrKind.Scope)
-    let middle = outer.children.get_first()!
+    let middle = outer.children.first!
     make_scope(middle)?
     let inner = find_instruction(middle, IrKind.Scope)
-    let body = inner.children.get_first()!
+    let body = inner.children.first!
     emit_case(compilation, program, "nested")?
-    let leave = inner.transfers.get_first()!
+    let leave = inner.transfers.first!
     inner.transfers.remove(leave)
     ir_target(leave, outer)?
     emit_case(compilation, program, "outer-exit")?
     leave.destroy()
-    outer.transfers.get_first()!.destroy()
+    outer.transfers.first!.destroy()
     emit_case(compilation, program, "fallthrough")?
 
     let invalid = IrNode(function, IrKind.Return, IrRole.None, IrResult.None, null, inner.origin)
     report("refused-return", ir_target(invalid, inner))
-    if invalid.target.get_parent() == null && inner.transfers.get_first() == null {
+    if invalid.target.parent == null && inner.transfers.first == null {
         println("refusal-unchanged:true")
     }
     invalid.destroy()
@@ -115,8 +115,8 @@ func exercise(compilation: Compilation) -> Result<unit> {
 
     // Substitute the private 3u32 for a comparison operand outside the scope.
     let hidden = find_instruction(body, IrKind.Constant)
-    let use = find_instruction(root, IrKind.Binary).operands.get_first()!
-    let saved = use.definition.get_parent()!
+    let use = find_instruction(root, IrKind.Binary).operands.first!
+    let saved = use.definition.parent!
     ir_redirect(use, hidden)?
     report("private-value", ir_validate(program))
     ir_redirect(use, saved)?
@@ -125,8 +125,8 @@ func exercise(compilation: Compilation) -> Result<unit> {
     // Interrupt the real payload initialization. Retain the unique use edge:
     // the destination store exists but is unreachable after the leave.
     let transfer = find_instruction(root, IrKind.Move)
-    let store = transfer.parent.get_next()!
-    let previous = transfer.parent.get_previous()!
+    let store = transfer.parent.next!
+    let previous = transfer.parent.previous!
     let early = IrNode(function, IrKind.Leave, IrRole.None, IrResult.None, null, inner.origin)
     root.children.remove(transfer)
     root.children.remove(store)
@@ -148,7 +148,7 @@ func exercise(compilation: Compilation) -> Result<unit> {
     let incoming = IrNode(function, IrKind.Leave, IrRole.None, IrResult.None, null, outer.origin)
     ir_target(incoming, doomed)?
     doomed.destroy()
-    if incoming.target.get_parent() == null {
+    if incoming.target.parent == null {
         println("destroy-detaches:true")
     }
     incoming.destroy()

@@ -12,69 +12,69 @@ import "emission"
 
 // Retain counted syntax only. No symbol or instance survives retirement.
 func observe_class(node: SyntaxNode) {
-    let target = node.declared_symbol.get_parent()
+    let target = node.declared_symbol.parent
     if target == null { return }
     let symbol: SemanticSymbol = target!
-    var header = symbol.declaration.get_first()
+    var header = symbol.declaration.first
     var reciprocal = true
     var contains = false
     while header != null {
         let part: SyntaxNode = header!
-        reciprocal = reciprocal && part.declared_symbol.get_parent() == symbol
+        reciprocal = reciprocal && part.declared_symbol.parent == symbol
         contains = contains || part == node
-        header = part.declared_symbol.get_next()
+        header = part.declared_symbol.next
     }
     let count = symbol.declaration.get_count()
     println(f"class {symbol.name.get_name()} {count} {reciprocal} {contains}")
 }
 
 func observe_links(program: Compilation, analysis: SemanticAnalysis, roots: [SyntaxNode]) {
-    var files = program.source_files.get_first()
+    var files = program.source_files.first
     while files != null {
         let source: SourceFile = files!
-        let owner = source.logical_package.get_parent()
+        let owner = source.logical_package.parent
         if owner != null {
-            let scoped = owner!.declarations.get_child() != null
+            let scoped = owner!.declarations.child != null
             println(f"file {owner!.name.get_name()} {scoped} {source.path}")
         }
-        let root: SyntaxNode = source.syntax_root.get_child()!
+        let root: SyntaxNode = source.syntax_root.child!
         roots.push(root)
-        var child = root.children.get_first()
+        var child = root.children.first
         while child != null {
             let node: SyntaxNode = child!
             if node.kind is SyntaxKind.Class { observe_class(node) }
-            child = node.parent.get_next()
+            child = node.parent.next
         }
-        files = source.sources.get_next()
+        files = source.sources.next
     }
-    var pending = analysis.instances.get_first()
+    var pending = analysis.instances.first
     while pending != null {
         let instance: GenericSpecialization = pending!
-        let concrete = instance.declaration.get_child()
+        let concrete = instance.declaration.child
         if concrete != null {
             let symbol: SemanticSymbol = concrete!
-            let contract: SyntaxNode = symbol.declaration.get_first()!
+            let contract: SyntaxNode = symbol.declaration.first!
             roots.push(contract)
-            let body = symbol.implementation.get_child()
-            let separate = instance.template.get_parent()!.implementation.get_child() != null
-            let attached = contract.declared_symbol.get_parent() == symbol
-            let linked = body != null && body!.implemented_symbol.get_parent() == symbol
+            let body = symbol.implementation.child
+            let separate = instance.template.parent!.implementation.child != null
+            let attached = contract.declared_symbol.parent == symbol
+            let linked = body != null && body!.implemented_symbol.parent == symbol
             println(f"instance {attached} {separate} {body != null} {linked}")
             if body != null { roots.push(body!) }
         }
-        pending = instance.discovery.get_next()
+        pending = instance.discovery.next
     }
 }
 
 func probe_syntax_detached(node: SyntaxNode) -> bool {
-    if node.declared_symbol.get_parent() != null || node.implemented_symbol.get_parent() != null {
+    if node.declared_symbol.parent != null || node.implemented_symbol.parent != null {
         return false
     }
-    var child = node.children.get_first()
+    var child = node.children.first
     while child != null {
         let part: SyntaxNode = child!
         if !probe_syntax_detached(part) { return false }
-        child = part.parent.get_next()
+        child = part.parent.next
     }
     return true
 }
@@ -109,7 +109,7 @@ ffi func main() {
     }
     program.destroy()
     for root in roots {
-        let unlinked = root.root_source.get_parent() == null && probe_syntax_detached(root)
+        let unlinked = root.root_source.parent == null && probe_syntax_detached(root)
         println(f"retired {unlinked}")
     }
     println("document")

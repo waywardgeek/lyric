@@ -11,7 +11,7 @@ func semantic_constraints(analysis: SemanticAnalysis, source: SourceFile,
                     return Result<unit>.Err(semantic_error(analysis, source, node.span.start,
                         303u32, "Expected a constrained type parameter."))
                 }
-                let name = node.children.get_first()
+                let name = node.children.first
                 if name != null {
                     let subject = inputs.symbols.get(semantic_name(source, node))
                     if subject == null {
@@ -45,8 +45,8 @@ func semantic_capability(analysis: SemanticAnalysis, access: SourceFile, source:
         return Result<unit>.Err(semantic_error(analysis, source, name.span.start,
             303u32, "Circular capability inheritance."))
     }
-    let role: SemanticSymbol = contract.parameters.get_first()!
-    let bindings = SemanticScope(analysis, contract.scope.get_parent()!, null, null)
+    let role: SemanticSymbol = contract.parameters.first!
+    let bindings = SemanticScope(analysis, contract.scope.parent!, null, null)
     let bound = SemanticSymbol(bindings, null, role.name, SymbolKind.Type, concrete, false)
     contract.checking_bases = true
     let checked = semantic_obligations(analysis, access, contract, bindings, role, concrete, supplied)
@@ -57,27 +57,27 @@ func semantic_capability(analysis: SemanticAnalysis, access: SourceFile, source:
 
 func semantic_obligations(analysis: SemanticAnalysis, access: SourceFile, contract: SemanticSymbol,
     bindings: SemanticScope, role: SemanticSymbol, concrete: SemanticType, supplied: SemanticType?) -> Result<unit> {
-    let source = contract.declaring_source.get_parent()!
-    let root: SyntaxNode = contract.declaration.get_first()!
+    let source = contract.declaring_source.parent!
+    let root: SyntaxNode = contract.declaration.first!
     for group in root.children() {
         if group.kind is SyntaxKind.Extends {
             for base in group.children() {
-                let arguments: SyntaxNode = base.children.get_last()!
+                let arguments: SyntaxNode = base.children.last!
                 if (!(base.kind is SyntaxKind.Capability) || base.children.get_count() != 2u64 ||
                     arguments.children.get_count() != 1u64) {
                     return Result<unit>.Err(semantic_error(analysis, source, base.span.start,
                         303u32, "A base capability needs one type argument."))
                 }
-                let argument = semantic_read_type(analysis, source, bindings, arguments.children.get_first()!)?
-                semantic_capability(analysis, access, source, bindings, base.children.get_first()!, argument, supplied)?
+                let argument = semantic_read_type(analysis, source, bindings, arguments.children.first!)?
+                semantic_capability(analysis, access, source, bindings, base.children.first!, argument, supplied)?
             }
         }
     }
-    let requirements = role.member_scope.get_child()
+    let requirements = role.member_scope.child
     if requirements != null {
         let members = requirements!
         for required in members.symbols() {
-            let declaration: SyntaxNode = required.declaration.get_first()!
+            let declaration: SyntaxNode = required.declaration.first!
             if !semantic_satisfies(analysis, access, source, bindings, required, concrete, supplied)? {
                 return Result<unit>.Err(semantic_error(analysis, source, declaration.span.start,
                     303u32, "Concrete type lacks a matching accessible capability method."))
@@ -89,15 +89,15 @@ func semantic_obligations(analysis: SemanticAnalysis, access: SourceFile, contra
 
 func semantic_satisfies(analysis: SemanticAnalysis, access: SourceFile, source: SourceFile,
     bindings: SemanticScope, required: SemanticSymbol, concrete: SemanticType, supplied: SemanticType?) -> Result<bool> {
-    let declaration: SyntaxNode = required.declaration.get_first()!
+    let declaration: SyntaxNode = required.declaration.first!
     if (!(required.kind is SymbolKind.Function) || semantic_body(required) != null ||
         semantic_generator(source, declaration)) {
         return Result<bool>.Ok(false)
     }
-    var members = concrete.primitive_members.get_child()
-    let owner = concrete.class_symbol.get_child()
+    var members = concrete.primitive_members.child
+    let owner = concrete.class_symbol.child
     if owner != null {
-        members = owner!.member_scope.get_child()
+        members = owner!.member_scope.child
     }
     if members == null {
         return Result<bool>.Ok(false)
@@ -108,8 +108,8 @@ func semantic_satisfies(analysis: SemanticAnalysis, access: SourceFile, source: 
     }
     let method = candidate!
     if method.builtin is BuiltinKind.None {
-        let file = method.declaring_source.get_parent()!
-        let syntax: SyntaxNode = method.declaration.get_first()!
+        let file = method.declaring_source.parent!
+        let syntax: SyntaxNode = method.declaration.first!
         let exported = supplied == concrete && semantic_exported(method)
         if ((!exported && !semantic_accessible(access, method)) || semantic_private_method(file, syntax) ||
             semantic_generator(file, syntax)) {
@@ -120,21 +120,21 @@ func semantic_satisfies(analysis: SemanticAnalysis, access: SourceFile, source: 
     var unit_result = true
     for part in declaration.children() {
         if part.kind is SyntaxKind.Parameters {
-            var formal = method.parameters.get_first()
+            var formal = method.parameters.first
             for node in part.children() {
                 if formal == null {
                     return Result<bool>.Ok(false)
                 }
                 let parameter: SemanticSymbol = formal!
                 let receiver = semantic_name(source, node) == `self`
-                let first = formal == method.parameters.get_first()
+                let first = formal == method.parameters.first
                 if receiver != (first && semantic_has_receiver(method)) {
                     return Result<bool>.Ok(false)
                 }
-                let annotation = node.children.get_first()
+                let annotation = node.children.first
                 if receiver {
                     // Builtin receivers have no syntax and always use implicit acquisition.
-                    let declared = parameter.declaration.get_first()
+                    let declared = parameter.declaration.first
                     let implicit = declared == null || declared!.children.get_count() == 0u64
                     if (annotation == null) != implicit {
                         return Result<bool>.Ok(false)
@@ -153,18 +153,18 @@ func semantic_satisfies(analysis: SemanticAnalysis, access: SourceFile, source: 
                         return Result<bool>.Ok(false)
                     }
                 }
-                formal = parameter.parameter_function.get_next()
+                formal = parameter.parameter_function.next
             }
             if formal != null {
                 return Result<bool>.Ok(false)
             }
         } else if part.kind is SyntaxKind.ResultType {
             unit_result = false
-            let result = semantic_read_type(analysis, source, bindings, part.children.get_first()!)?
+            let result = semantic_read_type(analysis, source, bindings, part.children.first!)?
             if method.semantic_type != result {
                 return Result<bool>.Ok(false)
             }
-        } else if (part != declaration.children.get_first() && !(part.kind is SyntaxKind.Visibility)) {
+        } else if (part != declaration.children.first && !(part.kind is SyntaxKind.Visibility)) {
             return Result<bool>.Ok(false)
         }
     }

@@ -25,14 +25,14 @@ func argument_fixture(program: Compilation) -> SemanticAnalysis {
 
 // Inspect the actual third argument, not the second endpoint.
 func argument_intact(analysis: SemanticAnalysis, scalar: SemanticType) -> bool {
-    let application = analysis.applications.get_first()!
+    let application = analysis.applications.first!
     let argument = application.arguments.get_at(2u32)
-    if scalar.dependencies.get_first() != argument {
+    if scalar.dependencies.first != argument {
         return false
     }
-    return (argument.instance.get_parent() == application &&
-        argument.argument_type.get_parent() == scalar &&
-        argument.argument_type.get_next() == null && argument.endpoint.get_child() == null)
+    return (argument.instance.parent == application &&
+        argument.argument_type.parent == scalar &&
+        argument.argument_type.next == null && argument.endpoint.child == null)
 }
 
 ffi func main() {
@@ -41,25 +41,25 @@ ffi func main() {
     let second = Compilation(types, false, false, ClassLayout.Aos)
     let a = argument_fixture(first)
     let scalar = canonical_type(types, ScalarKind.I32)
-    let instance = a.applications.get_first()!
+    let instance = a.applications.first!
     let original = instance.arguments.get_at(2u32)
     let before = argument_intact(a, scalar)
     let removed = scalar.dependencies.try_remove(original)
     let unchanged = (before && !removed && argument_intact(a, scalar) &&
-        a.applications.get_first() == instance && instance.arguments.get_at(2u32) == original)
+        a.applications.first == instance && instance.arguments.get_at(2u32) == original)
     if !unchanged {
         println("{}")
         return
     }
     let b = argument_fixture(second)
-    let newer = b.applications.get_first()!.arguments.get_at(2u32)
-    let both = (newer != original && scalar.dependencies.get_first() == newer &&
-        newer.argument_type.get_next() == original && original.argument_type.get_next() == null)
+    let newer = b.applications.first!.arguments.get_at(2u32)
+    let both = (newer != original && scalar.dependencies.first == newer &&
+        newer.argument_type.next == original && original.argument_type.next == null)
     // The older dependency is not the head. Inspect only surviving objects.
     first.destroy()
     let survivor = argument_intact(b, scalar)
     second.destroy()
-    let retired = both && survivor && scalar.dependencies.get_first() == null
+    let retired = both && survivor && scalar.dependencies.first == null
     print("{\"live-type-dependency-detach-refused-without-mutation\":")
     print(f"{unchanged}")
     print(",\"analysis-retirement-detaches-only-its-arguments\":")

@@ -63,7 +63,7 @@ func probe_types(table: CanonicalTypes) {
     observe("Foreign alternative must reject.", probe_union(table, [integer, foreign]) == null)
     observe("refusal.table", table.entries.get_length() == count)
     observe("refusal.local", integer.component_uses.get_count() == uses)
-    observe("refusal.foreign", foreign.component_uses.get_first() == null)
+    observe("refusal.foreign", foreign.component_uses.first == null)
     observe("identity.after-refusal", probe_union(table, [integer, boolean]) == domain)
 }
 
@@ -93,39 +93,39 @@ func probe_retirement(table: CanonicalTypes) {
     let parsed = probe_parse(first, text)
     let checked = probe_check(first)
     observe("first.ready", parsed && checked)
-    let root: SyntaxNode = first.source_files.get_first()!.syntax_root.get_child()!
-    let syntax: SyntaxNode = root.children.get_first()!
+    let root: SyntaxNode = first.source_files.first!.syntax_root.child!
+    let syntax: SyntaxNode = root.children.first!
     let color = syntax.nominal_type!
     let boolean = canonical_type(table, ScalarKind.Bool)
     let domain = probe_union(table, [color, boolean])!
     let unrelated = probe_union(table, [boolean, canonical_type(table, ScalarKind.I32)])!
     let index = semantic_union_index(domain, color)
     let link = domain.components.get_at(index)
-    observe("first.live", color.class_symbol.get_child() != null)
-    first.analysis.get_child()!.destroy()
+    observe("first.live", color.class_symbol.child != null)
+    first.analysis.child!.destroy()
     // Only inspect surviving endpoints. Never read a saved symbol after teardown.
-    observe("retire.detached", color.class_symbol.get_child() == null)
+    observe("retire.detached", color.class_symbol.child == null)
     observe("retire.occurrence", domain.components.get_at(index) == link)
-    observe("retire.container", link.container.get_parent() == domain)
-    observe("retire.target", link.target.get_parent() == color)
-    observe("retire.reverse", color.component_uses.get_first() == link)
+    observe("retire.container", link.container.parent == domain)
+    observe("retire.target", link.target.parent == color)
+    observe("retire.reverse", color.component_uses.first == link)
     observe("retire.unrelated", probe_union(table, [canonical_type(table, ScalarKind.I32), boolean]) == unrelated)
     let again = probe_check(first)
     observe("recheck.ready", again)
     observe("recheck.identity", syntax.nominal_type == color)
-    observe("recheck.live", color.class_symbol.get_child() != null)
+    observe("recheck.live", color.class_symbol.child != null)
     observe("recheck.union", probe_union(table, [boolean, syntax.nominal_type!]) == domain)
     first.destroy()
     let second = Compilation(table, false, false, ClassLayout.Aos)
     let fresh = probe_parse(second, text)
     let valid = probe_check(second)
     observe("fresh.ready", fresh && valid)
-    let new_root: SyntaxNode = second.source_files.get_first()!.syntax_root.get_child()!
-    let replacement = new_root.children.get_first()!.nominal_type!
+    let new_root: SyntaxNode = second.source_files.first!.syntax_root.child!
+    let replacement = new_root.children.first!.nominal_type!
     observe("fresh.identity", replacement == color)
     observe("fresh.union", probe_union(table, [replacement, boolean]) == domain)
-    observe("fresh.live", replacement.class_symbol.get_child() != null)
-    observe("fresh.old-link", color.class_symbol.get_child() != null)
+    observe("fresh.live", replacement.class_symbol.child != null)
+    observe("fresh.old-link", color.class_symbol.child != null)
     second.destroy()
 }
 
@@ -148,11 +148,11 @@ func observe_operation(name: [u8], program: IrProgram) {
 func probe_invalid(program: IrProgram, value: IrNode, name: [u8], kind: IrKind,
         negative: bool, index: u64, output: SemanticType?, input: IrNode) -> Result<unit> {
     let result = if kind is DropUnion { IrResult.None } else { IrResult.Value }
-    let invalid = IrNode(value.function.get_parent()!, kind, IrRole.None, result, output, value.origin)
+    let invalid = IrNode(value.function.parent!, kind, IrRole.None, result, output, value.origin)
     if !(kind is DropUnion) {
         invalid.literal = IrLiteral.Integer(negative, index)
     }
-    value.parent.get_parent()!.children.insert_after(invalid, value)
+    value.parent.parent!.children.insert_after(invalid, value)
     IrOperand(invalid, input)
     observe_operation(name, program)
     invalid.destroy()
@@ -160,7 +160,7 @@ func probe_invalid(program: IrProgram, value: IrNode, name: [u8], kind: IrKind,
 }
 
 func probe_scalar(table: CanonicalTypes, program: IrProgram, value: IrNode) -> Result<unit> {
-    let domain = value.semantic_type.get_parent()!
+    let domain = value.semantic_type.parent!
     let integer = canonical_type(table, ScalarKind.I32)
     let boolean = canonical_type(table, ScalarKind.Bool)
     let index = semantic_union_index(domain, integer)
@@ -173,7 +173,7 @@ func probe_scalar(table: CanonicalTypes, program: IrProgram, value: IrNode) -> R
         IrKind.UnionPayload, false, index, boolean, value)?
     probe_invalid(program, value, "Tag test must return bool.",
         IrKind.UnionIs, false, index, integer, value)?
-    let input = value.operands.get_first()!.definition.get_parent()!
+    let input = value.operands.first!.definition.parent!
     probe_invalid(program, value, "Construction payload must match alternative.",
         IrKind.UnionValue, false, other, domain, input)?
     return probe_invalid(program, value, "Scalar union drop must reject.",
@@ -181,10 +181,10 @@ func probe_scalar(table: CanonicalTypes, program: IrProgram, value: IrNode) -> R
 }
 
 func probe_owned(program: IrProgram, value: IrNode) -> Result<unit> {
-    let operand = value.operands.get_first()!
-    let transfer = operand.definition.get_parent()!
+    let operand = value.operands.first!
+    let transfer = operand.definition.parent!
     observe("owned.input-kind", transfer.kind is Move)
-    let original = transfer.operands.get_first()!.definition.get_parent()!
+    let original = transfer.operands.first!.definition.parent!
     ir_redirect(operand, original)?
     observe_operation("Owned union construction without transfer must reject.", program)
     ir_redirect(operand, transfer)?
@@ -195,13 +195,13 @@ func probe_program(table: CanonicalTypes, text: [u8], owned: bool) {
     let compilation = Compilation(table, false, false, ClassLayout.Aos)
     let parsed = probe_parse(compilation, text)
     let checked = probe_check(compilation)
-    let program = compilation.analysis.get_child()!.ir.get_child()!
+    let program = compilation.analysis.child!.ir.child!
     let lowered = ir_validate(program) is Ok
     var construction: IrNode? = null
     var cleanup = false
-    var function = program.functions.get_first()
+    var function = program.functions.first
     while function != null {
-        var node = function!.nodes.get_first()
+        var node = function!.nodes.first
         while node != null {
             if node!.kind is UnionValue {
                 construction = node
@@ -209,9 +209,9 @@ func probe_program(table: CanonicalTypes, text: [u8], owned: bool) {
             if node!.kind is DropUnion {
                 cleanup = true
             }
-            node = node!.function.get_next()
+            node = node!.function.next
         }
-        function = function!.program.get_next()
+        function = function!.program.next
     }
     if owned {
         observe("owned.parse", parsed)
