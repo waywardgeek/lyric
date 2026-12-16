@@ -56,41 +56,62 @@ func put_bytes(var output: [u8], at: u64, const value: [u8], start: u64) {
     }
 }
 
-func pad_field(const value: [u8], width: u32, left: bool, zero: bool) -> [u8] {
-    let size = width as u64
-    if size <= len(value) {
-        return copy value
-    }
-    var result: [u8] = []
-    result.resize(size)
-    let extra = size - len(value)
-    var first = 0u64
-    var fill = 32u8
-    if zero {
-        fill = 48u8
-        if len(value) != 0u64 {
-            let sign = value[0]
-            if sign == 45u8 || sign == 43u8 || sign == 32u8 {
-                result[0] = sign
-                first = 1u64
-            }
+// Ryu supplies its own minus. Integer spellings may already include a
+// requested plus or space. Only a new sign adds to the field length.
+func padded(const value: [u8], requested: u8, width: u32, left: bool, zero: bool) -> [u8] {
+    var sign = requested
+    var start = 0u64
+    if (zero || requested != 0u8) && len(value) != 0u64 {
+        let first = value[0]
+        if first == 45u8 || first == 43u8 || first == 32u8 {
+            sign = first
+            start = 1u64
         }
     }
-    var pad = first
-    if left {
-        pad = len(value)
+    var length = len(value) - start
+    if sign != 0u8 {
+        length += 1u64
     }
-    var i = 0u64
-    while i < extra {
-        result[pad + i] = fill
-        i += 1u64
+    var extra = 0u64
+    if (width as u64) > length {
+        extra = (width as u64) - length
     }
+    var result: [u8] = []
+    result.resize(length + extra)
+    var at = 0u64
+    if !left && !zero {
+        while at < extra {
+            result[at] = 32u8
+            at += 1u64
+        }
+    }
+    if sign != 0u8 {
+        result[at] = sign
+        at += 1u64
+    }
+    if zero {
+        let end = at + extra
+        while at < end {
+            result[at] = 48u8
+            at += 1u64
+        }
+    }
+    put_bytes(result, at, value, start)
     if left {
-        put_bytes(result, 0u64, value, 0u64)
-    } else {
-        put_bytes(result, extra + first, value, first)
+        at = length
+        while at < len(result) {
+            result[at] = 32u8
+            at += 1u64
+        }
     }
     return result
+}
+
+func pad_field(const value: [u8], width: u32, left: bool, zero: bool) -> [u8] {
+    if (width as u64) <= len(value) {
+        return copy value
+    }
+    return padded(value, 0u8, width, left, zero)
 }
 
 func format_bytes(const value: [u8], width: u32, left: bool) -> [u8] {

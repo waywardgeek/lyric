@@ -303,7 +303,7 @@ func semantic_array_leaf(t: SemanticType) -> SemanticType {
     return leaf
 }
 
-enum ContentQuery { Owned; Ordinary; Counted; Releases; CallsUser; MissingDefault; NonNative; NonStatic; DisplayFloat }
+enum ContentQuery { Owned; Ordinary; Counted; Releases; CallsUser; MissingDefault; NonNative; NonStatic }
 
 // Layout has already rejected inline cycles. Check every distinct field
 // type, including unit placeholders for prohibited stored references.
@@ -339,20 +339,6 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
         cursor += 1u64
         if query is NonStatic && !semantic_aggregate(current.kind) {
             found = !semantic_numeric_scalar(current.kind) && !(current.kind is Bool)
-        } else if query is DisplayFloat && semantic_float(current.kind) {
-            found = true
-        } else if query is DisplayFloat && (current.kind is Class || current.kind is Nullable) {
-            // Only expand the receiver. A nested handle prints its type or null,
-            // never the contents of the linked object.
-            if current == t && current.kind is Class {
-                let owner = current.class_symbol.get_child()!
-                for field in owner.member_scope.get_child()!.fields() {
-                    let part = field.semantic_type!
-                    if part.query_table.get_parent() == null {
-                        table.query_types.append(part)
-                    }
-                }
-            }
         } else if query is NonNative && !(current.kind is Struct) {
             found = !semantic_numeric_scalar(current.kind)
         } else if query is NonNative && semantic_part_count(current) == 0u64 {

@@ -1706,10 +1706,6 @@ func semantic_format_options(analysis: SemanticAnalysis, source: SourceFile,
         return Result<FormattingOptions>.Err(semantic_error(analysis, source,
             site.span.start, 306u32, "Format options are incompatible with the interpolated type."))
     }
-    if floating {
-        return Result<FormattingOptions>.Err(semantic_error(analysis, source,
-            site.span.start, 306u32, "Floating-point formatting is not implemented."))
-    }
     return Result<FormattingOptions>.Ok(options)
 }
 
@@ -1734,11 +1730,18 @@ func semantic_bind_format(analysis: SemanticAnalysis, source: SourceFile, scope:
             name = `format_record`
         } else if subject!.kind is ScalarKind.Bool {
             name = `format_bool`
+        } else if subject!.kind is ScalarKind.F32 {
+            name = `format_f32`
+        } else if subject!.kind is ScalarKind.F64 {
+            name = `format_f64`
         } else if semantic_signed(subject!.kind) {
             name = `format_signed`
         } else {
             name = `format_unsigned`
         }
+    }
+    if name == `format_f32` || name == `format_f64` {
+        semantic_request_float_library(analysis)
     }
     // Only the installed element template converts nested handles as links.
     // User helpers named format_element still display their receiver normally.
@@ -1750,17 +1753,6 @@ func semantic_bind_format(analysis: SemanticAnalysis, source: SourceFile, scope:
             if element != null && instance!.template.get_parent() == element {
                 name = `format_link`
             }
-        }
-    }
-    // Diagnose at the request, not later inside a specialized library helper.
-    if name == `format_array` || name == `format_record` {
-        var root = subject!
-        if root.kind is ScalarKind.Nullable {
-            root = root.element.get_parent()!
-        }
-        if semantic_contents(root, ContentQuery.DisplayFloat, null, []) {
-            return semantic_error(analysis, source, site.span.start, 306u32,
-                "Floating-point formatting is not implemented.")
         }
     }
     semantic_choose_format(analysis, source, scope, site, subject, options, name, null)?
@@ -1875,7 +1867,8 @@ func semantic_formatter_signature(analysis: SemanticAnalysis, target: SemanticSy
     let width = canonical_type(table, ScalarKind.U32)
     let wide = canonical_type(table, ScalarKind.U64)
     let name = target.name
-    let number = name == `format_signed` || name == `format_unsigned`
+    let floating = name == `format_f32` || name == `format_f64`
+    let number = floating || name == `format_signed` || name == `format_unsigned`
     var count = 3u64
     var first = boolean
     if number {
@@ -1883,6 +1876,8 @@ func semantic_formatter_signature(analysis: SemanticAnalysis, target: SemanticSy
         first = wide
         if name == `format_signed` {
             first = canonical_type(table, ScalarKind.I64)
+        } else if floating {
+            first = subject!
         }
     } else if name == `format_link` {
         count = 4u64
@@ -1907,6 +1902,10 @@ func semantic_formatter_signature(analysis: SemanticAnalysis, target: SemanticSy
         var expected = boolean
         if index == 0 {
             expected = first
+        } else if floating && index == 1 {
+            expected = byte
+        } else if floating && index == 2 {
+            expected = width
         } else if index == 1 {
             expected = if number { wide } else { width }
             if name == `format_link` {

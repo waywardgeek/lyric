@@ -6,11 +6,15 @@ alias std.relations as relations
 // Emission layout is immutable compilation policy, independent of unsafe checks.
 enum ClassLayout { Aos; Soa }
 
+// One optional installed library. Only the driver starts a second attempt.
+enum FloatLibrary { Deferred; Requested; Included }
+
 class Compilation {
     // Fixed for one compilation; unsafe removes checks, never typing or ownership.
     unsafe_mode: bool
     debug_mode: bool
     optimization: i32
+    float_library: FloatLibrary
     class_layout: ClassLayout
     // Directory programs select main.main, regardless of file order.
     directory_input: bool

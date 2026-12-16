@@ -166,8 +166,18 @@ ffi func main() {
         for byte in libraries {
             inputs.push(byte)
         }
-        let success = compile_input(compilation, path, library_mode, ir_mode, emit_mode, header_only, native_mode, destination, inputs)
+        var success = compile_input(compilation, path, library_mode, ir_mode, emit_mode, header_only, native_mode, destination, inputs)
+        let retry = !success && compilation.float_library is FloatLibrary.Requested
         compilation.destroy()
+        // Never add sources beneath an analysis. Rebuild both library and
+        // user roots with one discovery index before checking again.
+        if retry {
+            let expanded = Compilation(types, unsafe_mode, debug_mode, class_layout)
+            expanded.optimization = optimization
+            expanded.float_library = FloatLibrary.Included
+            success = compile_input(expanded, path, library_mode, ir_mode, emit_mode, header_only, native_mode, destination, inputs)
+            expanded.destroy()
+        }
         if !success {
             let status = host_status(1)
         }
@@ -354,6 +364,9 @@ ffi func compile_input(compilation: Compilation, path: [u8], library_mode: bool,
     match semantic_check(analysis, !library_mode) {
         Ok(value) => {}
         Err(error) => {
+            if compilation.float_library is FloatLibrary.Requested {
+                return false
+            }
             let reason = error.message()
             report_analysis(analysis, f"error: IR construction or validation failed: {reason}\n")
             return false

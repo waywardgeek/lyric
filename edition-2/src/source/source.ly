@@ -13,6 +13,7 @@ func Compilation.Compilation(self, types: CanonicalTypes, unsafe_mode: bool, deb
     self.unsafe_mode = unsafe_mode
     self.debug_mode = debug_mode
     self.optimization = 0
+    self.float_library = FloatLibrary.Deferred
     self.class_layout = class_layout
     self.directory_input = false
     types.compilations.prepend(self)
@@ -623,6 +624,9 @@ func source_load_roots(program: Compilation, input: [u8],
     var result = source_result(0u32)
     if include_library {
         result = source_discover(program, work, directory, true)
+        if result.code == 0u32 && program.float_library is FloatLibrary.Included {
+            result = source_discover(program, work, source_path(directory, "float"), true)
+        }
     }
     if result.code == 0u32 {
         result = source_discover(program, work, input, false)

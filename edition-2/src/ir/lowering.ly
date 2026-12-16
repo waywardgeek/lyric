@@ -1394,21 +1394,33 @@ func ir_format_call(region: IrNode, site: SyntaxNode, selection: FormattingFact,
     if first.parameter_function.get_next() != null {
         let options = selection.options
         var width = first.parameter_function.get_next()!
-        let numeric = input.kind is ScalarKind.I64 || input.kind is ScalarKind.U64
+        let floating = input.kind is ScalarKind.F32 || input.kind is ScalarKind.F64
+        let numeric = floating || input.kind is ScalarKind.I64 || input.kind is ScalarKind.U64
         if numeric {
-            let p = options.presentation
-            var radix = 10u64
-            if p == 120u8 || p == 88u8 {
-                radix = 16u64
-            } else if p == 111u8 {
-                radix = 8u64
-            } else if p == 98u8 {
-                radix = 2u64
+            // Before width come two presentation-specific options and the sign.
+            let second = width.parameter_function.get_next()!
+            let sign = second.parameter_function.get_next()!
+            var p = options.presentation
+            if floating {
+                // Zero selects shortest only when precision was omitted too.
+                if p == 0u8 && options.has_precision {
+                    p = 103u8
+                }
+                let precision = if options.has_precision { options.precision } else { 6u32 }
+                ir_format_option(region, call, width, IrLiteral.Integer(false, p))?
+                ir_format_option(region, call, second, IrLiteral.Integer(false, precision))?
+            } else {
+                var radix = 10u64
+                if p == 120u8 || p == 88u8 {
+                    radix = 16u64
+                } else if p == 111u8 {
+                    radix = 8u64
+                } else if p == 98u8 {
+                    radix = 2u64
+                }
+                ir_format_option(region, call, width, IrLiteral.Integer(false, radix))?
+                ir_format_option(region, call, second, IrLiteral.Boolean(p == 88u8))?
             }
-            let upper = width.parameter_function.get_next()!
-            let sign = upper.parameter_function.get_next()!
-            ir_format_option(region, call, width, IrLiteral.Integer(false, radix))?
-            ir_format_option(region, call, upper, IrLiteral.Boolean(p == 88u8))?
             ir_format_option(region, call, sign, IrLiteral.Integer(false, options.sign))?
             width = sign.parameter_function.get_next()!
         }

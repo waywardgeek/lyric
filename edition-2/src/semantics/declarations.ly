@@ -1472,7 +1472,7 @@ func semantic_alias(analysis: SemanticAnalysis, file: SourceFile, node: SyntaxNo
                 302u32, "Package alias conflicts with a package qualifier."))
         }
     }
-    let target = analysis.packages.get(semantic_package_path(file, node, local))
+    let target = semantic_named_package(analysis, semantic_package_path(file, node, local))
     if target == null {
         return Result<unit>.Err(semantic_error(analysis, file, node.span.start,
             301u32, "Unknown package in alias."))
@@ -1488,6 +1488,23 @@ func semantic_qualifier_base(prefix: SyntaxNode) -> SyntaxNode {
         part = part.children.get_first()!
     }
     return part
+}
+
+// Installed packages are visible without a user import. Only the deferred
+// package can request another attempt. An alias never supplies a source path.
+func semantic_named_package(analysis: SemanticAnalysis, name: Sym) -> SemanticPackage? {
+    let group = analysis.packages.get(name)
+    if group == null && name == std.sym("std.ryu") {
+        semantic_request_float_library(analysis)
+    }
+    return group
+}
+
+func semantic_request_float_library(analysis: SemanticAnalysis) {
+    let compilation = analysis.compilation.get_parent()!
+    if compilation.float_library is FloatLibrary.Deferred {
+        compilation.float_library = FloatLibrary.Requested
+    }
 }
 
 // A qualifier is a nested member chain. Ascend from the first identifier
@@ -1512,7 +1529,7 @@ func semantic_qualifier(analysis: SemanticAnalysis, source: SourceFile,
         part = part.parent.get_parent()!
     }
     semantic_append_name(source, text, prefix)
-    return analysis.packages.get(std.sym(text))
+    return semantic_named_package(analysis, std.sym(text))
 }
 
 func semantic_type_symbol(analysis: SemanticAnalysis, source: SourceFile,

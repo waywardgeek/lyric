@@ -10,7 +10,7 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 CASES = [
-    # Exact stdout remains observable when unsafe execution erases assertions.
+    # Exact stdout remains observable when unsafe execution suppresses assertion failure.
     ('float-original-width', '''
 func main() {
     println(to_string(0.1f32));

@@ -48,7 +48,7 @@ NEGATIVE = {
 }
 
 
-# Chapter 28 supplies real float conversion; these formerly temporary
+# Chapter 29 supplies real float conversion; these formerly temporary
 # capability refusals now require successful typed admission.
 POSITIVE["to-string-float"] = 'func render(value:f64)->[u8] { return to_string(value); }'
 POSITIVE["integer-widths"] = (

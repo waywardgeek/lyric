@@ -1,5 +1,11 @@
 package std.ryu
 
+// Keep 0..8 fractional digits plus the first discarded digit of a nine-digit block.
+const rounding_divisors: [u32] = [
+    100000000u32, 10000000u32, 1000000u32, 100000u32, 10000u32,
+    1000u32, 100u32, 10u32, 1u32
+]
+
 // Fixed precision rounds the original binary value, not its shortest decimal.
 // Precision counts digits after the point. Output is owned; allocation failures
 // follow the language's fatal allocation policy, not an invented Result path.
@@ -52,6 +58,30 @@ func buffer_zeroes(output: ref [u8], used: ref u64, count: u64) {
 
 // Padded output follows upstream Ryu append_nine_digits/append_c_digits.
 // The existing Apache-2.0 provenance applies to this translated structure.
+// The caller has initialized nine bytes at start. Write two groups of
+// four digits from the right, then the remaining leading digit.
+func write_nine(output: ref [u8], start: u64, block: u32) {
+    var digits = block
+    var offset: u64 = 0
+    while offset < 5 {
+        let quotient = digits / 10_000u32
+        let group = digits - 10_000u32 * quotient
+        digits = quotient
+        let low = ((group % 100u32) * 2u32) as u64
+        let high = ((group / 100u32) * 2u32) as u64
+        let low_first = ref output[start + 7u64 - offset]
+        let low_second = ref output[start + 8u64 - offset]
+        let high_first = ref output[start + 5u64 - offset]
+        let high_second = ref output[start + 6u64 - offset]
+        low_first = decimal_pairs[low]
+        low_second = decimal_pairs[low + 1]
+        high_first = decimal_pairs[high]
+        high_second = decimal_pairs[high + 1]
+        offset += 4
+    }
+    output[start] = (48u32 + digits) as u8
+}
+
 func buffer_block(output: ref [u8], used: ref u64, block: u32, count: u32) {
     if count == 0 {
         return
@@ -61,48 +91,23 @@ func buffer_block(output: ref [u8], used: ref u64, block: u32, count: u32) {
     buffer_room(ref output, end)
     var digits = block
     if count == 9 {
-        if digits == 0 {
-            var position = start
-            while position < end {
-                output[position] = ascii_zero
-                position += 1
-            }
-            used = end
-            return
-        }
-        var offset: u64 = 0
-        while offset < 5 {
-            let quotient = digits / 10_000u32
-            let group = digits - 10_000u32 * quotient
-            digits = quotient
-            let low = ((group % 100u32) * 2u32) as u64
-            let high = ((group / 100u32) * 2u32) as u64
-            let low_first = ref output[start + 7u64 - offset]
-            let low_second = ref output[start + 8u64 - offset]
-            let high_first = ref output[start + 5u64 - offset]
-            let high_second = ref output[start + 6u64 - offset]
-            low_first = decimal_pairs[low]
-            low_second = decimal_pairs[low + 1]
-            high_first = decimal_pairs[high]
-            high_second = decimal_pairs[high + 1]
-            offset += 4
-        }
-        output[start] = (48u32 + digits) as u8
-    } else {
-        var offset: u64 = 0
-        let width = count as u64
-        while offset < width - 1 {
-            let pair = ((digits % 100u32) * 2u32) as u64
-            digits /= 100u32
-            let first = ref output[start + width - offset - 2]
-            let second = ref output[start + width - offset - 1]
-            first = decimal_pairs[pair]
-            second = decimal_pairs[pair + 1]
-            offset += 2
-        }
-        if offset < width {
-            output[start + width - offset - 1] = (48u32 + digits % 10u32) as u8
-        }
+        write_nine(ref output, start, block)
+        used = end
+        return
+    }
+    var offset: u64 = 0
+    let width = count as u64
+    while offset < width - 1 {
+        let pair = ((digits % 100u32) * 2u32) as u64
+        digits /= 100u32
+        let first = ref output[start + width - offset - 2]
+        let second = ref output[start + width - offset - 1]
+        first = decimal_pairs[pair]
+        second = decimal_pairs[pair + 1]
+        offset += 2
+    }
+    if offset < width {
+        output[start + width - offset - 1] = (48u32 + digits % 10u32) as u8
     }
     used = end
 }
@@ -233,13 +238,13 @@ pub func fixed64_bits(encoding: u64, precision: u32) -> [u8] {
         binary_exponent = field as i32 - 1_075
     }
     var output: [u8] = []
-    // Start with initialized workspace, not completed output. Grow on demand
-    // and truncate to the used cursor before rounding or returning.
-    output.resize(128)
+    // Leave a slot for the sign. Allocate only when the integer width is
+    // known. Allow one byte each for a decimal point and a rounding carry.
     var used: u64 = 0
     if negative {
-        buffer_byte(ref output, ref used, ascii_minus)
+        used = 1
     }
+    let workspace = used + precision as u64 + 2u64
     var nonzero = false
     if binary_exponent >= -52 && significand != 0 {
         var group: u32 = 0
@@ -254,7 +259,8 @@ pub func fixed64_bits(encoding: u64, precision: u32) -> [u8] {
             let factor = const ref precision_integer_factors[offset + block_index]
             let digits = mul_shift_mod_billion(significand << 8u32, factor.0, factor.1, factor.2, shift)
             if nonzero {
-                buffer_block(ref output, ref used, digits, 9)
+                write_nine(ref output, used, digits)
+                used += 9
             } else if digits != 0 {
                 var count: u32 = 1
                 var quotient = digits
@@ -262,16 +268,25 @@ pub func fixed64_bits(encoding: u64, precision: u32) -> [u8] {
                     quotient /= 10
                     count += 1
                 }
+                // Each remaining integer block contributes exactly nine digits.
+                let width = count as u64 + 9u64 * block_index as u64
+                output.resize(workspace + width)
                 buffer_block(ref output, ref used, digits, count)
                 nonzero = true
             }
         }
     }
     if !nonzero {
-        buffer_byte(ref output, ref used, ascii_zero)
+        output.resize(workspace + 1)
+        output[used] = ascii_zero
+        used += 1
+    }
+    if negative {
+        output[0] = ascii_minus
     }
     if precision > 0 {
-        buffer_byte(ref output, ref used, ascii_point)
+        output[used] = ascii_point
+        used += 1
     }
     if binary_exponent >= 0 || significand == 0 {
         buffer_zeroes(ref output, ref used, precision as u64)
@@ -304,16 +319,14 @@ pub func fixed64_bits(encoding: u64, precision: u32) -> [u8] {
         let factor = const ref precision_fraction_factors[table_index]
         var digits = mul_shift_mod_billion(significand << 8u32, factor.0, factor.1, factor.2, shift)
         if block_index + 1 < blocks {
-            buffer_block(ref output, ref used, digits, 9)
+            write_nine(ref output, used, digits)
+            used += 9
         } else {
             let retained = (precision as u64 - 9u64 * block_index) as u32
-            var discarded: u32 = 0
-            var removed: u32 = 0
-            while removed < 9u32 - retained {
-                discarded = digits % 10
-                digits /= 10
-                removed += 1
-            }
+            // A five still needs the exact binary tie test below.
+            let prefix = digits / rounding_divisors[retained as u64]
+            let discarded = prefix % 10
+            digits = prefix / 10
             buffer_block(ref output, ref used, digits, retained)
             var increase = discarded > 5
             var tie = false

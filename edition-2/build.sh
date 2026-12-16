@@ -26,5 +26,6 @@ cp "$BOOT_DIR/stdlib/errors.ly" "$OUT/stdlib/errors.ly"
 # Disposable model observers may contain only the compiler sources.
 if [ -d "$ROOT/stdlib" ]; then
     cp -R "$ROOT/stdlib/." "$OUT/stdlib/"
+    python3 "$ROOT/tools/deploy_ryu.py" "$OUT/stdlib/ryu"
 fi
 printf '%s\n' "$OUT/lyric"
