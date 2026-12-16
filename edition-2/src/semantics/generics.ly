@@ -87,7 +87,13 @@ func GeneratorExpansion.GeneratorExpansion(self, analysis: SemanticAnalysis, pro
 
     // Top-level producers resolve names in their own package, never in
     // the consuming block or in the private scope that hides this clone.
-    let inputs = SemanticScope(analysis, semantic_package_scope(source), function)
+    var outer = semantic_package_scope(source)
+    let application = producer.application.get_parent()
+    if application != null {
+        // Share only type aliases. Each site has independent cursor storage.
+        outer = application!.aliases.get_child()!
+    }
+    let inputs = SemanticScope(analysis, outer, function)
     self.owned_scopes.append(inputs)
     let instance = producer.specialization.get_parent()
     if instance != null {

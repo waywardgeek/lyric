@@ -29,8 +29,10 @@ class MultiClassInstantiation {
 // Write protection covers all contributed handle storage. Only scalar
 // participant links borrow their targets instead of owning them.
 func semantic_managed_link(field: SemanticSymbol) -> bool
+func semantic_authority(function: SemanticSymbol) -> SemanticSymbol
 func semantic_participant_slot(symbol: SemanticSymbol, function: SemanticSymbol) -> bool
 func semantic_managed_handle(field: SemanticSymbol) -> bool
+func semantic_managed_buffer(field: SemanticSymbol) -> bool
 
 enum RelationshipOperation { None; Add; Remove; }
 func semantic_operation(function: SemanticSymbol) -> RelationshipOperation

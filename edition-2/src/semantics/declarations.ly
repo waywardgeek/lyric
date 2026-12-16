@@ -715,7 +715,7 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
     }
     let producer = semantic_generator(source, declaration)
     // A top-level implementation can arrive after this signature.
-    if producer && class_owner != null {
+    if producer && class_owner != null && function.contributor.get_parent() == null {
         return Result<unit>.Err(semantic_unsupported(analysis, source, declaration))
     }
     let instance_required = class_owner != null && class_owner!.kind is SymbolKind.Class
@@ -831,11 +831,24 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                 return Result<unit>.Err(semantic_error(analysis, source, annotation.span.start,
                     306u32, "Expected a fixed-width integer or unit foreign result."))
             }
-            if producer && !semantic_generator_value(result_type) {
+            let result_view = semantic_annotation_view(annotation)
+            if producer && class_owner != null {
+                // Class identity alone loses the distinction between roles
+                // in a self-relationship. Require this binding's child view.
+                let parent = function.contributor.get_parent()!
+                let receiver = function.parameters.get_first()
+                if (!(parent.role is ParticipantRole.Parent) || receiver == null ||
+                    receiver!.participant_view.get_parent() != parent ||
+                    result_view == null || !(result_view!.role is ParticipantRole.Child) ||
+                    result_view!.application.get_parent() != parent.application.get_parent() ||
+                    result_type != result_view!.concrete.get_parent()!.semantic_type) {
+                    return Result<unit>.Err(semantic_unsupported(analysis, source, annotation))
+                }
+            } else if producer && !semantic_generator_value(result_type) {
                 return Result<unit>.Err(semantic_unsupported(analysis, source, annotation))
             }
             function.semantic_type = result_type
-            semantic_declare_view(function, semantic_annotation_view(annotation))
+            semantic_declare_view(function, result_view)
         } else if (part.kind is SyntaxKind.Modifier &&
             (semantic_text(source, part, "ffi") || semantic_external(declaration))) {
             // Authority belongs to the body, not the parameter list.
@@ -1169,15 +1182,21 @@ func semantic_class_storage(analysis: SemanticAnalysis, owner: SemanticSymbol) -
         let field = member.declaration.get_first()!
         let leaf = semantic_array_leaf(member.semantic_type!)
         let record = leaf.kind is Tuple || leaf.kind is Struct || leaf.kind is Enum
-        if semantic_ordinary_handle(leaf, null) && !semantic_managed_handle(member) {
-            return Result<unit>.Err(semantic_error(analysis, file,
-                field.span.start, 304u32, "Unmanaged ordinary handles cannot be stored in fields."))
-        }
-        let handle = (member.semantic_type == leaf && (leaf.kind is Class || leaf.kind is Nullable))
-        if (!record && !handle && !(leaf.kind is Bool) &&
-                !(leaf.kind is NativePointer) && !semantic_numeric_scalar(leaf.kind)) {
-            return Result<unit>.Err(semantic_error(analysis, file,
-                field.span.start, 306u32, "Unsupported semantic construct: Field."))
+        let handle = leaf.kind is Class || leaf.kind is Nullable
+        if !semantic_managed_buffer(member) {
+            if handle && member.semantic_type != leaf && member.application.get_parent() != null {
+                return Result<unit>.Err(semantic_error(analysis, file,
+                    field.span.start, 306u32, "Expected a direct participant buffer."))
+            }
+            if semantic_ordinary_handle(leaf, null) && !semantic_managed_handle(member) {
+                return Result<unit>.Err(semantic_error(analysis, file,
+                    field.span.start, 304u32, "Unmanaged ordinary handles cannot be stored in fields."))
+            }
+            if (!record && !(handle && member.semantic_type == leaf) && !(leaf.kind is Bool) &&
+                    !(leaf.kind is NativePointer) && !semantic_numeric_scalar(leaf.kind)) {
+                return Result<unit>.Err(semantic_error(analysis, file,
+                    field.span.start, 306u32, "Unsupported semantic construct: Field."))
+            }
         }
     }
     return Result<unit>.Ok(())

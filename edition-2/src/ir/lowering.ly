@@ -1955,12 +1955,19 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     work.push(LowerTask { step: LowerStep.InitializeParameter, region: region,
                         syntax: node.parent.get_next()!, consumer: null, parameter: next, depth: 0u64 })
                 }
+                // For self, the callee occupies the argument position, but
+                // only the receiver below its role selectors is evaluated.
+                let call = node.parent.get_parent()!
+                var actual = node
+                if call.children.get_first() == node {
+                    actual = semantic_receiver(node.children.get_first()!)
+                }
                 if ir_borrowed_storage(formal) {
                     work.push(LowerTask { step: LowerStep.FinishParameter, region: region,
-                        syntax: node, consumer: null, parameter: formal, depth: 0u64 })
-                    schedule_actual(work, region, node, formal)
+                        syntax: actual, consumer: null, parameter: formal, depth: 0u64 })
+                    schedule_actual(work, region, actual, formal)
                 } else {
-                    schedule_initialization(work, region, formal, node, owners)?
+                    schedule_initialization(work, region, formal, actual, owners)?
                 }
             }
             FinishParameter => {
@@ -2032,8 +2039,10 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                             if first != null {
                                 let call: SyntaxNode = iterable.children.get_first()!
                                 let callee: SyntaxNode = call.children.get_first()!
+                                let original = semantic_authority(producer)
                                 work.push(LowerTask { step: LowerStep.InitializeParameter, region: inside,
-                                    syntax: callee.parent.get_next()!, consumer: null, parameter: first, depth: 0u64 })
+                                    syntax: if semantic_has_receiver(original) { callee } else { callee.parent.get_next()! },
+                                    consumer: null, parameter: first, depth: 0u64 })
                             }
                         }
                     }

@@ -1031,16 +1031,17 @@ func semantic_method_access(analysis: SemanticAnalysis, source: SourceFile,
     if declaration == null || !semantic_private_method(method.declaring_source.get_parent()!, declaration!) {
         return Result<unit>.Ok(())
     }
-    let caller = semantic_enclosing_function(scope)
-    if caller != null {
+    let lexical = semantic_enclosing_function(scope)
+    if lexical != null {
+        let caller = semantic_authority(lexical!)
         let application = method.application.get_parent()
         if application != null {
-            if caller!.application.get_parent() == application {
+            if caller.application.get_parent() == application {
                 return Result<unit>.Ok(())
             }
-        } else if caller!.application.get_parent() == null {
+        } else if caller.application.get_parent() == null {
             let owner = method.scope.get_parent()!.class_owner.get_parent()
-            if owner != null && caller!.scope.get_parent()!.class_owner.get_parent() == owner {
+            if owner != null && caller.scope.get_parent()!.class_owner.get_parent() == owner {
                 return Result<unit>.Ok(())
             }
         }
@@ -1282,7 +1283,17 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             fact.object_operation = ObjectOperation.Destroy
             return Result<SemanticFact>.Ok(fact)
         }
-        let member = semantic_member(receiver, owner, member_name)
+        var member = semantic_member(receiver, owner, member_name)
+        // A role is not a value. Only the iterable root can abbreviate role.each().
+        let site = node.parent.get_parent()
+        if (site != null && site!.kind is SyntaxKind.Iterable && member != null &&
+            member!.kind is SymbolKind.Namespace) {
+            let each = member!.member_scope.get_child()!.symbols.get(`each`)
+            if (each != null && each!.kind is SymbolKind.Function &&
+                semantic_generator(each!.declaring_source.get_parent()!, each!.declaration.get_first()!)) {
+                member = each
+            }
+        }
         if (member == null || !(member!.kind is SymbolKind.Function) ||
             (!record && member_name == owner.name)) {
             let class_name = owner.name.get_name()

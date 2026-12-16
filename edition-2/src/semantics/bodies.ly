@@ -1403,7 +1403,47 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
         }
         pending = instance.discovery.get_next()
     }
-    return semantic_instance_layouts(analysis)
+    semantic_instance_layouts(analysis)?
+    // Only now do we have every use and its resolved callee. Follow the
+    // field's reverse links instead of revisiting every expression.
+    for application in analysis.applications() {
+        for field in application.contributions() {
+            if semantic_managed_buffer(field) {
+                for use in field.uses() {
+                    let node = use.identifier.get_parent()!
+                    if !semantic_buffer_use(node) {
+                        let source = semantic_site_source(field.declaring_source.get_parent()!, node)
+                        return Result<unit>.Err(semantic_error(analysis, source,
+                            semantic_position(source, node), 308u32, "Managed buffer cannot escape its relationship."))
+                    }
+                }
+            }
+        }
+    }
+    return Result<unit>.Ok(())
+}
+
+// Even a grouped borrow would lose the field's special element policy.
+func semantic_buffer_use(node: SyntaxNode) -> bool {
+    let parent = node.parent.get_parent()!
+    if parent.kind is SyntaxKind.Index {
+        return parent.children.get_first() == node
+    }
+    if parent.kind is SyntaxKind.Call {
+        let callee = parent.children.get_first()!
+        let binding = callee.binding.get_child()
+        return (callee != node && binding != null &&
+            binding!.symbol.get_parent()!.builtin is BuiltinKind.Length)
+    }
+    if parent.kind is SyntaxKind.Member && parent.children.get_first() == node {
+        let call = parent.parent.get_parent()!
+        if call.kind is SyntaxKind.Call && call.children.get_first() == parent {
+            let operation = call.fact!.array_operation
+            return (operation is ArrayOperation.Resize || operation is ArrayOperation.Reserve ||
+                operation is ArrayOperation.Truncate)
+        }
+    }
+    return false
 }
 
 // Both returns and global assignments need ownership. For a checked,

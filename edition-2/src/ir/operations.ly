@@ -24,23 +24,67 @@ func ir_counted(t: SemanticType) -> bool {
     return t.kind is Class && t.class_symbol.get_child()!.counted_class
 }
 
+func ir_borrowed_participant(symbol: SemanticSymbol, function: IrFunction) -> bool {
+    let syntax = symbol.declaration.get_first()
+    if syntax != null {
+        let declaration: SyntaxNode = syntax!
+        let parent = declaration.parent.get_parent()
+        // Only the visit itself borrows, never a saved copy inside the consumer.
+        if (parent != null && parent!.expansion.get_child() != null &&
+            parent!.children.get_first() == syntax) {
+            let producer = parent!.expansion.get_child()!.producer.get_parent()!
+            return producer.application.get_parent() != null
+        }
+        if symbol.participant_view.get_parent() == null {
+            return false
+        }
+        let lexical = semantic_statement_function(syntax!)
+        if lexical != null {
+            return semantic_participant_slot(symbol, lexical!)
+        }
+    }
+    return semantic_participant_slot(symbol, function.declaration.get_parent()!)
+}
+
 // Only transparent aliases carry a slot policy through to a new address.
-// Index and record projections always select ordinary owning elements.
+// A direct participant buffer is the one exception for indexed slots.
 func ir_participant_slot(address: IrNode) -> bool {
     let function = address.function.get_parent()!
-    let declaration = function.declaration.get_parent()!
-    if declaration.application.get_parent() == null {
-        return false
-    }
     var current = address
+    var indexed = false
     var remaining = function.nodes.get_count()
     while remaining != 0u32 {
         let symbol = current.symbol.get_parent()
         if (current.kind is SelectField || current.kind is Local ||
             (current.kind is Borrow && current.operands.get_count() == 0u64)) {
-            return symbol != null && semantic_participant_slot(symbol!, declaration)
+            if symbol == null {
+                return false
+            }
+            if !(current.kind is SelectField) {
+                return !indexed && ir_borrowed_participant(symbol!, function)
+            }
+            if symbol!.application.get_parent() == null {
+                return false
+            }
+            var declaration = function.declaration.get_parent()!
+            if current.origin != null {
+                let lexical = semantic_statement_function(current.origin!)
+                if lexical != null {
+                    declaration = lexical!
+                }
+            }
+            if indexed {
+                let authority = semantic_authority(declaration)
+                return (symbol!.application.get_parent() == authority.application.get_parent() &&
+                    semantic_managed_buffer(symbol!))
+            }
+            return semantic_participant_slot(symbol!, declaration)
         }
-        if (!(current.kind is Borrow || current.kind is AddressOf) || current.operands.get_count() != 1u64) {
+        // Follow the base through AddressOf without mistaking a nested
+        // projection or the allocation itself for a borrowed child slot.
+        if current.kind is SelectIndex && !indexed && current.operands.get_count() == 2u64 {
+            indexed = true
+        } else if (!(current.kind is Borrow || current.kind is AddressOf) || current.operands.get_count() != 1u64) {
             return false
         }
         let input = current.operands.get_first()!.definition.get_parent()
@@ -68,7 +112,7 @@ func ir_owning_binding(symbol: SemanticSymbol, function: IrFunction) -> bool {
     if !(symbol.acquisition is Value) || ir_external_parameter(symbol) {
         return false
     }
-    return !semantic_participant_slot(symbol, function.declaration.get_parent()!)
+    return !ir_borrowed_participant(symbol, function)
 }
 
 func ir_owner(node: IrNode) -> bool {

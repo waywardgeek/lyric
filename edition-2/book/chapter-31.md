@@ -188,6 +188,16 @@ of such slots use borrowed loads. Stores do not perform ordinary counted-element
 retain/release: designated add/remove already owns that accounting. Whole buffers
 still own and free their allocations after relationship teardown has emptied them.
 
+Follow each managed field's reverse uses after resolving bodies. Inspect the
+bound member expression's parent, not every expression in every body. In the IR,
+follow the address through `Borrow` and `AddressOf` in the same function. Cross
+at most one `SelectIndex`, through operand zero. Verify the field and the lexical
+method belong to the same binding. Our first attempt expected `SelectField`
+immediately under the index. An intervening `AddressOf` made a counted append
+release an old slot as if it owned a child. The lifetime checker correctly
+reported an invalidated selection (LYC324). Fix the slot classification, not the
+checker.
+
 Private fields alone do not enforce this distinction. Inside an implementation,
 `let alias = self.children` would otherwise create an ordinary array borrow and
 permit replacement through the alias. Reject whole-buffer assignment and validate
@@ -237,6 +247,14 @@ have the same class. To detect recursion follow the producer's lexical callers.
 Two nested walks of the same list have independent cursors; the outer producer
 is suspended, not calling itself.
 
+There are three different owners here. The original method supplies authority
+and tells us whether parameter zero is `self`. The expansion owns fresh parameter
+and cursor storage; its lexical parent can share the binding's type aliases, not
+the original method's locals. The caller owns the consumer block. In the argument
+walk use the callee as the position for `self`, evaluate its actual receiver,
+then advance to the callee's next sibling for the first written argument. Starting
+at that sibling for `each()` tried to unwrap a nonexistent argument.
+
 Keep the suspended visit active for destruction checks. At a possible class
 destruction, follow enclosing consumer bodies, crossing cloned producer roots
 back to their sites. Reject a match by **class** with LYC330, even for another
@@ -278,26 +296,20 @@ Preserve ordinary-array and existing relationship behavior. Public case sources
 and comparison rules are in `graders/ch30/README.md`; every Chapter 31 case is
 retained, not chapter-only.
 
-**Historical Edition 1 invocation recipes.** Align these commands and the walkthrough with the accepted Lyric predecessor at chapter entry, preserving existing cases and comparison rules.
-
-From the repository root, with Python 3, a C11 compiler and the installed .NET 10
-SDK, run:
+From `edition-2`, set `COMPILER` to the absolute path of a native candidate
+with its adjacent standard library. Run with Python 3 and a C11 compiler:
 
 ```sh
-DOTNET=/absolute/path/to/dotnet
-DOTNET_GENERATE_ASPNET_CERTIFICATE=false "$DOTNET" build compiler/Lyric.csproj \
-  -c Release --no-restore --nologo --tl:off
-python3 graders/ch30/relationships.py "$DOTNET" \
-  "$PWD/compiler/bin/Release/net10.0/Lyric.dll"
+python3 graders/ch30/relationships.py /usr/bin/env "$COMPILER"
 ```
 
-Use separate positional arguments for the SDK and DLL. A candidate includes its
-assembled adjacent standard library. Passing means every execution and intended
-refusal passes and the grader exits zero. Execution cases require exact stdout,
-empty runtime stderr and zero exit at native O0 and O2; refusals require the located
-specified diagnostic and exit 1, not an arbitrary failure. Repeat with Debug for
-both compiler configurations. Prior chapters' retained checks remain obligations;
-the focused Chapter 31 command is not the whole-book suite.
+The two positional arguments supply the launcher and executable. Repeat for
+both compiler builds (O0 and O2). For each build the harness separately tests
+emitted C at O0 and O2. Require exact stdout, empty runtime stderr and exit zero.
+Check each refusal at the intended source location with the specified code and
+exit 1. The focused driver covers structural operations, not the traversal
+rules above. Keep the earlier suites, including Chapter 14 with
+`--managed-buffers`.
 
 Inspect the guards and both-direction updates as well as running tests. Fatal
 assertions cannot expose the heap after failure, so observing a refusal is not
@@ -305,9 +317,7 @@ proof of rollback. No deletion-tolerant traversal or sorting feature is required
 
 ## Take it for a Spin
 
-This historical Edition 1 walkthrough is local, costs no provider usage, and uses no credentials. Run
-from the repository root after the Release build above. Keep the absolute DLL path
-because the source lives in a disposable directory.
+Use the same absolute `COMPILER` path. The script removes its temporary files on exit.
 
 `Node` takes its owning `Graph` in the constructor. It initializes its value,
 then calls `graph.nodes.append(self)` to establish both ends of the ownership
@@ -315,9 +325,10 @@ relationship before returning. The later removal and reattachment demonstrate
 explicit relationship changes, not deferred construction.
 
 ```sh
-DOTNET=/absolute/path/to/dotnet
-COMPILER="$PWD/compiler/bin/Release/net10.0/Lyric.dll"
+set -eu
+: "${COMPILER:?Set COMPILER to the native executable}"
 WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
 cat > "$WORK/main.ly" <<'LYRIC'
 alias std.relations as relations
 class Graph { func Graph(self) {} }
@@ -338,12 +349,19 @@ func main() {
     print(f"count={graph.nodes.get_length()}; last={graph.nodes.get_at(1u64).value}; index={c.graph.get_index()}\n")
     if b.graph.get_parent() == null { print("removed child is detached\n") }
     graph.nodes.append(b)
+    for node in graph.nodes() {
+        print(f" {node.value}")
+    }
+    print("\n")
     graph.destroy()
 }
 LYRIC
-"$DOTNET" "$COMPILER" "$WORK/main.ly" -o "$WORK/demo"
-"$WORK/demo"
-rm -rf "$WORK"
+"$COMPILER" "$WORK/main.ly" -o "$WORK/demo"
+"$WORK/demo" > "$WORK/actual" 2> "$WORK/stderr"
+printf 'count=2; last=30; index=1\nremoved child is detached\n 10 30 20\n' > "$WORK/expected"
+cmp "$WORK/expected" "$WORK/actual"
+test ! -s "$WORK/stderr"
+cat "$WORK/actual"
 ```
 
 Expected output:
@@ -351,6 +369,7 @@ Expected output:
 ```text
 count=2; last=30; index=1
 removed child is detached
+ 10 30 20
 ```
 
 Removing `b` moves `c` into index one. Reattaching `b` puts it last, not back in its

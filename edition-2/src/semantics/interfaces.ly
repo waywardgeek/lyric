@@ -89,7 +89,8 @@ func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
             303u32, "A relationship requires exactly one parent and one child."))
     }
     cursor = parameters.parent.get_next()
-    while cursor != null {
+    // Export visibility follows the participant blocks.
+    while cursor != null && !(cursor!.kind is SyntaxKind.Visibility) {
         let block: SyntaxNode = cursor!
         if !(block.kind is SyntaxKind.Class) {
             return Result<unit>.Err(semantic_unsupported(analysis, source, block))
@@ -212,9 +213,18 @@ func semantic_operation_child(function: SemanticSymbol) -> SemanticSymbol? {
     return child
 }
 
+// A clone owns its parameters and locals, but never a second contribution.
+func semantic_authority(function: SemanticSymbol) -> SemanticSymbol {
+    let expansion = function.expansion.get_parent()
+    if expansion != null {
+        return expansion!.producer.get_parent()!
+    }
+    return function
+}
+
 // A named alias has no policy of its own. IR follows its selected slot.
 func semantic_participant_slot(symbol: SemanticSymbol, function: SemanticSymbol) -> bool {
-    let application = function.application.get_parent()
+    let application = semantic_authority(function).application.get_parent()
     if application == null || application!.policy is RelationshipPolicy.None {
         return false
     }
@@ -232,6 +242,22 @@ func semantic_participant_slot(symbol: SemanticSymbol, function: SemanticSymbol)
     }
     return (symbol.kind is Local && symbol.acquisition is Value &&
         semantic_enclosing_function(symbol.scope.get_parent()!) == function)
+}
+
+// A relationship owns the allocation, but not a reference per slot.
+// Compare only the direct element: a nested array is not a participant.
+func semantic_managed_buffer(field: SemanticSymbol) -> bool {
+    if !(field.kind is SymbolKind.Field) || !(field.semantic_type!.kind is Array) {
+        return false
+    }
+    let application = field.application.get_parent()
+    if application == null || application!.policy is RelationshipPolicy.None {
+        return false
+    }
+    let element = field.semantic_type!.element.get_parent()!
+    let binding = application!
+    return (semantic_role_type(binding.endpoints.get_first()!, element) ||
+        semantic_role_type(binding.endpoints.get_last()!, element))
 }
 
 func semantic_managed_handle(field: SemanticSymbol) -> bool {
@@ -281,11 +307,11 @@ func semantic_annotation_view(annotation: SyntaxNode) -> ParticipantBinding? {
 func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
     binding: SyntaxNode) -> Result<unit> {
     let name: SyntaxNode = binding.children.get_first()!
-    if !(name.kind is SyntaxKind.Name) || binding.children.get_count() > 3 {
+    if binding.children.get_count() > 3 {
         return Result<unit>.Err(semantic_unsupported(analysis, source, binding))
     }
     let global = semantic_package_scope(source)
-    let target = global.symbols.get(semantic_name(source, name))
+    let target = semantic_type_symbol(analysis, source, global, name)
     if target == null || !(target!.kind is SymbolKind.Interface) {
         return Result<unit>.Err(semantic_error(analysis, source, name.span.start,
             301u32, "Expected a multi-class interface."))
@@ -426,7 +452,8 @@ func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
     application.syntax.insert(root)
     let table = analysis.compilation.get_parent()!.types.get_parent()!
     var cursor = root.children.get_first()
-    while cursor != null {
+    // Export visibility follows the participant blocks.
+    while cursor != null && !(cursor!.kind is SyntaxKind.Visibility) {
         let block: SyntaxNode = cursor!
         let bound = aliases.symbols.get(semantic_name(source, block))!
         let endpoint = bound.bound_role.get_parent()!

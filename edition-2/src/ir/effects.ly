@@ -525,10 +525,37 @@ func ir_active_receiver(slot: IrNode?, value: IrNode) -> bool {
         (value.kind is Load && value.operands.get_first()!.definition.get_parent() == slot)))
 }
 
+// The consumer borrows the child even on a path that immediately returns.
+// Crossing a cloned producer resumes the search at its expansion site, not
+// inside that site's consumer. An outer visit can still be suspended there.
+func ir_visiting(node: IrNode, affected: SemanticSymbol) -> bool {
+    var current = node.origin
+    while current != null {
+        let child: SyntaxNode = current!
+        current = child.parent.get_parent()
+        if current != null {
+            let parent: SyntaxNode = current!
+            if parent.kind is SyntaxKind.Function {
+                current = ir_generation_site(child)
+            } else if parent.expansion.get_child() != null && parent.children.get_last() == child {
+                let producer = parent.expansion.get_child()!.producer.get_parent()!
+                if producer.application.get_parent() != null && producer.semantic_type == affected.semantic_type {
+                    return true
+                }
+            }
+        }
+    }
+    return false
+}
+
 // A Place captures a receiver, not a field address. Allocation can
 // move the field without killing the receiver. Destruction cannot.
-func ir_class_effect(function: IrFunction, affected: SemanticSymbol, cause: LifetimeCause) {
+func ir_class_effect(function: IrFunction, node: IrNode, affected: SemanticSymbol,
+    cause: LifetimeCause) -> Result<unit> {
     let destroys = cause is Destruction
+    if destroys && ir_visiting(node, affected) {
+        return ir_object_error(function, node)
+    }
     let ends_instance = destroys && !affected.counted_class
     let receiver = ir_teardown_slot(function)
     var current = function.captures.get_first()
@@ -557,6 +584,7 @@ func ir_class_effect(function: IrFunction, affected: SemanticSymbol, cause: Life
             holder.object_dead = true
         }
     }
+    return Result<unit>.Ok(())
 }
 
 func ir_object_error(function: IrFunction, node: IrNode) -> Result<unit> {
@@ -685,7 +713,7 @@ func ir_import_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect
             cause = LifetimeCause.Growth
         }
         if local {
-            ir_class_effect(function, affected!, cause)
+            ir_class_effect(function, node, affected!, cause)?
         } else {
             ir_export_mutation(function, affected!, 0u64, cause, focus, null, null)
         }
@@ -701,7 +729,7 @@ func ir_import_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect
             let changed = effect.storage_root.get_parent()!
             if changed.kind is Class {
                 if local {
-                    ir_class_effect(function, changed, effect.cause)
+                    ir_class_effect(function, node, changed, effect.cause)?
                 } else {
                     ir_export_mutation(function, changed, 0u64, effect.cause, focus, node, effect)
                 }

@@ -17,11 +17,16 @@ func semantic_reset_fields(owner: SemanticSymbol, entering: bool) {
     while index < members.fields.get_length() {
         let field = members.fields.get_at(index)
         index += 1u64
-        // Allocation clears detached links even in reused slots. Only nullable
-        // protected fields have a source value before constructor statements.
-        let detached = entering && field.semantic_type!.kind is Nullable && semantic_managed_link(field)
-        field.definitely_assigned = detached
-        field.possibly_assigned = detached
+        // Allocation supplies detached links, empty buffers and zeroed
+        // relationship bookkeeping, not defaults for ordinary class fields.
+        let t = field.semantic_type!
+        let application = field.application.get_parent()
+        let bookkeeping = (application != null && !(application!.policy is RelationshipPolicy.None) &&
+            (t.kind is Bool || semantic_numeric_scalar(t.kind)))
+        let initialized = (entering && (bookkeeping || semantic_managed_buffer(field) ||
+            (t.kind is Nullable && semantic_managed_link(field))))
+        field.definitely_assigned = initialized
+        field.possibly_assigned = initialized
         field.assignment_frames.truncate(0u64)
         field.loop_frames.truncate(0u64)
     }
@@ -222,7 +227,7 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
     fact.read_only_storage = receiver_fact.read_only_storage
     if semantic_managed_link(field!) {
         let function = semantic_enclosing_function(scope)
-        if function == null || function!.application.get_parent() != field!.application.get_parent() {
+        if function == null || semantic_authority(function!).application.get_parent() != field!.application.get_parent() {
             fact.read_only_storage = true
         }
     }
