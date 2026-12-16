@@ -134,12 +134,33 @@ func GenericSpecialization.GenericSpecialization(self, analysis: SemanticAnalysi
     self.owned_scopes.append(scope)
     let root = semantic_copy_template(template.declaration.get_first()!)
     let source = template.declaring_source.get_parent()!
-    if template.kind is SymbolKind.EnumTemplate {
+    if semantic_nominal_template(template.kind) {
+        // Only split classes need scratch storage. Each declaration membership
+        // retains its counted root after this constructor releases its copies.
+        var contributions: [SyntaxNode] = []
+        if template.kind is SymbolKind.ClassTemplate {
+            for original in template.declaration() {
+                if original != template.declaration.get_first()! {
+                    contributions.push(semantic_copy_template(original))
+                }
+            }
+        }
         // Publish identity before resolving fields. A recursive application
         // with this same key must reach layout checking, not clone again.
         let table = analysis.compilation.get_parent()!.types.get_parent()!
         let nominal = canonical_nominal(table, root, template.name)
-        let concrete = SemanticSymbol(scope, root, template.name, SymbolKind.Enum, nominal, false)
+        let kind = if template.kind is SymbolKind.StructTemplate {
+            SymbolKind.Struct
+        } else if template.kind is SymbolKind.ClassTemplate {
+            SymbolKind.Class
+        } else {
+            SymbolKind.Enum
+        }
+        let concrete = SemanticSymbol(scope, root, template.name, kind, nominal, false)
+        concrete.counted_class = template.counted_class
+        for contribution in contributions {
+            concrete.declaration.append(contribution)
+        }
         nominal.class_symbol.insert(concrete)
         self.declaration.insert(concrete)
         let members = SemanticScope(analysis, template.scope.get_parent()!, concrete)
@@ -272,12 +293,53 @@ func semantic_template(analysis: SemanticAnalysis, source: SourceFile, declarati
     return Result<unit>.Ok(())
 }
 
-func semantic_binders(template: SemanticSymbol) -> SyntaxNode {
-    let name: SyntaxNode = template.declaration.get_first()!.children.get_first()!
-    if template.kind is SymbolKind.EnumTemplate {
-        return name
+func semantic_nominal_template(kind: SymbolKind) -> bool {
+    return (kind is SymbolKind.ClassTemplate || kind is SymbolKind.StructTemplate ||
+        kind is SymbolKind.EnumTemplate)
+}
+
+// A counted class carries its policy before the parameter list.
+func semantic_nominal_parameters(root: SyntaxNode) -> SyntaxNode? {
+    var first = root.children.get_first()
+    if first != null && first!.kind is SyntaxKind.Modifier {
+        let modifier: SyntaxNode = first!
+        first = modifier.parent.get_next()
     }
-    return name.parent.get_next()!
+    if first != null && first!.kind is SyntaxKind.TypeParameters {
+        return first
+    }
+    return null
+}
+
+// Contributions may be in different files. Compare names, not source offsets.
+func semantic_same_parameters(previous: SemanticSymbol, file: SourceFile, root: SyntaxNode) -> bool {
+    let earlier = semantic_nominal_parameters(previous.declaration.get_first()!)
+    let later = semantic_nominal_parameters(root)
+    if earlier == null || later == null {
+        return earlier == null && later == null
+    }
+    let original = previous.declaring_source.get_parent()!
+    var left = earlier!.children.get_first()
+    var right = later!.children.get_first()
+    while left != null && right != null {
+        if semantic_name(original, left!) != semantic_name(file, right!) {
+            return false
+        }
+        let prior: SyntaxNode = left!
+        left = prior.parent.get_next()
+        let current: SyntaxNode = right!
+        right = current.parent.get_next()
+    }
+    return left == null && right == null
+}
+
+func semantic_binders(template: SemanticSymbol) -> SyntaxNode {
+    let root = template.declaration.get_first()!
+    if template.kind is SymbolKind.Template {
+        let name: SyntaxNode = root.children.get_first()!
+        return name.parent.get_next()!
+    }
+    return semantic_nominal_parameters(root)!
 }
 
 func semantic_bind_arguments(concrete: GenericSpecialization, source: SourceFile, inputs: SemanticScope) {
@@ -307,14 +369,34 @@ func semantic_demand_enum(analysis: SemanticAnalysis, instance: GenericSpecializ
     return Result<unit>.Ok(())
 }
 
-// An enum payload type needs its nominal identity, not the completed fields.
+// A field type needs its nominal identity, not the completed fields.
 // Walk the growing discovery suffix rather than recurse once per new key.
-func semantic_expand_enums(analysis: SemanticAnalysis, first: GenericSpecialization) -> Result<unit> {
+func semantic_expand_nominals(analysis: SemanticAnalysis, first: GenericSpecialization) -> Result<unit> {
     var pending: GenericSpecialization? = first
     while pending != null {
         let instance: GenericSpecialization = pending!
-        if instance.template.get_parent()!.kind is SymbolKind.EnumTemplate {
+        let template = instance.template.get_parent()!
+        if template.kind is SymbolKind.EnumTemplate {
             semantic_demand_enum(analysis, instance)?
+        } else if template.kind is SymbolKind.ClassTemplate || template.kind is SymbolKind.StructTemplate {
+            let concrete = instance.declaration.get_child()!
+            var next = concrete.declaration.get_first()
+            var borrowed_field: SemanticSymbol? = null
+            // Copied spans refer to the corresponding contribution, not always
+            // the file that supplied the first declaration of the class.
+            for original in template.declaration() {
+                let file_root = original.parent.get_parent()!
+                let source = file_root.root_source.get_parent()!
+                let root: SyntaxNode = next!
+                semantic_members(analysis, source, root, borrowed_field)?
+                next = root.declared_symbol.get_next()
+            }
+            if borrowed_field != null {
+                let field = borrowed_field!
+                let declaration: SyntaxNode = field.declaration.get_first()!
+                return Result<unit>.Err(semantic_stored_reference(analysis,
+                    field.declaring_source.get_parent()!, declaration.children.get_first()!))
+            }
         }
         pending = instance.discovery.get_next()
     }
@@ -322,7 +404,7 @@ func semantic_expand_enums(analysis: SemanticAnalysis, first: GenericSpecializat
 }
 
 // Reuse before charging discovery depth. A requesting scope may belong to
-// either a function body or a concrete enum whose fields are being resolved.
+// a function or a concrete nominal type, even outside member discovery.
 func semantic_specialize(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
     callee: SyntaxNode, template: SemanticSymbol, key: TypeKey,
     variant: SemanticSymbol?) -> Result<unit> {
@@ -344,8 +426,8 @@ func semantic_instance_symbol(analysis: SemanticAnalysis, source: SourceFile, sc
     var selected: SemanticSymbol) -> Status {
     // Only the checking phase may attach new call bindings. Published IR
     // describes a frozen analysis, even if the requested key already exists.
-    let enumeration = template.kind is SymbolKind.EnumTemplate
-    if ((!enumeration && (!(template.kind is SymbolKind.Template) || template.function_scope.get_child() == null)) ||
+    let nominal = semantic_nominal_template(template.kind)
+    if ((!nominal && (!(template.kind is SymbolKind.Template) || template.function_scope.get_child() == null)) ||
         analysis.ir.get_child() != null || scope.analysis.get_parent() != analysis) {
         return semantic_unsupported(analysis, source, callee)
     }
@@ -379,18 +461,20 @@ func semantic_instance_symbol(analysis: SemanticAnalysis, source: SourceFile, sc
         }
         let instance = GenericSpecialization(analysis, template, key, depth)
         found = instance
-        if enumeration {
-            let field_type = (callee.kind is SyntaxKind.TypeApplication && requester != null &&
-                requester!.template.get_parent()!.kind is SymbolKind.EnumTemplate)
-            if !field_type {
-                semantic_expand_enums(analysis, instance)?
+        if nominal {
+            // A method body inherits type bindings, not a running discovery walk.
+            if !analysis.expanding_nominals {
+                analysis.expanding_nominals = true
+                let expanded = semantic_expand_nominals(analysis, instance)
+                analysis.expanding_nominals = false
+                expanded?
             }
         }
-    } else if enumeration && !(callee.kind is SyntaxKind.TypeApplication) {
+    } else if template.kind is SymbolKind.EnumTemplate && !(callee.kind is SyntaxKind.TypeApplication) {
         semantic_demand_enum(analysis, found!)?
     }
     let concrete = found!.declaration.get_child()!
-    if !enumeration {
+    if !nominal {
         semantic_signature(analysis, template.declaring_source.get_parent()!, concrete.declaration.get_first()!)?
     }
     selected = concrete

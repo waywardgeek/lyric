@@ -13,6 +13,8 @@ class SemanticAnalysis {
     // Checking-order sequence for deterministic loop-write diagnostics, not lookup.
     // Nested expression checks save and restore this query mode.
     unevaluated: bool
+    // Only the active member walk can finish nominal requests appended at its tail.
+    expanding_nominals: bool
     next_loop_write: u64
     // Requires no attached analysis. Attaches this fresh run, then clears
     // accepted facts on surviving syntax; the caller destroys the old run first.
@@ -73,7 +75,7 @@ func semantic_package_storage(symbol: SemanticSymbol) -> bool
 func semantic_initializer(node: SyntaxNode) -> SyntaxNode
 func semantic_static_source(node: SyntaxNode) -> SourceFile
 
-enum SymbolKind { Type; Template; Interface; Participant; Namespace; Function; Parameter; Local; Global; Constant; Class; Struct; Enum; EnumTemplate; Variant; Field; }
+enum SymbolKind { Type; Template; Interface; Participant; Namespace; Function; Parameter; Local; Global; Constant; Class; Struct; Enum; ClassTemplate; StructTemplate; EnumTemplate; Variant; Field; }
 
 // Access to selected storage is independent of binding mutability and ownership.
 // Reference aliases remain fixed to that storage for their entire lifetime.

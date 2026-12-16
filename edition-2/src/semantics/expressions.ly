@@ -1349,13 +1349,18 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         }
     }
     let inferred = function!.kind is SymbolKind.Template && !(callee.kind is SyntaxKind.Generic)
+    let generic_class = function!.kind is SymbolKind.ClassTemplate
+    if generic_class && !(callee.kind is SyntaxKind.Generic) {
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            callee.span.start, 303u32, "Generic class requires type arguments."))
+    }
     if inferred {
         semantic_infer(analysis, source, scope, callee, function!)?
         function = callee.binding.get_child()!.symbol.get_parent()
     } else if callee.kind is SyntaxKind.Generic {
-        if !(function!.kind is SymbolKind.Template) {
+        if !generic_class && !(function!.kind is SymbolKind.Template) {
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                callee.span.start, 304u32, "Expected a generic function."))
+                callee.span.start, 304u32, "Expected a generic function or class."))
         }
         var key = TypeKey { tag: 0u64, element: null, nominal: null, parts: [] }
         let arguments: SyntaxNode = named.parent.get_next()!
@@ -1363,8 +1368,11 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             let argument_type = semantic_read_type(analysis, source, scope, part)?
             key.parts.push(argument_type)
         }
-        semantic_specialize(analysis, source, scope, callee, function!, key, null)?
-        function = callee.binding.get_child()!.symbol.get_parent()
+        // Select the concrete type or function now. Bind the call only after
+        // constructor lookup, so its dependency always targets a callable.
+        var selected = function!
+        semantic_instance_symbol(analysis, source, scope, callee, function!, key, selected)?
+        function = selected
     }
     if function!.finalizer_owner.get_parent() != null {
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -1408,7 +1416,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             semantic_position(source, callee), 303u32,
             f"Function '{spelling}' expects {required} argument(s), got {count}."))
     }
-    if !inferred && !(callee.kind is SyntaxKind.Generic) {
+    if !inferred {
         IdentifierBinding(callee, function!)
     }
     let output = function!.builtin is BuiltinKind.Print || function!.builtin is BuiltinKind.Println

@@ -30,6 +30,21 @@ func ir_declare_body(program: IrProgram, node: SyntaxNode) -> Result<unit> {
     return ir_body(function, body)
 }
 
+func ir_declare_members(program: IrProgram, node: SyntaxNode) -> Result<unit> {
+    // One destructor per symbol, but methods from every header.
+    if (node.kind is SyntaxKind.Class &&
+        node.declared_symbol.get_parent()!.declaration.get_first() == node) {
+        ir_declare_body(program, node)?
+    }
+    for part in node.children() {
+        if (part.kind is SyntaxKind.Function || (part.kind is SyntaxKind.Field &&
+            part.declared_symbol.get_parent()!.function_scope.get_child() != null)) {
+            ir_declare_body(program, part)?
+        }
+    }
+    return Result<unit>.Ok(())
+}
+
 // Establish every body before lowering any expression. Source order comes
 // from syntax, not the reverse order of the source's body owners.
 func ir_declare_bodies(program: IrProgram) -> Result<unit> {
@@ -39,18 +54,10 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
             if (node.kind is SyntaxKind.Function && node.declared_symbol.get_parent() != null &&
                 node.declared_symbol.get_parent()!.kind is SymbolKind.Function) {
                 ir_declare_body(program, node)?
-            } else if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
-                // One destructor per symbol, but methods from every header.
-                if (node.kind is SyntaxKind.Class &&
-                    node.declared_symbol.get_parent()!.declaration.get_first() == node) {
-                    ir_declare_body(program, node)?
-                }
-                for part in node.children() {
-                    if (part.kind is SyntaxKind.Function || (part.kind is SyntaxKind.Field &&
-                        part.declared_symbol.get_parent()!.function_scope.get_child() != null)) {
-                        ir_declare_body(program, part)?
-                    }
-                }
+            } else if ((node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct) &&
+                (node.declared_symbol.get_parent()!.kind is SymbolKind.Class ||
+                 node.declared_symbol.get_parent()!.kind is SymbolKind.Struct)) {
+                ir_declare_members(program, node)?
             }
         }
     }
@@ -65,6 +72,10 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
         let concrete = instance.declaration.get_child()!
         if concrete.kind is SymbolKind.Function {
             ir_declare_body(program, concrete.declaration.get_first()!)?
+        } else if concrete.kind is SymbolKind.Class || concrete.kind is SymbolKind.Struct {
+            for root in concrete.declaration() {
+                ir_declare_members(program, root)?
+            }
         }
     }
     return Result<unit>.Ok(())

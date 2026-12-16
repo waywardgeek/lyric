@@ -33,7 +33,7 @@ Start with explicit applications:
 ```lyric
 struct Box<T> { value:T }
 
-func read(value:const ref Box<i32>)->i32 {
+func read(const value:Box<i32>)->i32 {
     return value.value
 }
 
@@ -77,13 +77,17 @@ An array descriptor gives `Tree<i32>` finite inline size. An inline `Loop<i32>` 
 
 Wait until outermost nominal discovery finishes before validating the layouts it completed. Checking a partly populated recursive declaration can mistake missing fields for a finite layout. Checking only the returned outer type is insufficient too: `Holder<T>` with an array of an invalid `Loop<T>` has a finite descriptor, but the element type is still invalid.
 
-The demonstrated implementation checks completed canonical types at this boundary and retains the existing early and final layout checks. That traversal is a straightforward completeness measure, not a claim of optimal performance. Do not remove coverage merely because the returned outer type is finite.
+In `src/semantics/generics.ly`, start `semantic_expand_nominals` at the new instance, not the head of the inventory. During that walk, a new request publishes its identity and leaves member admission to the same walk. Read the successor **after** admitting members: even the former tail can now have a successor.
+
+Track the active walk on the analysis. Save its result, clear `expanding_nominals`, then propagate any error. The enclosing specialization determines discovery depth, not whether a walk is active. We confused these two facts: when `Factory<T>.read` first constructed `Inner<T>` and immediately called `get`, the initializer reported an unknown field. The method inherited `T` but the walk that populated `Factory` had already finished. It needed a fresh walk before it could use `Inner`.
+
+The original C# checks completed layouts at the outer discovery boundary. Edition 2 separates member availability from the storage proof. Retain the early layout pass; after body discovery `semantic_instance_layouts` checks the entire instance list together before IR. Share completed marks across inline dependencies in that pass and clear them even on a class storage error. Do not assume a finite layout in an earlier traversal: follow distinct types, not unbounded paths.
 
 ## 3. Complete members through the existing checking phases
 
 An unbound template cannot yet have concrete field types. Keep it lookup-visible, validate its generic header, and defer concrete member admission until bindings exist. Use one ordinary struct-member admission operation and one ordinary class-member admission operation for both nongeneric declarations and their specializations.
 
-Initial member admission must tolerate discovery. For example, an ordinary class field of type `Box<i32>?` can create a generic class specialization while the initial class pass is running. Iterate a snapshot of the initial declarations, not the live list that specialization extends. The specialization completes its own members immediately; do not admit them again through the initial pass. Later storage validation still includes every completed concrete class. This distinction avoids both an invalidated collection traversal and duplicate member admission. The snapshot holds nonowning references to live declarations during append-only discovery. If admission fails and cleanup retires declarations, stop that traversal before cleanup; do not resume through saved handles or inspect a destroyed declaration.
+An ordinary field of type `Box<i32>?` can create an instance during initial member admission. In C# a snapshot protected the initial traversal. Here the parsed file roots already form a stable inventory: specializations append to `analysis.instances`, never to the files. Skip unbound templates in the concrete passes. Do not skip unused ordinary classes.
 
 A field-only implementation is not enough:
 
@@ -137,7 +141,7 @@ Register concrete class destruction functions and concrete member callables from
 
 The C emitter must discover concrete class records from those same semantic identities. It should not invent a second specialization or derive a type from an emitted name. These are discovery changes; object layout, reference counting, and destruction continue to use their existing algorithms.
 
-Retirement uses the established specialization lifecycle: retire dependent IR, destroy the concrete declaration, destroy owned scopes and copied syntax, detach binding occurrences, and remove template and analysis memberships. The concrete class declaration must detach from every contributed syntax root before those roots are destroyed. Shared canonical argument types are dependencies, not children to cascade-delete.
+Retire dependent IR first. Follow the actual ownership path: the specialization owns its private scope, which owns the concrete symbol. The direct declaration link is for navigation. Each declaration membership retains a counted `SyntaxNode`; temporary storage for extra roots can go away after attachment. Walk originals and copies together during admission: the original file supplies the bytes for the copied offsets, while the concrete scope supplies `T`. Record each member’s own source, not just the primary file. Register methods from every contribution but destruction only once per class. Generated teardown detaches memberships and releases counted roots. Do not hand-code a second teardown or destroy shared canonical arguments.
 
 Execution tests establish observable cleanup, not every in-memory backlink. Inspect and test the relationship operations separately; successful generated C is not a substitute for lifecycle review.
 
@@ -151,9 +155,23 @@ The focused storage fixture changes a struct's array through an alias, observes 
 
 Implement explicit struct and class specialization through the existing model, then complete member discovery, layout validation, storage checks, lowering, and cleanup as described above. Keep the earlier generic function and enum behavior intact. Do not require a particular private helper name or source-file split.
 
-From the repository root, with Python 3, a supported C compiler, and an already-built .NET 10 candidate, run:
+From `edition-2`, set `O0` and `O2` to absolute paths to the two native compiler executables with their adjacent libraries. Run serially with Python 3 and a C11 compiler:
 
-**Historical Edition 1 invocation recipes.** The following commands and walkthrough use the original C# candidate. At chapter entry, align their invocation with the accepted Lyric predecessor while preserving the published checks, comparisons, and retained obligations. They are not evidence of an Edition 2 run.
+```sh
+set -eu
+for compiler in "$O0" "$O2"; do
+    for driver in ch29/nominal_generics ch11/generics ch10/structs \
+                  ch10/struct_values ch13/object_fields_migration; do
+        python3 "graders/$driver.py" "$compiler"
+    done
+done
+```
+
+Require 31, 27, 20, 76 and 29 cases respectively (183 per compiler), plus the cumulative native regressions. Client C optimization is separate from the compiler build. Inspect refusal locations: the predecessor gave `LYC306` at the generic header, not at `return box` on line two. The shared harness accepted that code at either location. Only the latter demonstrates the borrow rule.
+
+### Historical Edition 1 inventory
+
+These repository-root commands describe the original .NET candidate, not native execution evidence.
 
 ```sh
 DOTNET=/absolute/path/to/dotnet
@@ -210,15 +228,12 @@ The four retained groups currently contain 23, 114, 112, and 39 grader invocatio
 
 ## Take it for a Spin
 
-This historical Edition 1 walkthrough needs no credentials, network access, or installation. Its candidate invocation remains to be migrated at chapter entry.
-Run from the repository root with a built Release candidate, a native C compiler,
-and `DOTNET` set to your SDK executable. It creates and removes one temporary
-directory.
+Set `COMPILER` to the absolute path of a native candidate. This script needs a C compiler and removes its temporary directory on exit.
 
 ```sh
 set -eu
-DOTNET=/absolute/path/to/dotnet
-COMPILER="$PWD/compiler/bin/Release/net10.0/Lyric.dll"
+: "${COMPILER:?Set COMPILER to the native executable}"
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cat > "$work/main.ly" <<'LYRIC'
@@ -240,9 +255,10 @@ func main() {
     let result=make()
     let cell=Cell<i32>(13)
     println(f"{result.value[0]};{result.value[1]};{cell.get()}")
+    cell.destroy()
 }
 LYRIC
-"$DOTNET" "$COMPILER" "$work/main.ly" -o "$work/demo"
+"$COMPILER" "$work/main.ly" -o "$work/demo"
 "$work/demo" > "$work/actual" 2> "$work/stderr"
 printf '8;1;1;2;13\n' > "$work/expected"
 cmp "$work/expected" "$work/actual"

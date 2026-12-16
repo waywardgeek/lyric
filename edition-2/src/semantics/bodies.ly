@@ -1286,6 +1286,28 @@ func semantic_finish_types(analysis: SemanticAnalysis, completed: bool) -> Resul
     return Result<unit>.Ok(())
 }
 
+// Late methods may not yet have been called. Complete their signatures too.
+func semantic_member_bodies(analysis: SemanticAnalysis, declaration: SyntaxNode) -> Result<unit> {
+    for member in declaration.children() {
+        if member.kind is SyntaxKind.Function {
+            let method = member.declared_symbol.get_parent()!
+            let source = method.declaring_source.get_parent()!
+            semantic_signature(analysis, source, member)?
+            semantic_function_body(analysis, source, member)?
+        } else if member.kind is SyntaxKind.Field {
+            let field = member.declared_symbol.get_parent()!
+            let source = field.declaring_source.get_parent()!
+            let scope = field.function_scope.get_child()
+            if scope != null {
+                let expression: SyntaxNode = semantic_body(field)!
+                let value = semantic_expression(analysis, source, scope!, expression, field.semantic_type)?
+                semantic_require_type(analysis, source, expression, field.semantic_type!, value.semantic_type)?
+            }
+        }
+    }
+    return Result<unit>.Ok(())
+}
+
 func semantic_check(analysis: SemanticAnalysis, executable: bool) -> Result<unit> {
     let checked = semantic_check_sources(analysis, executable)
     let errors = semantic_finish_errors(analysis, checked is Ok)
@@ -1344,20 +1366,9 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
     while current_source != null {
         let source = current_source!
         for declaration in source.syntax_root.get_child()!.children() {
-            if declaration.kind is SyntaxKind.Class || declaration.kind is SyntaxKind.Struct {
-                for member in declaration.children() {
-                    if member.kind is SyntaxKind.Function {
-                        semantic_function_body(analysis, source, member)?
-                    } else if member.kind is SyntaxKind.Field {
-                        let field = member.declared_symbol.get_parent()!
-                        let scope = field.function_scope.get_child()
-                        if scope != null {
-                            let expression: SyntaxNode = semantic_body(field)!
-                            let value = semantic_expression(analysis, source, scope!, expression, field.semantic_type)?
-                            semantic_require_type(analysis, source, expression, field.semantic_type!, value.semantic_type)?
-                        }
-                    }
-                }
+            if ((declaration.kind is SyntaxKind.Class || declaration.kind is SyntaxKind.Struct) &&
+                semantic_nominal_parameters(declaration) == null) {
+                semantic_member_bodies(analysis, declaration)?
             } else if (declaration.declared_symbol.get_parent() != null &&
                 declaration.declared_symbol.get_parent()!.kind is SymbolKind.Function) {
                 semantic_function_body(analysis, source, declaration)?
@@ -1385,6 +1396,10 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
         let concrete = instance.declaration.get_child()!
         if concrete.kind is SymbolKind.Function {
             semantic_function_body(analysis, concrete.declaring_source.get_parent()!, concrete.declaration.get_first()!)?
+        } else if concrete.kind is SymbolKind.Class || concrete.kind is SymbolKind.Struct {
+            for root in concrete.declaration() {
+                semantic_member_bodies(analysis, root)?
+            }
         }
         pending = instance.discovery.get_next()
     }

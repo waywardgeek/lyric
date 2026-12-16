@@ -17,7 +17,13 @@ func semantic_error(analysis: SemanticAnalysis, source: SourceFile,
 
 func semantic_unique(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, name: Sym) -> Result<unit> {
-    if (scope_lookup_at(null, scope, name, node.span.start.offset) != null ||
+    // Member declarations compete with siblings, not the package's class name.
+    let previous = if scope.class_owner.get_parent() != null {
+        scope.symbols.get(name)
+    } else {
+        scope_lookup_at(null, scope, name, node.span.start.offset)
+    }
+    if (previous != null ||
         semantic_standard(analysis, source, name) != null) {
         let spelling = name.get_name()
         return Result<unit>.Err(semantic_error(analysis, source, semantic_position(source, node),
@@ -104,7 +110,7 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
             return Result<SemanticType>.Err(semantic_error(analysis, source, base.span.start,
                 301u32, "Unknown generic type."))
         }
-        if !(template!.kind is SymbolKind.EnumTemplate) {
+        if !semantic_nominal_template(template!.kind) {
             return Result<SemanticType>.Err(semantic_error(analysis, source, base.span.start,
                 303u32, "This type does not accept generic arguments."))
         }
@@ -115,9 +121,9 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
         let name = semantic_name(source, node)
         let symbol = semantic_type_symbol(analysis, source, scope, node)
         if symbol != null {
-            if symbol!.kind is SymbolKind.EnumTemplate {
+            if semantic_nominal_template(symbol!.kind) {
                 return Result<SemanticType>.Err(semantic_error(analysis, source, node.span.start,
-                    303u32, "Generic enum requires type arguments."))
+                    303u32, "Generic type requires type arguments."))
             }
             if (symbol!.kind is SymbolKind.Type || symbol!.kind is SymbolKind.Class ||
                 symbol!.kind is SymbolKind.Struct || symbol!.kind is SymbolKind.Enum) {
@@ -721,6 +727,9 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
     }
     // Input annotations see type binders, never earlier value parameters.
     var inputs = global
+    if class_owner != null && class_owner!.specialization.get_parent() != null {
+        inputs = class_owner!.member_scope.get_child()!
+    }
     if contributor != null {
         inputs = function.application.get_parent()!.aliases.get_child()!
     }
@@ -907,7 +916,11 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode, var borrowed_field: SemanticSymbol?) -> Result<unit> {
     let symbol = declaration.declared_symbol.get_parent()!
     let members = symbol.member_scope.get_child()!
-    let global = semantic_package_scope(source)
+    let global = if symbol.specialization.get_parent() == null {
+        semantic_package_scope(source)
+    } else {
+        members
+    }
     let table = analysis.compilation.get_parent()!.types.get_parent()!
     var current: SyntaxNode? = declaration.children.get_first()
     while current != null {
@@ -1026,6 +1039,22 @@ func semantic_declare_variant(analysis: SemanticAnalysis, source: SourceFile,
     return Result<unit>.Ok(())
 }
 
+// Check the header once, even when no application requests the type.
+func semantic_nominal_header(analysis: SemanticAnalysis, source: SourceFile,
+    members: SemanticScope, node: SyntaxNode) -> Result<unit> {
+    let global = semantic_package_scope(source)
+    for binder in node.children() {
+        if binder.children.get_count() != 0 {
+            return Result<unit>.Err(semantic_unsupported(analysis, source, binder))
+        }
+        let key = semantic_name(source, binder)
+        semantic_unique(analysis, source, global, binder, key)?
+        semantic_unique(analysis, source, members, binder, key)?
+        let binding = SemanticSymbol(members, binder, key, SymbolKind.Type, null, false)
+    }
+    return Result<unit>.Ok(())
+}
+
 // Resolve payload types in globals after all nominal shells have been installed.
 func semantic_enum_members(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode) -> Result<unit> {
@@ -1041,15 +1070,7 @@ func semantic_enum_members(analysis: SemanticAnalysis, source: SourceFile,
         // Validate even unused headers. Type names share the variant namespace,
         // but unlike variants must not shadow a visible type or function.
         if node.kind is SyntaxKind.TypeParameters {
-            for binder in node.children() {
-                if binder.children.get_count() != 0 {
-                    return Result<unit>.Err(semantic_unsupported(analysis, source, binder))
-                }
-                let key = semantic_name(source, binder)
-                semantic_unique(analysis, source, global, binder, key)?
-                semantic_unique(analysis, source, members, binder, key)?
-                let binding = SemanticSymbol(members, binder, key, SymbolKind.Type, null, false)
-            }
+            semantic_nominal_header(analysis, source, members, node)?
         } else if node.kind is SyntaxKind.Variant {
             has_variant = true
             semantic_declare_variant(analysis, source, owner, members, inputs, node)?
@@ -1137,6 +1158,31 @@ func semantic_finite(analysis: SemanticAnalysis, root: SemanticType,
     return true
 }
 
+// Check all contributions once, using the declaring file of the actual field.
+func semantic_class_storage(analysis: SemanticAnalysis, owner: SemanticSymbol) -> Result<unit> {
+    let members = owner.member_scope.get_child()!
+    var index = 0u64
+    while index < members.fields.get_length() {
+        let member = members.fields.get_at(index)
+        index += 1u64
+        let file = member.declaring_source.get_parent()!
+        let field = member.declaration.get_first()!
+        let leaf = semantic_array_leaf(member.semantic_type!)
+        let record = leaf.kind is Tuple || leaf.kind is Struct || leaf.kind is Enum
+        if semantic_ordinary_handle(leaf, null) && !semantic_managed_handle(member) {
+            return Result<unit>.Err(semantic_error(analysis, file,
+                field.span.start, 304u32, "Unmanaged ordinary handles cannot be stored in fields."))
+        }
+        let handle = (member.semantic_type == leaf && (leaf.kind is Class || leaf.kind is Nullable))
+        if (!record && !handle && !(leaf.kind is Bool) &&
+                !(leaf.kind is NativePointer) && !semantic_numeric_scalar(leaf.kind)) {
+            return Result<unit>.Err(semantic_error(analysis, file,
+                field.span.start, 306u32, "Unsupported semantic construct: Field."))
+        }
+    }
+    return Result<unit>.Ok(())
+}
+
 func semantic_layouts(analysis: SemanticAnalysis) -> Result<unit> {
     let result = semantic_check_layouts(analysis)
     semantic_clear_layout(analysis)
@@ -1155,29 +1201,14 @@ func semantic_check_layouts(analysis: SemanticAnalysis) -> Result<unit> {
             let node: SyntaxNode = declaration!
             declaration = node.parent.get_next()
             // Only now are all forward-declared record fields available.
-            if node.kind is SyntaxKind.Class {
-                let members = node.declared_symbol.get_parent()!.member_scope.get_child()!
-                var index = 0u64
-                while index < members.fields.get_length() {
-                    let member = members.fields.get_at(index)
-                    index += 1u64
-                    let field = member.declaration.get_first()!
-                    let leaf = semantic_array_leaf(member.semantic_type!)
-                    let record = leaf.kind is Tuple || leaf.kind is Struct || leaf.kind is Enum
-                    if semantic_ordinary_handle(leaf, null) && !semantic_managed_handle(member) {
-                        return Result<unit>.Err(semantic_error(analysis, file,
-                            field.span.start, 304u32, "Unmanaged ordinary handles cannot be stored in fields."))
-                    }
-                    let handle = (member.semantic_type == leaf && (leaf.kind is Class || leaf.kind is Nullable))
-                    if (!record && !handle && !(leaf.kind is Bool) &&
-                            !(leaf.kind is NativePointer) && !semantic_numeric_scalar(leaf.kind)) {
-                        return Result<unit>.Err(semantic_error(analysis, file,
-                            field.span.start, 306u32, "Unsupported semantic construct: Field."))
-                    }
+            if node.kind is SyntaxKind.Class && node.declared_symbol.get_parent()!.kind is SymbolKind.Class {
+                let owner = node.declared_symbol.get_parent()!
+                if owner.declaration.get_first() == node {
+                    semantic_class_storage(analysis, owner)?
                 }
             } else if node.kind is SyntaxKind.Struct || node.kind is SyntaxKind.Enum {
                 let symbol: SemanticSymbol = node.declared_symbol.get_parent()!
-                if !(symbol.kind is SymbolKind.EnumTemplate) {
+                if symbol.kind is SymbolKind.Struct || symbol.kind is SymbolKind.Enum {
                     if !semantic_finite(analysis, symbol.semantic_type!, work, unused, false) {
                         let message = if node.kind is SyntaxKind.Enum {
                             "Enum has infinite inline layout."
@@ -1205,6 +1236,13 @@ func semantic_check_layouts(analysis: SemanticAnalysis) -> Result<unit> {
 // Signatures and bodies can discover instances after the original layout pass.
 // Check them together so common inline dependencies are visited only once.
 func semantic_instance_layouts(analysis: SemanticAnalysis) -> Result<unit> {
+    // Even a class storage error must release marks left by earlier records.
+    let result = semantic_check_instance_layouts(analysis)
+    semantic_clear_layout(analysis)
+    return result
+}
+
+func semantic_check_instance_layouts(analysis: SemanticAnalysis) -> Result<unit> {
     var work: [LayoutStep] = []
     var unused: [SemanticType] = []
     var pending = analysis.instances.get_first()
@@ -1212,22 +1250,25 @@ func semantic_instance_layouts(analysis: SemanticAnalysis) -> Result<unit> {
         let instance = pending!
         pending = instance.discovery.get_next()
         let concrete = instance.declaration.get_child()!
-        if concrete.kind is SymbolKind.Enum {
+        if concrete.kind is SymbolKind.Class {
+            semantic_class_storage(analysis, concrete)?
+        } else if concrete.kind is SymbolKind.Enum || concrete.kind is SymbolKind.Struct {
             let source = concrete.declaring_source.get_parent()!
             let root = concrete.declaration.get_first()!
             if !semantic_finite(analysis, concrete.semantic_type!, work, unused, false) {
-                semantic_clear_layout(analysis)
-                return Result<unit>.Err(semantic_error(analysis, source, root.span.start,
-                    341u32, "Enum has infinite inline layout."))
+                let message = if concrete.kind is SymbolKind.Struct {
+                    "Struct has infinite inline layout."
+                } else {
+                    "Enum has infinite inline layout."
+                }
+                return Result<unit>.Err(semantic_error(analysis, source, root.span.start, 341u32, message))
             }
-            if semantic_ordinary_handle(concrete.semantic_type!, null) {
-                semantic_clear_layout(analysis)
+            if concrete.kind is SymbolKind.Enum && semantic_ordinary_handle(concrete.semantic_type!, null) {
                 return Result<unit>.Err(semantic_error(analysis, source, root.span.start,
                     306u32, "Ordinary handles cannot be stored in enum payloads."))
             }
         }
     }
-    semantic_clear_layout(analysis)
     return Result<unit>.Ok(())
 }
 
@@ -1301,10 +1342,12 @@ func semantic_declare_shell(analysis: SemanticAnalysis, file: SourceFile,
             header!.kind is SyntaxKind.Modifier && semantic_text(file, header!, "value"))
         if node.kind is SyntaxKind.Class {
             let previous = global.symbols.get(name)
-            if previous != null && previous!.kind is SymbolKind.Class {
+            if previous != null && (previous!.kind is SymbolKind.Class ||
+                previous!.kind is SymbolKind.ClassTemplate) {
                 // Only a current top-level header in this package can contribute.
                 // Refuse before publishing either endpoint or collecting members.
-                if (previous!.counted_class != counted || node.declared_symbol.get_parent() != null ||
+                if (previous!.counted_class != counted || !semantic_same_parameters(previous!, file, node) ||
+                    node.declared_symbol.get_parent() != null ||
                     global.analysis.get_parent() != analysis || file.sources.get_parent() == null ||
                     file.sources.get_parent() != analysis.compilation.get_parent() ||
                     global.logical_package.get_parent() == null ||
@@ -1318,9 +1361,16 @@ func semantic_declare_shell(analysis: SemanticAnalysis, file: SourceFile,
             }
         }
         semantic_unique(analysis, file, global, node, name)?
-        if (node.kind is SyntaxKind.Enum && header != null &&
-            header!.kind is SyntaxKind.TypeParameters) {
-            let template = SemanticSymbol(global, node, name, SymbolKind.EnumTemplate, null, false)
+        if semantic_nominal_parameters(node) != null {
+            let template_kind = if node.kind is SyntaxKind.Struct {
+                SymbolKind.StructTemplate
+            } else if node.kind is SyntaxKind.Class {
+                SymbolKind.ClassTemplate
+            } else {
+                SymbolKind.EnumTemplate
+            }
+            let template = SemanticSymbol(global, node, name, template_kind, null, false)
+            template.counted_class = counted
             file.body_owners.prepend(template)
             let namespace = SemanticScope(analysis, null, template)
             return Result<unit>.Ok(())
@@ -1647,7 +1697,13 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
         let file = source!
         for node in file.syntax_root.get_child()!.children() {
             if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
-                semantic_members(analysis, file, node, borrowed_field)?
+                let parameters = semantic_nominal_parameters(node)
+                let owner = node.declared_symbol.get_parent()!
+                if parameters == null {
+                    semantic_members(analysis, file, node, borrowed_field)?
+                } else if owner.declaration.get_first() == node {
+                    semantic_nominal_header(analysis, file, owner.member_scope.get_child()!, parameters!)?
+                }
             } else if node.kind is SyntaxKind.Enum {
                 semantic_enum_members(analysis, file, node)?
             } else if node.kind is SyntaxKind.Interface {
@@ -1703,7 +1759,8 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                     return Result<unit>.Err(semantic_error(analysis, file, node.span.start,
                         306u32, "This static initializer type is not implemented."))
                 }
-            } else if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
+            } else if ((node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct) &&
+                semantic_nominal_parameters(node) == null) {
                 for part in node.children() {
                     if part.kind is SyntaxKind.Function {
                         semantic_signature(analysis, file, part)?

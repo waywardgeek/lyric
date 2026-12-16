@@ -303,11 +303,13 @@ func ir_live_nominal(leaf: SemanticType, function: IrFunction) -> Result<unit> {
         }
         if !ir_package_scope(analysis, symbol!) {
             let instance = symbol!.specialization.get_parent()
-            if (!(leaf.kind is Enum) || instance == null || instance!.discovery.get_parent() != analysis ||
+            if (instance == null || instance!.discovery.get_parent() != analysis ||
                 symbol!.scope.get_parent()!.instance.get_parent() != instance ||
-                instance!.template.get_parent() == null || !(instance!.template.get_parent()!.kind is EnumTemplate) ||
+                instance!.template.get_parent() == null ||
+                (leaf.kind is Struct && !(instance!.template.get_parent()!.kind is StructTemplate)) ||
+                (leaf.kind is Enum && !(instance!.template.get_parent()!.kind is EnumTemplate)) ||
                 !ir_package_scope(analysis, instance!.template.get_parent()!)) {
-                return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR specialized enum"))
+                return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR specialized nominal type"))
             }
         }
     }

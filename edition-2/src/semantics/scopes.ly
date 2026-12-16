@@ -3,6 +3,7 @@ import "common"
 
 func SemanticAnalysis.SemanticAnalysis(self, compilation: Compilation) {
     self.unevaluated = false
+    self.expanding_nominals = false
     self.next_loop_write = 0u64
     self.diagnostic = ParseResult {
         code: 0u32,
@@ -72,6 +73,7 @@ func SemanticScope.SemanticScope(self, analysis: SemanticAnalysis, parent: Seman
         // Nominal declarations and enum variants own qualified namespaces;
         // callable and initializer owners instead own execution scopes.
         if (symbol.kind is SymbolKind.Class || symbol.kind is SymbolKind.Struct ||
+            symbol.kind is SymbolKind.ClassTemplate || symbol.kind is SymbolKind.StructTemplate ||
             symbol.kind is SymbolKind.Enum || symbol.kind is SymbolKind.EnumTemplate ||
             symbol.kind is SymbolKind.Variant ||
             symbol.kind is SymbolKind.Participant || symbol.kind is SymbolKind.Namespace) {
@@ -171,7 +173,8 @@ func scope_lookup_at(source: SourceFile?, scope: SemanticScope, name: Sym, offse
         let found = current!.symbols.get(name)
         if found != null {
             let symbol = found!
-            var visible = true
+            // Methods inherit type arguments, not implicit field or method names.
+            var visible = current!.class_owner.get_parent() == null || symbol.kind is SymbolKind.Type
             if symbol.kind is SymbolKind.Local {
                 // A destructured leaf identifies the symbol, but visibility
                 // starts only after the whole initializer, just as for a name.

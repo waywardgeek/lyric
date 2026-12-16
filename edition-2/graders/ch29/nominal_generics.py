@@ -132,7 +132,7 @@ func main() {
 }
 ''', b'ok'),
     ('generic-struct-reused-identity', '''struct Box<T> { value:T }
-func read(value:const ref Box<i32>)->i32 { return value.value }
+func read(const value:Box<i32>)->i32 { return value.value }
 func main() {
     let first=Box<i32> { value:3 }
     let second=Box<i32> { value:9 }
@@ -208,7 +208,7 @@ func main() { let value=Box { value:7 } }
 func main() { let value=Box<i32,bool> { value:7 } }
 ''', 'LYC303'),
     ('generic-struct-inline-cycle', '''struct Loop<T> { next:Loop<T> }
-func inspect(value:const ref Loop<i32>) { }
+func inspect(const value:Loop<i32>) { }
 func main() { }
 ''', 'LYC341'),
     ('generic-struct-body-inline-cycle', '''struct Loop<T> { next:Loop<T> }
