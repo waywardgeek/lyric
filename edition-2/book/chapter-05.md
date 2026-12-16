@@ -173,9 +173,9 @@ Implement the Chapter 4 standard declaration `assert(condition: bool) -> unit`. 
 
 On true, the helper returns the ordinary unit value without output. On false, report `LYR010: assertion failed` at the call site, print the active Lyric call trace in the same format as overflow, then exit 1. Constant false is still a runtime failure. Diagnostic delivery is best-effort; fatal failure does not unwind or promise cleanup. There is no custom-message parameter in this increment.
 
-Do not use C's `assert` macro: `NDEBUG` can erase it. Lyric assertions remain active in optimized safe builds. In unsafe mode, omit the assertion and its condition evaluation, including condition side effects. Still type-check the condition: unsafe changes runtime checking, not semantic validity. This is the established Chapter 28 rule, taught here at its first emission point. Output-failure checks remain in both modes.
+Do not use C's `assert` macro: `NDEBUG` can erase it. Lyric assertions remain active in optimized safe builds. In unsafe mode, evaluate the condition exactly once and produce unit even on false. A call that prints while computing the condition must still print once. Still type-check the condition: unsafe changes runtime checking, not semantic validity. This is the established Chapter 28 rule, taught here at its first emission point. Output-failure checks remain in both modes.
 
-For example, `assert(true); print("ok")` must succeed. `assert(false); print("unreachable")` must fail without printing the later text. A helper that prints once and returns true lets a grader establish exactly-once evaluation. Later chapters can express richer expectations directly, such as `assert(capacity(a) == 0u64)`. Graders must still check exit status, streams, and the intended diagnostic: a crash is not an assertion failure.
+For example, `assert(true); print("ok")` must succeed. In safe mode, `assert(false); print("unreachable")` must fail without printing the later text. A helper that prints once and returns true lets a grader establish exactly-once evaluation. Later chapters can express richer expectations directly, such as `assert(capacity(a) == 0u64)`. Graders must still check exit status, streams, and the intended diagnostic: a crash is not an assertion failure.
 
 ## Exercises and completion
 

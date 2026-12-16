@@ -342,7 +342,8 @@ def run(command):
 
 def main(cases=CASES, negative_cases=NEGATIVE_CASES, label="tuple",
          runtime_cases=(), emission_options=(),
-         runtime_diagnostic=b'LYR011: array element has no default value'):
+         runtime_diagnostic=b'LYR011: array element has no default value',
+         inspect_growth=False):
     compiler = sys.argv[1:]
     if not compiler:
         raise SystemExit('usage: tuples.py COMPILER [ARG ...]')
@@ -363,6 +364,14 @@ def main(cases=CASES, negative_cases=NEGATIVE_CASES, label="tuple",
                     command = shlex.split(os.environ.get('CC', 'clang'))
                     built = run(command + ['-std=c11', optimization, str(c_source), '-o', str(executable)])
                     assert built.returncode == 0, built.stderr.decode(errors='replace')
+                    if expected is None and inspect_growth:
+                        # An unsafe client must not grow a nondefaultable element.
+                        assert '--unsafe' in emission_options
+                        active = run(command + ['-std=c11', optimization, '-E', str(c_source)])
+                        assert active.returncode == 0 and active.stdout, active.stderr
+                        assert b'LYR011' not in active.stdout, identifier
+                        print('INSPECT', identifier, optimization)
+                        continue
                     result = run([str(executable)])
                     if expected is None:
                         # Runtime rejection is a precise result, not any nonzero exit.
@@ -394,7 +403,10 @@ def main(cases=CASES, negative_cases=NEGATIVE_CASES, label="tuple",
             except (AssertionError, subprocess.TimeoutExpired) as error:
                 print('FAIL', identifier, str(error))
     total = len(cases) + len(runtime_cases)
-    print(f'{passed}/{total} {label} execution cases passed')
+    if inspect_growth:
+        print(f'{passed}/{total} {label} cases passed (INSPECT marks builds not run)')
+    else:
+        print(f'{passed}/{total} {label} execution cases passed')
     print(f'{negative_passed}/{len(negative_cases)} {label} rejection cases passed')
     return 0 if passed == total and negative_passed == len(negative_cases) else 1
 

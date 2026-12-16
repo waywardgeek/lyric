@@ -52,11 +52,12 @@ is not debug mode; optimized programs omit it unless `--debug` is requested.
 Optimized unsafe debug programs intentionally pay for requested diagnostics.
 Immediate failure locations remain even when the manual stack is absent.
 
-Use one parsed integer, passed through the existing `EmitC`/`EmitIrC` declarations
-in Common and their implementations. Do not add another persistent mode owner.
-The native driver's early admission filter and its shared option parser must both
-accept the flags. Preserve paired buffered C/header publication and staged native
-executable publication: a failed compilation must not publish half an output.
+Keep one integer on `Compilation`. The native Lyric driver parses options once:
+use a negative local until the first level, so even a second explicit zero
+is a duplicate. Accept only an ASCII digit from 0 through 3 after `-O`, for
+native builds or `--emit-c`, not checking or standalone header output. Resolve
+the default before dispatch. Pack the chosen option as one NUL-terminated
+argument for `cc`. Keep C/header and executable publication unchanged.
 
 In emission, gate frame declarations, frame walkers, function entry registration,
 and return restoration consistently. Do not alter cleanup scheduling to remove
@@ -73,12 +74,12 @@ default value. Such growth remains invalid; static initialization rules remain.
 Invalid unsafe operations may inherit C undefined or implementation-defined
 behavior. They are not programs whose safe diagnostics we promise to preserve.
 
-An assertion is special: unsafe erases its entire condition evaluation. Recognize
-the resolved assertion builtin in function lowering before scheduling receiver or
-argument work on the expression work stack. Return the existing unit continuation
-immediately. Semantic checking still runs first, so malformed assertion arguments
-are statically rejected. Removing only the emitted assertion call would wrongly
-retain its argument effects.
+Lower the assertion argument like any other argument. Its effects, including
+printing or changing a caller's slot, must occur exactly once in both modes.
+In safe mode call the checking helper. In unsafe mode substitute unit at the
+call **after** evaluating the argument into its own temporary. Discarding an
+unevaluated C expression instead would lose effects. Edition 1 skipped the
+condition; do not reproduce that shortcut.
 
 Other checks can be omitted at their existing emission boundaries, but do not
 gate allocation integrity on the emitted safe-check constant. Shared array
@@ -161,9 +162,10 @@ facts even when `len` itself is inexpensive.
 
 ## 5. Make unsafe tests actually observe results
 
-Tests that put all meaningful work inside `assert` become vacuous under unsafe.
-Use explicit mismatch output and exact expected stdout to observe valid results in
-both modes. Keep tests of assertion erasure as assertions: their purpose differs.
+An unsafe assertion still computes its argument but cannot report a mismatch.
+Use explicit mismatch output and exact expected stdout in both modes. Test
+argument effects separately from failure reporting.
+
 Also remove invalid unsafe executions that expect a deliberately omitted guard.
 Keep the corresponding safe failure and inspect unsafe generated code instead.
 Never replace an intended diagnostic with “any nonzero exit,” which could accept
@@ -183,13 +185,43 @@ review.
 
 ## 6. Build and run the focused checks
 
-These are historical Edition 1 commands; publish the reconciled Lyric invocation
-at chapter entry without dropping the existing checks. In this original recipe,
-set DOTNET to your installed SDK executable. These commands assume dependencies
-were restored during prerequisite setup. They build one configuration and finish
-all its consumers before building the other. Graders remove their temporary files.
-Every command must exit zero; read each reported count, not merely the shell's last
-status. Keep `set -e` so a failed setup cannot be masked by a later success.
+Run from `edition-2` with `COMPILER` the absolute path to one native build
+beside its deployed `stdlib`. Repeat with a fresh directory for the other build.
+The historical `--dotnet` argument takes a launcher; `/usr/bin/env` executes the
+candidate directly. Finish each serial run before changing any inputs.
+
+```sh
+set -eu
+: "${COMPILER:?Set COMPILER to the native executable}"
+export PYTHONDONTWRITEBYTECODE=1
+# Run safe failures. Inspect active C instead of executing invalid unsafe growth.
+python3 graders/ch09/layout.py --chapter-28 "$COMPILER"
+python3 graders/ch10/array_defaults.py --chapter-28 "$COMPILER"
+for g in precondition_guards allocation_guards; do
+    python3 "graders/ch27/$g.py" "$COMPILER"
+done
+for g in wide_multiply optimization byte_resize; do
+    python3 "graders/ch27/$g.py" --dotnet /usr/bin/env --compiler "$COMPILER"
+done
+work=$(mktemp -d)
+python3 graders/ch27/stage_ryu.py "$work/port"
+python3 "$work/port/graders/run_all.py" --candidate "$work/port/src" \
+    --compiler "$COMPILER" --dotnet /usr/bin/env --receipts "$work/results"
+```
+
+Inspect all 53 results (table bounds once, thirteen suites in four modes),
+including allocation logs, exit files and unchanged input hashes. Keep the
+receipts. This checks numerical behavior, not the Chapter 29 speed target.
+
+Stage a copy, never edit the supplied library. Use `var` for caller output
+slots and unmarked arguments. Borrow table rows with ordinary bindings.
+A byte binding would snapshot the byte: write directly to the indexed slot
+while the cursor is unchanged. Pin the writer before rewriting those stores.
+The native loader scans flat library files. Stage prefixed files there;
+their package declarations, not their filenames, identify `std.ryu`.
+An alias alone cannot load a missing package.
+
+### Historical Edition 1 recipe (repository root, not the native commands)
 
 ```sh
 set -eu
@@ -251,16 +283,16 @@ and its acceptance boundary are summarized in Section 9.
 
 ## 7. Practical walkthrough
 
-This historical Edition 1 walkthrough follows the Release build above. Adapt its
-invocation at chapter entry for the Lyric candidate. The script compiles a valid full-width product
-through the native driver in default safe mode and optimized unsafe mode. Checks
-are outside assertions so both executions must do the arithmetic. The expected
+Set `COMPILER` to the absolute path of the finished native Lyric compiler.
+Compile a full-width product in default safe mode and optimized unsafe mode.
+Explicit comparisons make wrong answers observable in both modes.
+
+The expected
 product of two maximum words has low word 1 and high word `2^64-2`.
 
 ```sh
 set -eu
-: "${DOTNET:?Set DOTNET to the installed .NET 10 dotnet executable}"
-DLL="$PWD/compiler/bin/Release/net10.0/Lyric.dll"
+: "${COMPILER:?Set COMPILER to the native executable}"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 cat > "$WORK/main.ly" <<'LYRIC'
@@ -272,11 +304,11 @@ func main() {
 }
 LYRIC
 printf 'wide ok\n' > "$WORK/expected"
-"$DOTNET" "$DLL" "$WORK/main.ly" -o "$WORK/safe"
+"$COMPILER" "$WORK/main.ly" -o "$WORK/safe"
 "$WORK/safe" > "$WORK/actual" 2> "$WORK/errors"
 cmp "$WORK/expected" "$WORK/actual"
 test ! -s "$WORK/errors"
-"$DOTNET" "$DLL" "$WORK/main.ly" -O3 --unsafe -o "$WORK/lean"
+"$COMPILER" "$WORK/main.ly" -O3 --unsafe -o "$WORK/lean"
 "$WORK/lean" > "$WORK/actual" 2> "$WORK/errors"
 cmp "$WORK/expected" "$WORK/actual"
 test ! -s "$WORK/errors"

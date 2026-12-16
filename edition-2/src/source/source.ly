@@ -12,6 +12,7 @@ const record_suffix: [u8] = "}\n"
 func Compilation.Compilation(self, types: CanonicalTypes, unsafe_mode: bool, debug_mode: bool, class_layout: ClassLayout) {
     self.unsafe_mode = unsafe_mode
     self.debug_mode = debug_mode
+    self.optimization = 0
     self.class_layout = class_layout
     self.directory_input = false
     types.compilations.prepend(self)

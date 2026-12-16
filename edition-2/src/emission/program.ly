@@ -242,6 +242,11 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
     let shared = compilation.analysis.get_child()!.ir.get_child()!.output_types.get_length()
     append_text(output, header)
     emission_prepare(compilation)
+    if compilation.optimization == 0 || compilation.debug_mode {
+        append_text(output, "#define LY_TRACE 1\n")
+    } else {
+        append_text(output, "#define LY_TRACE 0\n")
+    }
     emission_runtime(output, compilation.unsafe_mode)
     for item in compilation.constants() {
         let bytes = item.spelling.get_name()
@@ -366,11 +371,11 @@ func emission_function(var output: [u8], body_ir: IrFunction, entry: SemanticSym
     if prototype {
         append_text(output, ");\n")
     } else {
-        append_text(output, ") {\n    ly_frame frame = {")
+        append_text(output, ") {\n#if LY_TRACE\n    ly_frame frame = {")
         var quoted_name: [u8] = []
         append_json(quoted_name, function.name.get_name())
         emission_quote(output, quoted_name)
-        append_text(output, ", ly_active};\n    ly_active = &frame;\n")
+        append_text(output, ", ly_current_frame};\n    ly_current_frame = &frame;\n#endif\n")
         // The prototype names the contract, but checked operation offsets
         // belong to the implementation, possibly in another module.
         emission_body(output, semantic_body_source(function), body_ir)?
@@ -607,6 +612,14 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         }
     } else if kind is Call || kind is CallInitializer {
         let target = node.symbol.get_parent()!
+        if target.builtin is MulWideU64 {
+            // Argument instructions already ran in source order. Fill the tuple in place.
+            let first = node.operands.get_first()!
+            let left: IrNode = first.definition.get_parent()!
+            let right: IrNode = node.operands.get_last()!.definition.get_parent()!
+            append_text(output, f"ly_mul_wide_u64(t{left.output_id}, t{right.output_id}, &t{id}.item0, &t{id}.item1);\n")
+            return Result<unit>.Ok(())
+        }
         let external = semantic_foreign(target)
         let no_value = external && target.semantic_type!.kind is ScalarKind.Unit
         if !no_value {
@@ -692,7 +705,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         if kind is If {
             append_text(output, f"if (t{value}) {{\n")
         } else if kind is Return {
-            append_text(output, f"ly_active = frame.previous;\nreturn t{value};\n")
+            append_text(output, f"\n#if LY_TRACE\nly_current_frame = frame.previous;\n#endif\nreturn t{value};\n")
         } else if kind is Yield {
             let region: IrNode = node.parent.get_parent()!
             let owner = region.parent.get_parent()!.output_id

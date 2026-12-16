@@ -106,6 +106,9 @@ RUNTIME_CASES = [
 ]
 
 if __name__ == '__main__':
+    chapter_28 = sys.argv[1:2] == ['--chapter-28']
+    if chapter_28:
+        del sys.argv[1]
     chapter_only = '--chapter-only' in sys.argv
     if chapter_only:
         sys.argv.remove('--chapter-only')
@@ -117,5 +120,6 @@ if __name__ == '__main__':
         options = ('--unsafe',) if unsafe else ()
         mode = 'unsafe' if unsafe else 'safe'
         failed |= tuples.main(CASES, [], 'array-default-' + mode,
-                              runtime_cases=runtime_cases, emission_options=options)
+                              runtime_cases=runtime_cases, emission_options=options,
+                              inspect_growth=chapter_28 and unsafe)
     sys.exit(failed)

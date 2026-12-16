@@ -41,11 +41,13 @@ _Static_assert(sizeof(double) == 8 && DBL_MANT_DIG == 53 &&
 typedef struct { unsigned char dummy; } ly_unit;
 
 typedef struct { const char *file; uint64_t line; uint64_t column; } ly_site;
+#if LY_TRACE
 typedef struct ly_frame {
     const char *name;
     struct ly_frame *previous;
 } ly_frame;
-static ly_frame *ly_active = NULL;
+static ly_frame *ly_current_frame = NULL;
+#endif
 
 // Negatives precede nonnegatives. Conversion to uint64_t preserves order within
 // either sign group, including INT64_MIN, without negation or overflowing math.
@@ -75,33 +77,71 @@ static inline int64_t ly_signed_bits(uint64_t bits, unsigned width) {
 static void ly_fail(const char *code, ly_site site, const char *message) {
     fprintf(stderr, "%s:%" PRIu64 ":%" PRIu64 ": runtime error %s: %s\n",
         site.file, site.line, site.column, code, message);
-    for (ly_frame *frame = ly_active; frame != NULL; frame = frame->previous) {
+#if LY_TRACE
+    for (ly_frame *frame = ly_current_frame; frame != NULL; frame = frame->previous) {
         fprintf(stderr, "  in %s\n", frame->name);
     }
+#endif
     exit(1);
 }
 
 // Width and precision do not establish integer-compatible byte order.
 static inline uint32_t ly_f32_bits(float value, ly_site site) {
-    const float probe = -2.5;
     uint32_t encoding;
+#if LY_SAFE
+    const float probe = -2.5;
     memcpy(&encoding, &probe, sizeof encoding);
     if (encoding != UINT32_C(0xc0200000)) {
         fprintf(stderr, "%s: Lyric requires IEEE binary32 integer-compatible bit encoding\n", site.file);
         exit(1);
     }
+#else
+    (void)site;
+#endif
     memcpy(&encoding, &value, sizeof encoding);
     return encoding;
 }
 
+/* Exact unsigned product. Output parameters use the caller's canonical tuple
+ * fields, avoiding a second aggregate ABI. Every fallback intermediate fits in
+ * uint64_t: 32-bit limbs bound the products and the two carry additions.
+ * Portable arithmetic adapted from Ryu umul128, Copyright 2018 Ulf Adams,
+ * under Apache-2.0. Pinned source and license: third_party/ryu/PROVENANCE.md,
+ * third_party/ryu/LICENSE-APACHE. */
+static void ly_mul_wide_u64(uint64_t left, uint64_t right, uint64_t *low, uint64_t *high)
+{
+#if defined(__SIZEOF_INT128__) && __SIZEOF_INT128__ == 16
+    unsigned __int128 product = (unsigned __int128)left * (unsigned __int128)right;
+    *low = (uint64_t)product;
+    *high = (uint64_t)(product >> 64);
+#else
+    uint64_t mask = UINT64_C(0xffffffff);
+    uint64_t left_low = left & mask;
+    uint64_t left_high = left >> 32;
+    uint64_t right_low = right & mask;
+    uint64_t right_high = right >> 32;
+    uint64_t bottom = left_low * right_low;
+    uint64_t middle = left_high * right_low + (bottom >> 32);
+    uint64_t middle_low = middle & mask;
+    uint64_t middle_high = middle >> 32;
+    middle_low += left_low * right_high;
+    *low = (middle_low << 32) | (bottom & mask);
+    *high = left_high * right_high + middle_high + (middle_low >> 32);
+#endif
+}
+
 static inline uint64_t ly_f64_bits(double value, ly_site site) {
-    const double probe = -2.5;
     uint64_t encoding;
+#if LY_SAFE
+    const double probe = -2.5;
     memcpy(&encoding, &probe, sizeof encoding);
     if (encoding != UINT64_C(0xc004000000000000)) {
         fprintf(stderr, "%s: Lyric requires IEEE binary64 integer-compatible bit encoding\n", site.file);
         exit(1);
     }
+#else
+    (void)site;
+#endif
     memcpy(&encoding, &value, sizeof encoding);
     return encoding;
 }
@@ -269,17 +309,17 @@ static ly_unit ly_print(const ly_array *bytes, bool newline, ly_site site) {
     return (ly_unit){0};
 }
 
-static ly_unit ly_assert(bool condition, ly_site site) {
 #if LY_SAFE
+static ly_unit ly_assert(bool condition, ly_site site) {
     if (!condition) {
         ly_fail("LYR010", site, "assertion failed");
     }
-#else
-    (void)condition;
-    (void)site;
-#endif
     return (ly_unit){0};
 }
+#else
+/* IR already evaluated the condition into a temporary. */
+#define ly_assert(condition, ...) ((ly_unit){0})
+#endif
 
 /* Validate before shifting: C requires a count below the promoted width.
    Unsigned low-bit operations define left shift and explicit signed-right fill. */

@@ -90,7 +90,7 @@ func semantic_writable(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode, fact: SemanticFact) -> Result<unit>
 
 // Installed identity, independent of user spelling or declaration storage.
-enum BuiltinKind { None; Print; Println; Assert; Length; Capacity; ToString; F32Bits; F64Bits; }
+enum BuiltinKind { None; Print; Println; Assert; Length; Capacity; ToString; F32Bits; F64Bits; MulWideU64; }
 
 // Value-only branch snapshot: no object handles or independent model lifetime.
 // Each active conditional frames all prepared locals in its enclosing scopes,

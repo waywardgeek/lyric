@@ -1894,7 +1894,9 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     ir_operand(store, storage)?
                     work.push(LowerTask { step: LowerStep.FinishStore, region: visit,
                         syntax: pattern, consumer: store, parameter: null, depth: len(owners) })
-                    if semantic_aggregate(binding.semantic_type!.kind) {
+                    // FinishStore copies owned contents from an address. For a
+                    // plain record the load itself makes the independent value.
+                    if semantic_aggregate(binding.semantic_type!.kind) && semantic_owned_contents(binding.semantic_type!) {
                         value = slot
                     } else {
                         ir_read(visit, pattern, slot, owners)?

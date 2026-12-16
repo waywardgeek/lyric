@@ -131,6 +131,10 @@ CASES += [
 
 def main():
     command = sys.argv[1:]
+    inspect_growth = command[:1] == ['--chapter-28']
+    if inspect_growth:
+        command = command[1:]
+    inspected = 0
     if not command:
         raise SystemExit('Supply the compiler command after layout.py')
     total = 0
@@ -155,6 +159,16 @@ def main():
                     executable = root / 'program'
                     built = run(shlex.split(os.environ.get('CC', 'cc')) + ['-std=c11', optimization, str(cfile), '-o', str(executable)])
                     assert built.returncode == 0, (name, layout, built.stderr)
+                    if inspect_growth and fails and unsafe:
+                        # From Chapter 28 the caller must satisfy this precondition.
+                        # Inspect active code; never launch this invalid program.
+                        cc = shlex.split(os.environ.get('CC', 'cc'))
+                        active = run(cc + ['-std=c11', optimization, '-E', str(cfile)])
+                        assert active.returncode == 0 and active.stdout, (name, active.stderr)
+                        assert b'LYR011' not in active.stdout, (name, layout, optimization)
+                        inspected += 1
+                        print('INSPECT', name, layout, optimization)
+                        continue
                     result = run([str(executable)])
                     if fails:
                         # Exact diagnostic and sole main frame, with a positive
@@ -168,7 +182,10 @@ def main():
                         assert (result.returncode, result.stdout, result.stderr) == (0, b'ok', b''), (name, layout, optimization, result)
                     total += 1
                     print('PASS', name, layout, optimization)
-    print(f'{total}/{len(cases) * 4} layout executions passed')
+    assert inspected == (len(FAILURES) * 4 if inspect_growth else 0)
+    print(f'{total}/{len(cases) * 4 - inspected} layout executions passed')
+    if inspected:
+        print(f'{inspected} unsafe growth inspections passed')
 
 if __name__ == '__main__':
     main()

@@ -35,7 +35,7 @@ def main():
             r'    /\* Body emitted from validated structured IR\. \*/\n'
             r'    ly_frame ly_activation = \{"\\"ok\\""', code)
         functions += re.findall(
-            r'static (ly_t\d+) f\d+\(void\) \{\n'
+            r'static (ly_t\d+) f\d+\(void\) \{\n(?:#if LY_TRACE\n)?'
             r'    ly_frame frame = \{"\\"ok\\""', code)
         if len(functions) != 1:
             raise AssertionError(("expected one ok definition", functions))

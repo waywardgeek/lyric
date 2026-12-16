@@ -60,7 +60,7 @@ def main():
             assert f'typedef uint64_t {owner};' in text
             read = one(r'static uint32_t (f\d+)\(' + owner + r' t\d+\) \{', text)
             constructor = one(r'static ly_unit (f\d+)\(' + owner +
-                              r' t\d+\) \{\s*ly_frame frame = \{"\\"Box\\"",', text)
+                              r' t\d+\) \{\s*(?:#if LY_TRACE\n\s*)?ly_frame frame = \{"\\"Box\\"",', text)
             prefix = text[:text.index('int main(void)')]
             modes = ['valid', 'freed', 'reused', 'growth', 'null', 'out-of-range', 'stale-destroy']
             if counted:

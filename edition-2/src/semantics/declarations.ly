@@ -197,7 +197,21 @@ func semantic_builtin_function(analysis: SemanticAnalysis, scope: SemanticScope,
         function.semantic_type = canonical_array(canonical_type(table, ScalarKind.U8))
     }
     let parameters = SemanticScope(analysis, scope, function)
-    let parameter = SemanticSymbol(parameters, null, `value`, SymbolKind.Parameter,
+    if builtin is BuiltinKind.MulWideU64 {
+        let word = parameter_type!
+        let key = TypeKey { tag: semantic_type_tag(ScalarKind.Tuple),
+            element: null, nominal: null, parts: [word, word] }
+        function.semantic_type = canonical_tuple(table, key)!
+        semantic_builtin_parameter(function, parameters, `left`, word)
+        semantic_builtin_parameter(function, parameters, `right`, word)
+    } else {
+        semantic_builtin_parameter(function, parameters, `value`, parameter_type)
+    }
+}
+
+func semantic_builtin_parameter(function: SemanticSymbol, parameters: SemanticScope,
+    name: Sym, parameter_type: SemanticType?) {
+    let parameter = SemanticSymbol(parameters, null, name, SymbolKind.Parameter,
         parameter_type, false)
     parameter.definitely_assigned = true
     parameter.possibly_assigned = true
@@ -231,6 +245,8 @@ func semantic_builtins(analysis: SemanticAnalysis) {
     semantic_builtin_function(analysis, scope, table, `assert`, canonical_type(table, ScalarKind.Bool), BuiltinKind.Assert)
     semantic_builtin_function(analysis, scope, table, `f32_bits`, canonical_type(table, ScalarKind.F32), BuiltinKind.F32Bits)
     semantic_builtin_function(analysis, scope, table, `f64_bits`, canonical_type(table, ScalarKind.F64), BuiltinKind.F64Bits)
+    semantic_builtin_function(analysis, scope, table, `mul_wide_u64`,
+        canonical_type(table, ScalarKind.U64), BuiltinKind.MulWideU64)
     // Null marks an intrinsic with a specially checked argument.
     semantic_builtin_function(analysis, scope, table, `to_string`, null, BuiltinKind.ToString)
     // Normal function parameters always have a concrete type before body checking.

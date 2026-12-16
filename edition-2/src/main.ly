@@ -70,6 +70,7 @@ ffi func main() {
     let parser_mode = expression_mode || inspect_file || same_bytes(option, "--parse") || check_mode
     var unsafe_mode = false
     var debug_mode = false
+    var optimization = -1
     var class_layout = ClassLayout.Aos
     var layout_seen = false
     var valid_policy = true
@@ -113,6 +114,10 @@ ffi func main() {
             } else {
                 append_native_argument(libraries, policy, operand)
             }
+        } else if (emit_mode && !header_only && optimization < 0 && len(policy) == 3u64 &&
+            policy[0] == 45u8 && policy[1] == 79u8 && policy[2] >= 48u8 && policy[2] <= 51u8) {
+            // Exactly one ASCII -O0 through -O3, including an explicit default.
+            optimization = (policy[2] - 48u8) as i32
         } else if same_bytes(policy, "--unsafe") && !unsafe_mode {
             unsafe_mode = true
         } else if emit_mode && !debug_mode && same_bytes(policy, "--debug") {
@@ -124,6 +129,9 @@ ffi func main() {
             valid_policy = false
         }
         path_index = path_index + 1u64
+    }
+    if optimization < 0 {
+        optimization = 0
     }
     if native_mode {
         if !valid_policy {
@@ -147,7 +155,14 @@ ffi func main() {
     let path = option
     let types = CanonicalTypes()
     let compilation = Compilation(types, unsafe_mode, debug_mode, class_layout)
+    compilation.optimization = optimization
     if check_mode {
+        if native_mode {
+            inputs.push(45u8)
+            inputs.push(79u8)
+            inputs.push(48u8 + (optimization as u8))
+            inputs.push(0u8)
+        }
         for byte in libraries {
             inputs.push(byte)
         }

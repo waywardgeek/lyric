@@ -144,6 +144,8 @@ Preserve that category. Wrapping every result in `Borrow` is wrong: a logical pl
 
 Open an outer cleanup scope before evaluating a computed iterable. Capture its initial length and initialize an internal unsigned index. In an ordinary `While`, select the indexed element and either copy its value into an owning holder or bind its actual address as a nonowning reference.
 
+Copy describes the independent result, not necessarily an IR `Copy`. In `src/ir/lowering.ly`, forward the address to `FinishStore` only for an aggregate with owned contents. Otherwise use `ir_read`: a plain `(u64, u64)` needs a `Load` even when the body ignores it. Matching types do not turn a slot address into a value. Keep `for ref` on its separate address path.
+
 Give each visit a fresh cleanup frame. Release an owned element copy after the body, before advancing the index. On caller return, protect the result and clean up the visit, traversal and enclosing function scopes instead. A reference binding never acquires an owning cleanup merely because its referent owns a value.
 
 ### Protect the right backing storage

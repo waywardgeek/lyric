@@ -174,7 +174,7 @@ func emission_class_lifetime(var output: [u8], owner: SemanticSymbol, compilatio
             append_text(output, f"    if (!{count_slot}) ly_fail(\"LYR009\", site, \"empty object reference count\");\n")
         }
         append_text(output, f"#if LY_SAFE\n    if ({count_slot} == UINT64_MAX) {{\n")
-        append_text(output, "        ly_fail(\"LYR012\", site, \"reference count overflow\");\n    }\n#endif\n")
+        append_text(output, "        ly_fail(\"LYR012\", site, \"object reference count overflow\");\n    }\n#endif\n")
         append_text(output, f"    ++{count_slot};\n    return value;\n}}\n")
         append_text(output, f"static void ly_c{id}_release(ly_c{id} *holder, ly_site site) {{\n")
         append_text(output, f"    ly_c{id} value = *holder;\n    *holder = 0;\n    if (!value) return;\n")

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify byte resize initialization without relying on erased unsafe assertions."""
+"""Verify byte resize initialization without relying on unsafe assertion failures."""
 import argparse
 from pathlib import Path
 import subprocess

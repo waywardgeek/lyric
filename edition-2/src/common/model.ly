@@ -10,6 +10,7 @@ class Compilation {
     // Fixed for one compilation; unsafe removes checks, never typing or ownership.
     unsafe_mode: bool
     debug_mode: bool
+    optimization: i32
     class_layout: ClassLayout
     // Directory programs select main.main, regardless of file order.
     directory_input: bool

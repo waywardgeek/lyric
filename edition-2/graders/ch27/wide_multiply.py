@@ -3,9 +3,10 @@
 
 Both emitted implementations are executed: the host extension and the portable
 limb path forced with -U__SIZEOF_INT128__. Unsafe observations deliberately live
-outside assertions, whose entire conditions are erased in unsafe programs.
+outside assertions, which still evaluate their conditions but cannot report unsafe mismatches.
 """
 import argparse
+import json
 from pathlib import Path
 import random
 import subprocess
@@ -87,10 +88,19 @@ func main() {
             'func main() { let x: i64 = 1; let _ = mul_wide_u64(x, 2) }',
             'func main() { let _ = mul_wide_u64(1.0, 2) }',
         ]
-        for text in refusals:
+        diagnostics = [
+            (23, "LYC303: Function 'mul_wide_u64' expects 2 argument(s), got 1."),
+            (23, "LYC303: Function 'mul_wide_u64' expects 2 argument(s), got 3."),
+            (52, "LYC304: Expected u64, got i64."),
+            (36, "LYC304: Expected u64, got f64."),
+        ]
+        for text, (column, message) in zip(refusals, diagnostics, strict=True):
             fixture.write_text(text + "\n")
             result = run(compiler + ["--check", str(fixture)], success=False)
-            assert result.returncode != 0 and "LYC" in result.stderr, result.stderr
+            assert result.returncode == 1 and not result.stdout, result
+            expected = f":1:{column}: error {message} (byte {column - 1})\n"
+            assert result.stderr.endswith(expected), result.stderr
+            assert json.loads(result.stderr[:-len(expected)]) == str(fixture)
     print(f"wide multiply: {executions} executions, {len(pairs)} products each, "
           f"{len(refusals)} static refusals passed")
     return 0

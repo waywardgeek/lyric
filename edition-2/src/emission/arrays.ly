@@ -139,11 +139,11 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
                 let argument = if managed { emission_copy_policy(leaf) } else { copy size }
                 append_text(output, f"t{id} = {prefix}_array_copy({place}, {depth}, {argument}")
             } else if kind is ArrayResize || kind is ArrayTruncate || kind is FreeArray {
-                // Reject before mutation, even when spare capacity exists or checks are off.
+                // Safe growth needs a default even when capacity already suffices.
                 if kind is ArrayResize && !semantic_has_default(element) {
-                    append_text(output, f"if (t{value} > {place}.length) ly_fail(\"LYR011\", ")
+                    append_text(output, f"#if LY_SAFE\nif (t{value} > {place}.length) ly_fail(\"LYR011\", ")
                     emission_site(output, source, node.origin!)
-                    append_text(output, ", \"array element has no default value\");\n")
+                    append_text(output, ", \"array element has no default value\");\n#endif\n")
                 } else if kind is ArrayResize && (element.kind is Tuple || element.kind is Struct || element.kind is Enum || element.kind is NativePointer) {
                     // Reserve may relocate the backing. Fill the new suffix before
                     // publishing length, including dirty slots left by truncate.
