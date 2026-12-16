@@ -289,6 +289,26 @@ static void ly_overflow(const char *type, const char *operation, ly_site site) {
     ly_fail("LYR001", site, message);
 }
 
+static bool ly_bytes_equal(const ly_array *a, const ly_array *b) {
+    return a->length == b->length &&
+        (!a->length || memcmp(a->data, b->data, a->length) == 0);
+}
+
+static bool ly_bytes_less(const ly_array *a, const ly_array *b) {
+    uint64_t n = a->length < b->length ? a->length : b->length;
+    int order = n ? memcmp(a->data, b->data, n) : 0;
+    return order ? order < 0 : a->length < b->length;
+}
+
+static uint64_t ly_bytes_hash(const ly_array *a) {
+    const uint8_t *bytes = a->data;
+    uint64_t hash = UINT64_C(14695981039346656037);
+    for (uint64_t i = 0; i < a->length; ++i) {
+        hash = (hash ^ bytes[i]) * UINT64_C(1099511628211);
+    }
+    return hash;
+}
+
 static ly_unit ly_print(const ly_array *bytes, bool newline, ly_site site) {
     uint64_t offset = 0;
     while (offset < bytes->length) {

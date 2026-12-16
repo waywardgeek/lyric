@@ -68,7 +68,7 @@ relation relations.DoublyLinkedList<SemanticPackage:incoming_aliases, PackageAli
 // constructor attaches both owners and their backlinks. Global and block
 // scopes have no symbol owner.
 class SemanticScope {
-    func SemanticScope(self, analysis: SemanticAnalysis, parent: SemanticScope?, owner: SemanticSymbol?)
+    func SemanticScope(self, analysis: SemanticAnalysis?, parent: SemanticScope?, owner: SemanticSymbol?, type_owner: SemanticType?)
 }
 
 func semantic_package_storage(symbol: SemanticSymbol) -> bool
@@ -92,7 +92,7 @@ func semantic_writable(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode, fact: SemanticFact) -> Result<unit>
 
 // Installed identity, independent of user spelling or declaration storage.
-enum BuiltinKind { None; Print; Println; Assert; Length; Capacity; ToString; F32Bits; F64Bits; MulWideU64; }
+enum BuiltinKind { None; Print; Println; Assert; Length; Capacity; ToString; F32Bits; F64Bits; MulWideU64; Equals; Less; GetHash; Zero; One; Add; Mul; }
 
 // Value-only branch snapshot: no object handles or independent model lifetime.
 // Each active conditional frames all prepared locals in its enclosing scopes,
@@ -143,6 +143,8 @@ class SemanticSymbol {
     // True only for value-class declarations; their holders release them.
     // Temporary extension for demand-driven function signatures.
     signature_state: SignatureState
+    // Temporary capability extension: true only along the active base path.
+    checking_bases: bool
     // Temporary constant dependency walk, cleared even on refusal.
     initializer_state: SignatureState
     counted_class: bool
@@ -202,11 +204,13 @@ class SemanticSymbol {
 // either destroys the binding, detaching it from the surviving parent. A binding
 // does not retain its identifier or keep its symbol/scope alive.
 class IdentifierBinding {
-    func IdentifierBinding(self, identifier: SyntaxNode, symbol: SemanticSymbol)
+    func IdentifierBinding(self, analysis: SemanticAnalysis, identifier: SyntaxNode, symbol: SemanticSymbol)
 }
 
 relation relations.OneToOne<Compilation:analysis, SemanticAnalysis:compilation> owns
 relation relations.LinkedList<SemanticAnalysis:scopes, SemanticScope:analysis> owns
+// The type survives analysis retirement; generated scope teardown detaches it.
+relation relations.OneToOne<SemanticType:primitive_members, SemanticScope:type_owner> owns
 // Scopes owns lifetime; this distinct role identifies the global namespace.
 relation relations.OneToOne<SemanticAnalysis:global_scope, SemanticScope:global_analysis> refs
 relation relations.OneToOne<SemanticAnalysis:entry, SemanticSymbol:entry_analysis> refs
@@ -241,7 +245,9 @@ func semantic_body(function: SemanticSymbol) -> SyntaxNode?
 func semantic_body_source(function: SemanticSymbol) -> SourceFile
 func semantic_site_source(fallback: SourceFile, node: SyntaxNode) -> SourceFile
 relation relations.OneToOne<SyntaxNode:binding, IdentifierBinding:identifier> owns
-relation relations.LinkedList<SemanticSymbol:uses, IdentifierBinding:symbol> owns
+// A shared builtin can lose an older analysis’s uses from the middle.
+relation relations.DoublyLinkedList<SemanticSymbol:uses, IdentifierBinding:symbol> owns
+relation relations.LinkedList<SemanticAnalysis:primitive_uses, IdentifierBinding:analysis> owns
 
 // Search each scope's owned name index, nearest scope first. No temporary map
 // or copied symbol collection is needed for lexical lookup.

@@ -51,7 +51,7 @@ func exercise(compilation: Compilation, cascade: bool) -> Result<unit> {
     }
     let declaration = a.declaration.get_child()!
     let inputs = declaration.function_scope.get_child()!
-    let child = SemanticScope(analysis, inputs, null)
+    let child = SemanticScope(analysis, inputs, null, null)
     if declaration != b.declaration.get_child()! && declaration != producer {
         println("distinct-declarations")
     }

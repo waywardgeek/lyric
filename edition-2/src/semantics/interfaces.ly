@@ -57,7 +57,7 @@ func semantic_operation_shape(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode) -> Result<unit> {
     let template = declaration.declared_symbol.get_parent()!
-    let roles = SemanticScope(analysis, null, template)
+    let roles = SemanticScope(analysis, null, template, null)
     let first = declaration.children.get_first()
     if first == null || !(first!.kind is SyntaxKind.TypeParameters) {
         return Result<unit>.Err(semantic_unsupported(analysis, source, declaration))
@@ -89,67 +89,110 @@ func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
             303u32, "A relationship requires exactly one parent and one child."))
     }
     cursor = parameters.parent.get_next()
-    // Export visibility follows the participant blocks.
+    let structural = !maintained && parameters.children.get_count() == 1u64
+    var direct = false
+    // Check blocks first: a scope created by a direct requirement must
+    // not make the first participant block look like a duplicate.
     while cursor != null && !(cursor!.kind is SyntaxKind.Visibility) {
-        let block: SyntaxNode = cursor!
-        if !(block.kind is SyntaxKind.Class) {
-            return Result<unit>.Err(semantic_unsupported(analysis, source, block))
+        let item: SyntaxNode = cursor!
+        if item.kind is SyntaxKind.Function || item.kind is SyntaxKind.Extends {
+            if !structural {
+                return Result<unit>.Err(semantic_error(analysis, source, item.span.start,
+                    303u32, "A capability requires one participant."))
+            }
+            direct = direct || item.kind is SyntaxKind.Function
+        } else {
+            semantic_participant_block(analysis, source, roles, item, maintained)?
         }
-        let role = roles.symbols.get(semantic_name(source, block))
-        if role == null {
-            return Result<unit>.Err(semantic_error(analysis, source, block.span.start,
-                301u32, "Unknown interface participant."))
+        cursor = item.parent.get_next()
+    }
+    if direct {
+        let participant: SemanticSymbol = template.parameters.get_first()!
+        var scope = participant.member_scope.get_child()
+        if scope == null {
+            scope = SemanticScope(analysis, null, participant, null)
         }
-        if role!.member_scope.get_child() != null {
-            return Result<unit>.Err(semantic_error(analysis, source, block.span.start,
-                302u32, "Duplicate participant block."))
+        for method in declaration.children() {
+            if method.kind is SyntaxKind.Function {
+                let identifier: SyntaxNode = method.children.get_first()!
+                let owner = identifier.children.get_first()
+                if (!(identifier.kind is SyntaxKind.Member) || owner == null ||
+                    !(owner!.kind is SyntaxKind.Name) ||
+                    roles.symbols.get(semantic_name(source, owner!)) != participant) {
+                    return Result<unit>.Err(semantic_error(analysis, source, identifier.span.start,
+                        303u32, "Expected a requirement on the declared participant."))
+                }
+                let name = semantic_name(source, identifier)
+                semantic_unique(analysis, source, scope!, identifier, name)?
+                let requirement = SemanticSymbol(scope!, method, name, SymbolKind.Function, null, false)
+                if semantic_body(requirement) != null {
+                    return Result<unit>.Err(semantic_error(analysis, source, method.span.start,
+                        303u32, "A requirement cannot supply a body."))
+                }
+            }
         }
-        let members = SemanticScope(analysis, null, role!)
-        var has_owns = false
-        var has_refs = false
-        for member in block.children() {
-            var identifier = member
-            var kind = SymbolKind.Field
-            var fragment = false
-            if member.kind is SyntaxKind.Function {
-                identifier = member.children.get_first()!
-                kind = SymbolKind.Function
-                let part: SyntaxNode = identifier.parent.get_next()!
-                if part.kind is SyntaxKind.RelationKind {
+    }
+    return Result<unit>.Ok(())
+}
+
+func semantic_participant_block(analysis: SemanticAnalysis, source: SourceFile,
+    roles: SemanticScope, block: SyntaxNode, maintained: bool) -> Result<unit> {
+    if !(block.kind is SyntaxKind.Class) {
+        return Result<unit>.Err(semantic_unsupported(analysis, source, block))
+    }
+    let role = roles.symbols.get(semantic_name(source, block))
+    if role == null {
+        return Result<unit>.Err(semantic_error(analysis, source, block.span.start,
+            301u32, "Unknown interface participant."))
+    }
+    if role!.member_scope.get_child() != null {
+        return Result<unit>.Err(semantic_error(analysis, source, block.span.start,
+            302u32, "Duplicate participant block."))
+    }
+    let members = SemanticScope(analysis, null, role!, null)
+    var has_owns = false
+    var has_refs = false
+    for member in block.children() {
+        var identifier = member
+        var kind = SymbolKind.Field
+        var fragment = false
+        if member.kind is SyntaxKind.Function {
+            identifier = member.children.get_first()!
+            kind = SymbolKind.Function
+            let part: SyntaxNode = identifier.parent.get_next()!
+            if part.kind is SyntaxKind.RelationKind {
+                if !maintained {
+                    return Result<unit>.Err(semantic_error(analysis, source, part.span.start,
+                        303u32, "Destructor fragments require parent and child roles."))
+                }
+                // Fragments compete by policy, never by the name destroy.
+                let owning = semantic_text(source, part, POLICY_OWNS)
+                if (owning && has_owns) || (!owning && has_refs) {
+                    return Result<unit>.Err(semantic_error(analysis, source, part.span.start,
+                        302u32, "Duplicate destructor fragment for this policy."))
+                }
+                has_owns = has_owns || owning
+                has_refs = has_refs || !owning
+                fragment = true
+            }
+            if part.kind is SyntaxKind.Modifier {
+                if (semantic_text(source, part, OP_ADD) ||
+                    semantic_text(source, part, OP_REMOVE)) {
                     if !maintained {
                         return Result<unit>.Err(semantic_error(analysis, source, part.span.start,
-                            303u32, "Destructor fragments require parent and child roles."))
+                            303u32, "Relationship operations require parent and child roles."))
                     }
-                    // Fragments compete by policy, never by the name destroy.
-                    let owning = semantic_text(source, part, POLICY_OWNS)
-                    if (owning && has_owns) || (!owning && has_refs) {
-                        return Result<unit>.Err(semantic_error(analysis, source, part.span.start,
-                            302u32, "Duplicate destructor fragment for this policy."))
-                    }
-                    has_owns = has_owns || owning
-                    has_refs = has_refs || !owning
-                    fragment = true
+                    semantic_operation_shape(analysis, source, part)?
                 }
-                if part.kind is SyntaxKind.Modifier {
-                    if (semantic_text(source, part, OP_ADD) ||
-                        semantic_text(source, part, OP_REMOVE)) {
-                        if !maintained {
-                            return Result<unit>.Err(semantic_error(analysis, source, part.span.start,
-                                303u32, "Relationship operations require parent and child roles."))
-                        }
-                        semantic_operation_shape(analysis, source, part)?
-                    }
-                }
-            } else if !(member.kind is SyntaxKind.Field) {
-                return Result<unit>.Err(semantic_unsupported(analysis, source, member))
             }
-            if !fragment {
-                let name = semantic_name(source, identifier)
-                semantic_unique(analysis, source, members, identifier, name)?
-                let symbol = SemanticSymbol(members, member, name, kind, null, false)
-            }
+        } else if !(member.kind is SyntaxKind.Field) {
+            return Result<unit>.Err(semantic_unsupported(analysis, source, member))
         }
-        cursor = block.parent.get_next()
+        if !fragment {
+            let name = semantic_name(source, identifier)
+            semantic_unique(analysis, source, members, identifier, name)?
+            let symbol = SemanticSymbol(members, member, name, kind, null, false)
+        }
     }
     return Result<unit>.Ok(())
 }
@@ -317,6 +360,15 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
             301u32, "Expected a multi-class interface."))
     }
     let template = target!
+    // Contribution copies participant blocks. Direct requirements and bases
+    // describe existing methods; neither names a block to install.
+    let declaration: SyntaxNode = template.declaration.get_first()!
+    for part in declaration.children() {
+        if part.kind is SyntaxKind.Function || part.kind is SyntaxKind.Extends {
+            return Result<unit>.Err(semantic_error(analysis, source, name.span.start,
+                303u32, "A structural requirement cannot contribute relationship members."))
+        }
+    }
     let arguments: SyntaxNode = name.parent.get_next()!
     let selection = arguments.parent.get_next()
     var policy = RelationshipPolicy.None
@@ -427,7 +479,7 @@ func semantic_fragment_owner(function: SemanticSymbol) -> SemanticSymbol? {
 func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
     application: MultiClassInstantiation) -> Result<unit> {
     let template = application.template.get_parent()!
-    let aliases = SemanticScope(analysis, template.scope.get_parent()!, null)
+    let aliases = SemanticScope(analysis, template.scope.get_parent()!, null, null)
     application.aliases.insert(aliases)
     var role = template.parameters.get_first()
     var current = application.endpoints.get_first()
@@ -443,7 +495,7 @@ func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
                 owner.semantic_type, false)
             application.contributions.append(symbol)
             endpoint.contributed.prepend(symbol)
-            let placement = SemanticScope(analysis, null, symbol)
+            let placement = SemanticScope(analysis, null, symbol, null)
         }
         current = endpoint.application.get_next()
     }
@@ -490,7 +542,7 @@ func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
                     if owning == (application.policy is RelationshipPolicy.Owns) {
                         // Only the private role alias sees this executable. Neither the
                         // class nor its label exports a method named destroy.
-                        placement = SemanticScope(analysis, null, null)
+                        placement = SemanticScope(analysis, null, null, null)
                         bound.member_scope.insert(placement!)
                     } else {
                         placement = null

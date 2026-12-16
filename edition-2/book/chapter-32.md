@@ -2,9 +2,9 @@
 
 ![A canonical type owns its builtin member scope](figures/ch31-capabilities.svg)
 
-**`SemanticType`** is the canonical identity of a type within an analysis. Primitive capability operations belong to a member scope attached to that identity. This does not create a runtime interface object or a second type registry.
+**`SemanticType`** is the canonical identity of a type in the permanent canonical type store. Primitive capability operations belong to a member scope attached to that identity. This does not create a runtime interface object or a second type registry.
 
-**`SemanticScope`** owns the symbols declared in it. A primitive member scope has a `TypeOwner` back-reference and is strongly owned by both that type and the analysis. Analysis ownership and scope-to-symbol ownership were introduced in Chapter 4; the figure shows only the new type-to-scope relationship. See [the relationship record](figures/ch31-relationships.md) for its lifecycle.
+**`SemanticScope`** owns the symbols declared in it. A primitive member scope has a `type_owner` back-reference and belongs to that type alone. The analysis owns the uses of those permanent methods, not their declarations. Analysis ownership and scope-to-symbol ownership were introduced in Chapter 4; the figure shows only the new type-to-scope relationship. See [the relationship record](figures/ch31-relationships.md) for its lifecycle.
 
 **`SemanticSymbol`** remains the authoritative callable signature: parameters, result type, reference modes, and selected builtin operation. Existing function symbols represent primitive methods too. A builtin does not need invented source syntax or an executable wrapper function.
 
@@ -49,9 +49,13 @@ interface HasCode<T> {
 }
 ```
 
+Admit participant blocks first. Their member scopes tell us whether a block already exists. Then admit direct requirements into those same scopes, creating one if necessary. In source order an earlier `T.code` could make the first `class T` look like a second block.
+
 Both spellings feed the same matching operation. Reject duplicate requirement names, including duplicates spread across these two forms. Reject a direct declaration naming a participant other than the declared one.
 
 This is intentionally a bounded structural slice: one participant per contract, bodyless ordinary method requirements, and ordinary concrete implementations. Do not silently accept storage contributions, independently generic required methods, generators, or relationship-role binding as structural requirements. Those need their own semantics, not an approximate match.
+
+Check every reader of the widened syntax. The first native version passed all three drivers but crashed on `relation HasCode<Key>` with the direct spelling. The contributor assumed every member named a participant block and unwrapped a missing role. In `semantic_bind_interface`, reject direct functions and `extends` among the immediate children before constructing the application. Diagnose the client’s binding using the client’s file. Do not reject functions *inside* a participant block: those can be real contributions.
 
 ## 2. Check constraints through the specialization
 
@@ -79,7 +83,7 @@ For each contract, create a temporary scope under the contract's declaration sco
 
 Do not use a relationship `MultiClassInstantiation` for this work. That object owns contributed members and endpoints; structural satisfaction must not acquire those effects. Likewise, do not create a synthetic executable function merely to reuse signature checking: doing so can attach state and schedule a body.
 
-Resolve each required parameter and result in the temporary substitution scope. Look up the actual method in the concrete declaration's member scope, or in the canonical primitive type's own member scope. Require a function and check its accessibility from the requirement's source context. Check ordinary source signatures on demand; compiler-built symbols already have their complete signatures.
+Resolve each required parameter and result in the temporary substitution scope. Look up the actual method in the concrete declaration's member scope, or in the canonical primitive type's own member scope. Require a function accessible from the **constrained function’s** source. Keep that access context unchanged down the inheritance chain. A contract library need not import a future caller’s `CallerKey`, and the library’s access to its own package-private methods must not grant that access to a client. Check ordinary source signatures on demand; compiler-built symbols already have their complete signatures.
 
 Compare:
 
@@ -99,19 +103,25 @@ Destroy the temporary scope on both successful and rejected checks. The original
 
 A contract may extend another single-participant contract. Resolve the base argument in the current substitution scope, resolve the base contract with ordinary visibility rules, and recursively check it before the derived requirements.
 
-Use a path-local active-contract set to reject cycles. Remove each entry when leaving its check. Do not flatten inherited members into copied declarations or cache an independent satisfaction graph. Empty derived contracts still inherit their base obligations.
+Mark the contract symbol `checking_bases` while checking obligations. Save the result, clear the flag and destroy the substitution scope before returning that result. An early `?` at this boundary would skip cleanup. A diamond can reach the same base again after the first branch returns; a cycle returns to a still-active ancestor. Do not flatten inherited members into copied declarations or cache an independent satisfaction graph. Empty derived contracts still inherit their base obligations.
 
 This implementation diagnoses an inheritance cycle when the contract is used for satisfaction. It is not a whole-program audit of unused interface inheritance graphs. Malformed base applications and unsupported arities must still be rejected, not ignored.
 
 ## 5. Give canonical primitives ordinary member symbols
 
-Canonical scalar types and the canonical byte-array type own member scopes containing their supplied operations. Register each signature once. The analysis also owns these scopes, as it owns other semantic scopes.
+Think of the scope on `i32` as the place to find `add`, not the place to find the components of a tuple. Each analysis declares its own name for `i32`. The type behind that name and its operations survive the analysis.
 
-`SemanticScope(SemanticType owner)` takes the owning type, registers with analysis, and attaches through the type's add operation. If attachment fails, destroy the partially constructed scope. The type's add/remove methods update both `MemberScope` and `TypeOwner`. Scope destruction detaches from the type; type destruction destroys its member scope. Analysis-first destruction must clear the backlink too, preventing a later type teardown from retaining or destroying an already detached scope.
+The first version attached each primitive scope to both type and analysis. The pointer probe keeps two analyses alive on one canonical store. The second reused the first analysis’s scalar methods, then tried to install another byte-array scope in an occupied slot. Guarding just that insertion would still let retiring the first analysis destroy the second’s methods.
+
+Instead, guard registration in `semantic_primitive_members` for scalars and bytes alike. This also handles `usize` naming `u64`. Pass the type as the fourth `SemanticScope` argument and no analysis. The type owns the namespace, the namespace owns the methods, and each method owns its parameter scope, also constructed without an analysis. No signature needs a source file. In IR, allow a primitive symbol reference or call only from the same canonical store. Executable bodies still require the exact analysis.
+
+A use is different. Syntax may survive for rechecking, so neither the syntax nor a permanent symbol guarantees timely retirement of `IdentifierBinding`. Pass the requesting analysis to the constructor. When the symbol’s scope has a type owner, prepend the binding to `analysis.primitive_uses` as a third owning parent. Generated teardown drains that list and detaches each binding from syntax and symbol. Keep the symbol’s uses doubly linked: otherwise removing each older use might scan all the newer analysis’s uses. This costs a previous link plus the two analysis-list links on every binding, even when the latter are unused.
+
+The source-level probes are constructor clients too. Pass `null` for the new type owner in `expansion_probe.ly`, `package_probe.ly` and `formatter_probe.ly`. These scopes are not primitive namespaces. The first cumulative run stopped while building the formatter probe, before it could check any observations. Keep those observations unchanged.
 
 This is source-reviewed lifecycle behavior. The focused execution suite does not measure compiler allocation leaks or independently prove every destruction order.
 
-Treat static operations separately from instance receivers. `T.zero()` and `i32.one()` select a member through a type namespace and insert no receiver. `value.add(other)` inserts the selected signature's `self`. Calling an instance operation through a type must remain an error.
+Treat static operations separately from instance receivers. `T.zero()` and `i32.one()` select a member through a type namespace and insert no receiver. `value.add(other)` inserts the selected signature's `self`. Calling an instance operation through a type must remain an error. Bind `T` to the source type parameter, but look up the operation on its concrete type. Even a zero-argument operation needs an empty function scope. Creating the scope only when adding `self` made all four identity examples fail IR validation. Fix registration, not the validator: an empty signature and an absent signature are different facts.
 
 Carry the same selected symbol through checking, lifetime analysis, lowering, and emission. In particular, lifetime argument indexing must account for the implicit receiver. Adding semantic lookup without updating that indexing caused a real out-of-range failure during development.
 
@@ -140,31 +150,24 @@ The compiler verifies signatures, not algebraic laws in arbitrary user methods. 
 
 Implement this slice on the Chapter 31 endpoint. Preserve earlier documented behavior, including ordinary array operations and the explicit-versus-implicit struct receiver distinction. The reference also includes the approved plain-struct-`self` borrowing correction taught in Chapters 10 and 20; it is not a special exception for capability calls.
 
-Run from the repository root with an existing .NET 10 SDK, Python 3, and the native C toolchain used by earlier graders. No dependency download or installed compiler replacement is required:
-
-The following build and grader commands record the original C# execution. They are not an Edition 2 execution receipt; invocation migration remains chapter-entry work.
+From `edition-2`, set `COMPILER` to the absolute path of the built native executable with its adjacent, updated standard library. The shared drivers take two command words; `/usr/bin/env` launches the executable without adding compiler flags.
 
 ```sh
-DOTNET=/path/to/dotnet
-DOTNET_GENERATE_ASPNET_CERTIFICATE=false "$DOTNET" build compiler/Lyric.csproj \
-    -c Release --no-restore --nologo --tl:off
-python3 graders/ch31/static_capabilities.py "$DOTNET" compiler/bin/Release/net10.0/Lyric.dll
-python3 graders/ch31/visibility.py "$DOTNET" compiler/bin/Release/net10.0/Lyric.dll
-python3 graders/ch31/arithmetic.py "$DOTNET" compiler/bin/Release/net10.0/Lyric.dll
+python3 graders/ch31/static_capabilities.py /usr/bin/env "$COMPILER"
+python3 graders/ch31/visibility.py /usr/bin/env "$COMPILER"
+python3 graders/ch31/arithmetic.py /usr/bin/env "$COMPILER"
 ```
-
-These are historical Edition 1 commands: the SDK and implementation DLL were separate arguments. At chapter entry, adapt the invocation to the accepted Lyric predecessor while preserving the existing checks. Build before running: source changes alone do not update the compiler or its adjacent standard-library assets.
 
 All named cases in these three public graders are retained; there are no Chapter-31-only cases. Their stable names identify the requirements. Read the fixtures and imported runners: successful cases require the specified stdout and successful exit; refusals require their intended diagnostic, not an arbitrary exception or nonzero exit. The arithmetic runner checks exact safe-overflow diagnostics and stack locations at native O0 and O2. It deliberately does not execute undefined unsafe overflow.
 
-The verified focused baseline is 45 execution cases and 34 compile refusals in `static_capabilities.py`, two executions and two refusals in `visibility.py`, and three cases in `arithmetic.py`. Execution cases run at native O0 and O2. This baseline is not a claim that the full earlier retained suite ran against this increment. Full cumulative acceptance, independent review, and student reconstruction must be recorded separately; none is established merely by these counts.
+The verified focused baseline is 45 execution cases and 34 compile refusals in `static_capabilities.py`, six executions and four refusals in `visibility.py`, and three cases in `arithmetic.py`. Execution cases run at native O0 and O2. This baseline is not a claim that the full earlier retained suite ran against this increment. Full cumulative acceptance, independent review, and student reconstruction must be recorded separately; none is established merely by these counts.
 
 ## Take it for a Spin
 
-This is the historical Edition 1 walkthrough recipe. At chapter entry, use the reconciled invocation and built Lyric compiler from the exercises. This example is local and requires no credentials or network access. It specializes the same ordinary `std.Numeric` contract for integers and floats:
+Use the same `COMPILER` as above. This example is local and requires no credentials or network access. It specializes the same ordinary `std.Numeric` contract for integers and floats:
 
 ```sh
-work=$(mktemp -d "${TMPDIR:-/tmp}/lyric-ch31.XXXXXX")
+work=$(mktemp -d "${TMPDIR:-/tmp}/lyric-ch32.XXXXXX")
 cat > "$work/main.ly" <<'LYRIC'
 func next<T: std.Numeric>(value:T) -> T {
     let one = T.one()
@@ -176,8 +179,16 @@ func main() {
     println(f"{integer} {floating.equals(7.0)}")
 }
 LYRIC
-"$DOTNET" compiler/bin/Release/net10.0/Lyric.dll "$work/main.ly" -o "$work/demo"
+"$COMPILER" "$work/main.ly" -o "$work/demo"
 "$work/demo"
+sed 's/next(6)/next(true)/' "$work/main.ly" > "$work/bool.ly"
+if "$COMPILER" --check "$work/bool.ly" > "$work/out" 2> "$work/err"; then
+    exit 1
+else
+    test "$?" = 1
+fi
+test ! -s "$work/out"
+grep -q 'error LYC303:' "$work/err"
 ```
 
 Expected output:
@@ -186,12 +197,10 @@ Expected output:
 7 true
 ```
 
-Try `next(true)` and observe a compile-time refusal: Boolean is not numeric. Then restore the program. A contract is a requirement checked before execution, not a branch that tries an operation at runtime.
+The second file tries `next(true)` without changing the first. Inspect `"$work/err"`: Boolean is not numeric. A contract is a requirement checked before execution, not a branch that tries an operation at runtime.
 
 Remove only the disposable directory you created:
 
 ```sh
 rm -r "$work"
 ```
-
-In Edition 1, the shell walkthrough was executed with the local SDK substitution: the program printed exactly `7 true`, and the Boolean experiment produced the intended `LYC303` refusal. Bill subsequently accepted the chapter and walkthrough. Student reconstruction and broader cumulative regression remain unperformed.

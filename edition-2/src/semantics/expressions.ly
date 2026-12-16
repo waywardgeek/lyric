@@ -515,7 +515,7 @@ func semantic_value_step(analysis: SemanticAnalysis, source: SourceFile,
         var found: SemanticSymbol? = null
         semantic_global_member(analysis, source, scope, node, found)?
         if found != null {
-            let binding = IdentifierBinding(node, found!)
+            let binding = IdentifierBinding(analysis, node, found!)
             node.fact = SemanticFact(found!.semantic_type!, ValueCategory.Place,
                 IntegerConstant { present: false, negative: false, magnitude: 0u64 })
             node.fact!.read_only_storage = found!.read_only_storage
@@ -753,7 +753,7 @@ func semantic_enum_owner(analysis: SemanticAnalysis, source: SourceFile,
             return Result<unit>.Err(semantic_error(analysis, source, base.span.start,
                 303u32, "This enum takes no type arguments."))
         }
-        IdentifierBinding(base, named!)
+        IdentifierBinding(analysis, base, named!)
     } else if named!.kind is SymbolKind.EnumTemplate {
         if base.kind is SyntaxKind.Generic {
             semantic_enum_application(analysis, source, scope, base, named!, base.children.get_last()!)?
@@ -761,11 +761,11 @@ func semantic_enum_owner(analysis: SemanticAnalysis, source: SourceFile,
             let concrete = expected!.class_symbol.get_child()!
             let instance = concrete.specialization.get_parent()
             if instance != null && instance!.template.get_parent() == named {
-                IdentifierBinding(base, concrete)
+                IdentifierBinding(analysis, base, concrete)
             }
         }
         if base.binding.get_child() == null {
-            IdentifierBinding(base, named!)
+            IdentifierBinding(analysis, base, named!)
         }
     }
     return Result<unit>.Ok(())
@@ -810,7 +810,7 @@ func semantic_test_variant(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_error(analysis, source,
             name.span.start, 304u32, "Unknown variant in the subject's enum."))
     }
-    IdentifierBinding(name, variant!)
+    IdentifierBinding(analysis, name, variant!)
     return Result<unit>.Ok(())
 }
 
@@ -869,7 +869,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
                         input.span.start, 302u32, "Duplicate struct field."))
                 }
             }
-            let binding = IdentifierBinding(input, field!)
+            let binding = IdentifierBinding(analysis, input, field!)
             current = input.parent.get_next()
         }
         if node.children.get_count() != members.fields.get_length() + 1u64 {
@@ -1004,7 +1004,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
                     semantic_position(source, node), 307u32,
                     f"Local '{spelling}' is not definitely assigned."))
             }
-            let binding = IdentifierBinding(node, symbol!)
+            let binding = IdentifierBinding(analysis, node, symbol!)
             semantic_self_use(analysis, source, node)?
             let fact = SemanticFact(symbol!.semantic_type!, ValueCategory.Place, absent)
             semantic_observe_view(fact, symbol!.participant_view.get_parent())
@@ -1093,7 +1093,7 @@ func semantic_called_variant(analysis: SemanticAnalysis, source: SourceFile,
             inferred = true
             return semantic_infer_variant(analysis, source, scope, callee, owner!, variant!)
         }
-        IdentifierBinding(callee, variant!)
+        IdentifierBinding(analysis, callee, variant!)
         return Result<unit>.Ok(())
     }
     var ambiguous = false
@@ -1110,7 +1110,7 @@ func semantic_called_variant(analysis: SemanticAnalysis, source: SourceFile,
             inferred = true
             return semantic_infer_variant(analysis, source, scope, callee, declared, selected!)
         }
-        IdentifierBinding(callee, selected!)
+        IdentifierBinding(analysis, callee, selected!)
     }
     return Result<unit>.Ok(())
 }
@@ -1228,106 +1228,129 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 }
             }
         }
-        if symbol != null && symbol!.kind is SymbolKind.Struct {
-            let member = symbol!.member_scope.get_child()!.symbols.get(semantic_name(source, callee))
-            if member != null && member!.kind is SymbolKind.Function {
+        // T names a binding, but the concrete struct owns its methods.
+        var type_members: SemanticScope? = null
+        if (symbol != null && (symbol!.kind is SymbolKind.Struct || symbol!.kind is SymbolKind.Type) &&
+            symbol!.semantic_type != null) {
+            let concrete = symbol!.semantic_type!
+            if concrete.kind is ScalarKind.Struct {
+                type_members = concrete.class_symbol.get_child()!.member_scope.get_child()
+            } else {
+                type_members = concrete.primitive_members.get_child()
+            }
+        }
+        if type_members != null {
+            let member = type_members!.symbols.get(semantic_name(source, callee))
+            if (member != null && member!.kind is SymbolKind.Function &&
+                member!.builtin is BuiltinKind.None) {
                 semantic_signature(analysis, member!.declaring_source.get_parent()!,
                     member!.declaration.get_first()!)?
             }
             if (member == null || !(member!.kind is SymbolKind.Function) ||
                 semantic_has_receiver(member!)) {
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                    semantic_position(source, callee), 304u32, "Expected a static struct method."))
+                    semantic_position(source, callee), 304u32, "Expected a static method."))
             }
-            IdentifierBinding(base, symbol!)
+            IdentifierBinding(analysis, base, symbol!)
             selected_method = member
         }
     }
     if qualified == null && callee.kind is SyntaxKind.Member && selected_method == null {
         let receiver: SyntaxNode = callee.children.get_first()!
         let receiver_fact = semantic_expression(analysis, source, scope, receiver, null)?
-        if receiver_fact.semantic_type.kind is ScalarKind.Array {
-            return semantic_array_method(analysis, source, scope, node, callee, receiver_fact)
+        let primitives = receiver_fact.semantic_type.primitive_members.get_child()
+        if primitives != null {
+            selected_method = primitives!.symbols.get(semantic_name(source, callee))
         }
-        if receiver_fact.semantic_type.kind is ScalarKind.Nullable {
-            return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                semantic_position(source, callee), 304u32, "Unwrap the nullable receiver before selecting a member."))
-        }
-        let record = receiver_fact.semantic_type.kind is ScalarKind.Struct
-        if !record && !(receiver_fact.semantic_type.kind is ScalarKind.Class) {
-            return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                semantic_position(source, callee), 329u32, "Unknown class method."))
-        }
-        let owner = receiver_fact.semantic_type.class_symbol.get_child()!
-        let member_name = semantic_name(source, callee)
-        if !record && member_name == `destroy` && semantic_receiver(receiver) == semantic_unwrap(receiver) {
-            if callee.parent.get_next() != null {
-                return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                    semantic_position(source, callee), 303u32, "Destruction expects no arguments."))
-            }
-            if owner.counted_class {
-                return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                    semantic_position(source, callee), 331u32,
-                    "Counted value objects cannot be explicitly destroyed."))
-            }
-            // A real hook supplies a call dependency; hookless destruction does
-            // not manufacture a function merely to satisfy call traversal.
-            let hook = owner.finalizer.get_child()
-            if hook != null {
-                IdentifierBinding(callee, hook!)
-            }
-            let table = analysis.compilation.get_parent()!.types.get_parent()!
-            let fact = SemanticFact(canonical_type(table, ScalarKind.Unit),
-                ValueCategory.Value,
-                IntegerConstant { present: false, negative: false, magnitude: 0u64 })
-            fact.object_operation = ObjectOperation.Destroy
-            return Result<SemanticFact>.Ok(fact)
-        }
-        var member = semantic_member(receiver, owner, member_name)
-        // A role is not a value. Only the iterable root can abbreviate role.each().
-        let site = node.parent.get_parent()
-        if (site != null && site!.kind is SyntaxKind.Iterable && member != null &&
-            member!.kind is SymbolKind.Namespace) {
-            let each = member!.member_scope.get_child()!.symbols.get(`each`)
-            if (each != null && each!.kind is SymbolKind.Function &&
-                semantic_generator(each!.declaring_source.get_parent()!, each!.declaration.get_first()!)) {
-                member = each
-            }
-        }
-        if (member == null || !(member!.kind is SymbolKind.Function) ||
-            (!record && member_name == owner.name)) {
-            let class_name = owner.name.get_name()
-            let method_name = member_name.get_name()
-            return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                semantic_position(source, callee), 329u32,
-                f"No instance method '{method_name}' exists on {class_name}."))
-        }
-        semantic_method_access(analysis, source, scope, callee, member!)?
-        // A query can reach a later method before its receiver is installed.
-        semantic_signature(analysis, member!.declaring_source.get_parent()!,
-            member!.declaration.get_first()!)?
-        if record {
-            if !semantic_has_receiver(member!) {
+        if selected_method != null {
+            if !semantic_has_receiver(selected_method!) {
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,
                     semantic_position(source, callee), 304u32, "Static method requires a type name."))
             }
-            let formal = member!.parameters.get_first()!
-            let required_mode = formal.acquisition
-            if required_mode is Acquisition.Ref {
-                let plain = semantic_unwrap(receiver)
-                semantic_existing_place(analysis, source, plain)?
-                semantic_reference_access(analysis, source, plain, receiver_fact, required_mode)?
-            } else if !formal.read_only_storage {
-                semantic_writable(analysis, source, receiver, receiver_fact)?
+        } else {
+            if receiver_fact.semantic_type.kind is ScalarKind.Array {
+                return semantic_array_method(analysis, source, scope, node, callee, receiver_fact)
             }
+            if receiver_fact.semantic_type.kind is ScalarKind.Nullable {
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    semantic_position(source, callee), 304u32, "Unwrap the nullable receiver before selecting a member."))
+            }
+            let record = receiver_fact.semantic_type.kind is ScalarKind.Struct
+            if !record && !(receiver_fact.semantic_type.kind is ScalarKind.Class) {
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    semantic_position(source, callee), 329u32, "Unknown class method."))
+            }
+            let owner = receiver_fact.semantic_type.class_symbol.get_child()!
+            let member_name = semantic_name(source, callee)
+            if !record && member_name == `destroy` && semantic_receiver(receiver) == semantic_unwrap(receiver) {
+                if callee.parent.get_next() != null {
+                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                        semantic_position(source, callee), 303u32, "Destruction expects no arguments."))
+                }
+                if owner.counted_class {
+                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                        semantic_position(source, callee), 331u32,
+                        "Counted value objects cannot be explicitly destroyed."))
+                }
+                // A real hook supplies a call dependency; hookless destruction does
+                // not manufacture a function merely to satisfy call traversal.
+                let hook = owner.finalizer.get_child()
+                if hook != null {
+                    IdentifierBinding(analysis, callee, hook!)
+                }
+                let table = analysis.compilation.get_parent()!.types.get_parent()!
+                let fact = SemanticFact(canonical_type(table, ScalarKind.Unit),
+                    ValueCategory.Value,
+                    IntegerConstant { present: false, negative: false, magnitude: 0u64 })
+                fact.object_operation = ObjectOperation.Destroy
+                return Result<SemanticFact>.Ok(fact)
+            }
+            var member = semantic_member(receiver, owner, member_name)
+            // A role is not a value. Only the iterable root can abbreviate role.each().
+            let site = node.parent.get_parent()
+            if (site != null && site!.kind is SyntaxKind.Iterable && member != null &&
+                member!.kind is SymbolKind.Namespace) {
+                let each = member!.member_scope.get_child()!.symbols.get(`each`)
+                if (each != null && each!.kind is SymbolKind.Function &&
+                    semantic_generator(each!.declaring_source.get_parent()!, each!.declaration.get_first()!)) {
+                    member = each
+                }
+            }
+            if (member == null || !(member!.kind is SymbolKind.Function) ||
+                (!record && member_name == owner.name)) {
+                let class_name = owner.name.get_name()
+                let method_name = member_name.get_name()
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    semantic_position(source, callee), 329u32,
+                    f"No instance method '{method_name}' exists on {class_name}."))
+            }
+            semantic_method_access(analysis, source, scope, callee, member!)?
+            // A query can reach a later method before its receiver is installed.
+            semantic_signature(analysis, member!.declaring_source.get_parent()!,
+                member!.declaration.get_first()!)?
+            if record {
+                if !semantic_has_receiver(member!) {
+                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                        semantic_position(source, callee), 304u32, "Static method requires a type name."))
+                }
+                let formal = member!.parameters.get_first()!
+                let required_mode = formal.acquisition
+                if required_mode is Acquisition.Ref {
+                    let plain = semantic_unwrap(receiver)
+                    semantic_existing_place(analysis, source, plain)?
+                    semantic_reference_access(analysis, source, plain, receiver_fact, required_mode)?
+                } else if !formal.read_only_storage {
+                    semantic_writable(analysis, source, receiver, receiver_fact)?
+                }
+            }
+            // Fields can be initialized individually, but a method receives the
+            // whole instance. Partial constructor self must not escape this way.
+            let constructor = semantic_self_constructor(receiver)
+            if constructor != null {
+                semantic_complete_constructor(analysis, source, constructor!, callee)?
+            }
+            selected_method = member
         }
-        // Fields can be initialized individually, but a method receives the
-        // whole instance. Partial constructor self must not escape this way.
-        let constructor = semantic_self_constructor(receiver)
-        if constructor != null {
-            semantic_complete_constructor(analysis, source, constructor!, callee)?
-        }
-        selected_method = member
     }
     if qualified == null && !(named.kind is SyntaxKind.Name) && selected_method == null {
         return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, callee))
@@ -1428,7 +1451,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             f"Function '{spelling}' expects {required} argument(s), got {count}."))
     }
     if !inferred {
-        IdentifierBinding(callee, function!)
+        IdentifierBinding(analysis, callee, function!)
     }
     let output = function!.builtin is BuiltinKind.Print || function!.builtin is BuiltinKind.Println
     if output || function!.builtin is BuiltinKind.ToString {

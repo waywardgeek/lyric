@@ -11,14 +11,46 @@ func emission_site(var output: [u8], source: SourceFile, node: SyntaxNode) {
     append_text(output, f", UINT64_C({position.line}), UINT64_C({position.column})}}")
 }
 
+// Static identities have no operands. All other methods receive a captured
+// scalar or a borrowed byte descriptor, never an unevaluated expression.
+func emission_primitive(var output: [u8], source: SourceFile, node: IrNode,
+    operation: BuiltinKind) -> Result<unit> {
+    if operation is Zero || operation is One {
+        append_text(output, if operation is Zero { "0" } else { "1" })
+    } else if operation is Add || operation is Mul {
+        let tag = if operation is Add { IrOperator.Add } else { IrOperator.Multiply }
+        return emission_numeric(output, source, node, tag)
+    } else {
+        let first: IrNode = node.operands.get_first()!.definition.get_parent()!
+        let left = first.output_id
+        if first.semantic_type.get_parent()!.kind is ScalarKind.Array {
+            let address = if emission_pointer(first) { "" } else { "&" }
+            if operation is GetHash {
+                append_text(output, f"ly_bytes_hash({address}t{left})")
+            } else {
+                let last: IrNode = node.operands.get_last()!.definition.get_parent()!
+                let other = if emission_pointer(last) { "" } else { "&" }
+                let helper = if operation is Equals { "ly_bytes_equal" } else { "ly_bytes_less" }
+                append_text(output, f"{helper}({address}t{left}, {other}t{last.output_id})")
+            }
+        } else if operation is GetHash {
+            append_text(output, f"(uint64_t)t{left}")
+        } else {
+            let right = node.operands.get_last()!.definition.get_parent()!.output_id
+            let comparison = if operation is Equals { "==" } else { "<" }
+            append_text(output, f"t{left} {comparison} t{right}")
+        }
+    }
+    return Result<unit>.Ok(())
+}
+
 // Operands are already evaluated snapshots. Even a compound store has a
 // separate numeric instruction, so no operator is recovered from source text.
-func emission_numeric(var output: [u8], source: SourceFile, node: IrNode) -> Result<unit> {
+func emission_numeric(var output: [u8], source: SourceFile, node: IrNode, tag: IrOperator) -> Result<unit> {
     let first: IrNode = node.operands.get_first()!.definition.get_parent()!
     let last: IrNode = node.operands.get_last()!.definition.get_parent()!
     let left = first.output_id
     let right = last.output_id
-    let tag = node.operation
     let kind = node.semantic_type.get_parent()!.kind
     let left_kind = first.semantic_type.get_parent()!.kind
     let right_kind = last.semantic_type.get_parent()!.kind

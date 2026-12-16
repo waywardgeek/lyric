@@ -29,7 +29,7 @@ func semantic_prepare_block(analysis: SemanticAnalysis, source: SourceFile,
     if existing != null {
         return existing!
     }
-    let scope = SemanticScope(analysis, parent, null)
+    let scope = SemanticScope(analysis, parent, null, null)
     scope.block.insert(block)
     // Preparation and structural work share one declaration inventory.
     var current = block.children.get_first()

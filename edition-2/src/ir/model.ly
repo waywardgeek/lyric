@@ -20,6 +20,24 @@ func ir_same_analysis(program: IrProgram, symbol: SemanticSymbol) -> bool {
     return scope != null && scope!.analysis.get_parent() == program.analysis.get_parent()!
 }
 
+// A primitive signature can be referenced across analyses of the same type
+// store. It cannot declare an executable body in either program.
+func ir_local_or_primitive(program: IrProgram, symbol: SemanticSymbol) -> bool {
+    if ir_same_analysis(program, symbol) {
+        return true
+    }
+    let scope = symbol.scope.get_parent()
+    if scope == null || !(symbol.kind is Function) {
+        return false
+    }
+    let owner = scope!.type_owner.get_parent()
+    if owner == null {
+        return false
+    }
+    let compilation = program.analysis.get_parent()!.compilation.get_parent()!
+    return owner!.table.get_parent() == compilation.types.get_parent()!
+}
+
 func ir_function(program: IrProgram, declaration: SemanticSymbol) -> Result<unit> {
     if (!(declaration.kind is Function || declaration.kind is Class ||
         (declaration.kind is Field && declaration.function_scope.get_child() != null)) ||
@@ -106,7 +124,7 @@ func ir_target(leave: IrNode, scope: IrNode) -> Result<unit> {
 
 func ir_select(node: IrNode, symbol: SemanticSymbol) -> Result<unit> {
     let program = node.function.get_parent()!.program.get_parent()!
-    if node.symbol.get_parent() != null || !ir_same_analysis(program, symbol) {
+    if node.symbol.get_parent() != null || !ir_local_or_primitive(program, symbol) {
         return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "Invalid IR symbol"))
     }
     symbol.ir_users.append(node)

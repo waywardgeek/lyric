@@ -28,7 +28,7 @@ ffi func main() {
     let second = Compilation(types, false, false, ClassLayout.Aos)
     let analysis = SemanticAnalysis(first)
     let other = SemanticAnalysis(second)
-    let scope = SemanticScope(analysis, null, null)
+    let scope = SemanticScope(analysis, null, null, null)
     let name = std.sym("formatter")
     let formatter = SemanticSymbol(scope, null, name, SymbolKind.Function, null, false)
     let start = Position { offset: 0u64, line: 1u64, column: 1u64 }

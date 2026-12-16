@@ -1,6 +1,11 @@
-# Chapter 31 — canonical primitive member scopes
+# Chapter 32 — canonical primitive member scopes
 
-## New relationship
+## Native ownership
+
+- `SemanticType:primitive_members` owns one optional `SemanticScope:type_owner`. This is the edge in the figure. Neither this namespace nor the parameter scopes owned by its methods belong to an analysis.
+- `SemanticAnalysis:primitive_uses` owns a singly linked list of `IdentifierBinding:analysis` for calls to these methods. Retirement destroys the bindings, not the methods. The existing syntax and symbol owners remain; `SemanticSymbol:uses` is now doubly linked for removal across overlapping analyses.
+
+## Historical relationship
 
 - **type-member-scope**: `SemanticType.MemberScope` → `SemanticScope`; strong ownership, one optional slot. Reverse: `SemanticScope.TypeOwner`.
 - Historical Edition 1 source map (not Lyric file-layout requirements):
@@ -20,4 +25,4 @@ From the repository root:
 dot -Tsvg edition-2/book/figures/ch31-capabilities.dot -o edition-2/book/figures/ch31-capabilities.svg
 ```
 
-This scoped inventory covers the new Chapter 31 relationship. It does not modify historical chapter extraction snapshots or claim a new whole-model lifecycle fingerprint audit. The constructor/add/remove/destruction paths were inspected in the original Edition 1 source; its focused capability execution tests were not dedicated destruction-order or leak tests. This adaptation has not rerun those tests or rendered a new figure.
+The diagram covers only the type slot. The pointer probe exercises overlapping analyses, not every teardown order or allocation lifetime.

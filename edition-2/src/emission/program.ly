@@ -625,6 +625,11 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         if !no_value {
             append_text(output, f"t{id} = ")
         }
+        if target.scope.get_parent()!.type_owner.get_parent() != null {
+            emission_primitive(output, source, node, target.builtin)?
+            append_text(output, ";\n")
+            return Result<unit>.Ok(())
+        }
         if target.builtin is None {
             if external {
                 append_text(output, target.name.get_name())
@@ -691,7 +696,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
             append_text(output, f");\nt{id} = whole{id};\n")
         } else {
             append_text(output, f"t{id} = ")
-            emission_numeric(output, source, node)?
+            emission_numeric(output, source, node, node.operation)?
             append_text(output, ";\n")
         }
     } else if (kind is If || kind is Return || kind is Yield || kind is Store ||

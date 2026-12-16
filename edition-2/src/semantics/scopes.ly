@@ -53,8 +53,16 @@ pub func PackageAlias.key_equals(self, key: Sym) -> bool {
     return self.name == key
 }
 
-func SemanticScope.SemanticScope(self, analysis: SemanticAnalysis, parent: SemanticScope?, owner: SemanticSymbol?) {
-    analysis.scopes.prepend(self)
+func SemanticScope.SemanticScope(self, analysis: SemanticAnalysis?, parent: SemanticScope?, owner: SemanticSymbol?, type_owner: SemanticType?) {
+    if type_owner != null {
+        type_owner!.primitive_members.insert(self)
+    }
+    if analysis != null {
+        analysis!.scopes.prepend(self)
+    } else {
+        // Permanent namespaces belong to types; their parameter scopes to methods.
+        assert(type_owner != null || owner != null)
+    }
     if parent != null {
         let outer = parent!
         outer.nested.prepend(self)
@@ -93,6 +101,7 @@ func SemanticSymbol.SemanticSymbol(self, scope: SemanticScope, declaration: Synt
     self.semantic_type = semantic_type
     self.mutable_binding = mutable_binding
     self.signature_state = SignatureState.Pending
+    self.checking_bases = false
     self.initializer_state = SignatureState.Pending
     self.counted_class = false
     self.acquisition = Acquisition.Value
@@ -113,11 +122,15 @@ func SemanticSymbol.SemanticSymbol(self, scope: SemanticScope, declaration: Synt
     }
 }
 
-func IdentifierBinding.IdentifierBinding(self, identifier: SyntaxNode, symbol: SemanticSymbol) {
+func IdentifierBinding.IdentifierBinding(self, analysis: SemanticAnalysis, identifier: SyntaxNode, symbol: SemanticSymbol) {
     // OneToOne.insert validates both empty endpoints before mutation. The new
     // binding has no symbol membership; prepend completes its second parent.
     identifier.binding.insert(self)
     symbol.uses.prepend(self)
+    // Both the syntax and a primitive method can survive this analysis.
+    if symbol.scope.get_parent()!.type_owner.get_parent() != null {
+        analysis.primitive_uses.prepend(self)
+    }
 }
 
 pub func SemanticSymbol.get_hash(self) -> u64 {
@@ -268,7 +281,8 @@ func semantic_position(source: SourceFile, node: SyntaxNode) -> Position {
 func semantic_has_receiver(function: SemanticSymbol) -> bool {
     let first = function.parameters.get_first()
     return (first != null && first!.name == `self` &&
-        function.scope.get_parent()!.class_owner.get_parent() != null)
+        (function.scope.get_parent()!.class_owner.get_parent() != null ||
+        function.scope.get_parent()!.type_owner.get_parent() != null))
 }
 
 // Constructor self belongs to fresh storage, not an explicit actual argument.

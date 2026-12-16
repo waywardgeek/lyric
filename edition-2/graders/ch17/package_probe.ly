@@ -26,8 +26,8 @@ func main() {
     let outsider = SourceFile(other, "other.ly")
     let analysis = SemanticAnalysis(program)
     let foreign_run = SemanticAnalysis(other)
-    let scope = SemanticScope(analysis, null, null)
-    let foreign_scope = SemanticScope(foreign_run, null, null)
+    let scope = SemanticScope(analysis, null, null, null)
+    let foreign_scope = SemanticScope(foreign_run, null, null, null)
     let core = std.sym("example.core")
     let group = analysis.create_package(core)!
     let second = analysis.create_package(std.sym("example.other"))!
@@ -79,7 +79,7 @@ func main() {
     observe(second.run.get_parent() == analysis)
     println("")
 
-    let replacement = SemanticScope(analysis, null, null)
+    let replacement = SemanticScope(analysis, null, null, null)
     observe(second.attach_scope(replacement))
     analysis.destroy()
     observe(program.analysis.get_child() == null)
@@ -90,7 +90,7 @@ func main() {
     println("")
 
     let renewed = SemanticAnalysis(program)
-    let fresh = SemanticScope(renewed, null, null)
+    let fresh = SemanticScope(renewed, null, null, null)
     let home = renewed.create_package(std.sym("main"))!
     observe(home.add_source(source))
     observe(home.attach_scope(fresh))

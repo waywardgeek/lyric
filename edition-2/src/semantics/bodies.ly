@@ -273,7 +273,7 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_error(analysis, source, semantic_position(source, target),
             308u32, f"Cannot assign immutable binding '{spelling}' again."))
     }
-    let binding = IdentifierBinding(target, symbol)
+    let binding = IdentifierBinding(analysis, target, symbol)
     target.fact = SemanticFact(symbol.semantic_type!, ValueCategory.Place,
         IntegerConstant { present: false, negative: false, magnitude: 0u64 })
     if single_assignment {
@@ -389,7 +389,7 @@ func semantic_match_local(analysis: SemanticAnalysis, source: SourceFile,
             return Result<unit>.Err(semantic_error(analysis, source, leaf.span.start,
                 304u32, "Alternatives must bind the same names once with identical types."))
         }
-        IdentifierBinding(part, local!)
+        IdentifierBinding(analysis, part, local!)
         return Result<unit>.Ok(())
     }
     if local != null {
@@ -505,7 +505,7 @@ func semantic_match_pattern(analysis: SemanticAnalysis, source: SourceFile,
             index = index + 1u64
         }
     }
-    IdentifierBinding(pattern, variant)
+    IdentifierBinding(analysis, pattern, variant)
     return Result<unit>.Ok(())
 }
 
@@ -836,7 +836,7 @@ func semantic_match(analysis: SemanticAnalysis, source: SourceFile,
         if !(arm.children.get_last()!.kind is SyntaxKind.Block) {
             return Result<bool>.Err(semantic_unsupported(analysis, source, arm))
         }
-        let bindings = SemanticScope(analysis, scope, null)
+        let bindings = SemanticScope(analysis, scope, null, null)
         bindings.block.insert(arm)
         let patterns: SyntaxNode = arm.children.get_first()!
         for pattern in patterns.children() {
@@ -1112,7 +1112,7 @@ func semantic_for(analysis: SemanticAnalysis, source: SourceFile, scope: Semanti
     }
 
     // The consumer may never run. Only its continuing paths can repeat.
-    let bindings = SemanticScope(analysis, scope, null)
+    let bindings = SemanticScope(analysis, scope, null, null)
     semantic_prepare_pattern(source, bindings, pattern, pattern, node.has_text)
     semantic_pattern(analysis, source, bindings, pattern, element, false)?
     semantic_pattern(analysis, source, bindings, pattern, element, true)?

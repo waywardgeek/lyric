@@ -132,7 +132,7 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
                         306u32, "Opaque types can only be used as pointer pointees."))
                 }
                 if symbol!.bound_role.get_parent() != null && node.binding.get_child() == null {
-                    IdentifierBinding(node, symbol!)
+                    IdentifierBinding(analysis, node, symbol!)
                 }
                 return Result<SemanticType>.Ok(symbol!.semantic_type!)
             }
@@ -185,6 +185,46 @@ func semantic_builtin_type(scope: SemanticScope, table: CanonicalTypes,
     name: Sym, kind: ScalarKind) {
     let semantic_type = canonical_type(table, kind)
     let symbol = SemanticSymbol(scope, null, name, SymbolKind.Type, semantic_type, false)
+    if !(kind is ScalarKind.Unit) {
+        semantic_primitive_members(table, semantic_type)
+    }
+}
+
+// Only the two identities are static. All other signatures begin with
+// implicit self; the binary methods take one more value of that same type.
+func semantic_primitive_method(scope: SemanticScope, name: Sym, operation: BuiltinKind,
+    result: SemanticType) {
+    let method = SemanticSymbol(scope, null, name, SymbolKind.Function, result, false)
+    method.builtin = operation
+    // Even a receiverless identity has a complete (empty) parameter scope.
+    let parameters = SemanticScope(null, scope, method, null)
+    if !(operation is BuiltinKind.Zero || operation is BuiltinKind.One) {
+        let owner = scope.type_owner.get_parent()!
+        semantic_builtin_parameter(method, parameters, `self`, owner)
+        if !(operation is BuiltinKind.GetHash) {
+            semantic_builtin_parameter(method, parameters, `other`, owner)
+        }
+    }
+}
+
+func semantic_primitive_members(table: CanonicalTypes, owner: SemanticType) {
+    // Aliases and concurrent analyses share one signature per canonical type.
+    if owner.primitive_members.get_child() != null {
+        return
+    }
+    let scope = SemanticScope(null, null, null, owner)
+    let truth = canonical_type(table, ScalarKind.Bool)
+    semantic_primitive_method(scope, `equals`, BuiltinKind.Equals, truth)
+    if !(owner.kind is ScalarKind.F32 || owner.kind is ScalarKind.F64) {
+        semantic_primitive_method(scope, `less`, BuiltinKind.Less, truth)
+        semantic_primitive_method(scope, `get_hash`, BuiltinKind.GetHash, canonical_type(table, ScalarKind.U64))
+    }
+    if !(owner.kind is ScalarKind.Bool || owner.kind is ScalarKind.Array) {
+        semantic_primitive_method(scope, `zero`, BuiltinKind.Zero, owner)
+        semantic_primitive_method(scope, `one`, BuiltinKind.One, owner)
+        semantic_primitive_method(scope, `add`, BuiltinKind.Add, owner)
+        semantic_primitive_method(scope, `mul`, BuiltinKind.Mul, owner)
+    }
 }
 
 func semantic_builtin_function(analysis: SemanticAnalysis, scope: SemanticScope,
@@ -202,7 +242,7 @@ func semantic_builtin_function(analysis: SemanticAnalysis, scope: SemanticScope,
     if builtin is BuiltinKind.ToString {
         function.semantic_type = canonical_array(canonical_type(table, ScalarKind.U8))
     }
-    let parameters = SemanticScope(analysis, scope, function)
+    let parameters = SemanticScope(analysis, scope, function, null)
     if builtin is BuiltinKind.MulWideU64 {
         let word = parameter_type!
         let key = TypeKey { tag: semantic_type_tag(ScalarKind.Tuple),
@@ -229,7 +269,7 @@ func semantic_builtin_parameter(function: SemanticSymbol, parameters: SemanticSc
 func semantic_builtins(analysis: SemanticAnalysis) {
     let compilation = analysis.compilation.get_parent()!
     let table = compilation.types.get_parent()!
-    let scope = SemanticScope(analysis, null, null)
+    let scope = SemanticScope(analysis, null, null, null)
     analysis.global_scope.insert(scope)
     semantic_builtin_type(scope, table, `unit`, ScalarKind.Unit)
     semantic_builtin_type(scope, table, `bool`, ScalarKind.Bool)
@@ -246,6 +286,7 @@ func semantic_builtins(analysis: SemanticAnalysis) {
     semantic_builtin_type(scope, table, `f64`, ScalarKind.F64)
     let bytes = canonical_array(canonical_type(table, ScalarKind.U8))
     let string_type = SemanticSymbol(scope, null, `string`, SymbolKind.Type, bytes, false)
+    semantic_primitive_members(table, bytes)
     semantic_builtin_function(analysis, scope, table, `print`, bytes, BuiltinKind.Print)
     semantic_builtin_function(analysis, scope, table, `println`, bytes, BuiltinKind.Println)
     semantic_builtin_function(analysis, scope, table, `assert`, canonical_type(table, ScalarKind.Bool), BuiltinKind.Assert)
@@ -461,7 +502,7 @@ func semantic_bind_body(analysis: SemanticAnalysis, source: SourceFile,
     if producer != semantic_generator(function.declaring_source.get_parent()!, function.declaration.get_first()!) {
         return Result<bool>.Ok(false)
     }
-    let body_scope = SemanticScope(analysis, global, null)
+    let body_scope = SemanticScope(analysis, global, null, null)
     var formal: SemanticSymbol? = function.parameters.get_first()
     var unit_result = true
     var next: SyntaxNode? = name.parent.get_next()
@@ -736,11 +777,11 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
     let instance = function.specialization.get_parent()
     if instance != null {
         let concrete = instance!
-        inputs = SemanticScope(analysis, global, null)
+        inputs = SemanticScope(analysis, global, null, null)
         concrete.owned_scopes.append(inputs)
         semantic_bind_arguments(concrete, source, inputs)
     }
-    let scope = SemanticScope(analysis, inputs, body_owner)
+    let scope = SemanticScope(analysis, inputs, body_owner, null)
     let name_node: SyntaxNode = declaration.children.get_first()!
     var is_final = false
     var operation = false
@@ -861,6 +902,8 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
         } else if (contributor != null && part.kind is SyntaxKind.Modifier &&
             (semantic_text(source, part, OP_ADD) || semantic_text(source, part, OP_REMOVE))) {
             operation = true
+        } else if instance != null && part.kind is SyntaxKind.Where {
+            // Check both constraint spellings on the original template below.
         } else if part.kind is SyntaxKind.RelationKind && semantic_fragment_owner(function) != null {
             // Policy selected this private body during contribution.
         } else if (!(part.kind is SyntaxKind.Block) && !(part.kind is SyntaxKind.Visibility)) {
@@ -903,6 +946,7 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
     // must not consume an unchecked result while the body waits in the queue.
     if instance != null {
         let template = instance!.template.get_parent()!
+        semantic_constraints(analysis, source, inputs, template)?
         let implementation = template.implementation.get_child()
         if implementation != null {
             let file = semantic_body_source(template)
@@ -971,7 +1015,7 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
                         node.span.start, 306u32, "Unsupported semantic construct: Field."))
                 }
                 // The field owns the scope, but lookup starts outside the record.
-                let initializer = SemanticScope(analysis, global, field)
+                let initializer = SemanticScope(analysis, global, field, null)
             }
         } else if (!(node.kind is SyntaxKind.DiscardResult || node.kind is SyntaxKind.Visibility) &&
             !(node.kind is SyntaxKind.Modifier && symbol.counted_class)) {
@@ -1033,7 +1077,7 @@ func semantic_declare_variant(analysis: SemanticAnalysis, source: SourceFile,
     }
     let variant = SemanticSymbol(members, node, name, SymbolKind.Variant,
         owner.semantic_type, false)
-    let fields = SemanticScope(analysis, null, variant)
+    let fields = SemanticScope(analysis, null, variant, null)
     let payload = node.children.get_first()
     if payload == null {
         return Result<unit>.Ok(())
@@ -1391,7 +1435,7 @@ func semantic_declare_shell(analysis: SemanticAnalysis, file: SourceFile,
             let template = SemanticSymbol(global, node, name, template_kind, null, false)
             template.counted_class = counted
             file.body_owners.prepend(template)
-            let namespace = SemanticScope(analysis, null, template)
+            let namespace = SemanticScope(analysis, null, template, null)
             return Result<unit>.Ok(())
         }
         let nominal = canonical_nominal(table, node, name)
@@ -1410,7 +1454,7 @@ func semantic_declare_shell(analysis: SemanticAnalysis, file: SourceFile,
         file.body_owners.prepend(symbol)
         // The isolated qualified namespace is also owned by analysis;
         // destruction of either prerequisite detaches the other owner.
-        let members = SemanticScope(analysis, null, symbol)
+        let members = SemanticScope(analysis, null, symbol, null)
         return Result<unit>.Ok(())
     }
     if node.kind is SyntaxKind.Interface {
@@ -1677,7 +1721,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
         var group: SemanticPackage? = analysis.packages.get(name)
         if group == null {
             group = analysis.create_package(name)!
-            let scope = SemanticScope(analysis, analysis.global_scope.get_child()!, null)
+            let scope = SemanticScope(analysis, analysis.global_scope.get_child()!, null, null)
             let attached = group!.attach_scope(scope)
             assert(attached)
         }

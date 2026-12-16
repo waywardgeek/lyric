@@ -926,7 +926,7 @@ func ir_buffer_lease(node: IrNode) -> bool {
 
 func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
     let function: IrFunction = node.function.get_parent()!
-    if (!(target.kind is Function) || !ir_same_analysis(function.program.get_parent()!, target)) {
+    if (!(target.kind is Function) || !ir_local_or_primitive(function.program.get_parent()!, target)) {
         return false
     }
     // An import has a checked parameter list, but no implementation scope or body.

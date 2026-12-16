@@ -194,7 +194,7 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
             f"No field '{spelling}' exists on {class_name}."))
     }
     if field!.kind is SymbolKind.Namespace {
-        let label = IdentifierBinding(node, field!)
+        let label = IdentifierBinding(analysis, node, field!)
         semantic_self_use(analysis, source, node)?
         let view = SemanticFact(receiver_fact.semantic_type, ValueCategory.Value,
             IntegerConstant { present: false, negative: false, magnitude: 0u64 })
@@ -219,7 +219,7 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
                 f"Field '{spelling}' is not definitely initialized."))
         }
     }
-    let binding = IdentifierBinding(node, field!)
+    let binding = IdentifierBinding(analysis, node, field!)
     let category = if semantic_native_storage(node) { ValueCategory.Value } else { ValueCategory.Place }
     let fact = SemanticFact(field!.semantic_type!, category,
         IntegerConstant { present: false, negative: false, magnitude: 0u64 })
