@@ -520,6 +520,13 @@ before lowering. Chapter 31 permits a managed buffer field, not replacement
 by an owning array. Keep the historical check distinct from this later rule.
 These clients did not inject operand cycles or measure elapsed time.
 
+For the later rule, run `python3 graders/ch14/aggregate_participants.py
+--managed-buffers "$compiler"`. Put the option before the compiler path.
+We missed this mode in the earlier run. It checks the same source for
+`LYC308` on the owning replacement instead of `LYC306` on the field.
+The O2 compiler built from `1ff8589` passed all 19 executions and both
+rejections without changing the grader.
+
 ## Which count must stay?
 
 In `src/ir/validation.ly`, give `IrNode.has_valid_shape` a scope with no
