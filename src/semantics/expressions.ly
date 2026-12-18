@@ -229,6 +229,20 @@ func semantic_package_storage(symbol: SemanticSymbol) -> bool {
     return symbol.kind is SymbolKind.Global || symbol.kind is SymbolKind.Constant
 }
 
+class SemanticScope {
+    // The caller decides when the prefix denotes a package rather than a receiver.
+    func check_package_qualifier(self, analysis: SemanticAnalysis, source: SourceFile,
+        prefix: SyntaxNode) -> Result<unit> {
+        let first = prefix.qualifier_base()
+        let name = semantic_name(source, first)
+        if scope_lookup_at(source, self, name, first.span.start.offset) != null {
+            return Result<unit>.Err(semantic_error(analysis, source,
+                prefix.span.start, 302u32, "Ambiguous package qualifier."))
+        }
+        return Result<unit>.Ok(())
+    }
+}
+
 // Only an unrecognized qualifier can fall back to a runtime receiver.
 func semantic_global_member(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<SyntaxNode?> {
@@ -237,11 +251,7 @@ func semantic_global_member(analysis: SemanticAnalysis, source: SourceFile,
     if group == null || !semantic_package_visible(source, group!) {
         return Result<SyntaxNode?>.Ok(null)
     }
-    let first = prefix.qualifier_base()
-    if scope_lookup_at(source, scope, semantic_name(source, first), first.span.start.offset) != null {
-        return Result<SyntaxNode?>.Err(semantic_error(analysis, source,
-            prefix.span.start, 302u32, "Ambiguous package qualifier."))
-    }
+    scope.check_package_qualifier(analysis, source, prefix)?
     let name = semantic_name(source, node)
     let found = semantic_package_member(source, group!, name)
     if found == null || !(semantic_package_storage(found!)) {
@@ -1260,11 +1270,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         let prefix: SyntaxNode = named.children.first!
         let group = semantic_qualifier(analysis, source, prefix)
         if group != null && semantic_package_visible(source, group!) {
-            let first = prefix.qualifier_base()
-            if scope_lookup_at(source, scope, semantic_name(source, first), first.span.start.offset) != null {
-                return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                    prefix.span.start, 302u32, "Ambiguous package qualifier."))
-            }
+            scope.check_package_qualifier(analysis, source, prefix)?
             let member_name = semantic_name(source, named)
             qualified = semantic_package_member(source, group!, member_name)
             if qualified == null {
@@ -1299,11 +1305,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 if group != null && semantic_package_visible(source, group!) {
                     symbol = semantic_package_member(source, group!, semantic_name(source, base))
                     if symbol != null && symbol!.kind is SymbolKind.Struct {
-                        let first = prefix.qualifier_base()
-                        if scope_lookup_at(source, scope, semantic_name(source, first), first.span.start.offset) != null {
-                            return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                                prefix.span.start, 302u32, "Ambiguous package qualifier."))
-                        }
+                        scope.check_package_qualifier(analysis, source, prefix)?
                     }
                 }
             }

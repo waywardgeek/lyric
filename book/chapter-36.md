@@ -229,6 +229,27 @@ A small sibling-field probe emitted C. The real O2 rebuild passed 58 token
 cases, the Unicode driver and 246 syntax cases. Successive native C and
 headers matched. Fewer arguments do not establish a speedup.
 
+## When is a package name ambiguous?
+
+Import a module whose package is `state`, write `alias state as s`, then
+bind a local `s`. Try `print(s.total)`, `s.add()` and `s.Item.make()`
+with a public struct `Item`. Which name should the compiler underline?
+
+In `src/semantics/expressions.ly`, give `SemanticScope` one check. Find the
+first name of the package prefix and look it up at its byte offset in the
+use file. A local is not visible in its own initializer. On collision,
+report `LYC302` at the prefix start. Return `Result<unit>` so callers with
+different result types can both propagate failure with `?`.
+
+Keep the decision to call that check in each branch. For a global or a
+package call, check a visible package before looking up its member. For
+static selection, wait until lookup finds a struct. A dotted expression
+can still be a receiver. Do not move the check into prefix recognition.
+
+Both native generations rejected the three examples at `s` without emitting
+C. Their compiler C and headers matched. The O2 rebuild passed the global
+module grader, including private access and qualified borrow checks.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
