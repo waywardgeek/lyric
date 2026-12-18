@@ -1214,6 +1214,23 @@ its predecessor emitted identical C and headers for the revised compiler.
 The rebuild passed 48 tuple, 76 struct, 365 enum and 50 formatting checks,
 plus four union-default runs over three fixtures. We did not measure speed.
 
+## When a default starts with borrowed bytes
+
+Try `const message: [u8] = "ABC"` and `struct Row { bytes: [u8] = message }`.
+Construct `var first = Row {}` and `let second = Row {}`. Set
+`first.bytes[0] = 90u8`. Print `first.bytes`, `message` and `second.bytes`.
+The O2 client printed `ZBC`, `ABC`, `ABC` on separate lines. A default
+that calls a factory returning fresh bytes would not test this distinction.
+
+In `src/semantics/declarations.ly`, `semantic_body` finds the expression
+after the field type. This is an initializer, not a getter. In
+`src/ir/lowering.ly`, `ir_return_value` converts the result and protects
+owned contents. If a field initializer still denotes an address, stage a
+copy before moving the result. Move the copy, not the borrowed storage,
+then clean up and return. Both native generations emitted identical C for
+this client, with a copy in the initializer called for each record. This
+probe explains an existing rule; it required no compiler change.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
