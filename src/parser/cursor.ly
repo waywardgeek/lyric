@@ -63,6 +63,23 @@ const PARSE_UNEXPECTED_MESSAGE: [u8] = "Unexpected syntax."
 const PARSE_CLOSE: [u8] = ">"
 const PARSE_DOUBLE_CLOSE: [u8] = ">>"
 
+class Token {
+    // Imports and literal patterns exclude raw triples. The lexer assigns
+    // both spellings the same kind, and the shortest ordinary string is "".
+    func is_ordinary_string(self) -> bool {
+        if !(self.kind is TokenKind.String) {
+            return false
+        }
+        if self.span.byte_length < 3u64 {
+            return true
+        }
+        let start = self.span.start.offset
+        let bytes = self.source.parent!.bytes
+        return (bytes[start] != 34u8 || bytes[start + 1u64] != 34u8
+            || bytes[start + 2u64] != 34u8)
+    }
+}
+
 func parse_current(source: SourceFile, var state: ParseState) -> Token {
     return source.tokens.get_at(state.index)
 }

@@ -150,19 +150,8 @@ const DECL_AS: [u8] = "as"
 func parse_import(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
     state.index = state.index + 1u64
     let path = parse_current(source, state)
-    match path.kind {
-        TokenKind.String => { }
-        _ => {
-            return Result<SyntaxNode>.Err(parse_failure(source, state))
-        }
-    }
-    let offset = path.span.start.offset
-    if path.span.byte_length >= 3u64 {
-        if (source.bytes[offset] == 34u8
-            && source.bytes[offset + 1u64] == 34u8
-            && source.bytes[offset + 2u64] == 34u8) {
-            return Result<SyntaxNode>.Err(parse_failure(source, state))
-        }
+    if !path.is_ordinary_string() {
+        return Result<SyntaxNode>.Err(parse_failure(source, state))
     }
     state.index = state.index + 1u64
     let result = parse_wrapper(source, state, SyntaxKind.Import)

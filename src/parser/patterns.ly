@@ -71,16 +71,7 @@ func parse_pattern_inner(source: SourceFile, var state: ParseState,
             literal = true
         }
         TokenKind.String => {
-            // The lexer gives raw and ordinary strings the same category.
-            // Triple-quote spelling distinguishes the forbidden pattern form.
-            literal = true
-            let start = token.span.start.offset
-            if token.span.byte_length >= 3u64 {
-                if (source.bytes[start] == 34u8 && source.bytes[start + 1u64] == 34u8
-                    && source.bytes[start + 2u64] == 34u8) {
-                    literal = false
-                }
-            }
+            literal = token.is_ordinary_string()
         }
         _ => {}
     }

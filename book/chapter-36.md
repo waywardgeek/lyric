@@ -82,6 +82,22 @@ Native C and headers matched across generations and the O2 rebuild passed
 165 recognition, 74 tree and seven boundary cases. We removed repeated token
 lookups, not the small linear search. We haven't measured a speedup.
 
+## Share a spelling rule, not a failure path
+
+The lexer calls both ordinary and triple-quoted strings `String`. Imports
+and literal patterns allow only the ordinary form. The Edition 1 parser at
+`da9ca7b` checks a text prefix in the pattern rule. In `src/parser/cursor.ly`,
+contribute `is_ordinary_string` to `Token`. Reject other kinds first. The
+empty spelling `""` has just two bytes, so accept a short string before
+looking for three opening quotes. For longer strings borrow the bytes through
+`self.source.parent!` and read at the token's start, without copying text.
+
+Keep the consequences separate. `parse_import` reports failure at the path
+before advancing. `parse_pattern_inner` uses the answer to decide whether to
+take the literal alternative. Neither needs a new token kind or a change in
+Common. Both native generations emitted identical C and headers for this
+source; the O2 compiler passed the same 246 Chapter 3 cases.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
