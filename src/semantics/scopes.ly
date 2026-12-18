@@ -293,16 +293,6 @@ func semantic_has_receiver(function: SemanticSymbol) -> bool {
         function.scope.parent!.type_owner.parent != null))
 }
 
-// Constructor self belongs to fresh storage, not an explicit actual argument.
-// Instance-method receiver substitution is handled separately from this suffix.
-func semantic_explicit_parameters(function: SemanticSymbol) -> SemanticSymbol? {
-    let first = function.parameters.first
-    if semantic_has_receiver(function) {
-        return first!.parameter_function.next
-    }
-    return first
-}
-
 func SemanticAnalysis.create_package(self, name: Sym) -> SemanticPackage? {
     if self.packages.get(name) != null {
         return null

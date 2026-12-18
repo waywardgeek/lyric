@@ -1638,7 +1638,12 @@ func semantic_call_arguments(analysis: SemanticAnalysis, source: SourceFile,
     preserve function
     preserve scope
     var argument: SyntaxNode? = first
-    var parameter: SemanticSymbol? = semantic_explicit_parameters(function)
+    // Constructor self names fresh storage. A method receiver comes from
+    // the callee. Neither consumes a written argument.
+    var parameter: SemanticSymbol? = function.parameters.first
+    if semantic_has_receiver(function) {
+        parameter = parameter!.parameter_function.next
+    }
     while argument != null {
         let value: SyntaxNode = argument!
         let formal = parameter!

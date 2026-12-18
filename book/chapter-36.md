@@ -572,6 +572,18 @@ checks and four status execution cases. No timing was measured.
 
 ## What stays fixed during a call check?
 
+Share the receiver rule, not the argument cursor. Both semantics and IR
+need `semantic_has_receiver`: the first parameter must be named `self`
+and the function must be in a class or type scope. Only the argument walk
+needs to locate the first parameter supplied by the caller in parentheses.
+
+In `semantic_call_arguments`, start at `function.parameters.first`. Skip
+one link only if the shared predicate succeeds. In `p.shift(3)`, `p` supplies
+`self`, so `3` pairs with the next formal. A constructor gets `self` from
+fresh storage. A receiver-only method leaves no formal to pair. The arity
+check uses the same rule before binding the call. Keeping cursor setup here
+removes a Common declaration, not a traversal of the parameter list.
+
 In `src/ir/operations.ly`, `ir_valid_call` checks the target before walking
 arguments and parameters together. Save `semantic_foreign(target)` at the
 body check. It was already evaluated on the left of `&&`, even for a call
