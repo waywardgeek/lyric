@@ -1846,6 +1846,24 @@ This can skip later rows on a terminal match. Three native generations agreed
 on C and headers. The O2 rebuild passed 21 drivers, including 197 enum
 executions and 168 expected rejections, including the incomplete diagonal.
 
+## When do we need the integer width?
+
+Trace `(0, _)`, `(_, true)` and `(_, false)` for an integer and a Boolean.
+The last two rows together cover both tails for every integer. Remove the
+last row and `(1, false)` is missing. A wildcard in the first column alone
+is not enough.
+
+In `src/semantics/bodies.ly`, read the literal's scalar kind once in
+`semantic_covered`. Split Booleans directly. For other literals, pass the
+kind to `semantic_literal_rows`. Test the wildcard tails first. Only if
+they fail to cover the remaining columns do we need `semantic_integer_width`.
+Reject zero and 64 before shifting `1u64`: zero means no integer width,
+and the size of a 64-bit domain cannot fit in a `u64`. Enough rows to
+cover the domain is necessary but not sufficient; literals may repeat.
+
+Three native generations agreed on C and headers. The O2 rebuild passed
+21 drivers. The example is a walkthrough, not a separate test or a timing.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

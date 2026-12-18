@@ -622,7 +622,7 @@ func semantic_integer_split(rows: [SyntaxNode?], width: u64, column: u64,
         semantic_integer_split(rows, width, column, offsets, middle, end, bits - 1u64, tails))
 }
 
-func semantic_literal_rows(rows: [SyntaxNode?], width: u64, column: u64, bits: u64) -> bool {
+func semantic_literal_rows(rows: [SyntaxNode?], width: u64, column: u64, kind: ScalarKind) -> bool {
     var tails: [SyntaxNode?] = []
     var start = 0u64
     while start < len(rows) {
@@ -643,6 +643,7 @@ func semantic_literal_rows(rows: [SyntaxNode?], width: u64, column: u64, bits: u
         return true
     }
     // Only finite integer domains can be exhausted by singleton literals.
+    let bits = semantic_integer_width(kind)
     if bits == 0u64 || bits == 64u64 || len(rows) / width < (1u64 << bits) {
         return false
     }
@@ -736,9 +737,9 @@ func semantic_covered(rows: [SyntaxNode?], width: u64) -> bool {
         return true
     }
     if selected.kind is SyntaxKind.PatternLiteral || selected.kind is SyntaxKind.PatternNegative {
-        let bits = semantic_integer_width(selected.fact!.semantic_type.kind)
-        if !(selected.fact!.semantic_type.kind is ScalarKind.Bool) {
-            return semantic_literal_rows(rows, width, column, bits)
+        let kind = selected.fact!.semantic_type.kind
+        if !(kind is ScalarKind.Bool) {
+            return semantic_literal_rows(rows, width, column, kind)
         }
         return (semantic_choice_rows(rows, width, column, false, null) &&
             semantic_choice_rows(rows, width, column, true, null))
