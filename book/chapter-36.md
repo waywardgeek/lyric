@@ -420,6 +420,25 @@ The revised native generations again agreed on C and headers and passed
 the same array checks with the final O2 compiler. This removes a second
 IR load, not necessarily a machine instruction.
 
+## Which file supplies a generator argument?
+
+Trace `for n in pairs(left(), right()) { ... }` when `pairs` comes from
+another file. In `src/ir/lowering.ly`, let `schedule_generation` open a
+one-shot scope. Push its exit with the current owner depth, the producer
+statements, the source switch to their file, then the first parameter task.
+Look up the body once. Without parameters, skip the argument walk altogether.
+
+Why push only the first? `InitializeParameter` puts its successor on the
+stack **before** scheduling the current initialization. So `left()` runs
+once and its binding is ready before `right()` runs, both in the caller's
+file. For a relationship receiver, start at the callee and evaluate the
+object beneath its role selectors. Only after the last initialization does
+the source switch run. The exit restores the caller's source.
+
+This adds a named scheduling step without changing the parameter protocol.
+Native C and headers matched across generations. The O2 rebuild passed 45
+generator executions, 20 rejections and the numeric inline fixture.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

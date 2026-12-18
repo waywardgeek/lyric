@@ -1860,6 +1860,34 @@ func schedule_block_exit(var work: [LowerTask], const task: LowerTask, body: IrN
     }
 }
 
+// Push in reverse execution order so arguments still see the caller's source.
+func schedule_generation(var work: [LowerTask], region: IrNode, node: SyntaxNode,
+        depth: u64) -> Result<unit> {
+    let function = region.function.parent!
+    let producer = node.expansion.child!.declaration.child!
+    let boundary = IrNode(function, IrKind.Scope, IrRole.None, IrResult.None, null, node)
+    let inside = IrNode(function, IrKind.Region, IrRole.Body, IrResult.None, null, node)
+    ir_append(region, boundary)?
+    ir_append(boundary, inside)?
+    schedule_exit(work, LowerStep.Generation, inside, node, depth)
+    let body = semantic_body(producer)!
+    schedule_statements(work, inside, body)
+    // Arguments run first, in the caller. Switch only for the body.
+    schedule(work, LowerStep.Source, inside, body)
+    let first = producer.parameters.first
+    if first != null {
+        let pattern: SyntaxNode = node.children.first!
+        let iterable: SyntaxNode = pattern.parent.next!
+        let call: SyntaxNode = iterable.children.first!
+        let callee: SyntaxNode = call.children.first!
+        let original = semantic_authority(producer)
+        work.push(LowerTask { step: LowerStep.InitializeParameter, region: inside,
+            syntax: if semantic_has_receiver(original) { callee } else { callee.parent.next! },
+            consumer: null, parameter: first, depth: 0u64 })
+    }
+    return Result<unit>.Ok(())
+}
+
 func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<unit> {
     let declaration = function.declaration.parent!
     var source = semantic_body_source(declaration)
@@ -2100,26 +2128,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                                 schedule(work, LowerStep.Expression, region, array_source)
                             }
                         } else {
-                            let producer = node.expansion.child!.declaration.child!
-                            let boundary = IrNode(function, IrKind.Scope, IrRole.None, IrResult.None, null, node)
-                            let inside = IrNode(function, IrKind.Region, IrRole.Body, IrResult.None, null, node)
-                            ir_append(region, boundary)?
-                            ir_append(boundary, inside)?
-                            schedule_exit(work, LowerStep.Generation, inside, node, len(owners))
-                            schedule_statements(work, inside, semantic_body(producer)!)
-                            // Arguments run first, in the caller. Switch only for the body.
-                            schedule(work, LowerStep.Source, inside, semantic_body(producer)!)
-                            let pattern: SyntaxNode = node.children.first!
-                            let iterable: SyntaxNode = pattern.parent.next!
-                            let first = producer.parameters.first
-                            if first != null {
-                                let call: SyntaxNode = iterable.children.first!
-                                let callee: SyntaxNode = call.children.first!
-                                let original = semantic_authority(producer)
-                                work.push(LowerTask { step: LowerStep.InitializeParameter, region: inside,
-                                    syntax: if semantic_has_receiver(original) { callee } else { callee.parent.next! },
-                                    consumer: null, parameter: first, depth: 0u64 })
-                            }
+                            schedule_generation(work, region, node, len(owners))?
                         }
                     }
                     Yield => {
