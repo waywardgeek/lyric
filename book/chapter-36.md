@@ -1556,6 +1556,17 @@ lookup. This saves a second spelling lookup on a lexical miss, not a second
 check of the payload. Three native generations agreed on C and headers and
 the O2 rebuild passed the same drivers, including 365 enum cases.
 
+Share the successful selection, not the failure rule. With a known enum,
+a missing variant is an error. Without an owner, check ambiguity before
+returning on a miss: two candidates are an error, while zero leaves ordinary
+call resolution available. For a unique match follow the variant's scope
+back to its enum. Both paths now have the owner and the variant.
+
+If the owner is a template, mark the call inferred and let inference select
+the concrete variant. Otherwise bind the variant directly. This removes a
+duplicate decision, not a second lookup. Three native generations agreed on
+C and headers and the O2 rebuild passed the same drivers.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

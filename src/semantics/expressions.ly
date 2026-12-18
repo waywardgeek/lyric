@@ -1180,37 +1180,34 @@ func semantic_called_variant(analysis: SemanticAnalysis, source: SourceFile,
             owner = expected!.class_symbol.child
         }
     }
+    var variant: SemanticSymbol? = null
     if owner != null {
-        let variant = owner!.member_scope.child!.symbols.get(name)
+        variant = owner!.member_scope.child!.symbols.get(name)
         if variant == null || !(variant!.kind is SymbolKind.Variant) {
             let spelling = name.get_name()
             return Result<unit>.Err(semantic_error(analysis, source,
                 semantic_position(source, callee), 304u32,
                 f"No variant '{spelling}' exists on the selected enum."))
         }
-        if owner!.kind is SymbolKind.EnumTemplate {
-            inferred = true
-            return semantic_infer_variant(analysis, source, scope, callee, owner!, variant!)
+    } else {
+        var ambiguous = false
+        variant = semantic_unique_variant(source, name, ambiguous)
+        if ambiguous {
+            let spelling = name.get_name()
+            return Result<unit>.Err(semantic_error(analysis, source,
+                semantic_position(source, callee), 304u32,
+                f"Ambiguous variant '{spelling}'; qualify its enum."))
         }
-        IdentifierBinding(analysis, callee, variant!)
-        return Result<unit>.Ok(())
-    }
-    var ambiguous = false
-    let selected = semantic_unique_variant(source, name, ambiguous)
-    if ambiguous {
-        let spelling = name.get_name()
-        return Result<unit>.Err(semantic_error(analysis, source,
-            semantic_position(source, callee), 304u32,
-            f"Ambiguous variant '{spelling}'; qualify its enum."))
-    }
-    if selected != null {
-        let declared = selected!.scope.parent!.class_owner.parent!
-        if declared.kind is SymbolKind.EnumTemplate {
-            inferred = true
-            return semantic_infer_variant(analysis, source, scope, callee, declared, selected!)
+        if variant == null {
+            return Result<unit>.Ok(())
         }
-        IdentifierBinding(analysis, callee, selected!)
+        owner = variant!.scope.parent!.class_owner.parent!
     }
+    if owner!.kind is SymbolKind.EnumTemplate {
+        inferred = true
+        return semantic_infer_variant(analysis, source, scope, callee, owner!, variant!)
+    }
+    IdentifierBinding(analysis, callee, variant!)
     return Result<unit>.Ok(())
 }
 
