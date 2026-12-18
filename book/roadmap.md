@@ -4,23 +4,17 @@ Lyric compiles itself. For the fixed point and how to reproduce it, see
 [Chapter 35](chapter-35.md). For changing the compiler using the language
 its predecessor understands, see [Chapter 36](chapter-36.md).
 
-## Language foundations
+## Chapter 37: Calls and construction
 
-Proposed order, not assigned chapter numbers. The [upgrade plan](../docs/lyric-upgrades.md)
-collects the examples, implementation gaps and open decisions.
-
-1. **Finish calls and construction.** Bind positional and named arguments,
-   evaluate explicit inputs in written order, then fill omitted defaults.
-2. **Type aliases and compact storage.** Separate SoA index widths from tag
-   and array count widths. AoS ignores reference width.
-3. **Heterogeneous tuples and recursive generics.** Specialize on the head
-   and recurse on a borrowed, shorter tail until reaching `unit`.
-4. **Function values and indirect calls.** Account for the lifetime effects
-   of possible callees before adding callbacks that capture state.
-5. **Runtime capabilities and observers.** Let one stream notify different
-   implementations. Use subscriptions to represent the many-to-many connections.
+Bind positional and named arguments, evaluate explicit inputs in written
+order, then fill omitted defaults. The [upgrade plan](../docs/lyric-upgrades.md)
+collects examples, implementation gaps and open decisions.
 
 ## Multithreading
+
+Tackle the biggest uncertainty next: can the programmer partition the work
+and leave memory placement to Lyric? Bring other features forward only when
+a concrete threading experiment needs them.
 
 Test the [memory segregation proposal](../docs/multithreading.md) early.
 Compare intermingled data, prearranged partitions and on-demand placement;
@@ -41,12 +35,25 @@ before tuning, check the answers, and report losses alongside wins. Teach how
 to turn a bottleneck into a compiler improvement that benefits other programs.
 See the [experiment plan](../docs/lyric-upgrades.md#winning-the-benchmarks).
 
+## Later language work
+
+- **Type aliases and compact storage.** Separate SoA index widths from tag
+  and array count widths. AoS ignores reference width.
+- **Heterogeneous tuples and recursive generics.** Specialize on the head
+  and recurse on a borrowed, shorter tail until reaching `unit`.
+- **Function values and indirect calls.** Account for the lifetime effects
+  of possible callees before adding callbacks that capture state.
+- **Runtime capabilities and observers.** Let one stream notify different
+  implementations. Use subscriptions to represent the many-to-many connections.
+- **Dynamic class extensions.**
+- **Shared libraries:** C interfaces and Lyric-to-Lyric use.
+
 ## Further work
 
 - **Language:** revisit closures and array slices with lifetime and worker
   boundaries in mind. Decide whether indexed iteration and dictionary literals
   earn syntax, and retire obsolete relationship forms once replacements are clear.
-- **Layout:** explore grouping hot fields and dynamic class extensions.
+- **Layout:** explore grouping hot fields.
   For field-specific array heaps, track borrows across owners: compaction can
   move another object’s payload. Moving storage must not trigger finalization.
   Keep the [specification](../lyric-language-spec.md) authoritative for capacity
