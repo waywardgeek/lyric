@@ -542,6 +542,25 @@ Native C and headers matched across generations. The O2 rebuild passed 65
 generator cases, 34 array iteration cases and both array code generation
 fixtures. These clients did not inject malformed trees or measure speed.
 
+## What stays fixed during a call check?
+
+In `src/ir/operations.ly`, `ir_valid_call` checks the target before walking
+arguments and parameters together. Save `semantic_foreign(target)` at the
+body check. It was already evaluated on the left of `&&`, even for a call
+with no arguments. An import needs no Lyric body. Reuse that answer for
+array arguments, but check each actual's buffer lease separately.
+
+After matching types and rejecting `Move`, ask `ir_borrowed_storage` once
+per formal. A native record input can pass by value despite its aggregate
+type. Use the same answer when checking protection of a counted value and
+when deciding whether the argument must already be an address. This can
+classify storage before rejecting a bad buffer lease. It avoids classifying
+a valid counted parameter twice without saving anything on the symbol.
+
+Native C and headers matched. The O2 rebuild passed the nested record and
+borrowed buffer runs in four configurations, five buffer rejections and
+65 generator cases. These checks did not measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

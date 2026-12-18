@@ -967,7 +967,8 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
         return false
     }
     // An import has a checked parameter list, but no implementation scope or body.
-    if (!semantic_foreign(target) && (target.function_scope.child == null ||
+    let foreign_call = semantic_foreign(target)
+    if (!foreign_call && (target.function_scope.child == null ||
         (target.builtin is None && target.ir_body.child == null))) {
         return false
     }
@@ -984,7 +985,8 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
         if argument.kind is Move {
             return false
         }
-        if (ir_counted(formal.semantic_type!) && !ir_borrowed_storage(formal) && !argument.is_owner() &&
+        let borrowed = ir_borrowed_storage(formal)
+        if (ir_counted(formal.semantic_type!) && !borrowed && !argument.is_owner() &&
             !(argument.kind is Load && argument.operands.first != null &&
                 argument.operands.first!.definition.parent!.is_stable_snapshot())) {
             // Generated teardown loads self under the runtime destruction hold.
@@ -993,12 +995,12 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
                 return false
             }
         }
-        if (formal.semantic_type!.kind is ScalarKind.Array && semantic_foreign(target) &&
+        if (formal.semantic_type!.kind is ScalarKind.Array && foreign_call &&
             !argument.is_buffer_lease()) {
             return false
         }
         // A Place resolves at use. A borrowed argument must already be fixed.
-        if ir_borrowed_storage(formal) {
+        if borrowed {
             if !(argument.result is Address) {
                 return false
             }
