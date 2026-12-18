@@ -1285,6 +1285,29 @@ not two executions. Build again from the revised C. Both revised generations
 agreed on C and headers. The O2 rebuild passed 11 Chapter 19 executions and
 50 formatting checks. We did not measure speed.
 
+## Whose error can we move?
+
+Compare `attempt()?` with `detail?` for a `const detail: Status` parameter.
+Failure ends this function, not the caller's use of `detail`. In
+`ir_propagate`, use a plain `Status` call's fresh result directly on the
+failure edge. Only success rejoins. For other plain statuses keep staging
+an independent copy. For `Result`, extract the selected `Err` payload as
+before. Only these last two paths append the error to the failure region;
+the call result already exists outside it.
+
+When returning a `Result`, pass the propagation node to `ir_inject_variant`
+for the constructor's origin, as in the archived `FunctionLowering.cs` at
+`1f0979a`. The safe `LYR015` check uses that site. Ordinary injection still
+passes the input's origin. Three extra source lines avoid staging a copy
+on the direct call's failure path without changing who owns borrowed data.
+
+The revised native generations agreed on C and headers. The O2 rebuild
+passed 11 Chapter 19 executions and 50 formatting checks. Both old and new
+compilers emitted identical C for the borrowed parameter example. The O2
+client printed `missing` from the returned status and again from the original
+after the returned value went out of scope. We inspected the diagnostic site
+rule rather than triggering `LYR015`. No speedup was measured.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

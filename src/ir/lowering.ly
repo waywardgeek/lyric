@@ -536,7 +536,7 @@ func ir_wrap(region: IrNode, expected: SemanticType, var value: IrNode?,
     if variant == null {
         return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing unique enum injection"))
     }
-    return ir_inject_variant(region, expected, variant!, value, owners)
+    return ir_inject_variant(region, expected, variant!, value!.origin!, value, owners)
 }
 
 // Prepare the selected payload before a later argument can change its storage.
@@ -559,9 +559,8 @@ func ir_capture_input(region: IrNode, payload: SemanticType, origin: SyntaxNode,
 
 // Propagation knows the exact variant even when both payload types match.
 func ir_inject_variant(region: IrNode, expected: SemanticType, variant: SemanticSymbol,
-        var value: IrNode?, var owners: [IrNode]) -> Result<unit> {
+        origin: SyntaxNode, var value: IrNode?, var owners: [IrNode]) -> Result<unit> {
     let payload = variant.member_scope.child!.fields.get_at(0u64).semantic_type!
-    let origin: SyntaxNode = value!.origin!
     ir_prepare_payload(region, payload, origin, value, owners)?
     // This constructor has just one input. Finish it before the caller
     // evaluates another argument that might change the source storage.
@@ -2967,16 +2966,20 @@ func ir_propagate(region: IrNode, node: SyntaxNode, declaration: SemanticSymbol,
         ir_result_payload(success, node, subject, condition.symbol.parent!, owners)?
     }
     ir_yield(success, node, success.children.last, selected, owners, depth)?
-    if status {
-        ir_stage_copy(failure, subject, node, owners)?
-    } else {
+    if !status {
         ir_result_payload(failure, node, subject, ir_result_variant(actual, std.sym("Err")), owners)?
+        value = failure.children.last
+    } else if subject.kind is Call {
+        // Only the failure edge consumes this fresh result, and it never rejoins.
+        value = subject
+    } else {
+        ir_stage_copy(failure, subject, node, owners)?
+        value = failure.children.last
     }
-    value = failure.children.last
     let expected = declaration.semantic_type!
     if !semantic_status(expected) {
         // Result<Status> has two compatible variants. Failure always selects Err.
-        ir_inject_variant(failure, expected, ir_result_variant(expected, std.sym("Err")), value, owners)?
+        ir_inject_variant(failure, expected, ir_result_variant(expected, std.sym("Err")), node, value, owners)?
     }
     ir_return_value(failure, node, declaration, owners, value)?
     owners.truncate(depth)
