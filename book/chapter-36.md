@@ -663,6 +663,25 @@ union-default runs. Native C and headers matched across generations. The
 push test shows independent contents, not whether the allocator moved the
 parent buffer.
 
+## What must survive the next argument?
+
+Suppose a later argument changes a record passed to C by value. C must
+see the earlier snapshot. Load the record now unless it is already a value.
+For a foreign array, capture a lease on the backing storage instead. A later
+argument must not invalidate that storage. Neither case is an ordinary
+Lyric aggregate borrow.
+
+In `src/ir/lowering.ly`, let `ir_call_input` attach one evaluated argument.
+Handle foreign arrays before ordinary reference parameters and native record
+inputs before aggregate borrowing. For a scalar value, convert and protect
+it without transferring ownership. Record the argument site on the final
+operand if its definition is an address. Only after this succeeds does the
+`Input` step advance to the next formal. The helper needs no work stack.
+
+Native C and headers matched. The O2 rebuild passed the foreign record and
+buffer drivers in four configurations, including five separate buffer
+rejections, plus 112 Chapter 7, 76 struct-value and 65 generator checks.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

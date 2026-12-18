@@ -237,6 +237,46 @@ func ir_argument_address(region: IrNode, node: SyntaxNode, var value: IrNode?) -
     return Result<unit>.Ok(())
 }
 
+// Attach one evaluated argument before scheduling the next. The caller
+// keeps its temporary owners through the call.
+func ir_call_input(region: IrNode, consumer: IrNode, node: SyntaxNode,
+    parameter: SemanticSymbol, var value: IrNode?, var owners: [IrNode]) -> Result<unit> {
+    if (parameter.semantic_type != null && parameter.semantic_type!.kind is ScalarKind.Array &&
+        semantic_foreign(consumer.symbol.parent!)) {
+        // Capture backing before the next argument. Keep one operand
+        // per formal; the caller still owns any computed temporary.
+        ir_argument_address(region, node, value)?
+        let lease = IrNode(region.function.parent!, IrKind.Borrow, IrRole.None,
+            IrResult.Address, parameter.semantic_type, node)
+        ir_operand(lease, value!)?
+        ir_append(region, lease)?
+        ir_operand(consumer, lease)?
+    } else if ir_native_record_input(parameter) {
+        // The next argument can mutate this record before C runs.
+        if !(value!.result is Value) {
+            ir_load(region, node, value!)?
+            value = region.children.last!
+        }
+        ir_operand(consumer, value!)?
+    } else if !(parameter.acquisition is Value) {
+        ir_operand(consumer, value!)?
+    } else if parameter.semantic_type != null && semantic_aggregate(parameter.semantic_type!.kind) {
+        ir_argument_address(region, node, value)?
+        ir_operand(consumer, value!)?
+    } else if parameter.semantic_type != null {
+        ir_wrap(region, parameter.semantic_type!, value, owners)?
+        ir_protect(region, value, owners)?
+        ir_value_input(region, consumer, value!, parameter.semantic_type!)?
+    } else {
+        return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar argument"))
+    }
+    let input: IrOperand = consumer.operands.last!
+    if input.definition.parent!.result is Address {
+        input.origin = node
+    }
+    return Result<unit>.Ok(())
+}
+
 // Save the receiver once. Direct assignment keeps the logical Place across
 // the RHS; a borrow resolves it immediately, before later effects can move it.
 func schedule_field(var work: [LowerTask], region: IrNode, member: SyntaxNode) {
@@ -2637,37 +2677,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 }
                 if consumer.kind is IrKind.Call {
                     let parameter: SemanticSymbol = formal!
-                    if (parameter.semantic_type != null && parameter.semantic_type!.kind is ScalarKind.Array &&
-                        semantic_foreign(consumer.symbol.parent!)) {
-                        // Capture backing before the next argument. Keep one operand
-                        // per formal; the caller still owns any computed temporary.
-                        ir_argument_address(region, node, value)?
-                        let lease = IrNode(function, IrKind.Borrow, IrRole.None,
-                            IrResult.Address, parameter.semantic_type, node)
-                        ir_operand(lease, value!)?
-                        ir_append(region, lease)?
-                        ir_operand(consumer, lease)?
-                    } else if ir_native_record_input(parameter) {
-                        // The next argument can mutate this record before C runs.
-                        if !(value!.result is Value) {
-                            ir_load(region, node, value!)?
-                            value = region.children.last!
-                        }
-                        ir_operand(consumer, value!)?
-                    } else if !(parameter.acquisition is Value) {
-                        ir_operand(consumer, value!)?
-                    } else if parameter.semantic_type != null && semantic_aggregate(parameter.semantic_type!.kind) {
-                        ir_argument_address(region, node, value)?
-                        ir_operand(consumer, value!)?
-                    } else if parameter.semantic_type != null {
-                        ir_wrap(region, parameter.semantic_type!, value, owners)?
-                        ir_protect(region, value, owners)?
-                        ir_value_input(region, consumer, value!, parameter.semantic_type!)?
-                    } else {
-                        return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar argument"))
-                    }
-                    let input: IrOperand = consumer.operands.last!
-                    if input.definition.parent!.result is Address { input.origin = node }
+                    ir_call_input(region, consumer, node, parameter, value, owners)?
                     formal = parameter.parameter_function.next
                 } else if consumer.kind is NewStruct || consumer.kind is NewTuple || consumer.kind is EnumValue {
                     let record = consumer.semantic_type.parent!
