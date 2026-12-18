@@ -938,6 +938,26 @@ Compiler C and headers matched. The O2 rebuild passed 48 tuple, 76
 struct-value and 31 nominal generic cases plus the Chapter 28 array-default
 checks. We did not measure a speedup.
 
+## Admit one element type, check every value
+
+Try `[1, true]`. The first expression gives us `i32`, a legal array element
+but the wrong type for `true`. In `semantic_leaf`, walk `node.children()`
+once. Check each expression with the current element context. When `child`
+is `node.children.first`, take the checked type if context supplied none.
+Only now ask `can_be_array_element()`. It depends solely on the kind of
+that fixed type. Keep `semantic_require_type` outside the first-child test:
+every value, including the first, must convert to the destination.
+
+The archived C# checker at `5ccc821` tests element restrictions even for
+empty literals. Keep Lyric's literal check inside the loop. An empty `[]`
+uses its array context or reports `LYC320`. Both native generations gave
+that error without context, `LYC306` at the call in `[println(1)]` and
+`LYC304` at `true` above, with identical diagnostics and no C.
+
+Compiler C and headers matched. The O2 rebuild passed 112 Chapter 7 cases
+and the Chapter 28 array-default checks. We traded repeated classification
+for a first-link comparison on each visit, not a measured speedup.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

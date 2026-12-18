@@ -968,17 +968,17 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
                 element = expected!.element.parent
             }
         }
-        var child: SyntaxNode? = node.children.first
-        while child != null {
-            let item = semantic_expression(analysis, source, scope, child!, element)?
-            if element == null {
-                element = item.semantic_type
+        for child in node.children() {
+            let item = semantic_expression(analysis, source, scope, child, element)?
+            if child == node.children.first {
+                if element == null {
+                    element = item.semantic_type
+                }
+                if !element!.can_be_array_element() {
+                    return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, child))
+                }
             }
-            if !element!.can_be_array_element() {
-                return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, child!))
-            }
-            semantic_require_type(analysis, source, child!, element!, item.semantic_type)?
-            child = child!.parent.next
+            semantic_require_type(analysis, source, child, element!, item.semantic_type)?
         }
         if element == null {
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
