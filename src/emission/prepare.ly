@@ -39,7 +39,7 @@ create_only class SemanticType {
 
 // Copy one already selected field. The input bits are borrowed; replacing
 // them with independent backing or a retain never releases those borrowed bits.
-func emission_copy_part(var output: [u8], part: SemanticType, place: [u8], site: [u8]) {
+func emission_copy_managed_part(var output: [u8], part: SemanticType, place: [u8], site: [u8]) {
     if part.kind is Array {
         var leaf = part
         var depth = 0u64
@@ -54,7 +54,7 @@ func emission_copy_part(var output: [u8], part: SemanticType, place: [u8], site:
         } else {
             append_text(output, f"    {place} = ly_array_copy({place}, {depth}, sizeof({scalar}), {site});\n")
         }
-    } else if part.needs_managed_copy() {
+    } else {
         let nested = emission_storage_type(part)
         let action = if part.kind is Class || part.kind is Nullable { "retain" } else { "copy" }
         if part.kind is Nullable {
@@ -66,7 +66,7 @@ func emission_copy_part(var output: [u8], part: SemanticType, place: [u8], site:
 
 // Release only selected, initialized storage. The containing holder has already
 // been detached, so callbacks cannot invalidate this private field expression.
-func emission_drop_part(var output: [u8], part: SemanticType, place: [u8]) {
+func emission_drop_managed_part(var output: [u8], part: SemanticType, place: [u8]) {
     if part.kind is Array {
         var leaf = part
         var depth = 0u64
@@ -80,7 +80,7 @@ func emission_drop_part(var output: [u8], part: SemanticType, place: [u8]) {
         } else {
             append_text(output, f"    ly_array_drop(&{place}, {depth});\n")
         }
-    } else if part.needs_managed_copy() {
+    } else {
         let nested = emission_storage_type(part)
         let action = if part.kind is Class || part.kind is Nullable { "release" } else { "drop" }
         append_text(output, f"    {nested}_{action}(&{place}, site);\n")
@@ -94,7 +94,10 @@ func emission_record_operations(var output: [u8], record: SemanticType) {
     append_text(output, f"static inline {name} {name}_copy({name} value, ly_site site) {{\n")
     var field = 0u64
     while field < semantic_part_count(record) {
-        emission_copy_part(output, semantic_part(record, field), f"value.item{field}", "site")
+        let part = semantic_part(record, field)
+        if part.needs_managed_copy() {
+            emission_copy_managed_part(output, part, f"value.item{field}", "site")
+        }
         field += 1u64
     }
     append_text(output, "    return value;\n}\n")
@@ -102,7 +105,10 @@ func emission_record_operations(var output: [u8], record: SemanticType) {
     append_text(output, f"    {name} value = *holder;\n    *holder = ({name}){{0}};\n")
     field = 0u64
     while field < semantic_part_count(record) {
-        emission_drop_part(output, semantic_part(record, field), f"value.item{field}")
+        let part = semantic_part(record, field)
+        if part.needs_managed_copy() {
+            emission_drop_managed_part(output, part, f"value.item{field}")
+        }
         field += 1u64
     }
     append_text(output, "}\n")
@@ -117,10 +123,13 @@ func emission_tagged_cases(var output: [u8], record: SemanticType, dropping: boo
             let component = semantic_part(record, index)
             let tag = index + 1u64
             append_text(output, f"    case {tag}:\n")
-            if dropping {
-                emission_drop_part(output, component, f"value.payload.f{index}")
-            } else {
-                emission_copy_part(output, component, f"value.payload.f{index}", "site")
+            if component.needs_managed_copy() {
+                let place = f"value.payload.f{index}"
+                if dropping {
+                    emission_drop_managed_part(output, component, place)
+                } else {
+                    emission_copy_managed_part(output, component, place, "site")
+                }
             }
             append_text(output, "        break;\n")
             index += 1u64
@@ -138,10 +147,13 @@ func emission_tagged_cases(var output: [u8], record: SemanticType, dropping: boo
             var field = 0u64
             while field < fields.fields.get_length() {
                 let part = fields.fields.get_at(field).semantic_type!
-                if dropping {
-                    emission_drop_part(output, part, f"value.payload.v{tag}.f{field}")
-                } else {
-                    emission_copy_part(output, part, f"value.payload.v{tag}.f{field}", "site")
+                if part.needs_managed_copy() {
+                    let place = f"value.payload.v{tag}.f{field}"
+                    if dropping {
+                        emission_drop_managed_part(output, part, place)
+                    } else {
+                        emission_copy_managed_part(output, part, place, "site")
+                    }
                 }
                 field += 1u64
             }

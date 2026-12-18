@@ -958,6 +958,27 @@ Compiler C and headers matched. The O2 rebuild passed 112 Chapter 7 cases
 and the Chapter 28 array-default checks. We traded repeated classification
 for a first-link comparison on each visit, not a measured speedup.
 
+## When does a field need a C expression?
+
+Copy `(7, [1, 2])`. The C helper receives the tuple by value. The integer
+is already in place. The array descriptor still points into the original
+storage, so copy its backing even though the elements are integers. On
+drop, detach the holder first and release only the array.
+
+At `14b46aa`, the archived C# enum copier in `Compilation.cs` writes each
+field into a separate result. Lyric's by-value helper needs a field path
+only for extra ownership work. Testing inside the callee came too late:
+the caller had already formatted `value.item0`. In `src/emission/prepare.ly`,
+ask `needs_managed_copy()` before building the path for either managed
+helper. Still advance every position and emit every tagged case and break.
+In `program.ly`, keep the safe tag check and payload assignment outside
+the guard. Even an integer has to reach its destination temporary.
+
+This adds caller checks and makes managed input a precondition of both
+helpers. Native C and headers matched across generations. The O2 rebuild
+passed 48 tuple, 76 struct-value and 365 enum cases plus four union-default
+runs. Skipping unused formatting is not a measured speedup.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
