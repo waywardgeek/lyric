@@ -1463,6 +1463,24 @@ take quadratic work. Three native generations agreed on C and headers.
 The O2 rebuild passed 365 enum, 50 formatting, 11 Chapter 19 and 18 constant
 checks. The comparison count is a calculation, not a timing result.
 
+## When can we quote directly into the declaration?
+
+Trace a static array containing `"A"` and `""`. In `src/emission/program.ly`,
+`emission_static_value` must declare the bytes for `"A"` before declaring
+an array of descriptors that refers to them. Build the outer initializer
+in `data` while recursive calls append declarations to `backing`. The empty
+string contributes `{NULL, 0, 0}` and no declaration.
+
+A string has no child declarations. Keep its source token and use the
+length of its decoded bytes for the array bound, not the length of the
+escaped C spelling. For a nonempty string write the declaration prefix,
+then call `emission_quote` directly on `backing`. Five extra lines avoid
+building the quoted text in `data` and copying it into the declaration.
+
+Three native generations agreed on C and headers. The O2 rebuild passed
+365 enum, 50 formatting, 11 Chapter 19 and 18 constant checks. The array
+above is a walkthrough, not a separate test or a timing measurement.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

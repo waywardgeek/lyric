@@ -186,10 +186,10 @@ func emission_static_value(var backing: [u8], var serial: u64,
         // has been declared. Empty descriptors have no backing at all.
         var data: [u8] = []
         var count = 0u64
+        var token: Token? = null
         if node.kind is SyntaxKind.String {
-            let token = semantic_literal_token(semantic_static_source(node), node)
-            count = len(token.value)
-            emission_quote(data, token.value)
+            token = semantic_literal_token(semantic_static_source(node), node)
+            count = len(token!.value)
         } else {
             append_text(data, "{")
             for child in node.children() {
@@ -205,7 +205,12 @@ func emission_static_value(var backing: [u8], var serial: u64,
             let element = emission_storage_type(fact.semantic_type.element.parent!)
             serial += 1u64
             append_text(backing, f"static const {element} ly_data{serial}[{count}] = ")
-            append_text(backing, data)
+            if token != null {
+                // A string cannot introduce nested backing declarations.
+                emission_quote(backing, token!.value)
+            } else {
+                append_text(backing, data)
+            }
             append_text(backing, ";\n")
             append_text(output, f"{{(void *)ly_data{serial}, {count}, {count}}}")
         }
