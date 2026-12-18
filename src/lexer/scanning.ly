@@ -57,33 +57,21 @@ func lex_advance(source: SourceFile, var state: LexState) {
     }
 }
 
-func lex_at(source: SourceFile, var state: LexState, const spelling: [u8]) -> bool {
-    if len(spelling) > len(source.bytes) - state.offset {
-        return false
-    }
-    var index = 0u64
-    while index < len(spelling) {
-        if source.bytes[state.offset + index] != spelling[index] {
+class SourceFile {
+    // The lexer supplies a byte offset in the source, including end of input.
+    func starts_with_at(self, start: u64, const spelling: [u8]) -> bool {
+        if len(spelling) > len(self.bytes) - start {
             return false
         }
-        index = index + 1u64
-    }
-    return true
-}
-
-func lex_spells(source: SourceFile, start: u64, length: u64,
-    const spelling: [u8]) -> bool {
-    if length != len(spelling) {
-        return false
-    }
-    var index = 0u64
-    while index < length {
-        if source.bytes[start + index] != spelling[index] {
-            return false
+        var index = 0u64
+        while index < len(spelling) {
+            if self.bytes[start + index] != spelling[index] {
+                return false
+            }
+            index = index + 1u64
         }
-        index = index + 1u64
+        return true
     }
-    return true
 }
 
 func lex_identifier_start(value: u32) -> bool {

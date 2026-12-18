@@ -83,7 +83,7 @@ func lex_word(source: SourceFile, var state: LexState,
     }
     var index = 0u64
     while (index < len(KEYWORDS) &&
-        !lex_spells(source, start.offset, length, KEYWORDS[index])) {
+        (length != len(KEYWORDS[index]) || !source.starts_with_at(start.offset, KEYWORDS[index]))) {
         index = index + 1u64
     }
     if index < len(KEYWORDS) {
@@ -138,7 +138,7 @@ func lex_number(source: SourceFile, var state: LexState, tuple_index: bool) {
     var suffix_length = 0u64
     var index = 0u64
     while index < len(SUFFIXES) && suffix_length == 0u64 {
-        if lex_at(source, state, SUFFIXES[index]) {
+        if source.starts_with_at(state.offset, SUFFIXES[index]) {
             let end = state.offset + len(SUFFIXES[index])
             var boundary = end == len(source.bytes)
             if !boundary {

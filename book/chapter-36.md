@@ -197,6 +197,20 @@ token and 246 syntax cases. The separate Unicode driver passed 99,826 NFC
 vectors, classification of 1,112,064 scalars and seven malformed requests.
 These are correctness checks, not timings.
 
+## Share the byte comparison, not the token boundary
+
+`if` and `iffy` both start with `if`. In `src/lexer/scanning.ly`, give
+`SourceFile` a lexer-local `starts_with_at` method. Given a byte offset
+from zero through the end of the file, reject a spelling longer than the
+remaining input. Compare the borrowed bytes in place. No cursor is needed.
+
+`lex_word` already scanned the whole identifier, so reject unequal lengths
+before comparing bytes. Punctuation tries longer spellings first. As in the
+archived lexer at `cfc9341`, `!as` also needs an identifier boundary: in
+`!ask`, leave `ask` intact. The source knows which bytes match; the lexer
+knows when to stop. The O2 rebuild passed the token, Unicode and syntax
+drivers, and successive native emissions matched in both C and headers.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

@@ -24,7 +24,7 @@ func lex_interpolated_text(source: SourceFile, var state: LexState) {
             state.offset + 1u64 < len(source.bytes) && source.bytes[state.offset + 1u64] == scalar as u8) {
             lex_advance(source, state)
             lex_literal_scalar(source, state)
-        } else if scalar == 34u32 || lex_at(source, state, INTERPOLATION_OPEN) {
+        } else if scalar == 34u32 || source.starts_with_at(state.offset, INTERPOLATION_OPEN) {
             if state.offset != start.offset {
                 lex_publish(source, state, TokenKind.StringText, start, true, 0u64, 0u64)
             }
@@ -60,7 +60,7 @@ func lex_interpolated_text(source: SourceFile, var state: LexState) {
 func lex_punctuation_length(source: SourceFile, var state: LexState, scalar: u32) -> u64 {
     var index = 0u64
     while index < len(PUNCTUATION) {
-        if lex_at(source, state, PUNCTUATION[index]) {
+        if source.starts_with_at(state.offset, PUNCTUATION[index]) {
             let count = len(PUNCTUATION[index])
             // !as must not consume the beginning of a longer identifier.
             if (scalar != 33u32 || count != 3u64 || source.bytes[state.offset + 1u64] != 97u8 ||
@@ -97,18 +97,18 @@ func lex_next(source: SourceFile, var state: LexState, previous_dot: bool,
         lex_publish(source, state, TokenKind.Newline, start, false, 0u64, 0u64)
         return false
     }
-    if lex_at(source, state, LINE_COMMENT) {
+    if source.starts_with_at(state.offset, LINE_COMMENT) {
         while (state.offset < len(source.bytes) && source.bytes[state.offset] != 10u8 &&
             source.bytes[state.offset] != 13u8) {
             lex_advance(source, state)
         }
         return previous_dot
     }
-    if lex_at(source, state, TRIPLE_QUOTE) {
+    if source.starts_with_at(state.offset, TRIPLE_QUOTE) {
         lex_raw(source, state)
-    } else if lex_at(source, state, STRING_OPEN) {
+    } else if source.starts_with_at(state.offset, STRING_OPEN) {
         lex_advance(source, state)
-        if lex_at(source, state, TRIPLE_QUOTE) {
+        if source.starts_with_at(state.offset, TRIPLE_QUOTE) {
             state.fail(104u32, start, TRIPLE_INTERPOLATION)
             return false
         }

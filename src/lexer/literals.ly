@@ -182,7 +182,7 @@ func lex_raw(source: SourceFile, var state: LexState) {
     lex_advance(source, state)
     state.value.truncate(0u64)
     while state.offset < len(source.bytes) {
-        if lex_at(source, state, TRIPLE_QUOTE) {
+        if source.starts_with_at(state.offset, TRIPLE_QUOTE) {
             lex_advance(source, state)
             lex_advance(source, state)
             lex_advance(source, state)
