@@ -274,6 +274,31 @@ signatures, and keep the final assignment local to `semantic_call`.
 Successive native C and headers matched. The O2 rebuild passed six static
 error checks, four Status execution cases and 79 static capability cases.
 
+## Is the receiver a role?
+
+Compare `(g).destroy()` with `g.items.destroy()` where `items` names a
+list role. Parentheses leave the object unchanged. A role selects a
+namespace, not an object to destroy. A field can designate another object
+even when its class matches the owner's. Inspect the member's binding,
+not the spelling or the type.
+
+In `src/semantics/members.ly`, let `semantic_receiver` follow role labels
+as long as `semantic_role_label` succeeds. In `semantic_call`, unwrap the
+parentheses once and ask only about the outer label. Following even one
+label moves to a child, so walking to the bottom just to compare node
+identity was unnecessary. Leave role calls to normal member lookup.
+
+For direct class destruction, `semantic_destroy` checks argument count
+before permanent and counted restrictions. Bind an existing finalizer as
+a call dependency, never invent one. Return a unit fact marked `Destroy`;
+generated teardown is still needed without a finalizer.
+
+Both native generations emitted identical C for the grouped receiver and
+rejected the list-role example with `LYC329`. An earlier probe stopped at
+`LYC004` before selection; the working probe used the bundled relations
+alias and absolute compiler paths. Compiler C and headers matched and the
+O2 rebuild passed 10 execution and 19 rejection cases for object fields.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

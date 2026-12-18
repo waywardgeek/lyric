@@ -1294,6 +1294,36 @@ class SemanticSymbol {
     }
 }
 
+func semantic_destroy(analysis: SemanticAnalysis, source: SourceFile,
+    callee: SyntaxNode, owner: SemanticSymbol) -> Result<SemanticFact> {
+    if callee.parent.next != null {
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            semantic_position(source, callee), 303u32, "Destruction expects no arguments."))
+    }
+    if owner.permanent_class {
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            semantic_position(source, callee), 304u32,
+            "Permanent objects cannot be destroyed."))
+    }
+    if owner.counted_class {
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            semantic_position(source, callee), 331u32,
+            "Counted value objects cannot be explicitly destroyed."))
+    }
+    // A real hook supplies a call dependency; hookless destruction does
+    // not manufacture a function merely to satisfy call traversal.
+    let hook = owner.finalizer.child
+    if hook != null {
+        IdentifierBinding(analysis, callee, hook!)
+    }
+    let table = analysis.compilation.parent!.types.parent!
+    let fact = SemanticFact(canonical_type(table, ScalarKind.Unit),
+        ValueCategory.Value,
+        IntegerConstant { present: false, negative: false, magnitude: 0u64 })
+    fact.object_operation = ObjectOperation.Destroy
+    return Result<SemanticFact>.Ok(fact)
+}
+
 func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, expected: SemanticType?) -> Result<SemanticFact> {
     let callee: SyntaxNode = node.children.first!
@@ -1385,33 +1415,8 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 }
                 let owner = receiver_fact.semantic_type.class_symbol.child!
                 let member_name = semantic_name(source, callee)
-                if !record && member_name == `destroy` && semantic_receiver(receiver) == semantic_unwrap(receiver) {
-                    if callee.parent.next != null {
-                        return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                            semantic_position(source, callee), 303u32, "Destruction expects no arguments."))
-                    }
-                    if owner.permanent_class {
-                        return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                            semantic_position(source, callee), 304u32,
-                            "Permanent objects cannot be destroyed."))
-                    }
-                    if owner.counted_class {
-                        return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                            semantic_position(source, callee), 331u32,
-                            "Counted value objects cannot be explicitly destroyed."))
-                    }
-                    // A real hook supplies a call dependency; hookless destruction does
-                    // not manufacture a function merely to satisfy call traversal.
-                    let hook = owner.finalizer.child
-                    if hook != null {
-                        IdentifierBinding(analysis, callee, hook!)
-                    }
-                    let table = analysis.compilation.parent!.types.parent!
-                    let fact = SemanticFact(canonical_type(table, ScalarKind.Unit),
-                        ValueCategory.Value,
-                        IntegerConstant { present: false, negative: false, magnitude: 0u64 })
-                    fact.object_operation = ObjectOperation.Destroy
-                    return Result<SemanticFact>.Ok(fact)
+                if !record && member_name == `destroy` && !semantic_role_label(semantic_unwrap(receiver)) {
+                    return semantic_destroy(analysis, source, callee, owner)
                 }
                 var member = semantic_member(receiver, owner, member_name)
                 // A role is not a value. Only the iterable root can abbreviate role.each().

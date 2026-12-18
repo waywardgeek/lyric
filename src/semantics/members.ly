@@ -56,14 +56,19 @@ func semantic_complete_constructor(analysis: SemanticAnalysis, source: SourceFil
     return Result<unit>.Ok(())
 }
 
+// Inspect an ungrouped receiver. A real field can hold another object of
+// exactly the same class; only a namespace binding denotes a role here.
+func semantic_role_label(plain: SyntaxNode) -> bool {
+    if !(plain.kind is SyntaxKind.Member) {
+        return false
+    }
+    let label = plain.binding.child
+    return label != null && label!.symbol.parent!.kind is SymbolKind.Namespace
+}
+
 func semantic_receiver(node: SyntaxNode) -> SyntaxNode {
     var plain = semantic_unwrap(node)
-    // A real field can hold another object of exactly the same class.
-    while plain.kind is SyntaxKind.Member {
-        let label = plain.binding.child
-        if label == null || !(label!.symbol.parent!.kind is SymbolKind.Namespace) {
-            return plain
-        }
+    while semantic_role_label(plain) {
         plain = semantic_unwrap(plain.children.first!)
     }
     return plain
