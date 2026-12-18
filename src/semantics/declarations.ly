@@ -582,15 +582,15 @@ func semantic_bind_body(analysis: SemanticAnalysis, source: SourceFile,
             if !parameters_match || (unit_result && !(function.semantic_type!.kind is ScalarKind.Unit)) {
                 return Result<bool>.Ok(false)
             }
-            // Rotate exactly the declaration prefix, preserving parameter order.
-            let count = function.parameters.get_count()
-            var index = 0u32
-            while index < count {
+            // Replacements follow the original tail. Stop before processing them too.
+            let last_original = function.parameters.last
+            var more = last_original != null
+            while more {
                 let original = function.parameters.first!
+                more = original != last_original
                 let replacement = body_scope.symbols.get(original.name)!
                 function.parameters.remove(original)
                 function.parameters.append(replacement)
-                index += 1u32
             }
             function.function_scope.insert(body_scope)
             function.implementation.insert(syntax)

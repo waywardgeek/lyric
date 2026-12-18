@@ -1084,6 +1084,26 @@ walk. Native C and headers matched across generations. The O2 rebuild
 passed 45 generator executions, 20 rejections and eight Chapter 17 CLI
 checks. These runs did not isolate a separately implemented generator.
 
+## Stop at the last original parameter
+
+Trace a separate implementation of `sum(self, amount:i32)`. Only after
+matching the signature may `semantic_bind_body` replace the declaration's
+parameters with the symbols in the body scope. Remove the first parameter
+and append its replacement. The list now holds the old `amount` followed
+by the new `self`. One more rotation puts both new symbols in order.
+
+The list never gets shorter across an iteration. Save `parameters.last`
+before the first rotation instead of walking the list to count it. A null
+tail means no work. Compare each head with the saved tail before removal:
+equality means finish this replacement, then stop. Never use the changing
+tail or follow the removed head's cleared next link. The scope owns the
+symbols; the parameter relationship records order.
+
+This removes one linear walk, not the matching or replacement pass. Native
+C and headers matched across generations. The O2 rebuild passed 76 struct
+cases, 65 generator cases and eight Chapter 17 CLI checks. No speedup was
+measured.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
