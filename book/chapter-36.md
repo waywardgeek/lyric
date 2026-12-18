@@ -1150,6 +1150,30 @@ Native C and headers matched. The O2 rebuild passed 37 formatting semantic
 checks and 13 execution cases, including mutation and later propagation.
 We did not measure time or peak memory.
 
+## What does the link formatter ask?
+
+Give `Pair` two fields, `required: Leaf` and `optional: Leaf?`, where
+`Leaf` is a counted class. With the second field empty, display should
+produce `Pair { required: Leaf, optional: null }`. The first argument of
+`format_link` in `stdlib/format.ly` is `absent`. For the required link,
+`ir_required_link` emits `false` without even selecting the field.
+
+For the optional field, load the value first. In `src/ir/lowering.ly`,
+`ir_display_absence` reads the value's type, appends a null of that type,
+then appends equality with the value as the first operand. As in the archived
+literal branch of `FunctionLowering.cs` at `de466cb`, use `NullPointer` for
+a native pointer and `NullHandle` for a nullable class. After success the
+region's last child is the Boolean. For a whole nullable `Pair`, branch on
+that same test before unwrapping: an absent object has no fields to read.
+
+The four extra lines share IR construction, not runtime work. Native C and
+headers matched. The O2 rebuild passed 37 semantic and 13 execution checks.
+A focused client printed the example above, `null` for an absent receiver,
+then the pair with both links present. Putting `--debug` after the source
+exited 2. Use `--emit-c --debug links.ly`. Both generations agreed on C in
+each mode, and plain and debug executions agreed on output. This client did
+not exercise native pointers.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

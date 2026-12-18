@@ -1048,6 +1048,29 @@ func ir_format_option(region: IrNode, call: IrNode, formal: SemanticSymbol,
     ir_operand(call, option)?
 }
 
+// format_link takes an absence flag. A required link needs no field read.
+func ir_required_link(region: IrNode, site: SyntaxNode, boolean: SemanticType) -> Result<unit> {
+    let absent = IrNode(region.function.parent!, IrKind.Constant, IrRole.None,
+        IrResult.Value, boolean, site)
+    absent.literal = IrLiteral.Boolean(false)
+    return ir_append(region, absent)
+}
+
+// Compare a value, not the address of the slot containing it.
+func ir_display_absence(region: IrNode, site: SyntaxNode, value: IrNode,
+    boolean: SemanticType) -> Result<unit> {
+    let function = region.function.parent!
+    let subject = value.semantic_type.parent!
+    let kind = if subject.kind is NativePointer { IrKind.NullPointer } else { IrKind.NullHandle }
+    let empty = IrNode(function, kind, IrRole.None, IrResult.Value, subject, site)
+    ir_append(region, empty)?
+    let absent = IrNode(function, IrKind.Binary, IrRole.None, IrResult.Value, boolean, site)
+    absent.operation = IrOperator.Equal
+    ir_operand(absent, value)?
+    ir_operand(absent, empty)?
+    return ir_append(region, absent)
+}
+
 // The checker selected the exact signature. Both to_string and interpolation
 // use this path; the one-argument join borrows its input the same way as bytes.
 // A handle is not a snapshot. Capture each field before evaluating the
@@ -1061,11 +1084,8 @@ func ir_capture_display(region: IrNode, site: SyntaxNode, receiver: IrNode,
         let target = site.formatting.child!.formatter.parent!
         if target.name == `format_link` {
             let boolean = target.parameters.first!.semantic_type!
-            let present = IrNode(region.function.parent!, IrKind.Constant, IrRole.None,
-                IrResult.Value, boolean, site)
-            present.literal = IrLiteral.Boolean(false)
-            ir_append(region, present)?
-            captures.push(present)
+            ir_required_link(region, site, boolean)?
+            captures.push(region.children.last!)
             return
         }
         return ir_capture_object(region, site, receiver, captures, owners)
@@ -1076,14 +1096,8 @@ func ir_capture_display(region: IrNode, site: SyntaxNode, receiver: IrNode,
     let function = region.function.parent!
     let table = subject.table.parent!
     let boolean = canonical_type(table, ScalarKind.Bool)
-    let kind = if subject.kind is NativePointer { IrKind.NullPointer } else { IrKind.NullHandle }
-    let empty = IrNode(function, kind, IrRole.None, IrResult.Value, subject, site)
-    ir_append(region, empty)?
-    let absent = IrNode(function, IrKind.Binary, IrRole.None, IrResult.Value, boolean, site)
-    absent.operation = IrOperator.Equal
-    ir_operand(absent, receiver)?
-    ir_operand(absent, empty)?
-    ir_append(region, absent)?
+    ir_display_absence(region, site, receiver, boolean)?
+    let absent = region.children.last!
     if site.formatting.child!.pieces.first == null {
         captures.push(absent)
         return
@@ -1153,13 +1167,10 @@ func ir_capture_object(region: IrNode, site: SyntaxNode, receiver: IrNode,
         let current_piece = piece!
         preserve current_piece
         let kind = field.semantic_type!.kind
-        let function = region.function.parent!
         if kind is Class {
             // A nonnullable link is present by type. Do not even materialize its address.
             let boolean = current_piece.formatter.parent!.parameters.first!.semantic_type!
-            let present = IrNode(function, IrKind.Constant, IrRole.None, IrResult.Value, boolean, site)
-            present.literal = IrLiteral.Boolean(false)
-            ir_append(region, present)?
+            ir_required_link(region, site, boolean)?
         } else {
             let place = IrNode(region.function.parent!, IrKind.SelectField, IrRole.None,
                 IrResult.Place, field.semantic_type, site)
@@ -1172,14 +1183,7 @@ func ir_capture_object(region: IrNode, site: SyntaxNode, receiver: IrNode,
                 // Snapshot absence before any later expression can release the target.
                 let boolean = current_piece.formatter.parent!.parameters.first!.semantic_type!
                 ir_load(region, site, address!)?
-                let link = region.children.last!
-                let empty = IrNode(function, IrKind.NullHandle, IrRole.None, IrResult.Value, field.semantic_type, site)
-                ir_append(region, empty)?
-                let test = IrNode(function, IrKind.Binary, IrRole.None, IrResult.Value, boolean, site)
-                test.operation = IrOperator.Equal
-                ir_operand(test, link)?
-                ir_operand(test, empty)?
-                ir_append(region, test)?
+                ir_display_absence(region, site, region.children.last!, boolean)?
             } else if kind is Array || kind is Struct || kind is Tuple {
                 ir_stage_copy(region, address!, site, owners)?
             } else {
