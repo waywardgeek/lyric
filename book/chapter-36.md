@@ -1231,6 +1231,21 @@ then clean up and return. Both native generations emitted identical C for
 this client, with a copy in the initializer called for each record. This
 probe explains an existing rule; it required no compiler change.
 
+## What stays fixed through a return?
+
+In `src/ir/lowering.ly`, let `ir_return_value` read `expected` once from
+`declaration.semantic_type!`. Use it for conversion, the ownership test
+and the return terminator. The destination stays fixed, but the value can
+change during conversion, protection, the field copy above and the move.
+Secure the outgoing value before cleaning up the function's owners.
+
+The destination alone cannot choose a variant. Both arms of `Result<Status>`
+carry a `Status`, so propagation still selects `Err` before entering the
+shared return path. One extra local replaces two repeated type reads.
+Native C and headers matched across generations. The O2 rebuild passed
+11 Chapter 19 executions, 76 struct cases and 365 enum cases. These checks
+did not isolate `Result<Status>` or measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

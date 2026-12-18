@@ -2893,8 +2893,9 @@ func ir_empty_success(region: IrNode, origin: SyntaxNode, expected: SemanticType
 // Secure the outgoing owner before releasing anything it could depend on.
 func ir_return_value(region: IrNode, node: SyntaxNode, declaration: SemanticSymbol,
         var owners: [IrNode], var value: IrNode?) -> Result<unit> {
-    ir_wrap(region, declaration.semantic_type!, value, owners)?
-    if semantic_owned_contents(declaration.semantic_type!) {
+    let expected = declaration.semantic_type!
+    ir_wrap(region, expected, value, owners)?
+    if semantic_owned_contents(expected) {
         ir_protect(region, value, owners)?
         if declaration.kind is Field && value!.result is Address {
             ir_stage_copy(region, value!, node, owners)?
@@ -2904,7 +2905,7 @@ func ir_return_value(region: IrNode, node: SyntaxNode, declaration: SemanticSymb
         value = region.children.last!
     }
     ir_cleanup(region, owners, 0u64, node)?
-    ir_end(region, node, IrKind.Return, value, declaration.semantic_type!)?
+    ir_end(region, node, IrKind.Return, value, expected)?
     return Result<unit>.Ok(())
 }
 
