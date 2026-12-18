@@ -1992,6 +1992,42 @@ func schedule_generation(var work: [LowerTask], region: IrNode, node: SyntaxNode
     return Result<unit>.Ok(())
 }
 
+// The destination is attached before evaluating the right side. Secure the
+// new contents before releasing the old ones, even for self-assignment.
+func ir_finish_store(region: IrNode, node: SyntaxNode, store: IrNode,
+    var value: IrNode?, var owners: [IrNode]) -> Result<unit> {
+    let destination: IrOperand = store.operands.first!
+    let address: IrNode = destination.definition.parent!
+    let expected = address.semantic_type.parent!
+    ir_wrap(region, expected, value, owners)?
+    if semantic_owned_contents(expected) && !address.is_participant_slot() {
+        ir_protect(region, value, owners)?
+        var incoming: IrNode = value!
+        // Only a whole local owner can supply a global by address.
+        // Its holder is distinct from the destination; Move empties it.
+        let transfer = (address.kind is IrKind.Global && incoming.kind is IrKind.Local &&
+            incoming.symbol.parent!.owns_aggregate)
+        if incoming.result is Address && !transfer {
+            ir_stage_copy(region, incoming, node, owners)?
+            incoming = region.children.last!
+        }
+        ir_move(region, incoming, node)?
+        ir_operand(store, region.children.last!)?
+        if node.kind is SyntaxKind.Assignment {
+            let kind = ir_release_kind(expected)
+            let release = IrNode(region.function.parent!, kind, IrRole.None, IrResult.None, null, node)
+            ir_operand(release, address)?
+            let released: IrOperand = release.operands.first!
+            released.origin = destination.origin
+            ir_append(region, release)?
+        }
+    } else {
+        ir_value_input(region, store, value!, expected)?
+    }
+    ir_append(region, store)?
+    return Result<unit>.Ok(())
+}
+
 func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<unit> {
     let declaration = function.declaration.parent!
     var source = semantic_body_source(declaration)
@@ -2109,7 +2145,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     let store = IrNode(function, IrKind.Store, IrRole.None, IrResult.None, null, pattern)
                     ir_operand(store, storage)?
                     work.push(LowerTask { step: LowerStep.FinishStore, region: visit,
-                        syntax: pattern, consumer: store, parameter: null, depth: len(owners) })
+                        syntax: pattern, consumer: store, parameter: null, depth: 0u64 })
                     // FinishStore copies owned contents from an address. For a
                     // plain record the load itself makes the independent value.
                     if semantic_aggregate(binding.semantic_type!.kind) && semantic_owned_contents(binding.semantic_type!) {
@@ -2360,36 +2396,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 schedule(work, LowerStep.Expression, region, rhs)
             }
             FinishStore => {
-                let store: IrNode = task.consumer!
-                let address: IrNode = store.operands.first!.definition.parent!
-                let expected = address.semantic_type.parent!
-                ir_wrap(region, expected, value, owners)?
-                if semantic_owned_contents(expected) && !address.is_participant_slot() {
-                    ir_protect(region, value, owners)?
-                    // Even self-assignment needs the incoming contents before release.
-                    var incoming: IrNode = value!
-                    // Only a whole local owner can supply a global by address.
-                    // Its holder is distinct from the destination; Move empties it.
-                    let transfer = (address.kind is IrKind.Global && incoming.kind is IrKind.Local &&
-                        incoming.symbol.parent!.owns_aggregate)
-                    if incoming.result is Address && !transfer {
-                        ir_stage_copy(region, incoming, node, owners)?
-                        incoming = region.children.last!
-                    }
-                    ir_move(region, incoming, node)?
-                    ir_operand(store, region.children.last!)?
-                    if node.kind is SyntaxKind.Assignment {
-                        let kind = ir_release_kind(expected)
-                        let release = IrNode(function, kind, IrRole.None, IrResult.None, null, node)
-                        ir_operand(release, address)?
-                        let released: IrOperand = release.operands.first!
-                        released.origin = store.operands.first!.origin
-                        ir_append(region, release)?
-                    }
-                } else {
-                    ir_value_input(region, store, value!, expected)?
-                }
-                ir_append(region, store)?
+                ir_finish_store(region, node, task.consumer!, value, owners)?
             }
             Fallthrough => {
                 value = null

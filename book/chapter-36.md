@@ -1584,6 +1584,32 @@ Three native generations agreed on C and headers. The O2 rebuild passed
 18 array iteration executions and 16 rejections. The copy and reference
 fixtures each passed both a structural check and execution.
 
+## When can we release the old value?
+
+In `graders/ch18/transfers.py`, `publish()` assigns its local array of
+counted tokens to the global `saved`. Returning from `publish()` must not
+finalize the token. Replacing `saved` must. Now consider self-assignment:
+releasing the destination first could destroy the very input we need.
+
+In `src/ir/lowering.ly`, give `ir_finish_store` the unfinished store. Its
+first operand leads to the destination address and hence the expected type.
+Convert the input. For owned contents outside participant slots, protect
+it. If it still denotes an address, stage a copy unless a whole local with
+`owns_aggregate` supplies a global. Those holders are distinct, so we can
+move directly from the local, emptying it. Ordinary aggregate capture would
+copy that address input too.
+
+Attach the move to the store. Only for assignment, append the release of
+the old contents using the destination operand's origin. Append the store
+last. For participant slots and types without owned contents, use
+`ir_value_input` instead of the transfer and release sequence.
+
+Seven extra lines separate replacement from scheduling. `FinishStore` needs
+no cleanup depth, even for a copied array element. `AdvanceArray` keeps the
+depth from before the visit binding. Three native generations agreed on C
+and headers. The O2 rebuild passed 12 transfer executions, 29 object-field
+cases and 34 array iteration cases. Finalizer order does not measure copies.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
