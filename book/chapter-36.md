@@ -1174,6 +1174,26 @@ exited 2. Use `--emit-c --debug links.ly`. Both generations agreed on C in
 each mode, and plain and debug executions agreed on output. This client did
 not exercise native pointers.
 
+## When is formatting finished?
+
+Trace `f"{x} then {to_string(y)}"`. The outer string has already saved
+`x` when the inner call starts. In `src/ir/lowering.ly`, `Capture` sends
+that call to `ir_display_call`. Start its cursor at the current capture
+depth. Capture the display inputs for `y`, format immediately and truncate
+only the suffix added by this call. The outer assembly still needs `x`.
+
+The capture stack tells us which snapshots to consume. The owner stack
+keeps the resulting bytes alive. For `to_string`, leave those bytes in
+the result slot and return. For a converted `print` or `println` argument,
+select the sink, attach the argument address and finish the output call
+while the bytes still have an owner. An interpolation field alone schedules
+the next field; a display call never does.
+
+The six extra lines separate immediate formatting from deferred assembly.
+Native C and headers matched. The O2 rebuild passed 37 semantic and 13
+formatting execution checks. The nested example is a trace, not a timing
+measurement or a separate execution test.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

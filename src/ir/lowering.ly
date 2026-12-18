@@ -1598,6 +1598,28 @@ func schedule_next_field(var work: [LowerTask], region: IrNode, start: SyntaxNod
     }
 }
 
+// A display call formats immediately. Leave any enclosing interpolation's
+// snapshots below depth; the owner stack keeps the bytes through output.
+func ir_display_call(region: IrNode, site: SyntaxNode, var captures: [IrNode],
+    var owners: [IrNode], var value: IrNode?) -> Result<unit> {
+    let depth = len(captures)
+    var cursor = depth
+    ir_capture_display(region, site, value!, captures, owners)?
+    ir_format_captured(region, site, value!, captures, cursor, owners, value)?
+    captures.truncate(depth)
+    let callee: SyntaxNode = site.children.first!
+    let sink = callee.binding.child!.symbol.parent!
+    if sink.builtin is BuiltinKind.ToString {
+        return
+    }
+    let output = IrNode(region.function.parent!, IrKind.Call, IrRole.None,
+        IrResult.Value, sink.semantic_type, site)
+    ir_select(output, sink)?
+    ir_argument_address(region, site, value)?
+    ir_operand(output, value!)?
+    return ir_finish_operation(region, output, owners, value)
+}
+
 // Only enter assembly after every field has succeeded. A nested interpolation
 // consumes its own suffix of the lowering scratch stack, not the outer captures.
 func ir_assemble(source: SourceFile, region: IrNode, site: SyntaxNode,
@@ -2650,23 +2672,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
             }
             Capture => {
                 if node.kind is SyntaxKind.Call {
-                    // Keep the formatted owner through the output call. Only to_string
-                    // returns it across the enclosing FinishResult boundary.
-                    let depth = len(captures)
-                    var cursor = depth
-                    ir_capture_display(region, node, value!, captures, owners)?
-                    ir_format_captured(region, node, value!, captures, cursor, owners, value)?
-                    captures.truncate(depth)
-                    let callee: SyntaxNode = node.children.first!
-                    let sink = callee.binding.child!.symbol.parent!
-                    if !(sink.builtin is BuiltinKind.ToString) {
-                        let output = IrNode(function, IrKind.Call, IrRole.None,
-                            IrResult.Value, sink.semantic_type, node)
-                        ir_select(output, sink)?
-                        ir_argument_address(region, node, value)?
-                        ir_operand(output, value!)?
-                        ir_finish_operation(region, output, owners, value)?
-                    }
+                    ir_display_call(region, node, captures, owners, value)?
                 } else {
                     if value!.result is Address {
                         ir_stage_copy(region, value!, node, owners)?
