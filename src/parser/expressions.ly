@@ -1,13 +1,17 @@
 package compiler
 import "common"
 
-const PARSE_OPERATORS: [[u8]] = [
-    "||", "&&", "==", "!=", "<", ">", "<=", ">=", "|", "^", "&",
-    "<<", ">>", "+", "-", "!+", "!-", "*", "/", "%", "!*"
-]
-const PARSE_PRECEDENCES: [u64] = [
-    1u64, 2u64, 3u64, 3u64, 4u64, 4u64, 4u64, 4u64, 5u64, 6u64,
-    7u64, 8u64, 8u64, 9u64, 9u64, 9u64, 9u64, 10u64, 10u64, 10u64, 10u64
+const BINARY_OPERATORS: [([u8], u64)] = [
+    ("||", 1u64),
+    ("&&", 2u64),
+    ("==", 3u64), ("!=", 3u64),
+    ("<", 4u64), (">", 4u64), ("<=", 4u64), (">=", 4u64),
+    ("|", 5u64),
+    ("^", 6u64),
+    ("&", 7u64),
+    ("<<", 8u64), (">>", 8u64),
+    ("+", 9u64), ("-", 9u64), ("!+", 9u64), ("!-", 9u64),
+    ("*", 10u64), ("/", 10u64), ("%", 10u64), ("!*", 10u64)
 ]
 const PARSE_PREFIXES: [[u8]] = ["-", "!-", "!", "copy"]
 const PARSE_OPEN_PAREN: [u8] = "("
@@ -16,15 +20,30 @@ const PARSE_TRUE: [u8] = "true"
 const PARSE_FALSE: [u8] = "false"
 const PARSE_NULL: [u8] = "null"
 
-func parse_precedence(source: SourceFile, var state: ParseState) -> u64 {
-    var index = 0u64
-    while index < len(PARSE_OPERATORS) {
-        if parse_at(source, state, PARSE_OPERATORS[index]) {
-            return PARSE_PRECEDENCES[index]
+class Token {
+    // The cursor has already excluded a partial >>. Compare whole spans only.
+    func binary_precedence(self) -> u64 {
+        let length = self.span.byte_length
+        if length == 0u64 || length > 2u64 {
+            return 0u64
         }
-        index = index + 1u64
+        let bytes = self.source.parent!.bytes
+        let start = self.span.start.offset
+        let first = bytes[start]
+        // Borrow each spelling. A by-value tuple binding would copy its bytes.
+        var index = 0u64
+        while index < len(BINARY_OPERATORS) {
+            let entry = BINARY_OPERATORS[index]
+            let spelling = entry.0
+            if len(spelling) == length && first == spelling[0u64] {
+                if length == 1u64 || bytes[start + 1u64] == spelling[1u64] {
+                    return entry.1
+                }
+            }
+            index = index + 1u64
+        }
+        return 0u64
     }
-    return 0u64
 }
 
 func parse_leaf(token: Token, kind: SyntaxKind) -> SyntaxNode {
@@ -223,10 +242,12 @@ func parse_expression_context(source: SourceFile, var state: ParseState,
 func parse_expression_body(source: SourceFile, var state: ParseState,
     minimum: u64, header: bool) -> Result<SyntaxNode> {
     var left = parse_prefix(source, state, header)?
-    do {
-        let precedence = if state.code == 0u32 { parse_precedence(source, state) } else { 0u64 }
-    } while state.code == 0u32 && precedence >= minimum {
+    while state.code == 0u32 && !state.half_close {
         let operation = parse_current(source, state)
+        let precedence = operation.binary_precedence()
+        if precedence < minimum {
+            return Result<SyntaxNode>.Ok(left)
+        }
         state.index = state.index + 1u64
         let right = parse_expression_context(source, state, precedence + 1u64, header)?
         let node = parse_leaf(operation, SyntaxKind.Binary)

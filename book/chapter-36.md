@@ -58,6 +58,30 @@ no published tree, and normal cleanup releases the local draft.
 The rebuilt O2 compiler passed 165 recognition, 74 tree and seven boundary
 cases. Native C and header emissions matched the predecessor on this source.
 
+## Read the operator once
+
+In `src/parser/expressions.ly`, try tracing `a - b - c * d`. Fetch one
+whole token at the left edge of each decision. Ask `operation.binary_precedence()`
+and keep that same token for the binary node. Stop before consuming a weaker
+operator. Parse the right operand at one level higher: the second minus waits
+for the outer loop, but multiplication binds inside the right operand.
+The cursor still excludes the remaining half of a generic `>>`.
+
+The Edition 1 C# parser at `6792f6c` switches on text. Our old Lyric loop
+looked up the current token up to 21 times and kept levels in a separate
+array. Now each constant tuple pairs spelling with level. Follow the token's
+source link once. Reject lengths outside one or two bytes, compare lengths
+and first bytes, then read a second byte only for a two-byte match candidate.
+Adding a longer operator requires revisiting that bound. Index the table to
+borrow each tuple: a plain array `for` copies the element, including its string.
+
+A direct character dispatch hit `LYC306` on a byte literal despite the tour's
+example. A newline after `&&` hit `LYC201`; nesting the second test makes the
+bounds argument visible. All 21 spelling/level pairs matched the old tables.
+Native C and headers matched across generations and the O2 rebuild passed
+165 recognition, 74 tree and seven boundary cases. We removed repeated token
+lookups, not the small linear search. We haven't measured a speedup.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
