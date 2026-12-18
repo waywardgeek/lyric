@@ -173,4 +173,56 @@ with tempfile.TemporaryDirectory() as directory:
         diagnostic = re.escape(prefix) + rf'[^\n]+ \(byte {offset}\)\n'
         if result.returncode != 1 or result.stdout or not re.fullmatch(diagnostic, result.stderr.decode()):
             sys.exit(f'{source}: expected LYC{code} at byte {offset} and no C; got {result}')
-print(f'Chapter 37: calls, structs and {len(rejections)} located rejections passed')
+
+# Only Common declares the default. The next literal belongs to the caller.
+with tempfile.TemporaryDirectory() as directory:
+    root = Path(directory).resolve()
+    (root / 'common').mkdir()
+    (root / 'display').mkdir()
+    driver = root / 'main.ly'
+    contract = root / 'common/window.ly'
+    body = root / 'display/show.ly'
+    binary = root / 'client'
+    driver.write_text("""package demo
+import "common"
+import "display"
+func main() {
+    let window = Window()
+    window.show()
+    println("from caller")
+}
+""", encoding="utf-8")
+    contract.write_text("""package demo
+value class Window {
+    func Window(self) {}
+    func show(self, const title: [u8] = "from Common")
+}
+""", encoding="utf-8")
+    body.write_text("""package demo
+import "common"
+func Window.show(self, const title: [u8]) {
+    println(title)
+}
+""", encoding="utf-8")
+    build = run(sys.argv[1], driver, '-o', binary)
+    if build.returncode or build.stdout or build.stderr or not binary.is_file():
+        sys.exit(f'separate declaration failed: {build}')
+    client = run(binary)
+    if client.returncode or client.stderr or client.stdout != b'from Common\nfrom caller\n':
+        sys.exit(f'wrong source for default or caller: {client}')
+
+    # Do not let a missing input mask an illegal implementation default.
+    driver.write_text(driver.read_text().replace('window.show()', 'window.show("explicit")'))
+    default = ' = "from Common"'
+    text = body.read_text().replace('title: [u8]', 'title: [u8]' + default)
+    body.write_text(text)
+    offset = text.index('func Window.show')
+    prefix = f'{json.dumps(str(body))}:3:1: error LYC342: '
+    diagnostic = re.escape(prefix) + rf'[^\n]+ \(byte {offset}\)\n'
+    for case in ('repeated', 'implementation only'):
+        if case == 'implementation only':
+            contract.write_text(contract.read_text().replace(default, ''))
+        result = run(sys.argv[1], '--emit-c', driver)
+        if result.returncode != 1 or result.stdout or not re.fullmatch(diagnostic, result.stderr.decode()):
+            sys.exit(f'{case}: expected LYC342 on the implementation and no C; got {result}')
+print(f'Chapter 37: calls, structs, separate declarations and {len(rejections) + 2} located rejections passed')
