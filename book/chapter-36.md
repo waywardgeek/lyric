@@ -914,6 +914,30 @@ tuple branch. The split adds seven lines without changing the two passes.
 Native C and headers matched again. The O2 rebuild passed 76 struct-value,
 48 tuple and 31 nominal generic cases and the Chapter 28 array-default run.
 
+## When is the expected tuple the answer?
+
+Expect `(i32, bool, i32)` and try `(1, true)`. Every supplied component
+checks against its context, yet the result is a pair. The archived C#
+checker at `a70fed4` tests equal lengths before choosing contextual
+components in its final tuple check. In Lyric's `semantic_leaf`, keep
+using available context even for a prefix. With `(true, true)` the first
+error must still say that `bool` was supplied instead of `i32`.
+
+Build the key while checking each expression once. After a successful
+conversion append the destination type. If any position lacks context,
+append its actual type and clear `contextual`. Reuse the expected tuple
+only when the flag survives, the tuple belongs to the current canonical
+table and the lengths agree. Otherwise call `canonical_tuple` as before.
+This keeps the temporary array but skips a validation walk and keyed
+lookup on a full match without counting syntax children first.
+
+Both native generations rejected both pairs and `(1, true, 3, 4)` with
+identical `LYC304` diagnostics and no C. The messages distinguished the
+component mismatch from the two shape errors, not the byte offsets.
+Compiler C and headers matched. The O2 rebuild passed 48 tuple, 76
+struct-value and 31 nominal generic cases plus the Chapter 28 array-default
+checks. We did not measure a speedup.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

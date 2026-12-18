@@ -929,6 +929,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
     let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
     if node.kind is SyntaxKind.Tuple {
         preserve scope
+        var contextual = true
         var key = semantic_type_key(ScalarKind.Tuple)
         for part in node.children() {
             var context: SemanticType? = null
@@ -946,10 +947,17 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_require_type(analysis, source, part, context!, actual)?
                 key.parts.push(context!)
             } else {
+                contextual = false
                 key.parts.push(actual)
             }
         }
-        let result = canonical_tuple(table, key)!
+        // A checked prefix still needs its own type if the tuple ends early.
+        let result = if (contextual && expected != null && expected!.kind is Tuple &&
+            expected!.table.parent == table && len(key.parts) == expected!.components.get_length()) {
+            expected!
+        } else {
+            canonical_tuple(table, key)!
+        }
         return Result<SemanticFact>.Ok(SemanticFact(result, ValueCategory.Value, absent))
     }
     if node.kind is SyntaxKind.Array {
