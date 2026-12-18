@@ -1023,6 +1023,25 @@ Native C and headers matched across generations. The O2 rebuild passed
 eight Chapter 17 CLI checks including five executed programs. These checks
 did not measure speed or memory use.
 
+## Write the position into the destination
+
+The archived C# `Location` at `2c36b5e` returns an interpolated string.
+Lyric's `emission_site` already has a writable destination. Borrow four
+named byte constants for the C punctuation, append the origin's encoded
+path and call `append_number` for each `UINT64_C` argument. The closing
+brace is now a single literal byte, not a doubled interpolation escape.
+
+In `src/output/output.ly`, the divisor starts at one. Multiply by ten only
+while the quotient is at least ten: the next divisor cannot exceed the
+input. Descend through the powers of ten, pushing one digit at a time.
+Even zero writes one digit. No reversed digit buffer or interpolated
+suffix is needed, though the destination itself can still grow.
+
+The extra ten lines trade brevity for direct writes. The interpolating
+predecessor and the O2 rebuild emitted identical compiler C and headers.
+The rebuild passed 48 tuple, 76 struct-value and 365 enum cases, four
+union-default runs and eight Chapter 17 CLI checks. No timing was measured.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
