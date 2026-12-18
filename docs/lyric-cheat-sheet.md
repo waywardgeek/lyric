@@ -348,9 +348,8 @@ plain `self` borrows writable caller storage. `const self` allows a read-only
 receiver. Both use `point.method()` at the call site. To work on independent
 storage, first bind `var working = copy point`.
 
-These are the new language spellings. The PEG recognizes named arguments and
-parameter defaults ahead of compiler support. During migration the older
-compiler uses `Point { x: 3, y: 4 }` and explicit `ref` arguments.
+For a struct, argument names come from fields. For a class, they come from
+its explicit constructor’s parameters, never directly from its fields.
 
 For fields and indices, prefer ordinary assignment. Compound assignment works on
 writable local bindings and named writable aliases, but not on arbitrary
@@ -443,6 +442,8 @@ the contribution as well as the type. Imports are file-local.
 class block above with `func Group.is_empty(self) -> bool { ... }` using the
 same body. Match parameter names, modes, types and visibility exactly. Both
 spokes import Common, not each other. The driver loads the implementation.
+With planned parameter defaults, write them only on the Common declaration,
+not again on the implementation.
 See [modules and packages](../book/chapter-18.md).
 
 ### How Lyric protects memory
