@@ -1425,6 +1425,23 @@ Three native generations agreed on C and headers. The O2 rebuild passed
 365 enum, 50 formatting, 11 Chapter 19 and 18 constant checks. These runs
 did not establish repeated preparation of one compilation or measure speed.
 
+## Which array needs a C type name?
+
+Compare `"A"` and `[65u8]`. Both have type `[u8]`. The archived C# emitter
+in `Compilation.cs` at `f91e3e1` writes individual typed stores even for a
+byte string. In `src/emission/arrays.ly`, `emission_array` instead matches
+on the IR literal. For `Bytes`, allocate one byte per pooled byte, excluding
+the C terminator. Copy into fresh storage before publishing the length.
+Sharing the spelling does not mean sharing the mutable array.
+
+Only the operand path needs the element's C name for `sizeof` and typed
+stores. Move the element lookup and `emission_storage_type` into that arm.
+Keep the allocation site check before both arms. This skips formatting a
+name for byte strings without changing the source line count or the emitted
+allocation. Three native generations agreed on C and headers. The O2 rebuild
+passed 365 enum, 50 formatting, 11 Chapter 19 and 18 constant checks. We did
+not measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

@@ -30,8 +30,6 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
         if node.origin == null {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing allocation site"))
         }
-        let element = node.semantic_type.parent!.element.parent!
-        let c_type = emission_storage_type(element)
         append_text(output, f"t{id} = ly_array_new(")
         match node.literal {
             Bytes(spelling) => {
@@ -44,6 +42,8 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
                 append_text(output, f"t{id}.length = t{id}.capacity;\n")
             }
             _ => {
+                let element = node.semantic_type.parent!.element.parent!
+                let c_type = emission_storage_type(element)
                 let count = node.operands.get_count()
                 append_text(output, f"{count}, sizeof({c_type}), ")
                 emission_site(output, source, node.origin!)
