@@ -407,6 +407,19 @@ our run. With paths fixed, both C and headers matched byte for byte. The
 O2 rebuild passed 18 array executions, 16 rejections and both nested-loop
 code generation fixtures. One fewer IR load is not a timing result.
 
+Can we also avoid reloading the counter after the body? At `65c04cb`,
+`AdvanceArray` carried the counter address. Carry `current` instead. Its
+single load operand leads back to that same address through the operand's
+`definition.parent!`. No extra field belongs on every lowering task.
+
+Initialize with `ir_counter_store(region, node, counter, null)`. After a
+continuing visit's cleanup, pass the load instead of null to store
+`current + 1`. Unlike an array element, the private counter cannot be
+written by the body or its cleanup. A return bypasses the increment.
+The revised native generations again agreed on C and headers and passed
+the same array checks with the final O2 compiler. This removes a second
+IR load, not necessarily a machine instruction.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

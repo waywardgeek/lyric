@@ -1814,17 +1814,16 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
 
 // Initialize before the test, advance only after normal visit cleanup.
 func ir_counter_store(region: IrNode, site: SyntaxNode, counter: IrNode,
-    advance: bool) -> Result<unit> {
+    current: IrNode?) -> Result<unit> {
     let function = region.function.parent!
     let size = counter.semantic_type.parent!
     let number = IrNode(function, IrKind.Constant, IrRole.None, IrResult.Value, size, site)
-    number.literal = IrLiteral.Integer(false, if advance { 1u64 } else { 0u64 })
+    number.literal = IrLiteral.Integer(false, if current != null { 1u64 } else { 0u64 })
     ir_append(region, number)?
-    if advance {
-        ir_load(region, site, counter)?
+    if current != null {
         let next = IrNode(function, IrKind.Binary, IrRole.None, IrResult.Value, size, site)
         next.operation = IrOperator.Add
-        ir_operand(next, region.children.last!)?
+        ir_operand(next, current!)?
         ir_operand(next, number)?
         ir_append(region, next)?
     }
@@ -1941,7 +1940,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 ir_append(region, limit)?
                 let counter = IrNode(function, IrKind.Local, IrRole.None, IrResult.Address, size, node)
                 ir_append(region, counter)?
-                ir_counter_store(region, node, counter, false)?
+                ir_counter_store(region, node, counter, null)?
                 let loop = IrNode(function, IrKind.While, IrRole.None, IrResult.None, null, node)
                 ir_append(region, loop)?
                 let test = IrNode(function, IrKind.Region, IrRole.Condition, IrResult.None, null, node)
@@ -1969,7 +1968,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 ir_append(visit, slot)?
                 let visit_body: SyntaxNode = node.children.last!
                 work.push(LowerTask { step: LowerStep.AdvanceArray, region: visit,
-                    syntax: visit_body, consumer: counter, parameter: null, depth: len(owners) })
+                    syntax: visit_body, consumer: current, parameter: null, depth: len(owners) })
                 schedule(work, LowerStep.InlineBlock, visit, visit_body)
                 ir_define_storage(visit, binding, owners)?
                 let storage = binding.ir_users.first!
@@ -1994,7 +1993,10 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
             AdvanceArray => {
                 if node.semantic_continues {
                     ir_cleanup(region, owners, task.depth, null)?
-                    ir_counter_store(region, node, task.consumer!, true)?
+                    // The test load names both the index and its private storage.
+                    let current = task.consumer!
+                    let counter = current.operands.first!.definition.parent!
+                    ir_counter_store(region, node, counter, current)?
                 }
                 owners.truncate(task.depth)
                 value = null
