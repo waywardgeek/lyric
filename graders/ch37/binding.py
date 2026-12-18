@@ -33,6 +33,9 @@ struct Point {
     x: i32 = 0
     y: i32 = 0
 }
+func total(n: i32 = -1, p: Point = Point(1, y: 2)) -> i32 {
+    return n + p.x + p.y
+}
 struct Triple {
     a: i32 = mark(1)
     b: i32 = mark(2)
@@ -60,6 +63,8 @@ func main() {
     println(number.add(ones: 1, tens: 2))
     println(pair(6, y: 7))
     println(first(y: true, x: 7))
+    println(total())
+    println(total(p: Point(3, 4)))
     show(Point())
     show(Point(3, 4))
     show(Point(3, y: 4))
@@ -77,7 +82,7 @@ func main() {
     }
 }
 '''
-expected = b'2\n1\n12\n84\n1\n9\n[7, 9]\n64\n67\n7\n0\n34\n34\n34\n4\n8\n1\n3\n9\n1\n3\n183\n193\n2\n1\n1\n2\n3\n4\n'
+expected = b'2\n1\n12\n84\n1\n9\n[7, 9]\n64\n67\n7\n2\n6\n0\n34\n34\n34\n4\n8\n1\n3\n9\n1\n3\n183\n193\n2\n1\n1\n2\n3\n4\n'
 
 # Mark the offending label, or the selection invalidated by a later argument.
 def pair_call(call):

@@ -91,7 +91,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // before the next task consumes its value. Earlier inputs already belong to
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
-    Block, InlineBlock, ArrayLoop, AdvanceArray, Generation, InitializeParameter, FinishParameter, Statement, Expression, Capture, Assemble, Address, Input, Choice, MatchStart, MatchArm, MatchBranch, ResultValue, FinishResult, FinishBinding,
+    Block, InlineBlock, ArrayLoop, AdvanceArray, Generation, InitializeParameter, FinishParameter, Statement, Expression, Capture, Assemble, Address, Input, BeginDefaults, DefaultInput, FinishDefaults, Choice, MatchStart, MatchArm, MatchBranch, ResultValue, FinishResult, FinishBinding,
     Source, Membership, Preserve, BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, Propagate, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
 class IrNode {
@@ -1958,7 +1958,7 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
         }
     }
     if argument == null {
-        ir_finish_operation(region, operation, owners, value)?
+        ir_finish_inputs(work, region, operation, owners, value)?
     } else {
         schedule_input(work, region, argument!, operation, formal, 0u64)
     }
@@ -2079,6 +2079,8 @@ func ir_finish_store(region: IrNode, node: SyntaxNode, store: IrNode,
 func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<unit> {
     let declaration = function.declaration.parent!
     var source = semantic_body_source(declaration)
+    // Defaults contain only constant data, so groups cannot nest.
+    var caller_source: SourceFile? = null
     let table = source.sources.parent!.types.parent!
     let unit_type = canonical_type(table, ScalarKind.Unit)
     let boolean = canonical_type(table, ScalarKind.Bool)
@@ -2731,6 +2733,20 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
             Assemble => {
                 ir_assemble(source, region, node, captures, task.depth, owners, value)?
             }
+            BeginDefaults => {
+                caller_source = source
+                source = task.parameter!.declaring_source.parent!
+            }
+            DefaultInput => {
+                ir_call_input(region, task.consumer!, node, task.parameter!, value, owners)?
+            }
+            FinishDefaults => {
+                let call = task.consumer!
+                source = caller_source!
+                caller_source = null
+                ir_arrange_arguments(call, node, task.depth)?
+                ir_finish_operation(region, call, owners, value)?
+            }
             Input => {
                 let consumer: IrNode = task.consumer!
                 var formal = task.parameter
@@ -2754,10 +2770,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 if next != null && !(consumer.kind is IrKind.Convert || consumer.kind is IrKind.EnumIs) {
                     schedule_input(work, region, next!, consumer, formal, task.depth + 1u64)
                 } else {
-                    if consumer.kind is Call && node.kind is NamedArgument {
-                        ir_arrange_arguments(consumer, node)?
-                    }
-                    ir_finish_operation(region, consumer, owners, value)?
+                    ir_finish_inputs(work, region, consumer, owners, value)?
                 }
             }
         }
@@ -2765,11 +2778,85 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
     return Result<unit>.Ok(())
 }
 
-// Match only the named suffix from the end, leaving any receiver and
-// positional inputs alone. No nested lowering runs while these links exist.
-func ir_arrange_arguments(call: IrNode, last: SyntaxNode) -> Result<unit> {
+// Both an empty list and the last written input arrive here. The receiver,
+// if present, already contributes one formal and one operand.
+func ir_finish_inputs(var work: [LowerTask], region: IrNode, operation: IrNode,
+    var owners: [IrNode], var value: IrNode?) -> Result<unit> {
+    if operation.kind is IrKind.Call {
+        let target = operation.symbol.parent!
+        let count = target.parameters.get_count() as u64
+        let written = operation.operands.get_count()
+        let site: SyntaxNode = operation.origin!
+        let last: SyntaxNode = site.children.last!
+        if written < count {
+            return schedule_defaults(work, region, operation, last, count - written)
+        }
+        if last.kind is NamedArgument {
+            ir_arrange_arguments(operation, last, 0u64)?
+        }
+    }
+    return ir_finish_operation(region, operation, owners, value)
+}
+
+// The stack runs backwards. Push the missing tail from the last parameter
+// toward the positional prefix. A label marks its destination only until
+// scheduling ends; no expression runs with marks installed.
+func schedule_defaults(var work: [LowerTask], region: IrNode, call: IrNode,
+    last: SyntaxNode, missing: u64) -> Result<unit> {
+    let target = call.symbol.parent!
+    let declaration: SyntaxNode = target.declaration.first!
+    var part: SyntaxNode? = declaration.children.first
+    while part != null && !(part!.kind is SyntaxKind.Parameters) {
+        let child: SyntaxNode = part!
+        part = child.parent.next
+    }
+    let parameters: SyntaxNode = part!
+    work.push(LowerTask { step: LowerStep.FinishDefaults, region: region,
+        syntax: last, consumer: call, parameter: null, depth: missing })
+    var current: SyntaxNode? = last
+    var tail = missing
+    while current != null && current!.kind is NamedArgument {
+        let label: SyntaxNode = current!
+        let formal = label.binding.child!.symbol.parent!
+        formal.saved_argument_origin = label
+        tail += 1u64
+        current = label.parent.previous
+    }
+    var contract: SyntaxNode? = parameters.children.last
+    while tail != 0u64 {
+        let parameter: SyntaxNode = contract!
+        let name = parameter.declared_symbol.parent!.name
+        let formal = target.function_scope.child!.symbols.get(name)!
+        if formal.saved_argument_origin == null {
+            let expression: SyntaxNode = parameter.children.last!
+            work.push(LowerTask { step: LowerStep.DefaultInput, region: region,
+                syntax: expression, consumer: call, parameter: formal, depth: 0u64 })
+            schedule_actual(work, region, expression, formal)
+        } else {
+            formal.saved_argument_origin = null
+        }
+        contract = parameter.parent.previous
+        tail -= 1u64
+    }
+    work.push(LowerTask { step: LowerStep.BeginDefaults, region: region,
+        syntax: last, consumer: call, parameter: target, depth: 0u64 })
+    return Result<unit>.Ok(())
+}
+
+// Appended defaults are in declaration order. Step over them to reach
+// the named suffix, then pair them with the holes left by the labels.
+func ir_arrange_arguments(call: IrNode, last: SyntaxNode, missing: u64) -> Result<unit> {
     var current: SyntaxNode? = last
     var cursor = call.operands.last
+    var defaults: IrOperand? = null
+    var prefix = call.operands.get_count() - missing
+    var remaining = missing
+    while remaining != 0u64 {
+        let slot: IrOperand = cursor!
+        defaults = slot
+        cursor = slot.consumer.previous
+        remaining -= 1u64
+    }
     while current != null && current!.kind is NamedArgument {
         let label: SyntaxNode = current!
         let formal = label.binding.child!.symbol.parent!
@@ -2778,6 +2865,19 @@ func ir_arrange_arguments(call: IrNode, last: SyntaxNode) -> Result<unit> {
         formal.saved_argument_origin = slot.origin
         current = label.parent.previous
         cursor = slot.consumer.previous
+        prefix -= 1u64
+    }
+    if missing != 0u64 {
+        for formal in call.symbol.parent!.parameters() {
+            if prefix != 0u64 {
+                prefix -= 1u64
+            } else if formal.saved_input.parent == null {
+                let slot: IrOperand = defaults!
+                slot.definition.parent!.supplied_fields.prepend(formal)
+                formal.saved_argument_origin = slot.origin
+                defaults = slot.consumer.next
+            }
+        }
     }
     // Preserve both definitions and address origins across swaps.
     // A failed redirect stops writes, but never stops unlinking.

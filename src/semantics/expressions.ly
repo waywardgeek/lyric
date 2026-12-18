@@ -1630,7 +1630,22 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     if semantic_has_receiver(function!) {
         required -= 1u32
     }
-    if count != required {
+    // Builtins consume fixed operands directly. Only a declared signature
+    // can supply a missing value; never let an empty builtin reach that path.
+    var complete = count == required
+    if (count < required && function!.builtin is BuiltinKind.None &&
+        function!.declaration.first != null && !semantic_foreign(function!) &&
+        !semantic_generator(function!.declaring_source.parent!, function!.declaration.first!)) {
+        var explicit = function!.parameters.first
+        if semantic_has_receiver(function!) {
+            explicit = explicit!.parameter_function.next
+        }
+        if node.children.last!.kind is NamedArgument {
+            semantic_bind_labels(analysis, source, callee.parent.next!, function!, explicit)?
+        }
+        complete = semantic_can_omit(function!, node, callee.parent.next, explicit)
+    }
+    if !complete {
         let spelling = name.get_name()
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
             semantic_position(source, callee), 303u32,
@@ -1662,6 +1677,43 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     }
     let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
     return Result<SemanticFact>.Ok(SemanticFact(result_type!, ValueCategory.Value, absent))
+}
+
+// Walk the contract, not the implementation: only the former has defaults.
+// No nested expressions have run since the labels were bound.
+func semantic_can_omit(function: SemanticSymbol, call: SyntaxNode,
+    first: SyntaxNode?, explicit: SemanticSymbol?) -> bool {
+    var part = function.declaration.first!.children.first
+    while part != null && !(part!.kind is SyntaxKind.Parameters) {
+        let child: SyntaxNode = part!
+        part = child.parent.next
+    }
+    if part == null {
+        return false
+    }
+    var contract = part!.children.first
+    if explicit != function.parameters.first {
+        let receiver: SyntaxNode = contract!
+        contract = receiver.parent.next
+    }
+    var input: SyntaxNode? = first
+    var current = explicit
+    while current != null {
+        let formal = current!
+        let declaration: SyntaxNode = contract!
+        if input != null && !(input!.kind is NamedArgument) {
+            let supplied: SyntaxNode = input!
+            input = supplied.parent.next
+        } else if declaration.children.first == declaration.children.last {
+            let use = formal.uses.first
+            if use == null || use!.identifier.parent!.parent.parent != call {
+                return false
+            }
+        }
+        contract = declaration.parent.next
+        current = formal.parameter_function.next
+    }
+    return true
 }
 
 // Only the label binds in the callee. Finish this pass before descending
@@ -1722,7 +1774,8 @@ func semantic_call_arguments(analysis: SemanticAnalysis, source: SourceFile,
     if semantic_has_receiver(function) {
         parameter = parameter!.parameter_function.next
     }
-    if first != null && first!.parent.parent!.children.last!.kind is NamedArgument {
+    if (first != null && first!.parent.parent!.children.last!.kind is NamedArgument &&
+        first!.parent.parent!.children.last!.binding.child == null) {
         semantic_bind_labels(analysis, source, first!, function, parameter)?
     }
     while argument != null {
