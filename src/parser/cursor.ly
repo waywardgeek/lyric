@@ -80,42 +80,42 @@ func parse_position(source: SourceFile, var state: ParseState) -> Position {
 // The caller has matched one contextual word. Inspect its successor without
 // consuming the word or changing diagnostics when it is an ordinary name.
 func parse_followed_by(source: SourceFile, var state: ParseState, const word: [u8]) -> bool {
-    let saved = state.index
-    state.index = saved + 1u64
-    let matches = parse_at(source, state, word)
-    state.index = saved
-    return matches
+    return !state.half_close && source.token_matches(state.index + 1u64, word)
 }
 
-// Compare authoritative source bytes without allocating a token spelling.
 func parse_at(source: SourceFile, var state: ParseState,
     const spelling: [u8]) -> bool {
-    if state.half_close {
-        return false
-    }
-    let token = parse_current(source, state)
-    // Newline category normalizes LF and CRLF without changing source spans.
-    if len(spelling) == 1u64 && spelling[0u64] == 10u8 {
-        match token.kind {
-            TokenKind.Newline => {
-                return true
-            }
-            _ => {
-                return false
+    return !state.half_close && source.token_matches(state.index, spelling)
+}
+
+class SourceFile {
+    // Match a physical token without allocating a spelling. The parser
+    // decides whether a partly consumed >> permits a whole-token match.
+    func token_matches(self, index: u64, const spelling: [u8]) -> bool {
+        let token = self.tokens.get_at(index)
+        // Newline category normalizes LF and CRLF without changing source spans.
+        if len(spelling) == 1u64 && spelling[0u64] == 10u8 {
+            match token.kind {
+                TokenKind.Newline => {
+                    return true
+                }
+                _ => {
+                    return false
+                }
             }
         }
-    }
-    if token.span.byte_length != len(spelling) {
-        return false
-    }
-    var offset = 0u64
-    while offset < len(spelling) {
-        if source.bytes[token.span.start.offset + offset] != spelling[offset] {
+        if token.span.byte_length != len(spelling) {
             return false
         }
-        offset = offset + 1u64
+        var offset = 0u64
+        while offset < len(spelling) {
+            if self.bytes[token.span.start.offset + offset] != spelling[offset] {
+                return false
+            }
+            offset = offset + 1u64
+        }
+        return true
     }
-    return true
 }
 
 func parse_fail(source: SourceFile, var state: ParseState) {
