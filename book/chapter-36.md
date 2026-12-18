@@ -1691,6 +1691,25 @@ path. Three native generations agreed on C and headers. The O2 rebuild passed
 17 drivers, including 29 object-field and 34 array iteration cases. The
 self-assignment above is a walkthrough, not a separate execution test.
 
+## One consumer or one use?
+
+Use the same definition on both sides of a comparison. There is one
+comparison but two operand slots. In `src/ir/operations.ly`, the result of
+`Move` must have exactly one use. A buffer lease must also have one use,
+and its consumer must be a foreign call. Check the slots before following
+`consumer.parent`.
+
+The archived `UseCount()` in `IR/Model.cs` at `93ae894` reads `Uses.Count`.
+Lyric's `uses` is a doubly linked list. In `IrNode.has_single_use`, require
+a present first slot equal to the last. Two null links mean no uses. Six
+extra lines bound both queries without adding a count to every node.
+Keep the count in the reference simplifier: with two comparison inputs and
+one release, it subtracts twice from three to prove only the release remains.
+
+Three native generations agreed on C and headers. The O2 rebuild passed
+17 drivers, including borrowed buffers in four configurations. These runs
+did not inject malformed moves or measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

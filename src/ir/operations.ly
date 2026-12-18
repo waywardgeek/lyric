@@ -728,7 +728,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     }
     if kind is Move {
         if (!(node.result is Value) || source != selected || !input.is_owner() ||
-            node.uses.get_count() != 1u64) {
+            !node.has_single_use()) {
             return false
         }
         let use: IrOperand = node.uses.first!
@@ -938,11 +938,17 @@ func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: Semanti
     return false
 }
 
-// A plain descriptor address would not protect backing across later inputs.
 class IrNode {
+    // Two operand slots on one consumer are still two uses.
+    func has_single_use(self) -> bool {
+        let first = self.uses.first
+        return first != null && first == self.uses.last
+    }
+
+    // A plain descriptor address would not protect backing across later inputs.
     func is_buffer_lease(self) -> bool {
         if (!(self.kind is Borrow) || self.symbol.parent != null ||
-            self.uses.get_count() != 1u64 || !(self.semantic_type.parent!.kind is ScalarKind.Array)) {
+            !self.has_single_use() || !(self.semantic_type.parent!.kind is ScalarKind.Array)) {
             return false
         }
         let use: IrOperand = self.uses.first!
