@@ -979,6 +979,28 @@ helpers. Native C and headers matched across generations. The O2 rebuild
 passed 48 tuple, 76 struct-value and 365 enum cases plus four union-default
 runs. Skipping unused formatting is not a measured speedup.
 
+## Who needs the payload site?
+
+Extract an integer and then an array from a tagged value. In safe mode,
+check the tag before reading either payload. In unsafe mode, skip the tag
+check, but copying the array can still fail to allocate. Only the unchecked
+integer needs no source location. In `src/emission/program.ly`, build the
+site once when `check_tag || managed`, using the extraction's origin.
+
+Let `emission_instruction` resolve the tag and index. IR validation ties the
+result type to the selected field or union component, so `emission_payload`
+can ask that type about ownership. Keep each `LYR014` diagnostic beside its
+corresponding C field spelling. Read the payload into the temporary, then
+copy or retain managed contents. A tag test alone never reads the payload.
+
+The first version selected a separate message string for interpolation.
+The generated C allocated and copied that string. Putting the wording in
+the literal suffix removes the separate message, but the suffix itself
+still uses `ly_array_new` and `memcpy`. Inspect uses, not just static byte
+declarations. Native C and headers matched across generations. The revised
+O2 build passed 48 tuple, 76 struct-value and 365 enum cases plus four
+union-default runs. These checks did not measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

@@ -446,6 +446,34 @@ func emission_close_regions(var output: [u8], leaf: IrNode) -> IrNode? {
     return null
 }
 
+// Validation ties the result type to the selected component or variant field.
+func emission_payload(var output: [u8], source: SourceFile, node: IrNode,
+    subject: IrNode, tag: u64, index: u64) {
+    let id = node.output_id
+    let payload = node.semantic_type.parent!
+    let managed = payload.needs_managed_copy()
+    let check_tag = !source.sources.parent!.unsafe_mode
+    var site: [u8] = []
+    // Even unchecked extraction may need a site for allocation or retention.
+    if check_tag || managed {
+        emission_site(site, source, node.origin!)
+    }
+    if node.kind is EnumPayload {
+        if check_tag {
+            append_text(output, f"if (t{subject.output_id}.tag != {tag}) ly_fail(\"LYR014\", {site}, \"wrong enum variant\");\n")
+        }
+        append_text(output, f"t{id} = t{subject.output_id}.payload.v{tag}.f{index};\n")
+    } else {
+        if check_tag {
+            append_text(output, f"if (t{subject.output_id}.tag != {tag}) ly_fail(\"LYR014\", {site}, \"wrong union alternative\");\n")
+        }
+        append_text(output, f"t{id} = t{subject.output_id}.payload.f{index};\n")
+    }
+    if managed {
+        emission_copy_managed_part(output, payload, f"t{id}", site)
+    }
+}
+
 func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) -> Result<unit> {
     let kind = node.kind
     let id = node.output_id
@@ -545,16 +573,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
                 } else if kind is UnionIs {
                     append_text(output, f"t{id} = t{item.output_id}.tag == {tag};\n")
                 } else {
-                    var site: [u8] = []
-                    emission_site(site, source, node.origin!)
-                    if !source.sources.parent!.unsafe_mode {
-                        append_text(output, f"if (t{item.output_id}.tag != {tag}) ly_fail(\"LYR014\", {site}, \"wrong union alternative\");\n")
-                    }
-                    append_text(output, f"t{id} = t{item.output_id}.payload.f{index};\n")
-                    let payload_type = node.semantic_type.parent!
-                    if payload_type.needs_managed_copy() {
-                        emission_copy_managed_part(output, payload_type, f"t{id}", site)
-                    }
+                    emission_payload(output, source, node, item, tag, index)
                 }
             }
             default => { return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing union position")) }
@@ -565,16 +584,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         let variant = field.field_scope.parent!.class_owner.parent!
         let tag = semantic_variant_tag(variant)
         let index = field.field_scope.get_index()
-        var site: [u8] = []
-        emission_site(site, source, node.origin!)
-        if !source.sources.parent!.unsafe_mode {
-            append_text(output, f"if (t{subject.output_id}.tag != {tag}) ly_fail(\"LYR014\", {site}, \"wrong enum variant\");\n")
-        }
-        append_text(output, f"t{id} = t{subject.output_id}.payload.v{tag}.f{index};\n")
-        let payload_type = field.semantic_type!
-        if payload_type.needs_managed_copy() {
-            emission_copy_managed_part(output, payload_type, f"t{id}", site)
-        }
+        emission_payload(output, source, node, subject, tag, index)
     } else if kind is EnumIs {
         let subject: IrNode = node.operands.first!.definition.parent!
         let tag = semantic_variant_tag(node.symbol.parent!)
