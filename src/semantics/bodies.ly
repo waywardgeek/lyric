@@ -1260,13 +1260,13 @@ func semantic_while_body(analysis: SemanticAnalysis, source: SourceFile,
 
 // Check methods and top-level functions through the same body path. The
 // prepared parameter scope supplies lexical lookup independently of membership.
-func semantic_function_body(analysis: SemanticAnalysis, source: SourceFile,
-    declaration: SyntaxNode) -> Result<unit> {
+func semantic_function_body(analysis: SemanticAnalysis, declaration: SyntaxNode) -> Result<unit> {
     let function = declaration.declared_symbol.parent!
-    let body = semantic_body(function)
     if semantic_foreign(function) {
         return Result<unit>.Ok(())
     }
+    let source = function.declaring_source.parent!
+    let body = semantic_body(function)
     if body == null {
         return Result<unit>.Err(semantic_error(analysis, source,
             declaration.span.start, 342u32, "A callable declaration requires exactly one body."))
@@ -1360,10 +1360,8 @@ func semantic_finish_types(analysis: SemanticAnalysis, completed: bool) -> Resul
 func semantic_member_bodies(analysis: SemanticAnalysis, declaration: SyntaxNode) -> Result<unit> {
     for member in declaration.children() {
         if member.kind is SyntaxKind.Function {
-            let method = member.declared_symbol.parent!
-            let source = method.declaring_source.parent!
             semantic_signature(analysis, member)?
-            semantic_function_body(analysis, source, member)?
+            semantic_function_body(analysis, member)?
         } else if member.kind is SyntaxKind.Field {
             let field = member.declared_symbol.parent!
             let source = field.declaring_source.parent!
@@ -1444,7 +1442,7 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
                 semantic_member_bodies(analysis, declaration)?
             } else if (declaration.declared_symbol.parent != null &&
                 declaration.declared_symbol.parent!.kind is SymbolKind.Function) {
-                semantic_function_body(analysis, source, declaration)?
+                semantic_function_body(analysis, declaration)?
             }
         }
         current_source = source.sources.next
@@ -1466,10 +1464,9 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
             while entry != null {
                 let method = entry!
                 if method.kind is SymbolKind.Function {
-                    let file = method.declaring_source.parent!
                     let declaration: SyntaxNode = method.declaration.first!
                     semantic_signature(analysis, declaration)?
-                    semantic_function_body(analysis, file, declaration)?
+                    semantic_function_body(analysis, declaration)?
                     // Body checking can append work. Follow the live links afterwards.
                     let resolved: SemanticSymbol = declaration.declared_symbol.parent!
                     application = resolved.application.parent!
@@ -1490,7 +1487,7 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
             let concrete = pending!.declaration.child!
             let primary: SyntaxNode = concrete.declaration.first!
             if concrete.kind is SymbolKind.Function {
-                semantic_function_body(analysis, concrete.declaring_source.parent!, primary)?
+                semantic_function_body(analysis, primary)?
             } else if concrete.kind is SymbolKind.Class || concrete.kind is SymbolKind.Struct {
                 var contribution: SyntaxNode? = primary
                 while contribution != null {

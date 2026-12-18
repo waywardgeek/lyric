@@ -735,6 +735,26 @@ Native C and headers matched. The O2 rebuild passed five global module,
 31 nominal generic, 79 static capability and 13 formatting checks. The
 cycle location above was checked by inspection, not a three-file test.
 
+## Which file contains the body?
+
+In `src/semantics/bodies.ly`, give `semantic_function_body` the same two
+inputs as `semantic_signature`. First exclude foreign imports. Like the
+archived checker at `f5c97b2`, we require no Lyric body for those functions.
+Now we can skip looking for one. For other functions, follow the symbol's
+`declaring_source` link. Report a missing body (`LYC342`) at the declaration.
+Check for a generator only **after** requiring its body: checking `yield`
+waits for a consumer, but the body must exist now.
+
+For a separate implementation, the declaration's file is wrong for the
+block. Pass `semantic_body_source(function)` to `semantic_block`. Keep the
+analysis explicit: the function tells us where its code lives, while the
+analysis collects diagnostics for this run. Four callers no longer supply
+a file, and a member walk need not look up a symbol just to pass its file.
+
+Native C and headers matched. The O2 rebuild passed the same 128 checks as
+for signatures and the nested foreign record round trip in four layouts.
+These runs did not isolate a missing generator body or measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
