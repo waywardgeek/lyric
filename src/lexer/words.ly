@@ -42,7 +42,7 @@ func lex_utf8(var output: [u8], scalar: u32) {
 
 func lex_word(source: SourceFile, var state: LexState,
     var scalars: [u32], var decomposed: [u32], var normalized: [u32]) {
-    let start = lex_position(state)
+    let start = state.position()
     scalars.truncate(0u64)
     do {
         let scalar = lex_scalar(source, state)
@@ -113,9 +113,9 @@ func lex_digits(source: SourceFile, var state: LexState) -> bool {
 }
 
 func lex_number(source: SourceFile, var state: LexState, tuple_index: bool) {
-    let start = lex_position(state)
+    let start = state.position()
     if !lex_digits(source, state) {
-        lex_fail(state, 102u32, start, NUMBER_ERROR)
+        state.fail(102u32, start, NUMBER_ERROR)
         return
     }
     var fraction = false
@@ -124,7 +124,7 @@ func lex_number(source: SourceFile, var state: LexState, tuple_index: bool) {
             fraction = true
             lex_advance(source, state)
             if !lex_digits(source, state) {
-                lex_fail(state, 102u32, start, NUMBER_ERROR)
+                state.fail(102u32, start, NUMBER_ERROR)
                 return
             }
         }
@@ -141,7 +141,7 @@ func lex_number(source: SourceFile, var state: LexState, tuple_index: bool) {
             }
             if boundary {
                 if fraction && SUFFIXES[index][0u64] != 102u8 {
-                    lex_fail(state, 102u32, start, FRACTION_SUFFIX_ERROR)
+                    state.fail(102u32, start, FRACTION_SUFFIX_ERROR)
                     return
                 }
                 suffix_length = len(SUFFIXES[index])
@@ -154,20 +154,20 @@ func lex_number(source: SourceFile, var state: LexState, tuple_index: bool) {
     }
     if state.offset < len(source.bytes) {
         if lex_identifier_continue(decode(source.bytes, state.offset).value) {
-            lex_fail(state, 102u32, start, NUMBER_ERROR)
+            state.fail(102u32, start, NUMBER_ERROR)
             return
         }
     }
     state.value.truncate(0u64)
     if tuple_index {
         if suffix_length != 0u64 {
-            lex_fail(state, 102u32, start, NUMBER_ERROR)
+            state.fail(102u32, start, NUMBER_ERROR)
             return
         }
         var digit_offset = start.offset
         while digit_offset < state.offset {
             if source.bytes[digit_offset] == 95u8 {
-                lex_fail(state, 102u32, start, NUMBER_ERROR)
+                state.fail(102u32, start, NUMBER_ERROR)
                 return
             }
             digit_offset = digit_offset + 1u64

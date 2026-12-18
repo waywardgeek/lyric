@@ -43,21 +43,21 @@ func lex_literal_scalar(source: SourceFile, var state: LexState) {
 // Called on a backslash. On refusal the error location is that backslash.
 // Unicode escapes are forbidden in byte literals even if the result fits u8.
 func lex_escape(source: SourceFile, var state: LexState, allow_unicode: bool) {
-    let start = lex_position(state)
+    let start = state.position()
     lex_advance(source, state)
     let escaped = lex_scalar(source, state)
     if escaped == 1114112u32 {
-        lex_fail(state, 104u32, start, INCOMPLETE_ESCAPE)
+        state.fail(104u32, start, INCOMPLETE_ESCAPE)
         return
     }
     if escaped == 117u32 && !allow_unicode {
-        lex_fail(state, 104u32, start, BYTE_UNICODE_ESCAPE)
+        state.fail(104u32, start, BYTE_UNICODE_ESCAPE)
         return
     }
     if escaped == 117u32 && allow_unicode {
         lex_advance(source, state)
         if lex_scalar(source, state) != 123u32 {
-            lex_fail(state, 104u32, start, INVALID_UNICODE_ESCAPE)
+            state.fail(104u32, start, INVALID_UNICODE_ESCAPE)
             return
         }
         lex_advance(source, state)
@@ -72,7 +72,7 @@ func lex_escape(source: SourceFile, var state: LexState, allow_unicode: bool) {
         }
         if (digits == 0u32 || lex_scalar(source, state) != 125u32 ||
             scalar > 1114111u32 || (scalar >= 55296u32 && scalar <= 57343u32)) {
-            lex_fail(state, 104u32, start, INVALID_UNICODE_ESCAPE)
+            state.fail(104u32, start, INVALID_UNICODE_ESCAPE)
             return
         }
         lex_advance(source, state)
@@ -83,13 +83,13 @@ func lex_escape(source: SourceFile, var state: LexState, allow_unicode: bool) {
         lex_advance(source, state)
         let high = lex_hex(lex_scalar(source, state))
         if high < 0 {
-            lex_fail(state, 104u32, start, INVALID_BYTE_ESCAPE)
+            state.fail(104u32, start, INVALID_BYTE_ESCAPE)
             return
         }
         lex_advance(source, state)
         let low = lex_hex(lex_scalar(source, state))
         if low < 0 {
-            lex_fail(state, 104u32, start, INVALID_BYTE_ESCAPE)
+            state.fail(104u32, start, INVALID_BYTE_ESCAPE)
             return
         }
         lex_advance(source, state)
@@ -108,7 +108,7 @@ func lex_escape(source: SourceFile, var state: LexState, allow_unicode: bool) {
         _ => {}
     }
     if decoded == 256u32 {
-        lex_fail(state, 104u32, start, UNKNOWN_ESCAPE)
+        state.fail(104u32, start, UNKNOWN_ESCAPE)
         return
     }
     lex_advance(source, state)
@@ -129,7 +129,7 @@ const TRIPLE_QUOTE: [u8] = "\"\"\""
 // Ordinary strings and bytes share escape decoding, but byte literals permit
 // only ASCII source characters and must finish with exactly one decoded byte.
 func lex_literal(source: SourceFile, var state: LexState) {
-    let start = lex_position(state)
+    let start = state.position()
     let quote = lex_scalar(source, state)
     lex_advance(source, state)
     state.value.truncate(0u64)
@@ -137,11 +137,11 @@ func lex_literal(source: SourceFile, var state: LexState) {
         let scalar = lex_scalar(source, state)
     } while state.offset < len(source.bytes) && scalar != quote {
         if scalar == 10u32 || scalar == 13u32 {
-            let position = lex_position(state)
+            let position = state.position()
             if quote == 39u32 {
-                lex_fail(state, 104u32, position, BYTE_NEWLINE)
+                state.fail(104u32, position, BYTE_NEWLINE)
             } else {
-                lex_fail(state, 104u32, position, STRING_NEWLINE)
+                state.fail(104u32, position, STRING_NEWLINE)
             }
             return
         }
@@ -156,9 +156,9 @@ func lex_literal(source: SourceFile, var state: LexState) {
     }
     if state.offset == len(source.bytes) {
         if quote == 39u32 {
-            lex_fail(state, 104u32, start, BYTE_UNTERMINATED)
+            state.fail(104u32, start, BYTE_UNTERMINATED)
         } else {
-            lex_fail(state, 104u32, start, STRING_UNTERMINATED)
+            state.fail(104u32, start, STRING_UNTERMINATED)
         }
         return
     }
@@ -166,7 +166,7 @@ func lex_literal(source: SourceFile, var state: LexState) {
     var kind = TokenKind.String
     if quote == 39u32 {
         if len(state.value) != 1u64 {
-            lex_fail(state, 104u32, start, INVALID_BYTE_LITERAL)
+            state.fail(104u32, start, INVALID_BYTE_LITERAL)
             return
         }
         kind = TokenKind.Byte
@@ -176,7 +176,7 @@ func lex_literal(source: SourceFile, var state: LexState) {
 
 // Raw payload copies original bytes, including both bytes of CRLF.
 func lex_raw(source: SourceFile, var state: LexState) {
-    let start = lex_position(state)
+    let start = state.position()
     lex_advance(source, state)
     lex_advance(source, state)
     lex_advance(source, state)
@@ -205,12 +205,12 @@ func lex_raw(source: SourceFile, var state: LexState) {
         }
         lex_literal_scalar(source, state)
     }
-    lex_fail(state, 104u32, start, RAW_UNTERMINATED)
+    state.fail(104u32, start, RAW_UNTERMINATED)
 }
 
 // Backtick symbols hold arbitrary literal bytes, not identifier spellings.
 func lex_symbol(source: SourceFile, var state: LexState) {
-    let start = lex_position(state)
+    let start = state.position()
     lex_advance(source, state)
     state.value.truncate(0u64)
     while state.offset < len(source.bytes) {
@@ -221,12 +221,12 @@ func lex_symbol(source: SourceFile, var state: LexState) {
             return
         }
         if scalar == 10u32 || scalar == 13u32 {
-            lex_fail(state, 104u32, lex_position(state), SYMBOL_NEWLINE)
+            state.fail(104u32, state.position(), SYMBOL_NEWLINE)
             return
         }
         lex_literal_scalar(source, state)
     }
-    lex_fail(state, 104u32, start, SYMBOL_UNTERMINATED)
+    state.fail(104u32, start, SYMBOL_UNTERMINATED)
 }
 
 func lex_raw_space(value: u8) -> bool {

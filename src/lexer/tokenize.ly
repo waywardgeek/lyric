@@ -15,19 +15,8 @@ const UNESCAPED_BRACE: [u8] = "Invalid interpolated string text."
 const UNEXPECTED_CHARACTER: [u8] = "Unexpected source character U+"
 const PERIOD: [u8] = "."
 
-func lex_top(var state: LexState) -> u8 {
-    if len(state.modes) == 0u64 {
-        return 0u8
-    }
-    return state.modes[len(state.modes) - 1u64]
-}
-
-func lex_pop(var state: LexState) {
-    state.modes.truncate(len(state.modes) - 1u64)
-}
-
 func lex_interpolated_text(source: SourceFile, var state: LexState) {
-    let start = lex_position(state)
+    let start = state.position()
     state.value.truncate(0u64)
     while state.offset < len(source.bytes) {
         let scalar = lex_scalar(source, state)
@@ -39,11 +28,11 @@ func lex_interpolated_text(source: SourceFile, var state: LexState) {
             if state.offset != start.offset {
                 lex_publish(source, state, TokenKind.StringText, start, true, 0u64, 0u64)
             }
-            let delimiter = lex_position(state)
+            let delimiter = state.position()
             state.value.truncate(0u64)
             lex_advance(source, state)
             if scalar == 34u32 {
-                lex_pop(state)
+                state.pop_mode()
                 lex_publish(source, state, TokenKind.StringEnd, delimiter, false, 0u64, 0u64)
             } else {
                 state.modes.push(INTERPOLATION)
@@ -51,10 +40,10 @@ func lex_interpolated_text(source: SourceFile, var state: LexState) {
             }
             return
         } else if scalar == 10u32 || scalar == 13u32 {
-            lex_fail(state, 104u32, lex_position(state), NEWLINE_IN_STRING)
+            state.fail(104u32, state.position(), NEWLINE_IN_STRING)
             return
         } else if scalar == 125u32 {
-            lex_fail(state, 104u32, lex_position(state), UNESCAPED_BRACE)
+            state.fail(104u32, state.position(), UNESCAPED_BRACE)
             return
         } else if scalar == 92u32 {
             lex_escape(source, state, true)
@@ -65,7 +54,7 @@ func lex_interpolated_text(source: SourceFile, var state: LexState) {
             lex_literal_scalar(source, state)
         }
     }
-    lex_fail(state, 104u32, lex_position(state), UNTERMINATED_INTERPOLATION)
+    state.fail(104u32, state.position(), UNTERMINATED_INTERPOLATION)
 }
 
 func lex_punctuation_length(source: SourceFile, var state: LexState, scalar: u32) -> u64 {
@@ -89,12 +78,12 @@ func lex_punctuation_length(source: SourceFile, var state: LexState, scalar: u32
 func lex_next(source: SourceFile, var state: LexState, previous_dot: bool,
     var scalars: [u32], var decomposed: [u32], var normalized: [u32]) -> bool {
     state.value.truncate(0u64)
-    let top = lex_top(state)
+    let top = state.current_mode()
     if top == STRING_TEXT {
         lex_interpolated_text(source, state)
         return false
     }
-    let start = lex_position(state)
+    let start = state.position()
     let scalar = lex_scalar(source, state)
     if scalar == 32u32 || scalar == 9u32 {
         lex_advance(source, state)
@@ -120,7 +109,7 @@ func lex_next(source: SourceFile, var state: LexState, previous_dot: bool,
     } else if lex_at(source, state, STRING_OPEN) {
         lex_advance(source, state)
         if lex_at(source, state, TRIPLE_QUOTE) {
-            lex_fail(state, 104u32, start, TRIPLE_INTERPOLATION)
+            state.fail(104u32, start, TRIPLE_INTERPOLATION)
             return false
         }
         lex_advance(source, state)
@@ -136,14 +125,14 @@ func lex_next(source: SourceFile, var state: LexState, previous_dot: bool,
         lex_number(source, state, previous_dot)
     } else if scalar == 58u32 && top == INTERPOLATION {
         lex_options(source, state)
-    } else if scalar == 125u32 && lex_top(state) == INTERPOLATION {
+    } else if scalar == 125u32 && state.current_mode() == INTERPOLATION {
         lex_advance(source, state)
-        lex_pop(state)
+        state.pop_mode()
         lex_publish(source, state, TokenKind.InterpEnd, start, false, 0u64, 0u64)
     } else {
         let count = lex_punctuation_length(source, state, scalar)
         if count == 0u64 {
-            lex_fail(state, 103u32, start, UNEXPECTED_CHARACTER)
+            state.fail(103u32, start, UNEXPECTED_CHARACTER)
             append_scalar(state.message, scalar)
             append_text(state.message, PERIOD)
             return false
@@ -159,7 +148,7 @@ func lex_next(source: SourceFile, var state: LexState, previous_dot: bool,
         } else if ((scalar == 41u32 && top == 40u8) ||
             (scalar == 93u32 && top == 91u8) ||
             (scalar == 125u32 && top == 123u8)) {
-            lex_pop(state)
+            state.pop_mode()
         }
         return scalar == 46u32 && count == 1u64
     }
@@ -190,15 +179,15 @@ func tokenize(source: SourceFile) -> LexResult {
         while index != 0u64 && state.code == 0u32 {
             index = index - 1u64
             if state.modes[index] == INTERPOLATION {
-                lex_fail(state, 104u32, lex_position(state), UNTERMINATED_EXPRESSION)
+                state.fail(104u32, state.position(), UNTERMINATED_EXPRESSION)
             } else if state.modes[index] == STRING_TEXT {
-                lex_fail(state, 104u32, lex_position(state), UNTERMINATED_INTERPOLATION)
+                state.fail(104u32, state.position(), UNTERMINATED_INTERPOLATION)
             }
         }
     }
     if state.code == 0u32 {
         state.value.truncate(0u64)
-        lex_publish(source, state, TokenKind.End, lex_position(state), false, 0u64, 0u64)
+        lex_publish(source, state, TokenKind.End, state.position(), false, 0u64, 0u64)
     }
     return LexResult {
         code: state.code,
@@ -235,7 +224,7 @@ const BAD_OPTIONS: [u8] = "Malformed interpolation format options."
 // Only the outer interpolation mode enters here. Leave the closing brace
 // for lex_next so an inner f-string resumes its own text mode as usual.
 func lex_options(source: SourceFile, var state: LexState) {
-    let start = lex_position(state)
+    let start = state.position()
     lex_advance(source, state)
     // Alignment < or >, sign + or space, zero, width, then .precision.
     let alignment = option_byte(source, state)
@@ -255,7 +244,7 @@ func lex_options(source: SourceFile, var state: LexState) {
         if option_byte(source, state) == 48u8 {
             lex_advance(source, state)
         } else if !option_decimal(source, state) {
-            lex_fail(state, 104u32, start, BAD_OPTIONS)
+            state.fail(104u32, start, BAD_OPTIONS)
             return
         }
     }
@@ -266,7 +255,7 @@ func lex_options(source: SourceFile, var state: LexState) {
         lex_advance(source, state)
     }
     if state.offset == start.offset + 1u64 || option_byte(source, state) != 125u8 {
-        lex_fail(state, 104u32, start, BAD_OPTIONS)
+        state.fail(104u32, start, BAD_OPTIONS)
         return
     }
     lex_publish(source, state, TokenKind.FormatOptions, start, false, 0u64, 0u64)

@@ -12,10 +12,31 @@ struct LexState {
     code: u32,
     error_position: Position,
     message: [u8],
-}
 
-func lex_position(var state: LexState) -> Position {
-    return Position {offset: state.offset, line: state.line, column: state.column}
+    func position(self) -> Position {
+        return Position {offset: self.offset, line: self.line, column: self.column}
+    }
+
+    func current_mode(self) -> u8 {
+        if len(self.modes) == 0u64 {
+            return 0u8
+        }
+        return self.modes[len(self.modes) - 1u64]
+    }
+
+    func pop_mode(self) {
+        self.modes.truncate(len(self.modes) - 1u64)
+    }
+
+    // First failure wins; callers stop scanning once code is nonzero.
+    func fail(self, code: u32, position: Position,
+        const message: [u8]) {
+        if self.code == 0u32 {
+            self.code = code
+            self.error_position = position
+            self.message = copy message
+        }
+    }
 }
 
 // Source validation precedes tokenization, so a scalar always decodes here.
@@ -73,16 +94,6 @@ func lex_identifier_continue(value: u32) -> bool {
 }
 func lex_digit(value: u8) -> bool {
     return value >= 48u8 && value <= 57u8
-}
-
-// First failure wins; callers stop scanning once code is nonzero.
-func lex_fail(var state: LexState, code: u32, position: Position,
-    const message: [u8]) {
-    if state.code == 0u32 {
-        state.code = code
-        state.error_position = position
-        state.message = copy message
-    }
 }
 
 func lex_publish(source: SourceFile, var state: LexState, kind: TokenKind,
