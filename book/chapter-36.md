@@ -903,6 +903,17 @@ the same compiler passed eight safe cases and six valid unsafe executions;
 the driver inspected the other two unsafe cases at O0 and O2 without running
 them. No grader change was needed.
 
+Where does the expected type come from? In `Point { x: 3, y: 4 }`,
+resolve `Point` in the caller's scope. Its fields supply the context for
+`3` and `4`. Give `semantic_record` the analysis, source, scope and syntax
+node. Keep the scope protected through nested checks. The helper needs
+neither an expected type from `semantic_leaf` nor its type table argument.
+A tuple has no written type name, so keep its component context in the
+tuple branch. The split adds seven lines without changing the two passes.
+
+Native C and headers matched again. The O2 rebuild passed 76 struct-value,
+48 tuple and 31 nominal generic cases and the Chapter 28 array-default run.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

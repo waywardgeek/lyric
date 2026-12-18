@@ -834,6 +834,72 @@ func semantic_test_variant(analysis: SemanticAnalysis, source: SourceFile,
     return Result<unit>.Ok(())
 }
 
+// A record names its type. Bind all fields before checking nested values.
+func semantic_record(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, node: SyntaxNode) -> Result<SemanticFact> {
+    preserve scope
+    let name: SyntaxNode = node.children.first!
+    let record = semantic_read_type(analysis, source, scope, name)?
+    if !(record.kind is Struct) {
+        return Result<SemanticFact>.Err(semantic_error(analysis, source,
+            node.span.start, 306u32, "Unsupported record construction."))
+    }
+    let owner: SemanticSymbol = record.class_symbol.child!
+    let members = owner.member_scope.child!
+    // Bind all names before checking any input. Binding prepends a use,
+    // so no nested expression can hide a duplicate within this pass.
+    var supplied = 0u64
+    var current = name.parent.next
+    while current != null {
+        let input: SyntaxNode = current!
+        let field = members.symbols.get(semantic_name(source, input))
+        if field == null || !(field!.kind is SymbolKind.Field) {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                input.span.start, 329u32, "Unknown struct field."))
+        }
+        if !semantic_accessible(source, field!) {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                input.span.start, 301u32, "Unavailable field."))
+        }
+        let previous = field!.uses.first
+        if previous != null {
+            let occurrence: SyntaxNode = previous!.identifier.parent!
+            if occurrence.parent.parent == node {
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    input.span.start, 302u32, "Duplicate struct field."))
+            }
+        }
+        IdentifierBinding(analysis, input, field!)
+        supplied += 1u64
+        current = input.parent.next
+    }
+    if supplied != members.fields.get_length() {
+        // Before descending into expressions, the newest use still
+        // identifies any explicit input belonging to this construction.
+        var position = 0u64
+        while position < members.fields.get_length() {
+            let field = members.fields.get_at(position)
+            let use = field.uses.first
+            if (field.function_scope.child == null &&
+                (use == null || use!.identifier.parent!.parent.parent != node)) {
+                return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                    node.span.start, 304u32, "Missing required field."))
+            }
+            position += 1u64
+        }
+    }
+    current = name.parent.next
+    while current != null {
+        let input: SyntaxNode = current!
+        let field = input.binding.child!.symbol.parent!
+        let expression: SyntaxNode = input.children.first!
+        let value = semantic_input(analysis, source, scope, expression, field)?
+        current = input.parent.next
+    }
+    let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+    return Result<SemanticFact>.Ok(SemanticFact(record, ValueCategory.Value, absent))
+}
+
 func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, table: CanonicalTypes, node: SyntaxNode,
     expected: SemanticType?) -> Result<SemanticFact> {
@@ -857,69 +923,10 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             return semantic_integer(analysis, source, node, child, true, expected)
         }
     }
-    let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
     if node.kind is SyntaxKind.Record {
-        preserve scope
-        let name: SyntaxNode = node.children.first!
-        let record = semantic_read_type(analysis, source, scope, name)?
-        if !(record.kind is Struct) {
-            return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                node.span.start, 306u32, "Unsupported record construction."))
-        }
-        let owner: SemanticSymbol = record.class_symbol.child!
-        let members = owner.member_scope.child!
-        // Bind all names before checking any input. Binding prepends a use,
-        // so no nested expression can hide a duplicate within this pass.
-        var supplied = 0u64
-        var current = name.parent.next
-        while current != null {
-            let input: SyntaxNode = current!
-            let field = members.symbols.get(semantic_name(source, input))
-            if field == null || !(field!.kind is SymbolKind.Field) {
-                return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                    input.span.start, 329u32, "Unknown struct field."))
-            }
-            if !semantic_accessible(source, field!) {
-                return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                    input.span.start, 301u32, "Unavailable field."))
-            }
-            let previous = field!.uses.first
-            if previous != null {
-                let occurrence: SyntaxNode = previous!.identifier.parent!
-                if occurrence.parent.parent == node {
-                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                        input.span.start, 302u32, "Duplicate struct field."))
-                }
-            }
-            IdentifierBinding(analysis, input, field!)
-            supplied += 1u64
-            current = input.parent.next
-        }
-        if supplied != members.fields.get_length() {
-            // Before descending into expressions, the newest use still
-            // identifies any explicit input belonging to this construction.
-            var position = 0u64
-            while position < members.fields.get_length() {
-                let field = members.fields.get_at(position)
-                let use = field.uses.first
-                if (field.function_scope.child == null &&
-                    (use == null || use!.identifier.parent!.parent.parent != node)) {
-                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                        node.span.start, 304u32, "Missing required field."))
-                }
-                position += 1u64
-            }
-        }
-        current = name.parent.next
-        while current != null {
-            let input: SyntaxNode = current!
-            let field = input.binding.child!.symbol.parent!
-            let expression: SyntaxNode = input.children.first!
-            let value = semantic_input(analysis, source, scope, expression, field)?
-            current = input.parent.next
-        }
-        return Result<SemanticFact>.Ok(SemanticFact(record, ValueCategory.Value, absent))
+        return semantic_record(analysis, source, scope, node)
     }
+    let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
     if node.kind is SyntaxKind.Tuple {
         preserve scope
         var key = semantic_type_key(ScalarKind.Tuple)
