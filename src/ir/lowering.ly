@@ -229,22 +229,28 @@ func schedule_initialization(var work: [LowerTask], region: IrNode, symbol: Sema
 // original argument for sibling navigation even when acquisition is grouped.
 func schedule_input(var work: [LowerTask], region: IrNode, argument: SyntaxNode,
     consumer: IrNode, formal: SemanticSymbol?, position: u64) {
+    var actual: SyntaxNode = argument
+    var destination = formal
+    if consumer.kind is Call && argument.kind is NamedArgument {
+        actual = argument.children.first!
+        destination = argument.binding.child!.symbol.parent!
+    }
     work.push(LowerTask { step: LowerStep.Input, region: region,
-        syntax: argument, consumer: consumer, parameter: formal, depth: position })
+        syntax: argument, consumer: consumer, parameter: destination, depth: position })
     if consumer.kind is NewStruct {
         schedule(work, LowerStep.Expression, region, argument.children.first!)
         return
     }
-    if (formal != null && !(formal!.acquisition is Value) && consumer.kind is Call &&
+    if (destination != null && !(destination!.acquisition is Value) && consumer.kind is Call &&
         semantic_foreign(consumer.symbol.parent!)) {
-        var storage: SyntaxNode = argument
+        var storage: SyntaxNode = actual
         // Acquisition markers have no value fact; stop at the checked place.
         while storage.fact == null {
             storage = storage.children.first!
         }
-        schedule_actual(work, region, storage, formal)
+        schedule_actual(work, region, storage, destination)
     } else {
-        schedule_actual(work, region, argument, formal)
+        schedule_actual(work, region, actual, destination)
     }
 }
 
@@ -2714,7 +2720,8 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 }
                 if consumer.kind is IrKind.Call {
                     let parameter: SemanticSymbol = formal!
-                    ir_call_input(region, consumer, node, parameter, value, owners)?
+                    let actual: SyntaxNode = if node.kind is NamedArgument { node.children.first! } else { node }
+                    ir_call_input(region, consumer, actual, parameter, value, owners)?
                     formal = parameter.parameter_function.next
                 } else if (consumer.kind is NewStruct || consumer.kind is NewTuple ||
                     consumer.kind is EnumValue || consumer.kind is NewArray || consumer.kind is ArrayPush) {
@@ -2727,12 +2734,51 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 if next != null && !(consumer.kind is IrKind.Convert || consumer.kind is IrKind.EnumIs) {
                     schedule_input(work, region, next!, consumer, formal, task.depth + 1u64)
                 } else {
+                    if consumer.kind is Call && node.kind is NamedArgument {
+                        ir_arrange_arguments(consumer, node)?
+                    }
                     ir_finish_operation(region, consumer, owners, value)?
                 }
             }
         }
     }
     return Result<unit>.Ok(())
+}
+
+// Match only the named suffix from the end, leaving any receiver and
+// positional inputs alone. No nested lowering runs while these links exist.
+func ir_arrange_arguments(call: IrNode, last: SyntaxNode) -> Result<unit> {
+    var current: SyntaxNode? = last
+    var cursor = call.operands.last
+    while current != null && current!.kind is NamedArgument {
+        let label: SyntaxNode = current!
+        let formal = label.binding.child!.symbol.parent!
+        let slot: IrOperand = cursor!
+        slot.definition.parent!.supplied_fields.prepend(formal)
+        formal.saved_argument_origin = slot.origin
+        current = label.parent.previous
+        cursor = slot.consumer.previous
+    }
+    // Preserve both definitions and address origins across swaps.
+    // A failed redirect stops writes, but never stops unlinking.
+    var result = Result<unit>.Ok(())
+    cursor = call.operands.first
+    for formal in call.symbol.parent!.parameters() {
+        let slot: IrOperand = cursor!
+        let saved: IrNode? = formal.saved_input.parent
+        if saved != null {
+            if result is Ok {
+                result = ir_redirect(slot, saved!)
+                if result is Ok {
+                    slot.origin = formal.saved_argument_origin
+                }
+            }
+            formal.saved_argument_origin = null
+            saved!.supplied_fields.remove(formal)
+        }
+        cursor = slot.consumer.next
+    }
+    return result
 }
 
 // The evaluations and conversions already ran in written order. Only now

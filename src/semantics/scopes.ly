@@ -118,6 +118,7 @@ func SemanticSymbol.SemanticSymbol(self, scope: SemanticScope, declaration: Synt
     self.possibly_assigned = self.definitely_assigned
     self.assignment_frames = []
     self.loop_frames = []
+    self.saved_argument_origin = null
     self.output_id = 0u64
     let inserted = scope.symbols.try_insert(self, name)
     assert(inserted)

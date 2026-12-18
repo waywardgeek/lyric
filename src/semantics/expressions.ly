@@ -1632,6 +1632,52 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     return Result<SemanticFact>.Ok(SemanticFact(result_type!, ValueCategory.Value, absent))
 }
 
+// Only the label binds in the callee. Finish this pass before descending
+// into values: a nested call can prepend another use of the same parameter.
+func semantic_bind_labels(analysis: SemanticAnalysis, source: SourceFile,
+    first: SyntaxNode, function: SemanticSymbol, explicit: SemanticSymbol?) -> Result<unit> {
+    let call: SyntaxNode = first.parent.parent!
+    let members = function.function_scope.child
+    var current: SyntaxNode? = first
+    while current != null {
+        let input: SyntaxNode = current!
+        if input.kind is NamedArgument {
+            var target: SemanticSymbol? = null
+            if members != null {
+                target = members!.symbols.get(semantic_name(source, input))
+            }
+            if (target == null || target!.parameter_function.parent != function ||
+                (target == function.parameters.first && target != explicit)) {
+                return Result<unit>.Err(semantic_error(analysis, source,
+                    input.span.start, 303u32, "Unknown argument name."))
+            }
+            let previous = target!.uses.first
+            if previous != null && previous!.identifier.parent!.parent.parent == call {
+                return Result<unit>.Err(semantic_error(analysis, source,
+                    input.span.start, 302u32, "Duplicate argument."))
+            }
+            IdentifierBinding(analysis, input, target!)
+        }
+        current = input.parent.next
+    }
+    current = first
+    var parameter = explicit
+    while current != null && !(current!.kind is NamedArgument) {
+        let formal = parameter!
+        let use = formal.uses.first
+        if use != null {
+            let label: SyntaxNode = use!.identifier.parent!
+            if label.parent.parent == call && label.kind is NamedArgument {
+                return Result<unit>.Err(semantic_error(analysis, source,
+                    label.span.start, 302u32, "Argument already supplied positionally."))
+            }
+        }
+        parameter = formal.parameter_function.next
+        current = current!.parent.next
+    }
+    return Result<unit>.Ok(())
+}
+
 func semantic_call_arguments(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, first: SyntaxNode?, function: SemanticSymbol,
     result_type: SemanticType, inferred: bool) -> Result<SemanticFact> {
@@ -1644,9 +1690,18 @@ func semantic_call_arguments(analysis: SemanticAnalysis, source: SourceFile,
     if semantic_has_receiver(function) {
         parameter = parameter!.parameter_function.next
     }
+    if first != null && first!.parent.parent!.children.last!.kind is NamedArgument {
+        if first!.parent.parent!.is_iterable_root() {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                first!.span.start, 303u32, "Named generator inputs not implemented."))
+        }
+        semantic_bind_labels(analysis, source, first!, function, parameter)?
+    }
     while argument != null {
-        let value: SyntaxNode = argument!
-        let formal = parameter!
+        let input: SyntaxNode = argument!
+        let named = input.kind is NamedArgument
+        let value: SyntaxNode = if named { input.children.first! } else { input }
+        let formal = if named { input.binding.child!.symbol.parent! } else { parameter! }
         preserve formal
         let fact = semantic_call_input(analysis, source, scope, value, formal, inferred)?
         // Ordinary aggregate parameters borrow mutably, unlike byte output builtins.
@@ -1654,7 +1709,7 @@ func semantic_call_arguments(analysis: SemanticAnalysis, source: SourceFile,
             semantic_aggregate(formal.semantic_type!.kind) && function.builtin is BuiltinKind.None) {
             semantic_writable(analysis, source, value, fact)?
         }
-        argument = value.parent.next
+        argument = input.parent.next
         parameter = formal.parameter_function.next
     }
     let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }

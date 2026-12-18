@@ -138,7 +138,12 @@ relation relations.LinkedList<IrFunction:captures, IrNode:tracking_function> ref
 relation relations.DoublyLinkedList<SemanticType:ir_nodes, IrNode:semantic_type> refs
 relation relations.DoublyLinkedList<SemanticSymbol:ir_users, IrNode:symbol> refs
 
-// Temporary lowering extension, only while arranging one completed record.
+// Temporary lowering extension, only while arranging one record or call.
+// Address provenance belongs to the occurrence, not the shared definition.
+class SemanticSymbol {
+    saved_argument_origin: SyntaxNode?
+}
+
 // A definition may supply more than one field. Neither end owns the other.
 relation relations.LinkedList<IrNode:supplied_fields, SemanticSymbol:saved_input> refs
 
