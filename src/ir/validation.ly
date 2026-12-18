@@ -184,7 +184,7 @@ func ir_validate_structure(function: IrFunction) -> Result<unit> {
     var visited = 0u64
     var node: IrNode = root
     do {
-        if node.function.parent != function || !ir_valid_shape(node) {
+        if node.function.parent != function || !node.has_valid_shape() {
             return Result<unit>.Err(Status.error(StatusCode.Internal, "Invalid IR operation placement"))
         }
         let target = node.target.parent
@@ -235,34 +235,36 @@ func ir_validate_structure(function: IrFunction) -> Result<unit> {
     return Result<unit>.Ok(())
 }
 
-func ir_valid_shape(node: IrNode) -> bool {
-    let parent = node.parent.parent
-    if node.kind is Region {
-        return parent == null || parent!.kind is If || parent!.kind is While || parent!.kind is Scope
-    }
-    if parent == null || !(parent!.kind is Region) || !(node.role is None) || node.body_owner.parent != null {
-        return false
-    }
-    if node.kind is Scope {
-        if node.children.get_count() != 1u64 {
+class IrNode {
+    func has_valid_shape(self) -> bool {
+        let parent = self.parent.parent
+        if self.kind is Region {
+            return parent == null || parent!.kind is If || parent!.kind is While || parent!.kind is Scope
+        }
+        if parent == null || !(parent!.kind is Region) || !(self.role is None) || self.body_owner.parent != null {
             return false
         }
-        let body = node.children.first!
-        return body.kind is Region && body.role is Body && body.body_owner.parent == null
+        if self.kind is Scope {
+            if self.children.get_count() != 1u64 {
+                return false
+            }
+            let body = self.children.first!
+            return body.kind is Region && body.role is Body && body.body_owner.parent == null
+        }
+        if !(self.kind is If || self.kind is While) {
+            return self.children.first == null
+        }
+        if self.children.get_count() != 2u64 {
+            return false
+        }
+        let first: IrNode = self.children.first!
+        let last: IrNode = self.children.last!
+        if !(first.kind is Region && last.kind is Region) || first.body_owner.parent != null || last.body_owner.parent != null {
+            return false
+        }
+        if self.kind is If {
+            return first.role is Then && last.role is Else
+        }
+        return first.role is Condition && last.role is Body
     }
-    if !(node.kind is If || node.kind is While) {
-        return node.children.first == null
-    }
-    if node.children.get_count() != 2u64 {
-        return false
-    }
-    let first: IrNode = node.children.first!
-    let last: IrNode = node.children.last!
-    if !(first.kind is Region && last.kind is Region) || first.body_owner.parent != null || last.body_owner.parent != null {
-        return false
-    }
-    if node.kind is If {
-        return first.role is Then && last.role is Else
-    }
-    return first.role is Condition && last.role is Body
 }

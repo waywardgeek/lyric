@@ -4,8 +4,10 @@ import "common"
 // The initial range is also the traversal's backing capture. The header
 // uses it on every attempt, but only the preheader acquires it. An ordinary
 // len expression just saves a number and never depends on later storage.
-func ir_traversal_range(node: IrNode) -> bool {
-    return (node.kind is ArrayLength && node.origin != null && node.origin!.kind is SyntaxKind.For)
+class IrNode {
+    func is_traversal_range(self) -> bool {
+        return (self.kind is ArrayLength && self.origin != null && self.origin!.kind is SyntaxKind.For)
+    }
 }
 
 // Follow storage, not snapshots. A parameter Borrow has no input. A local
@@ -13,7 +15,7 @@ func ir_traversal_range(node: IrNode) -> bool {
 func ir_storage_root(address: IrNode, var depth: u64) -> IrNode {
     var node = address
     while true {
-        if ir_crosses_backing(node) {
+        if node.crosses_backing() {
             depth += 1u64
         } else if !(node.kind is AddressOf || node.kind is SelectTuple || node.kind is SelectStruct || (node.kind is Borrow && node.operands.first != null)) {
             return node
@@ -36,12 +38,14 @@ func ir_actual(call: IrNode, formal: SemanticSymbol) -> IrNode {
 
 // Only the local walk records executed interior captures. In focused
 // summary walks, invalid means a cause occurred, not that storage died.
-func ir_track_selection(node: IrNode) {
-    var level = 0u64
-    let root = ir_storage_root(node, level)
-    if level != 0u64 || root.kind is SelectField || root.kind is Local {
-        root.selections.append(node)
-        node.storage_seen = true
+class IrNode {
+    func track_selection(self) {
+        var level = 0u64
+        let root = ir_storage_root(self, level)
+        if level != 0u64 || root.kind is SelectField || root.kind is Local {
+            root.selections.append(self)
+            self.storage_seen = true
+        }
     }
 }
 
@@ -54,7 +58,7 @@ func ir_restore_selection(node: IrNode, invalid: bool) {
     if invalid {
         node.storage_root.parent!.selections.remove(node)
     } else {
-        ir_track_selection(node)
+        node.track_selection()
     }
 }
 
@@ -354,14 +358,16 @@ func ir_actual_overlaps(call: IrNode, path: SemanticSymbol, offset: u64, root: I
 
 // Requirements compare the paths at the call boundary, before any outgoing
 // mutation is applied. A descriptor survives changes to its own payload.
-func ir_call_overlaps(call: IrNode) -> bool {
-    var cursor = call.symbol.parent!.storage_effects.first
-    while cursor != null {
-        let effect: LifetimeEffect = cursor!
-        if ir_effect_overlaps(call, effect) { return true }
-        cursor = effect.function.next
+class IrNode {
+    func has_storage_conflict(self) -> bool {
+        var cursor = self.symbol.parent!.storage_effects.first
+        while cursor != null {
+            let effect: LifetimeEffect = cursor!
+            if ir_effect_overlaps(self, effect) { return true }
+            cursor = effect.function.next
+        }
+        return false
     }
-    return false
 }
 
 func ir_destination_use(kind: IrKind) -> bool {
@@ -371,20 +377,22 @@ func ir_destination_use(kind: IrKind) -> bool {
 
 // Protection spans evaluation of the remaining inputs. A capture belongs to
 // the enclosing region; leaving an abandoned arm restores its entry selections.
-func ir_protected_capture(node: IrNode) -> bool {
-    if !(node.kind is SelectIndex || (node.kind is Borrow && node.symbol.parent == null)) {
+class IrNode {
+    func is_protected_capture(self) -> bool {
+        if !(self.kind is SelectIndex || (self.kind is Borrow && self.symbol.parent == null)) {
+            return false
+        }
+        var cursor = self.uses.first
+        while cursor != null {
+            let slot: IrOperand = cursor!
+            let consumer = slot.consumer.parent!
+            if ir_destination_use(consumer.kind) && slot == consumer.operands.first {
+                return true
+            }
+            cursor = slot.definition.next
+        }
         return false
     }
-    var cursor = node.uses.first
-    while cursor != null {
-        let slot: IrOperand = cursor!
-        let consumer = slot.consumer.parent!
-        if ir_destination_use(consumer.kind) && slot == consumer.operands.first {
-            return true
-        }
-        cursor = slot.definition.next
-    }
-    return false
 }
 
 func ir_storage_error(function: IrFunction, node: IrNode, slot: IrOperand?, active: bool) -> Result<unit> {
@@ -466,14 +474,16 @@ func ir_invalidate_children(root: IrNode, depth: u64) -> bool {
     return true
 }
 
-func ir_leaf_class(node: IrNode) -> SemanticSymbol? {
-    let selected = node.semantic_type.parent
-    if selected == null { return null }
-    var leaf: SemanticType = selected!
-    while leaf.element.parent != null {
-        leaf = leaf.element.parent!
+class IrNode {
+    func leaf_class(self) -> SemanticSymbol? {
+        let selected = self.semantic_type.parent
+        if selected == null { return null }
+        var leaf: SemanticType = selected!
+        while leaf.element.parent != null {
+            leaf = leaf.element.parent!
+        }
+        return leaf.class_symbol.child
     }
-    return leaf.class_symbol.child
 }
 
 // A proper inline component cannot have its enclosing record type.
@@ -481,53 +491,55 @@ func ir_whole_slot(root: IrNode, slot: IrNode, depth: u64) -> bool {
     return depth == 0u64 && root.semantic_type.parent == slot.semantic_type.parent
 }
 
-func ir_occupied(node: IrNode) -> bool {
-    var depth = 0u64
-    return ir_storage_root(node, depth).occupied
-}
-
-// Only a whole-holder write can prove the last leaf is gone. A store
-// through an index can populate the root without replacing every sibling.
-func ir_occupancy(node: IrNode) {
-    if node.kind is Store || node.kind is ArrayPush {
-        let target = node.operands.first!.definition.parent!
-        if !semantic_has_counted(target.semantic_type.parent!) { return }
+class IrNode {
+    func storage_is_occupied(self) -> bool {
         var depth = 0u64
-        let root = ir_storage_root(target, depth)
-        let value = node.operands.last!.definition.parent!
-        if node.kind is Store && ir_whole_slot(root, target, depth) {
-            root.occupied = ir_occupied(value)
-        } else if ir_occupied(value) {
-            root.occupied = true
-        }
-        return
+        return ir_storage_root(self, depth).occupied
     }
-    let selected = node.semantic_type.parent
-    if selected == null || !semantic_has_counted(selected!) { return }
-    if node.kind is Local {
-        let symbol = node.symbol.parent
-        node.occupied = symbol == null || ir_external_parameter(symbol!)
-    } else if node.kind is Borrow {
-        node.occupied = node.operands.first == null
-    } else if node.kind is NewArray || node.kind is NewTuple || node.kind is NewStruct || node.kind is EnumValue || node.kind is UnionValue {
-        node.occupied = false
-        var current = node.operands.first
-        while current != null && !node.occupied {
-            let input: IrOperand = current!
-            node.occupied = ir_occupied(input.definition.parent!)
-            current = input.consumer.next
+
+    // Only a whole-holder write can prove the last leaf is gone. A store
+    // through an index can populate the root without replacing every sibling.
+    func update_occupancy(self) {
+        if self.kind is Store || self.kind is ArrayPush {
+            let target = self.operands.first!.definition.parent!
+            if !semantic_has_counted(target.semantic_type.parent!) { return }
+            var depth = 0u64
+            let root = ir_storage_root(target, depth)
+            let value = self.operands.last!.definition.parent!
+            if self.kind is Store && ir_whole_slot(root, target, depth) {
+                root.occupied = value.storage_is_occupied()
+            } else if value.storage_is_occupied() {
+                root.occupied = true
+            }
+            return
         }
-    } else if node.kind is NullHandle {
-        // Initialized and readable, but releasing null cannot run a hook.
-        node.occupied = false
-    } else if node.kind is Copy || node.kind is Move {
-        let source = node.operands.first!.definition.parent!
-        node.occupied = ir_occupied(source)
-        if node.kind is Move { source.occupied = false }
-    } else if node.kind is Global || node.result is Value || node.result is Place {
-        // A global address, like a field, can already hold counted leaves.
-        // A previous call may have populated it before this selection.
-        node.occupied = true
+        let selected = self.semantic_type.parent
+        if selected == null || !semantic_has_counted(selected!) { return }
+        if self.kind is Local {
+            let symbol = self.symbol.parent
+            self.occupied = symbol == null || ir_external_parameter(symbol!)
+        } else if self.kind is Borrow {
+            self.occupied = self.operands.first == null
+        } else if self.kind is NewArray || self.kind is NewTuple || self.kind is NewStruct || self.kind is EnumValue || self.kind is UnionValue {
+            self.occupied = false
+            var current = self.operands.first
+            while current != null && !self.occupied {
+                let input: IrOperand = current!
+                self.occupied = input.definition.parent!.storage_is_occupied()
+                current = input.consumer.next
+            }
+        } else if self.kind is NullHandle {
+            // Initialized and readable, but releasing null cannot run a hook.
+            self.occupied = false
+        } else if self.kind is Copy || self.kind is Move {
+            let source = self.operands.first!.definition.parent!
+            self.occupied = source.storage_is_occupied()
+            if self.kind is Move { source.occupied = false }
+        } else if self.kind is Global || self.result is Value || self.result is Place {
+            // A global address, like a field, can already hold counted leaves.
+            // A previous call may have populated it before this selection.
+            self.occupied = true
+        }
     }
 }
 
@@ -737,7 +749,7 @@ func ir_object_input(function: IrFunction, node: IrNode, input: IrOperand, death
     // aliases. An indexed store still needs its containing array.
     if !(root.kind is SelectField) && ir_whole_slot(root, value, depth) {
         if node.kind is DropRecord || node.kind is DropEnum || node.kind is DropUnion || node.kind is FreeArray || node.kind is Unref {
-            if ir_owner(root) { root.unavailable = true }
+            if root.is_owner() { root.unavailable = true }
             return Result<unit>.Ok(())
         }
         if node.kind is Store && input == node.operands.first {
@@ -906,43 +918,45 @@ func ir_release_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
     return Result<unit>.Ok(())
 }
 
-func ir_link_destination(address: IrNode) -> bool {
-    var depth = 0u64
-    let root = ir_storage_root(address, depth)
-    return root.kind is SelectField && semantic_managed_link(root.symbol.parent!)
-}
-
-// Once forwarded, the callee sees a formal, not the protected field. Check
-// permission where both the actual storage and the formal mode are known.
-func ir_grants_link_write(node: IrNode) -> bool {
-    if node.kind is Borrow && node.operands.first != null {
-        let alias = node.symbol.parent
-        if alias != null && !alias!.read_only_storage {
-            return ir_link_destination(node.operands.first!.definition.parent!)
-        }
-    } else if node.kind is Call {
-        let target = node.symbol.parent!
-        if !(target.builtin is None) {
-            return false
-        }
-        var input = node.operands.first
-        var parameter = target.parameters.first
-        while input != null && parameter != null {
-            let slot: IrOperand = input!
-            let argument = slot.definition.parent!
-            let formal: SemanticSymbol = parameter!
-            if (argument.result is Address && !formal.read_only_storage &&
-                ir_link_destination(argument)) {
-                return true
-            }
-            input = slot.consumer.next
-            parameter = formal.parameter_function.next
-        }
-    } else if (node.kind is Store || node.kind is ArrayReserve || node.kind is ArrayResize ||
-        node.kind is ArrayTruncate || node.kind is ArrayPush) {
-        return ir_link_destination(node.operands.first!.definition.parent!)
+class IrNode {
+    func is_link_destination(self) -> bool {
+        var depth = 0u64
+        let root = ir_storage_root(self, depth)
+        return root.kind is SelectField && semantic_managed_link(root.symbol.parent!)
     }
-    return false
+
+    // Once forwarded, the callee sees a formal, not the protected field. Check
+    // permission where both the actual storage and the formal mode are known.
+    func grants_link_write(self) -> bool {
+        if self.kind is Borrow && self.operands.first != null {
+            let alias = self.symbol.parent
+            if alias != null && !alias!.read_only_storage {
+                return self.operands.first!.definition.parent!.is_link_destination()
+            }
+        } else if self.kind is Call {
+            let target = self.symbol.parent!
+            if !(target.builtin is None) {
+                return false
+            }
+            var input = self.operands.first
+            var parameter = target.parameters.first
+            while input != null && parameter != null {
+                let slot: IrOperand = input!
+                let argument = slot.definition.parent!
+                let formal: SemanticSymbol = parameter!
+                if (argument.result is Address && !formal.read_only_storage &&
+                    argument.is_link_destination()) {
+                    return true
+                }
+                input = slot.consumer.next
+                parameter = formal.parameter_function.next
+            }
+        } else if (self.kind is Store || self.kind is ArrayReserve || self.kind is ArrayResize ||
+            self.kind is ArrayTruncate || self.kind is ArrayPush) {
+            return self.operands.first!.definition.parent!.is_link_destination()
+        }
+        return false
+    }
 }
 
 func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect?, local: bool, deaths: [IrDeath]) -> Result<unit> {
@@ -956,10 +970,10 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
                 ir_require_path(focus!, address, 0u64)
             }
         }
-        if node.result is Address || ir_traversal_range(node) {
-            node.storage_active = local && ir_protected_capture(node)
+        if node.result is Address || node.is_traversal_range() {
+            node.storage_active = local && node.is_protected_capture()
             if local && !node.storage_seen && !(node.kind is Local) {
-                ir_track_selection(node)
+                node.track_selection()
             }
             ir_restore_selection(node, false)
             if local && node.storage_seen {
@@ -991,10 +1005,10 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
             binding.preservation_depth = binding.preservation_depth - 1u64
             assertion.preservation_depth = 0u64
         }
-        if ir_owner(node) {
+        if node.is_owner() {
             node.unavailable = node.kind is Local && !ir_external_parameter(node.symbol.parent!)
         }
-        if node.kind is Call && ir_call_overlaps(node) {
+        if node.kind is Call && node.has_storage_conflict() {
             return ir_storage_error(function, node, null, false)
         }
         if ir_destination_use(node.kind) {
@@ -1003,7 +1017,7 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
         }
     }
     if local && node.kind is Store {
-        let owner = ir_transfer_owner(node)
+        let owner = node.transfer_owner()
         if owner != null {
             // The previous global was released before this store. Transfer only
             // selections still reachable through the incoming local on this path.
@@ -1021,8 +1035,8 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
             }
         }
     }
-    ir_occupancy(node)
-    if focus == null && (local || !function.writes_links) && ir_grants_link_write(node) {
+    node.update_occupancy()
+    if focus == null && (local || !function.writes_links) && node.grants_link_write() {
         ir_link_write(function, node, local)?
     }
     if node.kind is Call || node.kind is CallInitializer || node.kind is DestroyObject {
@@ -1120,7 +1134,7 @@ func ir_finish_region(function: IrFunction, tracking: bool, var frames: [IrLifet
     if control.kind is If {
         control.death_event = 0u64
         control.unavailable = false
-        ir_occupancy(control)
+        control.update_occupancy()
     }
     continuing = frames[top].continues || (!(control.kind is While) && continuing)
     frames.truncate(top)
@@ -1139,14 +1153,14 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) 
     var candidate = function.nodes.first
     while candidate != null {
         let address: IrNode = candidate!
-        let leaf = ir_leaf_class(address)
+        let leaf = address.leaf_class()
         let selected = address.semantic_type.parent
         var needed = selected != null && semantic_has_counted(selected!)
         if local || focus != null {
-            needed = needed || ir_traversal_range(address) || address.kind is Borrow || address.kind is SelectIndex || address.kind is SelectTuple || address.kind is SelectStruct
+            needed = needed || address.is_traversal_range() || address.kind is Borrow || address.kind is SelectIndex || address.kind is SelectTuple || address.kind is SelectStruct
         }
         if local {
-            needed = (needed || ir_owner(address) || leaf != null || address.kind is SelectField ||
+            needed = (needed || address.is_owner() || leaf != null || address.kind is SelectField ||
                 address.kind is AddressOf || (selected != null && semantic_aggregate(selected!.kind) &&
                 semantic_ordinary_handle(selected!, null)))
         }
@@ -1241,25 +1255,27 @@ func ir_discover_storage(program: IrProgram) -> Result<unit> {
 
 // A retained copy adds one to a known live count. Follow the actual Move
 // into the local, not a name or type match. Reject ambiguous initializations.
-func ir_copy_source(holder: IrNode) -> IrNode? {
-    if !ir_stable_snapshot(holder) {
-        return null
-    }
-    var source: IrNode? = null
-    for slot in holder.uses() {
-        let use = slot.consumer.parent!
-        if use.kind is Store {
-            if source != null || use.operands.first != slot {
-                return null
-            }
-            let transfer = use.operands.last!.definition.parent!
-            if !(transfer.kind is Move) {
-                return null
-            }
-            source = transfer.operands.first!.definition.parent
+class IrNode {
+    func copy_source(self) -> IrNode? {
+        if !self.is_stable_snapshot() {
+            return null
         }
+        var source: IrNode? = null
+        for slot in self.uses() {
+            let use = slot.consumer.parent!
+            if use.kind is Store {
+                if source != null || use.operands.first != slot {
+                    return null
+                }
+                let transfer = use.operands.last!.definition.parent!
+                if !(transfer.kind is Move) {
+                    return null
+                }
+                source = transfer.operands.first!.definition.parent
+            }
+        }
+        return source
     }
-    return source
 }
 
 // The caller protects this exact object through every exit. Follow temporary
@@ -1309,131 +1325,133 @@ func ir_self_field(place: IrNode, receiver: IrNode) -> bool {
 
 // Prove emptiness, not merely absence of definite assignment. Reject joins,
 // calls and aliases rather than trying to reconstruct a field's history.
-func ir_empty_field(release: IrNode) -> bool {
-    let field = release.operands.first!.definition.parent!
-    if !(field.kind is SelectField) {
-        return false
-    }
-    if release.parent.parent == null {
-        return false
-    }
-    let body = release.parent.parent!
-    let function = body.body_owner.parent
-    if function == null {
-        return false
-    }
-    let declaration = function!.declaration.parent!
-    if !(declaration.kind is Function) || semantic_constructor(declaration) == null {
-        return false
-    }
-    let receiver = body.children.first!
-    if !ir_self_field(field, receiver) || release.parent.next == null {
-        return false
-    }
-    let store: IrNode = release.parent.next!
-    if !(store.kind is Store) || store.operands.first!.definition.parent != field {
-        return false
-    }
-    for step in body.children() {
-        if step == release {
-            release.elide_count = true
-            return true
+class IrNode {
+    func releases_empty_field(self) -> bool {
+        let field = self.operands.first!.definition.parent!
+        if !(field.kind is SelectField) {
+            return false
         }
-        let kind = step.kind
-        if kind is Store {
-            let target = step.operands.first!.definition.parent!
-            if !ir_self_field(target, receiver) || target.symbol.parent == field.symbol.parent {
-                return false
+        if self.parent.parent == null {
+            return false
+        }
+        let body = self.parent.parent!
+        let function = body.body_owner.parent
+        if function == null {
+            return false
+        }
+        let declaration = function!.declaration.parent!
+        if !(declaration.kind is Function) || semantic_constructor(declaration) == null {
+            return false
+        }
+        let receiver = body.children.first!
+        if !ir_self_field(field, receiver) || self.parent.next == null {
+            return false
+        }
+        let store: IrNode = self.parent.next!
+        if !(store.kind is Store) || store.operands.first!.definition.parent != field {
+            return false
+        }
+        for step in body.children() {
+            if step == self {
+                self.elide_count = true
+                return true
             }
-            if target.semantic_type.parent!.kind is Array {
-                let transfer = step.operands.last!.definition.parent!
-                if !(transfer.kind is Move) || !(transfer.operands.first!.definition.parent!.kind is NewArray) {
+            let kind = step.kind
+            if kind is Store {
+                let target = step.operands.first!.definition.parent!
+                if !ir_self_field(target, receiver) || target.symbol.parent == field.symbol.parent {
                     return false
                 }
-            }
-        } else if kind is FreeArray {
-            let buffer = step.operands.first!.definition.parent!
-            if !(buffer.kind is NewArray) && !ir_self_field(buffer, receiver) {
+                if target.semantic_type.parent!.kind is Array {
+                    let transfer = step.operands.last!.definition.parent!
+                    if !(transfer.kind is Move) || !(transfer.operands.first!.definition.parent!.kind is NewArray) {
+                        return false
+                    }
+                }
+            } else if kind is FreeArray {
+                let buffer = step.operands.first!.definition.parent!
+                if !(buffer.kind is NewArray) && !ir_self_field(buffer, receiver) {
+                    return false
+                }
+            } else if kind is NewArray {
+                if step.operands.first != null {
+                    return false
+                }
+            } else if !(kind is Local || kind is Load || kind is SelectField || kind is Constant || kind is EnumValue || kind is Ref || kind is Move || kind is NullHandle) {
                 return false
             }
-        } else if kind is NewArray {
-            if step.operands.first != null {
-                return false
-            }
-        } else if !(kind is Local || kind is Load || kind is SelectField || kind is Constant || kind is EnumValue || kind is Ref || kind is Move || kind is NullHandle) {
-            return false
         }
+        return false
     }
-    return false
-}
 
-func ir_nonfinal_release(node: IrNode) -> bool {
-    let holder = node.operands.first!.definition.parent!
-    var retained = holder
-    if holder.kind is Local {
-        let copied = ir_copy_source(holder)
-        if copied == null {
-            return false
-        }
-        retained = copied!
-    } else if holder.kind is WrapNullable {
-        // Widening moves the retained handle, not the caller's protection.
-        let transfer = holder.operands.first!.definition.parent!
-        if !(transfer.kind is Move) {
-            return false
-        }
-        retained = transfer.operands.first!.definition.parent!
-    }
-    if !(retained.kind is Ref) {
-        return false
-    }
-    let source = retained.operands.first!.definition.parent!
-    if !ir_stable_snapshot(source) || source == holder {
-        return false
-    }
-    if holder.kind is WrapNullable {
-        return ir_external_parameter(source.symbol.parent!)
-    }
-    // A direct capture of a caller-protected parameter can be cleaned up
-    // on a nested return. It needs no ordering proof against local drops.
-    if retained.parent.parent != node.parent.parent {
-        return holder == retained && ir_external_parameter(source.symbol.parent!)
-    }
-    // Caller protection lasts through all local cleanup. Otherwise require
-    // the protecting local's own release later in this cleanup sequence.
-    if ir_external_parameter(source.symbol.parent!) {
-        return true
-    }
-    var initialized = false
-    var cleanup: IrNode? = null
-    for slot in source.uses() {
-        let use = slot.consumer.parent!
-        if use.kind is Unref {
-            if cleanup != null {
+    func proves_nonfinal_release(self) -> bool {
+        let holder = self.operands.first!.definition.parent!
+        var retained = holder
+        if holder.kind is Local {
+            let copied = holder.copy_source()
+            if copied == null {
                 return false
             }
-            cleanup = use
-        } else if use.kind is Store {
-            if initialized || use.operands.first != slot {
+            retained = copied!
+        } else if holder.kind is WrapNullable {
+            // Widening moves the retained handle, not the caller's protection.
+            let transfer = holder.operands.first!.definition.parent!
+            if !(transfer.kind is Move) {
                 return false
             }
-            initialized = true
-        } else if !(use.kind is Load || use.kind is Ref) {
+            retained = transfer.operands.first!.definition.parent!
+        }
+        if !(retained.kind is Ref) {
             return false
         }
-    }
-    if !initialized {
-        return false
-    }
-    var cursor = node.parent.next
-    while cursor != null && cursor!.kind is Unref {
-        if cursor == cleanup {
+        let source = retained.operands.first!.definition.parent!
+        if !source.is_stable_snapshot() || source == holder {
+            return false
+        }
+        if holder.kind is WrapNullable {
+            return ir_external_parameter(source.symbol.parent!)
+        }
+        // A direct capture of a caller-protected parameter can be cleaned up
+        // on a nested return. It needs no ordering proof against local drops.
+        if retained.parent.parent != self.parent.parent {
+            return holder == retained && ir_external_parameter(source.symbol.parent!)
+        }
+        // Caller protection lasts through all local cleanup. Otherwise require
+        // the protecting local's own release later in this cleanup sequence.
+        if ir_external_parameter(source.symbol.parent!) {
             return true
         }
-        let step: IrNode = cursor!
-        cursor = step.parent.next
+        var initialized = false
+        var cleanup: IrNode? = null
+        for slot in source.uses() {
+            let use = slot.consumer.parent!
+            if use.kind is Unref {
+                if cleanup != null {
+                    return false
+                }
+                cleanup = use
+            } else if use.kind is Store {
+                if initialized || use.operands.first != slot {
+                    return false
+                }
+                initialized = true
+            } else if !(use.kind is Load || use.kind is Ref) {
+                return false
+            }
+        }
+        if !initialized {
+            return false
+        }
+        var cursor = self.parent.next
+        while cursor != null && cursor!.kind is Unref {
+            if cursor == cleanup {
+                return true
+            }
+            let step: IrNode = cursor!
+            cursor = step.parent.next
+        }
+        return false
     }
-    return false
 }
 
 // Summaries belong to this check, not to a later edit of the program.
@@ -1448,12 +1466,12 @@ func ir_check(program: IrProgram) -> Result<unit> {
     for body in program.functions() {
         for instruction in body.nodes() {
             if instruction.kind is Unref {
-                instruction.nonfinal_release = instruction.elide_count || ir_empty_field(instruction) || ir_nonfinal_release(instruction)
+                instruction.nonfinal_release = instruction.elide_count || instruction.releases_empty_field() || instruction.proves_nonfinal_release()
             } else if instruction.kind is Ref {
                 let source = instruction.operands.first!.definition.parent!
                 // Check all paths before marking any cleanup, including those
                 // on early exits and those of emptied move sources.
-                if ir_stable_snapshot(source) && ir_external_parameter(source.symbol.parent!) && ir_parameter_temporary(instruction, false) {
+                if source.is_stable_snapshot() && ir_external_parameter(source.symbol.parent!) && ir_parameter_temporary(instruction, false) {
                     instruction.elide_count = ir_parameter_temporary(instruction, true)
                 }
             }
@@ -1508,15 +1526,17 @@ func ir_check_storage(program: IrProgram) -> Result<unit> {
 }
 
 // A consuming global assignment has an explicit Move feeding the Store.
-func ir_transfer_owner(store: IrNode) -> IrNode? {
-    if !(store.kind is Store) { return null }
-    let target: IrNode = store.operands.first!.definition.parent!
-    if !(target.kind is Global) { return null }
-    let incoming: IrNode = store.operands.last!.definition.parent!
-    if !(incoming.kind is Move) { return null }
-    let holder: IrNode = incoming.operands.first!.definition.parent!
-    if holder.kind is Local { return holder }
-    return null
+class IrNode {
+    func transfer_owner(self) -> IrNode? {
+        if !(self.kind is Store) { return null }
+        let target: IrNode = self.operands.first!.definition.parent!
+        if !(target.kind is Global) { return null }
+        let incoming: IrNode = self.operands.last!.definition.parent!
+        if !(incoming.kind is Move) { return null }
+        let holder: IrNode = incoming.operands.first!.definition.parent!
+        if holder.kind is Local { return holder }
+        return null
+    }
 }
 
 // A branch may leave a selection dependent on more than one destination.
@@ -1527,7 +1547,7 @@ func ir_local_storage(function: IrFunction) -> Result<unit> {
     while cursor != null {
         let store: IrNode = cursor!
         cursor = store.function.next
-        if ir_transfer_owner(store) != null {
+        if store.transfer_owner() != null {
             if !checked && !ir_has_interior(function) {
                 return ir_check_storage_once(function)
             }
@@ -1565,7 +1585,7 @@ func ir_has_interior(function: IrFunction) -> bool {
     var cursor = function.nodes.first
     while cursor != null {
         let node: IrNode = cursor!
-        if ir_crosses_backing(node) {
+        if node.crosses_backing() {
             return true
         }
         cursor = node.function.next
@@ -1573,11 +1593,13 @@ func ir_has_interior(function: IrFunction) -> bool {
     return false
 }
 
-func ir_crosses_backing(node: IrNode) -> bool {
-    if node.kind is Borrow {
-        return ir_buffer_lease(node)
+class IrNode {
+    func crosses_backing(self) -> bool {
+        if self.kind is Borrow {
+            return self.is_buffer_lease()
+        }
+        return self.kind is SelectIndex || self.is_traversal_range()
     }
-    return node.kind is SelectIndex || ir_traversal_range(node)
 }
 
 // Every destination has a Global address in the same fixed arena. A linear

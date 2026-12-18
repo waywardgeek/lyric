@@ -82,12 +82,14 @@ func IrNode.IrNode(self, function: IrFunction, kind: IrKind, role: IrRole,
     }
 }
 
-func ir_detached(node: IrNode) -> bool {
-    return node.parent.parent == null && node.body_owner.parent == null
+class IrNode {
+    func is_detached(self) -> bool {
+        return self.parent.parent == null && self.body_owner.parent == null
+    }
 }
 
 func ir_body(function: IrFunction, root: IrNode) -> Result<unit> {
-    if function.body.child != null || root.function.parent != function || !ir_detached(root) {
+    if function.body.child != null || root.function.parent != function || !root.is_detached() {
         return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "Invalid IR body attachment"))
     }
     if !(root.kind is Region) || !(root.role is Body) {
@@ -98,7 +100,7 @@ func ir_body(function: IrFunction, root: IrNode) -> Result<unit> {
 }
 
 func ir_append(parent: IrNode, child: IrNode) -> Result<unit> {
-    if child == parent || !ir_detached(child) || child.function.parent != parent.function.parent {
+    if child == parent || !child.is_detached() || child.function.parent != parent.function.parent {
         return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "Invalid IR child attachment"))
     }
     // A new leaf cannot contain its parent. Only moving a subtree needs a walk.

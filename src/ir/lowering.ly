@@ -222,7 +222,7 @@ func ir_lower(program: IrProgram) -> Result<unit> {
 // awaiting inputs has not executed and must not be cleaned on an earlier exit.
 func ir_complete(region: IrNode, node: IrNode, var owners: [IrNode]) -> Result<unit> {
     ir_append(region, node)?
-    if ir_owner(node) {
+    if node.is_owner() {
         owners.push(node)
     }
     return Result<unit>.Ok(())
@@ -345,7 +345,7 @@ func ir_retain_value(region: IrNode, input: IrNode, var owners: [IrNode]) -> Res
 
 func ir_protect(region: IrNode, var value: IrNode?, var owners: [IrNode]) -> Result<unit> {
     let input: IrNode = value!
-    if ir_observation(input) && ir_counted(input.semantic_type.parent!) {
+    if input.is_observation() && ir_counted(input.semantic_type.parent!) {
         ir_retain_value(region, input, owners)?
         value = region.children.last!
     }
@@ -408,7 +408,7 @@ func ir_join_alternatives(region: IrNode, last: IrNode, origin: SyntaxNode, expe
         remaining = join.parent.parent!
         // The joined value becomes live outside its two branches. Inner
         // joins transfer again; the outermost stays with the caller.
-        if ir_owner(join) {
+        if join.is_owner() {
             owners.push(join)
         }
         if remaining != region {
@@ -490,7 +490,7 @@ func ir_wrap_nullable(region: IrNode, expected: SemanticType, var value: IrNode?
     let input: IrNode = value!
     let conversion = IrNode(region.function.parent!, IrKind.WrapNullable,
         IrRole.None, IrResult.Value, expected, input.origin)
-    if ir_counted(expected) && ir_owner(input) {
+    if ir_counted(expected) && input.is_owner() {
         ir_move(region, input, input.origin!)?
         value = region.children.last!
     }
@@ -632,7 +632,7 @@ func ir_match_store(region: IrNode, part: SyntaxNode, value: IrNode) -> Result<u
     }
     let local = target!
     var incoming = value
-    if ir_owner(value) {
+    if value.is_owner() {
         ir_move(region, value, part)?
         incoming = region.children.last!
     }
@@ -701,7 +701,7 @@ func ir_match_copy(region: IrNode, pattern: SyntaxNode, subject: IrNode, var own
             ir_retain_value(region, subject, owners)?
             return ir_match_store(region, pattern, region.children.last!)
         }
-        if ir_owner(subject) {
+        if subject.is_owner() {
             ir_stage_copy(region, subject, pattern, owners)?
             return ir_match_store(region, pattern, region.children.last!)
         }
@@ -1028,7 +1028,7 @@ func ir_capture_display(region: IrNode, site: SyntaxNode, receiver: IrNode,
     // As for a written postfix unwrap, transfer an owned reference. The
     // present arm releases it after capture; the absent arm has only null.
     var input = receiver
-    if ir_counted(subject) && ir_owner(receiver) {
+    if ir_counted(subject) && receiver.is_owner() {
         ir_move(present, receiver, site)?
         input = present.children.last!
     }
@@ -1048,7 +1048,7 @@ func ir_capture_display(region: IrNode, site: SyntaxNode, receiver: IrNode,
     result = saved
     ir_wrap(present, snapshot, result, owners)?
     ir_yield(present, site, result, snapshot, owners, depth)?
-    if ir_owner(choice) {
+    if choice.is_owner() {
         owners.push(choice)
     }
     captures.push(choice)
@@ -1152,13 +1152,15 @@ func ir_format_captured(region: IrNode, site: SyntaxNode, captured: IrNode,
 }
 
 // Removing the bookmark leaves the owning list and its successor link intact.
-func ir_take_piece(root: FormattingFact) -> FormattingFact {
-    let piece = root.pending_piece.child!
-    root.pending_piece.remove(piece)
-    if piece.container.next != null {
-        root.pending_piece.insert(piece.container.next!)
+class FormattingFact {
+    func take_piece(self) -> FormattingFact {
+        let piece = self.pending_piece.child!
+        self.pending_piece.remove(piece)
+        if piece.container.next != null {
+            self.pending_piece.insert(piece.container.next!)
+        }
+        return piece
     }
-    return piece
 }
 
 func ir_record_text(region: IrNode, parts: IrNode, text: [u8], var owners: [IrNode]) -> Result<unit> {
@@ -1248,7 +1250,7 @@ func ir_tagged_parts(region: IrNode, site: SyntaxNode, captured: IrNode, selecti
                 ir_operand(payload, captured)?
                 ir_complete(arm, payload, owners)?
             }
-            let piece = ir_take_piece(site.formatting.child!)
+            let piece = site.formatting.child!.take_piece()
             ir_format_call(arm, site, piece, arm.children.last!, owners, value)?
             ir_operand(parts, value!)?
             position += 1u64
@@ -1374,7 +1376,7 @@ func ir_record_parts(region: IrNode, site: SyntaxNode, captured: IrNode, subject
             }
             value = region.children.last!
         }
-        let piece = ir_take_piece(site.formatting.child!)
+        let piece = site.formatting.child!.take_piece()
         if link != null {
             ir_format_link(region, site, piece, link!, value!, owners, value)?
         } else {
@@ -2245,7 +2247,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 let address: IrNode = store.operands.first!.definition.parent!
                 let expected = address.semantic_type.parent!
                 ir_wrap(region, expected, value, owners)?
-                if semantic_owned_contents(expected) && !ir_participant_slot(address) {
+                if semantic_owned_contents(expected) && !address.is_participant_slot() {
                     ir_protect(region, value, owners)?
                     // Even self-assignment needs the incoming contents before release.
                     var incoming: IrNode = value!
@@ -2339,7 +2341,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     ir_protect(region, value, owners)?
                 }
                 // Drop the suffix except for the result, which remains live.
-                let owned = ir_owner(value!)
+                let owned = value!.is_owner()
                 if owned {
                     owners.truncate(len(owners) - 1u64)
                 }
@@ -2352,7 +2354,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
             ResultValue => {
                 // An exit inside an arm must not clean a not-yet-produced result.
                 value = task.consumer!
-                if ir_owner(value!) {
+                if value!.is_owner() {
                     owners.push(value!)
                 }
             }
@@ -2367,7 +2369,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 ir_protect(region, value, owners)?
                 // A statement match keeps its subject in the enclosing block.
                 // Leave other evaluation temporaries above the statement boundary.
-                if len(work) != 0u64 && ir_owner(value!) {
+                if len(work) != 0u64 && value!.is_owner() {
                     var finish = work[len(work) - 1u64]
                     if (finish.step is LowerStep.FinishStatement && finish.syntax.kind is SyntaxKind.ExpressionStatement &&
                         finish.syntax.children.first == node && len(owners) > finish.depth) {
@@ -2590,7 +2592,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
             Input => {
                 let consumer: IrNode = task.consumer!
                 var formal = task.parameter
-                if consumer.kind is UnwrapNullable && ir_counted(value!.semantic_type.parent!) && ir_owner(value!) {
+                if consumer.kind is UnwrapNullable && ir_counted(value!.semantic_type.parent!) && value!.is_owner() {
                     ir_move(region, value!, node)?
                     value = region.children.last!
                 }
@@ -2931,7 +2933,7 @@ func ir_propagate(region: IrNode, node: SyntaxNode, declaration: SemanticSymbol,
     }
     ir_return_value(failure, node, declaration, owners, value)?
     owners.truncate(depth)
-    if ir_owner(choice) {
+    if choice.is_owner() {
         owners.push(choice)
     }
     value = choice
