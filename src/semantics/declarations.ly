@@ -399,17 +399,23 @@ func semantic_trusted(source: SourceFile, site: SyntaxNode) -> bool {
     return false
 }
 
+value class SyntaxNode {
+    // A separate function body implements the original symbol rather than declaring another.
+    func function_symbol(self) -> SemanticSymbol? {
+        let declared = self.declared_symbol.parent
+        if declared != null {
+            return declared
+        }
+        return self.implemented_symbol.parent
+    }
+}
+
 func semantic_statement_function(statement: SyntaxNode) -> SemanticSymbol? {
     var cursor: SyntaxNode? = statement.parent.parent
     while cursor != null {
         let node: SyntaxNode = cursor!
         if node.kind is SyntaxKind.Function {
-            // A separate body implements the original symbol rather than declaring another.
-            let declared = node.declared_symbol.parent
-            if declared != null {
-                return declared
-            }
-            return node.implemented_symbol.parent
+            return node.function_symbol()
         }
         cursor = node.parent.parent
     }
@@ -1967,8 +1973,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     while source != null {
         let file = source!
         for node in file.syntax_root.child!.children() {
-            if (node.kind is SyntaxKind.Function && node.declared_symbol.parent == null &&
-                node.implemented_symbol.parent == null) {
+            if node.kind is SyntaxKind.Function && node.function_symbol() == null {
                 let matched = semantic_implementation(analysis, file, node)?
                 if !matched {
                     return Result<unit>.Err(semantic_error(analysis, file,
@@ -1980,10 +1985,8 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
             if node.kind is SyntaxKind.Function && semantic_generator(file, node) {
                 let last = node.children.last
                 if last != null && last!.kind is SyntaxKind.Block {
-                    var producer = node.declared_symbol.parent
-                    if producer == null {
-                        producer = node.implemented_symbol.parent
-                    }
+                    // Matching above may have just attached this body.
+                    let producer = node.function_symbol()
                     if !producer!.has_single_yield() {
                         let contract = producer!.declaration.first!
                         let origin = producer!.declaring_source.parent!

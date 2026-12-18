@@ -1064,6 +1064,26 @@ four Chapter 33 symbol executions and four rejections, including `LYC308`
 for both spellings in `prepare`, plus eight Chapter 17 CLI checks. The
 shared driver labels the symbol totals “tuple”. No timing was measured.
 
+## Share the lookup, not the answer
+
+A separate function body implements the original symbol. It does not
+introduce a second one. In `src/semantics/declarations.ly`, ask a function
+node for `function_symbol()`. Prefer `declared_symbol.parent`, otherwise
+follow `implemented_symbol.parent`. The lexical walk still stops at the
+first enclosing function, even when its symbol is absent.
+
+In `semantic_declarations`, a missing symbol means we must try matching
+the implementation. A successful match can attach the body through
+`function.implementation.insert(syntax)`. Ask again before checking a
+generator body for one syntactic yield. Reusing the first answer here
+would reuse null. Keep the diagnostic on the original declaration, even
+when the body is in a different file.
+
+This shares the rule without adding a field or shortening the ancestor
+walk. Native C and headers matched across generations. The O2 rebuild
+passed 45 generator executions, 20 rejections and eight Chapter 17 CLI
+checks. These runs did not isolate a separately implemented generator.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
