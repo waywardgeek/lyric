@@ -2,7 +2,7 @@ package compiler
 import "common"
 
 func Token.Token(self, source: SourceFile, kind: TokenKind, span: Span,
-    suffix_offset: u64, suffix_length: u64, has_value: bool, value: [u8]) {
+    suffix_offset: u64, suffix_length: u64, has_value: bool, const value: [u8]) {
     self.kind = kind
     self.span = span
     self.suffix_offset = suffix_offset

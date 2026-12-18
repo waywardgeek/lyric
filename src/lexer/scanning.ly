@@ -17,11 +17,11 @@ struct LexState {
     error_position: Position,
     message: [u8],
 
-    func position(self) -> Position {
+    func position(const self: LexState) -> Position {
         return Position {offset: self.offset, line: self.line, column: self.column}
     }
 
-    func current_mode(self) -> u8 {
+    func current_mode(const self: LexState) -> u8 {
         if len(self.modes) == 0u64 {
             return 0u8
         }
@@ -88,7 +88,7 @@ func lex_digit(value: u8) -> bool {
     return value >= 48u8 && value <= 57u8
 }
 
-func lex_publish(source: SourceFile, var state: LexState, kind: TokenKind,
+func lex_publish(source: SourceFile, const state: LexState, kind: TokenKind,
     start: Position, has_value: bool, suffix_offset: u64, suffix_length: u64) {
     let span = Span {start: start, byte_length: state.offset - start.offset}
     let token = Token(source, kind, span, suffix_offset, suffix_length,

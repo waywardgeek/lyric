@@ -1762,6 +1762,24 @@ Three native generations agreed on C and headers. The O2 rebuild passed
 165 recognition, 74 tree and seven boundary cases plus the previous 17
 drivers. Tree JSON omits spans; the byte offset above is a source trace.
 
+## Borrow the scanner, copy the token value
+
+Scan `"A", ""`. Decoding the next string reuses the scanner's buffer.
+The first token must still hold `A`. The comma and the empty string both
+need zero decoded bytes, but only the string has a value. Keep `has_value`
+separate from length.
+
+In `src/lexer/scanning.ly`, give `position` and `current_mode` read-only
+receivers and `lex_publish` a read-only `LexState`. Publishing changes the
+source's token list, not the scanner. Declare `const value: [u8]` in both
+`src/common/tokens.ly` and `src/lexer/tokens.ly`. That prevents writes
+through the parameter. Keep `self.value = copy value` before attachment:
+read-only access does not preserve the bytes across buffer reuse.
+
+Three native generations agreed on C and headers. The O2 rebuild passed
+58 token cases and the previous 20 drivers. The example is a walkthrough,
+not a separate test. The change narrows permissions without removing a copy.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

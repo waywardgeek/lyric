@@ -29,7 +29,7 @@ class Token {
     value: [u8]
     // Initialize all values, then append through the owner to establish both ends.
     func Token(self, source: SourceFile, kind: TokenKind, span: Span,
-        suffix_offset: u64, suffix_length: u64, has_value: bool, value: [u8])
+        suffix_offset: u64, suffix_length: u64, has_value: bool, const value: [u8])
 }
 relation relations.ArrayList<SourceFile:tokens, Token:source> owns
 
