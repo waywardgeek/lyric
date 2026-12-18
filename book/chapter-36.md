@@ -846,6 +846,30 @@ Native C and headers matched across generations. The O2 rebuild passed
 112 array, 37 formatting admission, 13 formatting execution and 27 generic
 cases. This removes duplicate code, not a second allocation per call.
 
+## Can this method take this receiver?
+
+Give `Graph` a required field `number` through the role `data`, and an
+empty `touch(self)` method. In the constructor, try `self.touch()` before
+`self.data.number = 1`, then move the call after the write. Why should an
+empty method have to wait? A field write can initialize one slot. A method
+receives the whole instance, regardless of which fields its body reads.
+
+In `src/semantics/expressions.ly`, keep lookup and signature resolution in
+`semantic_call`. Reacquire the method through its declaration, then call
+`SemanticSymbol.check_instance_receiver` with the receiver's existing fact.
+For a struct, reject a static method selected through a value. A reference
+receiver needs an existing place and the required access. A plain writable
+receiver needs writable storage. Keep the constructor check outside that
+struct branch so it covers classes too. Pass the callee as the error site.
+
+The first probe used the historical `impl` spelling and stopped at `LYC201`.
+Use `relation` as the Chapter 12 driver does. Both native generations then
+reported `LYC328` at `touch` before the write and emitted identical C after
+it. Neither probe was executed. Compiler C and headers matched, and the O2
+rebuild passed 76 struct-value, eight struct-storage and 34 multi-class cases.
+The nine extra source lines separate lookup from permission to pass the
+receiver. They do not establish a speedup.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

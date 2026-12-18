@@ -1324,6 +1324,35 @@ value class SyntaxNode {
     }
 }
 
+class SemanticSymbol {
+    // Check the already evaluated receiver after resolving the method signature.
+    func check_instance_receiver(self, analysis: SemanticAnalysis, source: SourceFile,
+        callee: SyntaxNode, receiver: SyntaxNode, receiver_fact: SemanticFact, record: bool) -> Result<unit> {
+        if record {
+            if !semantic_has_receiver(self) {
+                return Result<unit>.Err(semantic_error(analysis, source,
+                    semantic_position(source, callee), 304u32, "Static method requires a type name."))
+            }
+            let formal = self.parameters.first!
+            let required_mode = formal.acquisition
+            if required_mode is Acquisition.Ref {
+                let plain = semantic_unwrap(receiver)
+                semantic_existing_place(analysis, source, plain)?
+                semantic_reference_access(analysis, source, plain, receiver_fact, required_mode)?
+            } else if !formal.read_only_storage {
+                semantic_writable(analysis, source, receiver, receiver_fact)?
+            }
+        }
+        // Fields can be initialized individually, but a method receives the
+        // whole instance. Partial constructor self must not escape this way.
+        let constructor = semantic_self_constructor(receiver)
+        if constructor != null {
+            semantic_complete_constructor(analysis, source, constructor!, callee)?
+        }
+        return Result<unit>.Ok(())
+    }
+}
+
 func semantic_instance_method(call: SyntaxNode, receiver: SyntaxNode,
     owner: SemanticSymbol, name: Sym, record: bool) -> SemanticSymbol? {
     if !record && name == owner.name {
@@ -1450,27 +1479,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 let declaration: SyntaxNode = member!.declaration.first!
                 semantic_signature(analysis, declaration)?
                 member = declaration.declared_symbol.parent!
-                if record {
-                    if !semantic_has_receiver(member!) {
-                        return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                            semantic_position(source, callee), 304u32, "Static method requires a type name."))
-                    }
-                    let formal = member!.parameters.first!
-                    let required_mode = formal.acquisition
-                    if required_mode is Acquisition.Ref {
-                        let plain = semantic_unwrap(receiver)
-                        semantic_existing_place(analysis, source, plain)?
-                        semantic_reference_access(analysis, source, plain, receiver_fact, required_mode)?
-                    } else if !formal.read_only_storage {
-                        semantic_writable(analysis, source, receiver, receiver_fact)?
-                    }
-                }
-                // Fields can be initialized individually, but a method receives the
-                // whole instance. Partial constructor self must not escape this way.
-                let constructor = semantic_self_constructor(receiver)
-                if constructor != null {
-                    semantic_complete_constructor(analysis, source, constructor!, callee)?
-                }
+                member!.check_instance_receiver(analysis, source, callee, receiver, receiver_fact, record)?
                 selected_method = member
             }
         }
