@@ -1402,6 +1402,8 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     if callee.kind is SyntaxKind.Generic {
         named = callee.children.first!
     }
+    // A role call can select each. Keep the written name for diagnostics.
+    var written: Sym? = null
     var qualified: SemanticSymbol? = null
     if named.kind is SyntaxKind.Member {
         let prefix: SyntaxNode = named.children.first!
@@ -1409,6 +1411,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         if group != null && semantic_package_visible(source, group!) {
             scope.check_package_qualifier(analysis, source, prefix)?
             let member_name = semantic_name(source, named)
+            written = member_name
             qualified = semantic_package_member(source, group!, member_name)
             if qualified == null {
                 let spelling = member_name.get_name()
@@ -1436,7 +1439,8 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             semantic_call_base(analysis, source, scope, base, symbol)?
             let type_members: SemanticScope? = if symbol != null { symbol!.static_members() } else { null }
             if type_members != null {
-                let member = type_members!.symbols.get(semantic_name(source, callee))
+                written = semantic_name(source, callee)
+                let member = type_members!.symbols.get(written!)
                 if member == null || !(member!.kind is SymbolKind.Function) {
                     return Result<SemanticFact>.Err(semantic_error(analysis, source,
                         semantic_position(source, callee), 304u32, "Expected a static method."))
@@ -1461,7 +1465,8 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             let receiver_fact = semantic_expression(analysis, source, scope, receiver, null)?
             let primitives = receiver_fact.semantic_type.primitive_members.child
             selected_method = if primitives != null {
-                primitives!.symbols.get(semantic_name(source, callee))
+                written = semantic_name(source, callee)
+                primitives!.symbols.get(written!)
             } else {
                 null
             }
@@ -1484,7 +1489,10 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                         semantic_position(source, callee), 329u32, "Unknown class method."))
                 }
                 let owner = receiver_fact.semantic_type.class_symbol.child!
-                let member_name = semantic_name(source, callee)
+                if written == null {
+                    written = semantic_name(source, callee)
+                }
+                let member_name = written!
                 if !record && member_name == `destroy` && !semantic_role_label(semantic_unwrap(receiver)) {
                     return semantic_destroy(analysis, source, callee, owner)
                 }
@@ -1511,7 +1519,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         function = selected_method
         method_selected = selected_method != null
     }
-    let name = semantic_name(source, named)
+    let name = if written != null { written! } else { semantic_name(source, named) }
     if function == null {
         function = scope_lookup_at(source, scope, name, node.span.start.offset)
     }

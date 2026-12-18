@@ -1508,6 +1508,29 @@ Only comments changed in `src/semantics/expressions.ly`. Three native
 generations agreed on C and headers. The O2 rebuild passed the preceding
 444 checks and the Chapter 20 borrowed-buffer and const-reference drivers.
 
+## Keep the name the caller wrote
+
+In `for x in g.items()`, the caller wrote `items`, but the selected method
+can be `each`. In `src/semantics/expressions.ly`, keep a local `written: Sym?`
+in `semantic_call`. Save the spelling where package, static, primitive or
+instance lookup first needs it. A primitive miss can leave a spelling but
+no method. Reuse the spelling on fallback. For a simple name, still call
+`semantic_name` at ordinary scope lookup. Constructor selection and arity
+diagnostics need the written name, not a guess from the selected symbol.
+
+The spelling is permanent. A `SemanticSymbol` belongs to a scope. Our first
+edit left `selected_method` untouched when the receiver had no primitive
+namespace. Although it had tested null before receiver checking, the
+predecessor reported `LYC330` at its next read, line 1471. The trace showed
+possible invalidation through `semantic_expression`, not an observed death.
+Assign the result of the conditional after checking the receiver, including
+an explicit null when there is no namespace.
+
+Eight extra lines avoid copying and interning the same member spelling again
+at the common lookup. Three native generations agreed on C and headers. The
+O2 rebuild passed the preceding checks and 45 generator executions and 20
+rejections. We did not measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
