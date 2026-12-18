@@ -2142,3 +2142,6 @@ Keeping an object alive does not give a worker exclusive access to it.
 Which state belongs to one worker, which state can both read, and who waits
 for the workers to finish before reclaiming their inputs? Those are design
 questions for the upgrade, not guarantees of the current compiler.
+
+See [Multithreading in Lyric](../docs/multithreading.md) for a proposal to
+separate shared storage from each worker’s private data.
