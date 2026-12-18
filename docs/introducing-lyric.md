@@ -556,7 +556,7 @@ A few things to note:
 - An untyped empty `[]` needs a type annotation.
 - Byte arrays support equality and lexicographic ordering. Don't assume
   elementwise operators for every aggregate.
-- Array/string `+` and general slice syntax aren't available.
+- Array/string `+` is unavailable. Array slices such as `items[:]` are planned.
 
 String literals produce fresh owned mutable byte arrays. Ordinary byte-string
 literals are mutable; named `const` strings have permanent read-only backing —
@@ -616,6 +616,18 @@ Don't resize or replace the array's backing while you're iterating over it.
 Use manual indexing when each iteration needs to reacquire storage after
 mutation.
 
+### Tuple slices for recursive generators (planned)
+
+For a three-field tuple, `values[1:]` borrows the last two fields. Its
+`.0` is the original `.1`. Take another tail and `.0` is the original `.2`.
+The next tail is `unit`, with no borrow. Stop there. A singleton slice is
+still a slice, not a scalar.
+
+Unlike an array range, tuple bounds must be compile-time constants. Each
+nonempty tail can reuse the full tuple pointer: its type supplies `first`
+and `length`. The compiler knows the exact type of each new head without
+copying the rest. Use `copy` for independent storage.
+
 ### Generators
 
 Generators look like functions that `yield`, but they expand at compile time —
@@ -642,6 +654,10 @@ loop body returns from the *calling* function.
 ---
 
 ## Structs, Methods, and Tuples
+
+**Planned call syntax.** For the current native compiler use `Point { x: 3, y: 4 }`
+and supply every method argument positionally. The example below shows the
+intended spelling once named arguments, defaults and struct calls land.
 
 Functions, class constructors and struct construction use the same argument
 syntax. Write positional arguments first, then named ones in any order.
@@ -683,12 +699,12 @@ Tuples use positional fields (`pair.0`). Destructuring and match bindings
 
 ---
 
-### Passing a function
+### Passing a function (planned)
 
 The function name `square` denotes the callable. `square(5)` calls it.
 A parameter or field of type `fn(i32) -> i32` can take `square` itself;
 there is no address operator. A noncapturing function does not borrow the
-caller's locals. This is the language design, not a Chapter 10 execution example.
+caller's locals. The native checker does not yet accept function types or closures.
 
 ## Classes and Relationships
 
@@ -1045,7 +1061,7 @@ Use `matchtype` for type-directed logic, not runtime type tests.
 | `Numeric<T>` | `zero() -> T`, `one() -> T`, `add(self, other: T) -> T`, `mul(self, other: T) -> T` | |
 
 User types satisfy these by providing the right accessible signatures — there's
-no runtime dispatch or method injection. Floats support equality and numeric
+no runtime dispatch or method injection in a generic constraint. Floats support equality and numeric
 operations, but not built-in hashing or ordering capabilities.
 
 ---
@@ -1332,7 +1348,46 @@ variadics, callbacks, or `long double`.
 
 ---
 
-## Safe Mode and What's Deliberately Missing
+## Planned features and current alternatives
+
+**Planned** means a language target, not permission to rely on it in native
+code. The PEG can recognize a form before the native parser or checker does.
+
+- `type N = i32` will give an existing type another name. Today spell the
+  type directly. This differs from `alias std.io as io`, a package alias.
+- For `for i, x in items` and `{1: 2}`, syntax exists but the design is
+  still open. Use a manual index or `Dict` today. Use `for ref` for writable
+  array slots, not for an index.
+- Use participant blocks for relationship storage. The PEG still recognizes
+  `field P.x: i32` and `destructor owns P {}` for historical examples only.
+
+### Compact storage (planned)
+
+| Proposed spelling | What gets smaller |
+| --- | --- |
+| `class Node index u16 { ... }` | SoA indices referring to Node. AoS ignores the setting. |
+| `enum State tag u8 { On; Off }` | Enum discriminator, in either layout |
+| `i32 \| bool tag u8` | Union discriminator, in either layout |
+| `[Item count u16]` | Length and capacity of this array, not its elements |
+
+Choose `u8`, `u16`, `u32` or `u64`. A short array can still point into a large
+class population. Zero denotes null for SoA indices; it need not be reserved
+for a tag. Padding can absorb savings from a narrower tag.
+
+### Runtime capabilities (planned)
+
+A generic constraint lets the compiler pick a method at compile time. A stream
+serving both a GUI and a logger must pick the receiver at runtime. The proposal
+uses one structural method contract for both. A callback can invalidate a
+borrow just as a direct call can.
+
+Keep the observer endpoint separate from the subscription. One GUI watching
+three streams needs one endpoint and three connections. Each stream and the
+endpoint jointly own their subscription. Destroy one subscription to stop
+one delivery path. Automatic detachment alone does not make removal safe
+while a publisher is walking that list.
+
+## Safe mode and current limits
 
 Lyric defaults to safe mode with checked arithmetic, bounds checking, and
 assertion failure reporting. Both modes evaluate assertion conditions once,
@@ -1341,19 +1396,13 @@ static lifetime rules or mandatory allocation-integrity checks. The older
 bootstrap still skips unsafe assertion arguments; keep required compiler work
 outside assertions when building with it.
 
-And here's what Lyric deliberately doesn't have:
+Standalone `{ ... }` statements **are supported**. Use a block to end a
+local owner's lifetime before the next statement. A borrow must still have
+stable live storage through its last use.
 
-- Execution of closures and callable values in the Chapter 10 compiler
-- Variadics
-- Async or concurrency primitives
-- General slice syntax
-- Fallible constructors
-- General method generators (relationship parents can yield their children)
-- Ordered hash collections
-
-These aren't oversights — they're boundaries. Consult the assigned chapter
-before relying on something from a future-looking spec example. No standalone
-C-style block statements.
+The current compiler also lacks variadics, fallible constructors, general
+method generators and ordered hash collections. Concurrency remains a
+[design proposal](multithreading.md), not executable syntax.
 
 ---
 

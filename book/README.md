@@ -175,9 +175,9 @@ reconstruction and rendered-page inspection remain unperformed. Borrowed-payload
 patterns, `if let`, and `let-else` are deferred. See the
 [acceptance record](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch15-acceptance.md).
 
-## Agreed next increments
+## Historical chapter reviews
 
-See [the next-increment roadmap](roadmap.md) for the approved Chapter 8 scope and the interfaces → multi-class interfaces → relationships dependency spine. It supersedes the broad sketch below where more specific.
+For upcoming work, see the [Lyric roadmap](roadmap.md).
 
 - **Edition 1 Chapter 8 — Classes, Lifetimes, and Two Storage Layouts**: reference implementation and teaching complete through the single code and text reviews and fresh independent reconstruction. Both configurations pass all retained checks, including 154 static class cases and 212 layout executions, plus allocation/ownership checks, PEG143, and the scripted walkthrough. The student received a grader correction and constructor-scope clarification, but no implementation assistance; see the [reconstruction report](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch08-student-report.md). Bill has read and accepted Chapter 8 and reports running `make spin08`.
 
@@ -254,24 +254,9 @@ and review limitations are recorded in the development notes. Cumulative
 verification of this changed compiler remains pending; no student reconstruction
 is authorized.
 
-## Future chapters
-
-The [current ordered plan](roadmap.md#future-chapter-sequence--current-planning-order)
-now covers Chapter 14 safety closure; tagged unions and matching; generators;
-modules and packages (Chapter 17); globals, default values, and program lifetime
-(Chapter 18; [development notes](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch18-development.md)); relation declarations; library foundations and Result/Status;
-standard-library relationships and Sym; generic classes demonstrated by Dict;
-floating-point values and operations; practical I/O and formatting; guided
-self-hosting and crossover; reusable graph-library mapping; and finally dynamic
-class extensions. Graph-library mapping is not a self-hosting prerequisite.
-Later chapter numbers remain provisional.
-Edition 1 and its C# compiler remain maintainable foundations during the Lyric
-reconstruction: add or revise chapters when concrete gaps emerge, rather than
-rush self-hosting through architectural workarounds. Variadics are deferred.
-
 ## Earlier broad construction sketch
 
-The ordered future plan above supersedes this historical high-level sketch.
+This sketch records the original plan. For upcoming chapters, see the [Lyric roadmap](roadmap.md).
 
 This is the requested planning sketch, not a fixed chapter contract. Chapters 0 through 12 have been drafted. Each later increment will be agreed with Bill, pair-programmed with independent graders, then taught from demonstrated experience; experiments may change the sequence.
 

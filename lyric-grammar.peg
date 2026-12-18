@@ -1,4 +1,4 @@
-# Lyric PEG grammar — review draft 9 (explicit contextual type closes).
+# Lyric PEG grammar — review draft 10 (planned compact storage).
 # Ordered choice: first syntactically successful alternative wins.
 # Syntax: <- defines, / ordered choice, adjacency sequence, ? optional,
 # * repetition, & positive lookahead, ! negative lookahead; quoted text matches exact tokens.
@@ -68,11 +68,13 @@ GlobalBinding <- Visibility "var" Ident ":" Type
 ConstantBinding <- Visibility "const" Ident ":" Type "=" Expr
 StructDecl <- Visibility "struct" Ident (TypeParams)? StructBody
 StructBody <- "{" SepOpt (AggregateMember (MemberSep AggregateMember)* (MemberSep)?)? "}"
-ClassDecl <- Visibility ("value" / "create_only")? "class" Ident (TypeParams)? ClassBody
+# Planned. Contextual, not reserved. AoS ignores a valid index width.
+StorageWidth <- "u8" / "u16" / "u32" / "u64"
+ClassDecl <- Visibility ("value" / "create_only")? "class" Ident (TypeParams)? ("index" StorageWidth)? ClassBody
 ClassBody <- "{" SepOpt (AggregateMember (MemberSep AggregateMember)* (MemberSep)?)? "}"
 AggregateMember <- "private" FunctionBodyDecl / FunctionDecl / FieldDecl
 FieldDecl <- Visibility Ident ":" Type ("=" Expr)?
-EnumDecl <- Visibility "enum" Ident (TypeParams)? EnumBody
+EnumDecl <- Visibility "enum" Ident (TypeParams)? ("tag" StorageWidth)? EnumBody
 EnumBody <- "{" SepOpt (EnumVariant (MemberSep)?)* "}"
 EnumVariant <- Ident ("(" (VariantFields)? ")")?
 VariantFields <- VariantField ("," VariantField)* (",")?
@@ -80,6 +82,7 @@ VariantField <- Ident ":" Type
 InterfaceDecl <- Visibility "interface" Ident (ParticipantParams)? ("extends" Capability)? InterfaceBody
 InterfaceBody <- "{" SepOpt (InterfaceMember (Sep InterfaceMember)* (Sep)?)? "}"
 # Participant blocks contribute ordinary members to a bound class; participant identity is checked semantically.
+# InterfaceField and CleanupTemplate: legacy recognition only, not target semantics.
 InterfaceMember <- ParticipantClass / FunctionDecl / InterfaceField / CleanupTemplate
 ParticipantClass <- "class" Ident ParticipantBody
 ParticipantParams <- "<" ParticipantParam ("," ParticipantParam)* TypeClose
@@ -110,7 +113,7 @@ BindingArgs <- "<" BindingArg ("," BindingArg)* TypeClose
 BindingArg <- Type (":" Ident)?
 RelationBinding <- "relation" (TypeParams)? QualifiedName BindingArgs (RelationKind)?
 Type <- UnionType
-UnionType <- PrefixType ("|" PrefixType)*
+UnionType <- PrefixType (("|" PrefixType)+ ("tag" StorageWidth)?)?
 PrefixType <- "gen" PrefixType / OptionalType
 # const remains an identifier outside the complete contextual prefix.
 ForeignBorrow <- "const" "ref" / "ref"
@@ -124,7 +127,7 @@ TypeArgs <- "<" Type ("," Type)* TypeClose
 # This contextual token view preserves locations and is restored on backtracking.
 # >= is never split. The lexer output remains unchanged.
 TypeClose <- ">"
-ArrayType <- "[" Type "]"
+ArrayType <- "[" Type ("count" StorageWidth)? "]"
 ParenthesizedType <- "(" Type ("," (Type ("," Type)* (",")?)?)? ")"
 FunctionType <- "fn" "(" (FunctionInput ("," FunctionInput)* (",")?)? ")" "->" Type
 FunctionInput <- (AccessMode)? Type

@@ -1,5 +1,28 @@
 # Lyric Language Specification
 
+### Reading this draft against the Chapter 36 compiler
+
+**Planned** describes the target language, not a guarantee that an example
+builds. The [PEG](lyric-grammar.peg) recognizes syntax independently of the
+native parser. The native checker can reject a tree accepted by both parsers.
+These status notes apply throughout this draft, including examples.
+
+- **Planned calls:** positional then named arguments and parameter defaults
+  reach the PEG but not the native parser. Parenthesized struct construction
+  parses as a call but is not yet checked as construction. Use positional
+  arguments and braced struct construction in compiler sources for now.
+- **Planned semantics:** transparent type aliases, function values, closures,
+  array slices, compile-time tuple slices and runtime capabilities. A package alias is not a type alias.
+  A generic constraint does not require dynamic dispatch.
+- **Planned storage:** compact widths and dynamic class extensions. Widths
+  are recognized by the PEG only. Concurrency is still a design proposal;
+  see [the threading discussion](docs/multithreading.md).
+- **Under review:** dictionary literals and two-binding iteration are
+  recognized but not supported. Descriptions of those forms are provisional.
+  Standalone lexical blocks, generic structs and one-element tuples are
+  already available. A block ends local ownership on exit; it cannot extend
+  the lifetime of a borrow.
+
 **Draft 4 — reviewed reconstruction, with approved safety and library upgrades.**
 
 ### Ordinary Lyric: the compiler handles addresses
@@ -258,7 +281,7 @@ These forms define selection. `array[low:high]` borrows a fixed-length window by
 
 #### Compile-time tuple slices
 
-**Deferred until after execution of the Edition 2 book.** This design is for a later chapter, not a bootstrap requirement. Like an ordinary array slice, a nonempty tuple slice borrows storage by default. Its range is part of its static type.
+**Planned for recursive generator specialization.** Like an ordinary array slice, a nonempty tuple slice borrows storage by default. Its range is part of its static type.
 
 For a tuple or tuple slice `v` of visible arity `n`, `v[lo:hi]` selects positions `lo` through `hi - 1` in order. Omitted bounds mean zero and `n`, respectively. Require compile-time integer constants satisfying `0 <= lo <= hi <= n`. Reject nonconstant, negative, reversed and out-of-range bounds at compile time, even in unsafe mode. Select a single component with `v.0`, not `v[0]`.
 
@@ -280,6 +303,20 @@ assert(saved.0 == 20)
 **Storage and ownership.** Forming a nonempty slice does not copy, retain or move any component. Bindings and parameters borrow the selected storage under ordinary aggregate rules. They inherit access restrictions and require stable live backing through the last possible use. Slicing a temporary does not extend its lifetime. A writable selection writes through. Whole-slice assignment requires the same type and replaces only exposed fields, never the binding's target. Capture the destination once and secure incoming values before releasing old contents, including on self-assignment.
 
 `copy` preserves the slice type and produces an independent owner with the base tuple's layout. Only visible fields are values of that owner. Copy owned backing recursively, retain counted handles, preserve ordinary object identity and copy contained aliases without extending their lifetimes. Hidden slots of a new owner are inert, not default-constructed values. Slice operations must not read, retain, release or overwrite hidden fields of the source or enclosing destination. Dropping a borrow drops nothing; dropping an owner cleans up only its visible contents. The original owner still owes cleanup of its own fields. Destructuring uses visible arity and the usual component-copy rules. Contained-reference and escape checks follow visible occurrences; the borrow of the enclosing storage remains a separate obligation.
+
+**C representation (planned).** Model a nonempty borrowed view as a pointer
+to the full tuple plus `first` and `length`. These fields correspond to
+`start` and `count` in the canonical type. Keep the pointer fixed: consecutive
+fields may have different sizes, alignment and types. Resolve logical field
+`i` to the named C field at position `first + i`, not by a uniform byte stride.
+Specialized code can take both constants from the type and pass just the
+pointer. An explicit copy has its own backing, not that borrowed pointer.
+
+For recursive generators, each nonempty tail `values[1:]` shortens the
+visible range by one. The singleton's tail is `unit`; select the base case
+before attempting another projection. This gives a finite sequence of
+specializations, unlike recursion on `values[:]`. It does not by itself
+provide a way to forward yielded values or relax the generator rules.
 
 **Recursive specialization.** A generic can consume a heterogeneous tuple one position at a time. For example, for tuple, slice or unit arguments:
 
@@ -2082,18 +2119,12 @@ An interface's type parameters are in scope for all its member declarations and 
 
 ### Storage-providing interfaces and relation hints
 
-A storage hint is an interface that supplies endpoint fields, operations, and cleanup templates. There is no separate `hint interface` keyword.
-
-```lyric
-interface ArrayList<P, C> {
-    field P.children: [C]
-    field C.parent: P?
-    field C.index: i32
-
-    pub func P.append(self, child: C) -> Result<unit>
-    pub func P.remove(self, child: C) -> Result<unit>
-}
-```
+A storage-providing interface contributes fields and operations through
+participant blocks. See the complete cleanup example under “Ownership-bearing
+relation bindings and cleanup templates” below. `field P.x: i32` and
+`destructor owns P {}` are legacy PEG recognition forms, not alternative
+ways to declare live relationship storage or teardown. There is no separate
+`hint interface` keyword.
 
 A relation binds both type variables and their labels. Members on P are injected into the parent role; members on C into the child role.
 
@@ -2237,6 +2268,29 @@ An interface can require a static operation by omitting `self`, such as `T.zero(
 The old `implements` clause is a declaration of conformance, not evidence of it. If retained, it must be checked using the same satisfaction rules as impls. Whether it remains useful alongside explicit impls is a simplification decision, not permission to leave an unchecked assertion in the language.
 
 There is no separate constraint-alias mechanism in the initial design. Functions state their interface requirements directly. This chooses interface defaults and single-parent composition rather than maintaining two competing ways to name capability bundles. A shorthand can be considered if actual use demonstrates a need.
+
+### Runtime capabilities (planned)
+
+A method-only structural contract may also serve as a runtime receiver type.
+Use the existing interface declaration and type-name syntax. A constraint
+on a generic argument selects methods for a concrete specialization; a value
+of the contract type selects an implementation at runtime. All methods of
+one such value refer to the same receiver. Check accessible signatures,
+parameter modes and results. Calls must account for the possible targets’
+lifetime effects, including destruction through callbacks and cleanup.
+
+A persistent observer endpoint must respect the ordinary storage rules.
+An ordinary receiver can own the endpoint through a maintained one-to-one
+relationship; use its backlink, never an ordinary handle hidden in a union.
+For a counted receiver, an active variant can instead hold one counted
+reference. The endpoint still needs an owner. Endpoint identity, conversion
+and cycle prevention need design before implementation. Neither a particular
+method table nor a particular dispatch tag is part of the contract.
+
+A stream and an endpoint can jointly own a subscription. Destroying either
+removes the connection from the survivor. This models many-to-many delivery
+without a new language construct. It does not authorize mutating the list
+during a borrowed visit or retaining an event past its lifetime.
 
 ### Standard generic capabilities
 
@@ -2542,7 +2596,7 @@ AoS and SoA both reuse a free object before extending the population; destructio
 
 Production AoS handles are actual typed object pointers, with C `NULL` representing null and empty holders. Object records contain their allocator next-free pointer and, for counted classes, their reference count. Records live in fixed nonmoving chunks. A growable directory of chunk pointers may move without moving the records. Chunk positions are allocator bookkeeping, not the representation of live object handles.
 
-Production SoA handles are 32-bit unsigned indices. Index zero is reserved for null and empty holders; valid object indices are 1 through `2^32 - 1`. Exhaustion must fail before narrowing or wrapping; this representation bound does not promise that the machine can allocate that many objects. Every property has its own growable array, including separate next-free metadata and reference-count metadata (the latter only for counted classes). Next-free entries use the 32-bit index format; reference counts remain 64-bit. Property backing may relocate when the class population grows; subsequent field accesses resolve against current backing. A previously acquired field borrow does not re-resolve, and cannot survive an operation that may relocate its selected storage if it is used afterward. Both layouts use the same conservative source acceptance rule: class allocation may invalidate existing field borrows even when the selected AoS representation or a particular spare-capacity state would avoid relocation. Creation alone does not destroy existing object identities.
+In the Chapter 36 compiler, production SoA handles are 32-bit unsigned indices. Index zero is reserved for null and empty holders; valid object indices are 1 through `2^32 - 1`. Exhaustion must fail before narrowing or wrapping; this representation bound does not promise that the machine can allocate that many objects. Every property has its own growable array, including separate next-free metadata and reference-count metadata (the latter only for counted classes). Next-free entries use the 32-bit index format; reference counts remain 64-bit. Property backing may relocate when the class population grows; subsequent field accesses resolve against current backing. A previously acquired field borrow does not re-resolve, and cannot survive an operation that may relocate its selected storage if it is used afterward. Both layouts use the same conservative source acceptance rule: class allocation may invalidate existing field borrows even when the selected AoS representation or a particular spare-capacity state would avoid relocation. Creation alone does not destroy existing object identities.
 
 Runtime-debug output may use a distinct representation: monotonically fresh 64-bit allocation identities, a mapping to reusable physical slots, and `UINT64_MAX` as its empty/null sentinel. Production output contains no identity mapping or debug lifecycle instrumentation. Neither representation's empty bits establish source-level initialization of a nonnullable value.
 
@@ -2566,9 +2620,34 @@ Compaction packs live payload blocks and updates their owning objects’ descrip
 
 An explicit generated compaction operation is permitted only when no still-needed borrow points into storage it may move. Owner descriptors remain the authoritative holders and are updated as part of the operation. A borrow of a descriptor that stays in place is distinct from a borrow of its payload; nested descriptors inside moved payloads are themselves moved storage. Growing one array can relocate the shared heap for that field and therefore invalidate payload borrows from other objects’ arrays in that same heap. Checking must expose this shared allocation effect through helpers, constructors, and compaction; it cannot retain the bootstrap assumption that every payload reallocates independently. Concurrent protection must cover the actual shared heap; the full concurrency protocol remains separately unresolved.
 
+### Compact storage clauses (planned)
+
+`StorageWidth` accepts `u8`, `u16`, `u32` or `u64`. The clause words are
+contextual. Omitting a clause leaves the representation to the implementation.
+
+- `class Node index u16` places `index` after the name and any type parameters,
+  before the body. In SoA the width belongs to the target class: fields,
+  arrays and relationship links referring to it must represent its indices.
+  **AoS ignores the reference-size setting.** It neither truncates a pointer
+  nor inherits the index capacity limit. Zero is reserved for null in SoA.
+- `enum State tag u8 { On; Off }` places `tag` before the enum body. In
+  `i32 | bool tag u8` it follows the entire union, not the last alternative.
+  The tag width applies in either layout. Reject a width too small for all
+  alternatives and reserved discriminants. With dense tags starting at zero
+  and no reserved values, eight bits admit 256 alternatives, not 255.
+- `[Item count u16]` limits this array’s length and capacity, not the
+  representation of its elements or a heap offset. In `[[i32 count u8] count u16]`
+  the outer array and each inner array have independent limits.
+
+A size limit must never cause wraparound, slot aliasing or silent truncation.
+Check growth and reservation before committing a change, including in unsafe
+mode. A narrower stored tag need not reduce an aligned record’s stride.
+
 Array declarations must eventually be able to select smaller maximum-length/count representations, including `u8`, `u16`, and `u32`. Object classes must likewise support a selectable object-reference index width, so arrays of object references and object fields do not pay for unnecessarily wide handles. These are separate limits: a short individual array does not imply that the entire field heap, or the class population, fits in that same width. The heap-index width controls its hole header. Define and check each applicable representable limit before truncating, allocating, or exposing a value. Explicit source spelling, defaults, generic/type compatibility, byte-layout consequences, and exhaustion diagnostics remain open; no new grammar is implied by this requirement.
 
 The planned object-reference representation reserves index zero for null and does not allocate a live object in that slot. Smaller index widths must account for that reservation and any other internal sentinel in their usable capacity. Null representation does not make a nonnullable source reference accept null. The bootstrap currently uses a different internal empty-holder/free-list sentinel; adopting the compact representation requires an explicit backend transition, not a claim that zero is already reserved in the implementation.
+
+### Array capacity and storage lifetime
 
 **Empty and reserved arrays:** an array with zero capacity owns no payload block. An empty array may have nonzero capacity after explicit `reserve(n)`; length zero alone does not imply absence of allocated storage. Reserved capacity remains available until an operation relinquishes that storage. Explicit `resize(0)` releases the block and sets both size and capacity to zero, including when length was already zero. In a field-specific heap, releasing the block creates a hole; it need not return the shared heap backing to the operating system. The existing `truncate` operation retains capacity, including when truncating to zero. Ordinary destruction and replacement also perform their normal ownership cleanup.
 
