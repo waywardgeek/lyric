@@ -31,8 +31,9 @@ class IrNode {
         let function = self.function.parent!
         var current = self
         var indexed = false
-        var remaining = function.nodes.get_count()
-        while remaining != 0u32 {
+        // Spend one function node per step to bound cycles without a preliminary count.
+        var budget = function.nodes.first
+        while budget != null {
             let symbol = current.symbol.parent
             if (current.kind is SelectField || current.kind is Local ||
                 (current.kind is Borrow && current.operands.get_count() == 0u64)) {
@@ -73,7 +74,7 @@ class IrNode {
                 return false
             }
             current = input!
-            remaining -= 1u32
+            budget = budget!.function.next
         }
         return false
     }
@@ -862,8 +863,9 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
 class IrNode {
     func is_writable(self) -> bool {
         var current = self
-        var remaining = self.function.parent!.nodes.get_count()
-        while remaining != 0u32 {
+        // Spend one function node per step to bound cycles without a preliminary count.
+        var budget = self.function.parent!.nodes.first
+        while budget != null {
             let symbol = current.symbol.parent
             if current.kind is Global || current.kind is Local || current.kind is Borrow && symbol != null {
                 return symbol != null && !symbol!.read_only_storage && !semantic_single_assignment(symbol!)
@@ -876,7 +878,7 @@ class IrNode {
                 return false
             }
             current = first!.definition.parent!
-            remaining -= 1u32
+            budget = budget!.function.next
         }
         return false
     }

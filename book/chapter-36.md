@@ -497,6 +497,29 @@ The O2 rebuild passed 48 tuple, 76 struct-value and 365 enum cases plus four
 union-default runs. Native C and headers matched across generations. These
 clients did not inject malformed IR. Removing a walk is not a timing result.
 
+## Bound a path without measuring the function
+
+In `src/ir/operations.ly`, `is_writable` can answer immediately for a local.
+Counting every node in its function first can turn a sequence of simple
+questions into quadratic work. But following a malformed cycle of anonymous
+borrows forever is not an option either.
+
+Keep two cursors. Start `current` at the address being tested and `budget`
+at the first node of its function. Whenever the query follows an operand,
+advance `budget` through `function.next`. Only `current` supplies evidence
+about the address. The maintained function list supplies one iteration per
+node, exactly the former limit. Return false on exhaustion. Use the same
+bound in `is_participant_slot`. Neither query mutates the list. A short path
+now costs only a short walk; a long one still pays for both sets of links.
+
+Native C and headers matched. The O2 rebuild passed 53 relationship and 34
+array iteration cases. The participant aggregate driver passed 19 executions
+and one of two rejections. Its Chapter 13 field case expects `LYC306`. Both
+generations rejected `self.held=[self.first!]` with `LYC308` at byte 114
+before lowering. Chapter 31 permits a managed buffer field, not replacement
+by an owning array. Keep the historical check distinct from this later rule.
+These clients did not inject operand cycles or measure elapsed time.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
