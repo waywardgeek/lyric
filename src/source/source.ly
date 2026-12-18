@@ -73,12 +73,10 @@ func SourceModule.remove_source(self, source: SourceFile) -> bool {
 }
 
 func source_imports(source: SourceFile, destination: SourceModule) -> bool {
-    var edge = source.imports.first
-    while edge != null {
-        if edge!.destination.parent == destination {
+    for edge in source.imports() {
+        if edge.destination.parent == destination {
             return true
         }
-        edge = edge!.importer.next
     }
     return false
 }
