@@ -110,6 +110,16 @@ rejections = [
     (point_call('@Point(y: 2)'), 304),
     (point_call('Point(1, 2, @3)'), 303),
     (stale, 326),
+    # Even an overridden default must not hide a direct or implicit call.
+    ('''func compute() -> i32 { return 7 }
+func use_number(n: i32 = @compute()) {}
+func main() { use_number(1) }
+''', 306),
+    ('''func compute() -> i32 { return 7 }
+struct Row { n: i32 = compute() }
+func use_row(row: Row = @Row()) {}
+func main() { use_row(Row(1)) }
+''', 306),
 ]
 
 

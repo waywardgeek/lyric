@@ -616,10 +616,31 @@ func semantic_static_dependencies(analysis: SemanticAnalysis, constants: [Syntax
     for declaration in constants {
         let symbol = declaration.declared_symbol.parent!
         if symbol.initializer_state is Pending {
-            semantic_static_path(analysis, declaration)?
+            semantic_static_path(analysis, declaration, null)?
         }
     }
     return Result<unit>.Ok(())
+}
+
+// A default uses constant data, not necessarily permanent storage. Its
+// constant names have their own dependency pass; do not start it here.
+func semantic_parameter_default(analysis: SemanticAnalysis, source: SourceFile,
+    value: SyntaxNode, expected: SemanticType) -> Result<unit> {
+    if expected.kind is Nullable && value.kind is SyntaxKind.Literal && semantic_text(source, value, "null") {
+        return Result<unit>.Ok(())
+    }
+    if semantic_contents(expected, ContentQuery.NonStatic, null, []) {
+        return Result<unit>.Err(semantic_error(analysis, source, value.span.start,
+            306u32, "Parameter default requires constant data."))
+    }
+    return semantic_static_path(analysis, value, source)
+}
+
+func semantic_data_source(node: SyntaxNode, source: SourceFile?) -> SourceFile {
+    if source != null {
+        return source!
+    }
+    return semantic_static_source(node)
 }
 
 func semantic_static_source(node: SyntaxNode) -> SourceFile {
@@ -631,10 +652,10 @@ func semantic_static_source(node: SyntaxNode) -> SourceFile {
 }
 
 value class SyntaxNode {
-    func is_static_literal(self) -> bool {
+    func is_static_literal(self, source: SourceFile?) -> bool {
         if self.kind is SyntaxKind.Unary {
             let operand = self.children.first!
-            return (operand.kind is SyntaxKind.Integer || operand.kind is SyntaxKind.Float) && semantic_text(semantic_static_source(self), self, "-")
+            return (operand.kind is SyntaxKind.Integer || operand.kind is SyntaxKind.Float) && semantic_text(semantic_data_source(self, source), self, "-")
         }
         return self.kind is SyntaxKind.Integer || self.kind is SyntaxKind.Float || self.kind is SyntaxKind.String || self.kind is SyntaxKind.Literal
     }
@@ -642,7 +663,7 @@ value class SyntaxNode {
 
 // A declaration below its expression on the stack marks the end of its
 // dependency path. A completed declaration may occur in many other values.
-func semantic_static_path(analysis: SemanticAnalysis, root: SyntaxNode) -> Result<unit> {
+func semantic_static_path(analysis: SemanticAnalysis, root: SyntaxNode, source: SourceFile?) -> Result<unit> {
     var pending: [SyntaxNode] = [root]
     while len(pending) != 0u64 {
         let node = pending[len(pending) - 1u64]
@@ -659,36 +680,42 @@ func semantic_static_path(analysis: SemanticAnalysis, root: SyntaxNode) -> Resul
         } else if node.kind is SyntaxKind.Name || node.kind is SyntaxKind.Member {
             let use = node.binding.child
             if use == null || !(use!.symbol.parent!.kind is SymbolKind.Constant) {
-                return Result<unit>.Err(semantic_error(analysis, semantic_static_source(node),
+                return Result<unit>.Err(semantic_error(analysis, semantic_data_source(node, source),
                     node.span.start, 306u32, "Static data requires a constant name."))
             }
             let target = use!.symbol.parent!
             if target.initializer_state is Active {
-                return Result<unit>.Err(semantic_error(analysis, semantic_static_source(node),
+                return Result<unit>.Err(semantic_error(analysis, semantic_data_source(node, source),
                     node.span.start, 306u32, "Circular constant initializer."))
             }
-            if target.initializer_state is Pending {
+            if source == null && target.initializer_state is Pending {
                 pending.push(target.declaration.first!)
             }
-        } else if node.kind is SyntaxKind.Record {
+        } else if (node.kind is SyntaxKind.Record ||
+            (source != null && node.kind is SyntaxKind.Call && node.children.first!.binding.child != null &&
+            node.children.first!.binding.child!.symbol.parent!.kind is SymbolKind.Struct)) {
             let members = node.fact!.semantic_type.class_symbol.child!.member_scope.child!
             if node.children.get_count() != members.fields.get_length() + 1u64 {
-                return Result<unit>.Err(semantic_error(analysis, semantic_static_source(node),
+                return Result<unit>.Err(semantic_error(analysis, semantic_data_source(node, source),
                     node.span.start, 306u32, "Static record initializers require every field explicitly."))
             }
             let name: SyntaxNode = node.children.first!
             var current = name.parent.next
             while current != null {
                 let input: SyntaxNode = current!
-                pending.push(input.children.first!)
+                if input.kind is SyntaxKind.FieldValue || input.kind is SyntaxKind.NamedArgument {
+                    pending.push(input.children.first!)
+                } else {
+                    pending.push(input)
+                }
                 current = input.parent.next
             }
         } else if node.kind is SyntaxKind.Array || node.kind is SyntaxKind.Tuple || node.kind is SyntaxKind.Group {
             for child in node.children() {
                 pending.push(child)
             }
-        } else if !node.is_static_literal() {
-            return Result<unit>.Err(semantic_error(analysis, semantic_static_source(node),
+        } else if !node.is_static_literal(source) {
+            return Result<unit>.Err(semantic_error(analysis, semantic_data_source(node, source),
                 node.span.start, 306u32, "Expected static data, not a runtime expression."))
         }
     }
@@ -849,7 +876,7 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                     semantic_declare_view(receiver, function.contributor.parent)
                     function.parameters.append(receiver)
                 } else {
-                    if node.children.first == null || node.children.first != node.children.last {
+                    if node.children.first == null {
                         return Result<unit>.Err(semantic_error(analysis, source,
                             node.span.start, 306u32, "Unsupported semantic construct: Parameter."))
                     }
@@ -894,6 +921,16 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                         !semantic_private_method(source, declaration)) {
                         return Result<unit>.Err(semantic_error(analysis, source, node.span.start,
                             308u32, "A writable participant slot requires a private method."))
+                    }
+                    if node.children.last != node.children.first {
+                        let value: SyntaxNode = node.children.last!
+                        preserve parameter
+                        let fact = semantic_input(analysis, source, scope.lexical_parent.parent!,
+                            value, parameter)?
+                        if !parameter.read_only_storage && semantic_aggregate(parameter_type.kind) {
+                            semantic_writable(analysis, source, value, fact)?
+                        }
+                        semantic_parameter_default(analysis, source, value, parameter_type)?
                     }
                     function.parameters.append(parameter)
                 }
