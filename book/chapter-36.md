@@ -363,6 +363,27 @@ instead. Restoring just to the depth at body entry would leave them behind.
 Native C and headers matched across generations. The O2 rebuild passed 53
 relationship and 65 generator cases. These checks do not cover every exit.
 
+## Which braces end a lifetime?
+
+In `schedule_block_work`, handle the value tail once. The caller has
+already found a final expression statement or `if` in a block with a fact.
+Push its expression before walking the preceding siblings backwards. It
+runs after those siblings but before the exit, so cleanup cannot discard
+its result. An empty block has no tail and schedules no statements.
+
+Trace a counted `refs` addition. Push the link writes, then the membership
+retain, then the statements inside `prepare`. Execution reverses that order.
+The archived C# `Statement` at `e7dff3d` handles preparation directly. In
+Lyric, bypass the ordinary statement cleanup for the wrapper. A local made
+inside `prepare` can still be needed for a link write. Use the plain
+`schedule_statements` walk for its contents, without a nested block exit.
+For removal, the function block alone schedules release after unlinking
+and before cleanup.
+
+Successive native C and headers matched. The O2 rebuild passed 53 relationship,
+65 generator and 365 enum cases, including guard fallthrough. This remains
+one reverse walk, not a measured speed improvement.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

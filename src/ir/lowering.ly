@@ -108,6 +108,35 @@ func schedule(var work: [LowerTask], step: LowerStep, region: IrNode, syntax: Sy
         consumer: null, parameter: null, depth: 0u64 })
 }
 
+// Push in reverse execution order. Preparation shares the block's owners:
+// routing Prepare through Statement would clean them up before the link writes.
+func schedule_block_work(var work: [LowerTask], region: IrNode, last: SyntaxNode?,
+    tail: bool, membership: RelationshipOperation) {
+    var statement = last
+    if tail {
+        // Capture the result before cleaning up its own temporaries.
+        let item: SyntaxNode = last!
+        var expression = item
+        if item.kind is SyntaxKind.ExpressionStatement {
+            expression = item.children.first!
+        }
+        schedule(work, LowerStep.Expression, region, expression)
+        statement = item.parent.previous
+    }
+    while statement != null {
+        let item: SyntaxNode = statement!
+        if item.kind is SyntaxKind.Prepare {
+            if membership is Add {
+                schedule(work, LowerStep.Membership, region, item)
+            }
+            schedule_statements(work, region, item.children.first!)
+        } else {
+            schedule(work, LowerStep.Statement, region, item)
+        }
+        statement = item.parent.previous
+    }
+}
+
 // Schedule in reverse for the work stack. The enclosing operation, not
 // this brace, determines when preparation or iteration locals are released.
 func schedule_statements(var work: [LowerTask], region: IrNode, block: SyntaxNode) {
@@ -1901,28 +1930,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 if membership is Remove && node == block {
                     schedule(work, LowerStep.Membership, region, node)
                 }
-                var statement = last
-                while statement != null {
-                    let item: SyntaxNode = statement!
-                    if item.kind is SyntaxKind.Prepare {
-                        if membership is Add {
-                            schedule(work, LowerStep.Membership, region, item)
-                        }
-                        // No nested block exit: these owners live through structural work.
-                        let preparation: SyntaxNode = item.children.first!
-                        schedule_statements(work, region, preparation)
-                    } else if tail && item == last {
-                        // Capture before any cleanup, including the tail's own temporaries.
-                        var expression = item
-                        if item.kind is SyntaxKind.ExpressionStatement {
-                            expression = item.children.first!
-                        }
-                        schedule(work, LowerStep.Expression, region, expression)
-                    } else {
-                        schedule(work, LowerStep.Statement, region, item)
-                    }
-                    statement = item.parent.previous
-                }
+                schedule_block_work(work, region, last, tail, membership)
             }
             ArrayLoop => {
                 // Keep the descriptor and any computed owner outside the loop.
