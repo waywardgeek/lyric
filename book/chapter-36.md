@@ -439,6 +439,26 @@ This adds a named scheduling step without changing the parameter protocol.
 Native C and headers matched across generations. The O2 rebuild passed 45
 generator executions, 20 rejections and the numeric inline fixture.
 
+## Which producer does `return` end?
+
+Suppose `outer` is a generator. Inside it, write `for n in inner() { return }`.
+When `inner` yields, both producers are open. The return is written in
+`outer`, so leaving only the nearest generation would be wrong. Follow
+`ir_generation_site` from the statement's lexical function through its
+expansion to the loop consuming `outer`. A return in an ordinary caller
+has no such site and still follows the function return path.
+
+The archived C# implementation at `cca46d5` indexes scopes by expansion.
+In `src/ir/lowering.ly`, `ir_leave_generation` searches the pending work
+backwards for a `Generation` task with that exact site. Borrow the task:
+neither stack changes during the search. Emit cleanup to its saved owner
+depth, then target `Leave` at its enclosing scope. A missing boundary is
+an internal error, never an excuse to return from the caller.
+
+This keeps a linear search rather than maintaining another index. Native C
+and headers matched across generations. The O2 rebuild passed 45 generator
+executions, 20 rejections and the numeric inline fixture.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

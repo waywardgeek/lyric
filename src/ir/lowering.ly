@@ -161,6 +161,24 @@ func ir_generation_site(statement: SyntaxNode) -> SyntaxNode? {
     return null
 }
 
+// An inner producer can still be open when its consumer returns from an
+// outer producer. Match the lexical site before using either depth or scope.
+func ir_leave_generation(const work: [LowerTask], const owners: [IrNode],
+        region: IrNode, node: SyntaxNode, site: SyntaxNode) -> Result<unit> {
+    var index = len(work)
+    while index > 0u64 {
+        index -= 1u64
+        let task = work[index]
+        if task.step is Generation && task.syntax == site {
+            ir_cleanup(region, owners, task.depth, node)?
+            let leave = IrNode(region.function.parent!, IrKind.Leave, IrRole.None, IrResult.None, null, node)
+            ir_target(leave, task.region.parent.parent!)?
+            return ir_append(region, leave)
+        }
+    }
+    return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing generation boundary"))
+}
+
 func schedule_initialization(var work: [LowerTask], region: IrNode, symbol: SemanticSymbol,
     expression: SyntaxNode, var owners: [IrNode]) -> Result<unit> {
     ir_define_storage(region, symbol, owners)?
@@ -2144,18 +2162,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     Return => {
                         let site = ir_generation_site(node)
                         if site != null {
-                            var index = len(work)
-                            while index > 0u64 && !(work[index - 1u64].step is Generation && work[index - 1u64].syntax == site) {
-                                index -= 1u64
-                            }
-                            if index == 0u64 {
-                                return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing generation boundary"))
-                            }
-                            let generation = work[index - 1u64]
-                            ir_cleanup(region, owners, generation.depth, node)?
-                            let leave = IrNode(function, IrKind.Leave, IrRole.None, IrResult.None, null, node)
-                            ir_target(leave, generation.region.parent.parent!)?
-                            ir_append(region, leave)?
+                            ir_leave_generation(work, owners, region, node, site!)?
                         } else {
                             let returned = node.children.first
                             schedule(work, LowerStep.ReturnValue, region, node)
