@@ -40,6 +40,24 @@ identical C and headers for the revised source. The rebuilt compiler passed
 the Chapter 3 recognition, tree and boundary drivers. This checks behavior,
 not a speed improvement.
 
+## Choose the grammar once, publish only at the end
+
+In `src/parser/parse.ly`, `parse_input` can read a file or an expression.
+The two grammars differ, but handling their results does not. Let the `if`
+expression select one call and `match` its result once. On `Ok`, save the
+counted draft locally. On `Err`, leave the root absent: the parser state
+already holds the detailed diagnostic. The status is not a replacement for
+that message and source position.
+
+Try a valid expression followed by an unexpected token. The grammar can
+succeed on the prefix. Only after trailing newlines, a real end marker,
+no remaining half of `>>` and no diagnostic may the source acquire its
+root. That is also where the expression wrapper belongs. Failure leaves
+no published tree, and normal cleanup releases the local draft.
+
+The rebuilt O2 compiler passed 165 recognition, 74 tree and seven boundary
+cases. Native C and header emissions matched the predecessor on this source.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

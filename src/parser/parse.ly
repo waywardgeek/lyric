@@ -28,20 +28,15 @@ func parse_input(source: SourceFile, expression: bool, checking: bool) -> ParseR
     var root: SyntaxNode? = null
     while parse_take(source, state, PARSE_NEWLINE) {
     }
-    if expression {
-        match parse_expression(source, state, 1u64) {
-            Ok(node) => {
-                root = node
-            }
-            Err(status) => {}
-        }
+    match (if expression {
+        parse_expression(source, state, 1u64)
     } else {
-        match parse_file(source, state) {
-            Ok(node) => {
-                root = node
-            }
-            Err(status) => {}
+        parse_file(source, state)
+    }) {
+        Ok(node) => {
+            root = node
         }
+        Err(status) => {}
     }
     while parse_take(source, state, PARSE_NEWLINE) {
     }
