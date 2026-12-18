@@ -490,7 +490,6 @@ func ir_wrap(region: IrNode, expected: SemanticType, var value: IrNode?,
             IrRole.None, IrResult.Value, expected, value!.origin!)
         injection.literal = IrLiteral.Integer(false, index)
         ir_value_input(region, injection, value!, selected)?
-        ir_transfer_inputs(region, injection)?
         return ir_finish_operation(region, injection, owners, value)
     }
     if !(expected.kind is ScalarKind.Enum) {
@@ -523,7 +522,6 @@ func ir_inject_variant(region: IrNode, expected: SemanticType, variant: Semantic
         IrRole.None, IrResult.Value, expected, origin)
     ir_select(constructed, variant)?
     ir_value_input(region, constructed, value!, payload)?
-    ir_transfer_inputs(region, constructed)?
     return ir_finish_operation(region, constructed, owners, value)
 }
 
@@ -1441,7 +1439,6 @@ func ir_record_parts(region: IrNode, site: SyntaxNode, captured: IrNode, subject
     } else {
         ir_record_text(region, parts, ")", owners)?
     }
-    ir_transfer_inputs(region, parts)?
     ir_finish_operation(region, parts, owners, value)?
 }
 
@@ -2710,12 +2707,6 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 if next != null && !(consumer.kind is IrKind.Convert || consumer.kind is IrKind.EnumIs) {
                     schedule_input(work, region, next!, consumer, formal, task.depth + 1u64)
                 } else {
-                    // Until the last input completes, an early exit must still
-                    // clean every evaluated holder in the caller.
-                    if (consumer.kind is NewTuple || consumer.kind is EnumValue || (consumer.kind is NewArray &&
-                        semantic_owned_contents(consumer.semantic_type.parent!.element.parent!))) {
-                        ir_transfer_inputs(region, consumer)?
-                    }
                     ir_finish_operation(region, consumer, owners, value)?
                 }
             }
@@ -2795,6 +2786,12 @@ func ir_finish_operation(region: IrNode, operation: IrNode, var owners: [IrNode]
     var value: IrNode?) -> Result<unit> {
     if operation.kind is NewStruct {
         ir_arrange_fields(region, operation, owners)?
+    }
+    // Until every input and default succeeds, an early exit must still
+    // clean the evaluated holders in the caller. Calls only borrow them.
+    if (operation.kind is NewStruct || operation.kind is NewTuple || operation.kind is EnumValue ||
+        operation.kind is UnionValue || (operation.kind is NewArray &&
+        semantic_owned_contents(operation.semantic_type.parent!.element.parent!))) {
         ir_transfer_inputs(region, operation)?
     }
     if operation.kind is Call && operation.operands.first != null {

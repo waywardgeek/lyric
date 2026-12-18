@@ -605,6 +605,26 @@ Native C and headers matched. The O2 rebuild passed 76 struct-value, 48
 tuple and 365 enum cases plus four union-default runs. These clients did
 not inject an internal redirect failure. No speedup was measured.
 
+## Who owns the first input if the second fails?
+
+Compare `(make_bytes(), read_number()?)` with `show(make_bytes(), read_number()?)`.
+If the second expression propagates an error, neither the tuple nor the call
+has completed. The caller must still be able to release the first result.
+On success the tuple takes the bytes. The call only borrows them.
+
+In `src/ir/lowering.ly`, let `ir_finish_operation` decide when to transfer.
+Arrange struct fields and supply defaults first. For structs, tuples, enum
+and union values, walk the inputs and move only holders with owned contents.
+For a new array, skip the walk if the element type owns nothing. Redirect
+each transferred operand to its move before completing the operation.
+
+Remove the earlier transfers from the last `Input`, union and enum injection,
+and construction of the record formatter's array of strings. Otherwise a
+holder could move twice. Keep explicit transfers on paths that bypass this
+function. The O2 rebuild passed 48 tuple, 76 struct-value, 365 enum and 13
+formatting cases plus four union-default runs. Native C and headers matched
+across generations. This centralizes a rule, not a measured speedup.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
