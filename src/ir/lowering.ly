@@ -2693,15 +2693,17 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     ir_capture_input(region, component, node, value, owners)?
                     ir_value_input(region, consumer, value!, component)?
                 } else if consumer.kind is NewArray || consumer.kind is ArrayPush {
-                    var array = consumer.semantic_type.parent!
-                    if consumer.kind is ArrayPush {
+                    let pushing = consumer.kind is ArrayPush
+                    let array = if pushing {
                         let receiver: IrNode = consumer.operands.first!.definition.parent!
-                        array = receiver.semantic_type.parent!
+                        receiver.semantic_type.parent!
+                    } else {
+                        consumer.semantic_type.parent!
                     }
                     let element = array.element.parent!
                     ir_wrap(region, element, value, owners)?
                     ir_capture_input(region, element, node, value, owners)?
-                    if consumer.kind is ArrayPush && semantic_owned_contents(element) {
+                    if pushing && semantic_owned_contents(element) {
                         // Transfer the captured value before growing its containing array.
                         ir_move(region, value!, node)?
                         value = region.children.last!

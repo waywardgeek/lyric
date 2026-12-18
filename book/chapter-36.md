@@ -663,6 +663,17 @@ union-default runs. Native C and headers matched across generations. The
 push test shows independent contents, not whether the allocator moved the
 parent buffer.
 
+Where does the element type come from? `NewArray` produces the array, so
+read its result type. `ArrayPush` changes an existing array. The `Receiver`
+step has already attached its address as the first operand. Follow that
+operand to its definition and read the receiver's type, without first
+reading and discarding the push result type. Save `pushing` once and reuse
+it after capture to decide whether owned contents must move now.
+
+The two extra lines separate the sources of the type. Native C and headers
+matched again. The O2 rebuild passed 112 Chapter 7, 76 struct-value and
+31 nominal generic checks, including the nested push above.
+
 ## What must survive the next argument?
 
 Suppose a later argument changes a record passed to C by value. C must
