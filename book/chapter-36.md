@@ -1346,6 +1346,22 @@ revised native generations agreed on C and headers. The O2 rebuild passed
 365 enum cases, 50 formatting checks and 11 Chapter 19 executions. The
 two-temporary example is a stack trace on paper, not a finalizer test.
 
+## What follows the patterns?
+
+Compare `Number(n) if n > 0 => ...` with `Number(n) => ...`. In
+`src/parser/patterns.ly`, the pattern list has a successor in both arms:
+the guard in the first, the body in the second. In `MatchArm` in
+`src/ir/lowering.ly`, keep the list when taking its first pattern for the
+test. Follow `patterns.parent.next!` and ask whether its kind is `Guard`,
+just as the checker does in `src/semantics/bodies.ly`.
+
+Only a matching pattern may supply bindings and evaluate the guard. Keep
+the empty holders available on both paths, and leave the final arm's
+inline path alone. This replaces a count of two or three children without
+changing the source line count. The revised native generations agreed on
+C and headers. The O2 rebuild passed 365 enum cases, 50 formatting checks
+and 11 Chapter 19 executions. We did not measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

@@ -2525,17 +2525,17 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     work.push(LowerTask { step: LowerStep.InlineBlock, region: region,
                         syntax: arm_block, consumer: subject, parameter: null, depth: 0u64 })
                 } else {
-                    let first: SyntaxNode = node.children.first!.children.first!
+                    let patterns: SyntaxNode = node.children.first!
+                    let first: SyntaxNode = patterns.children.first!
                     ir_match_test(region, first, subject, owners, boolean, true)?
                     work.push(LowerTask { step: LowerStep.MatchBranch, region: region,
                         syntax: node, consumer: subject, parameter: null, depth: len(owners) })
-                    if node.children.get_count() == 3u32 {
+                    let guard: SyntaxNode = patterns.parent.next!
+                    if guard.kind is SyntaxKind.Guard {
                         // Empty holders dominate both exits. Only the winning tag
                         // path fills them and evaluates the guard, once per arm.
                         let matched = region.children.last!
                         ir_match_slots(region, node, owners)?
-                        let patterns: SyntaxNode = node.children.first!
-                        let guard: SyntaxNode = patterns.parent.next!
                         let gate = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, boolean, guard)
                         ir_operand(gate, matched)?
                         ir_append(region, gate)?
