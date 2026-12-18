@@ -886,13 +886,9 @@ func ir_match_select(region: IrNode, pattern: SyntaxNode, subject: IrNode, var o
     let no = choice.children.last!
     let depth = len(owners)
     ir_match_copy(yes, pattern, subject, owners)?
-    ir_cleanup(yes, owners, depth, null)?
-    owners.truncate(depth)
-    ir_end(yes, pattern, IrKind.Yield, null, unit_type)?
+    ir_yield(yes, pattern, null, unit_type, owners, depth)?
     ir_match_select(no, next!, subject, owners, boolean, unit_type)?
-    ir_cleanup(no, owners, depth, null)?
-    owners.truncate(depth)
-    return ir_end(no, pattern, IrKind.Yield, null, unit_type)
+    return ir_yield(no, pattern, null, unit_type, owners, depth)
 }
 
 // Chain conjunctions over the previous successful test. A failed parent
@@ -917,9 +913,7 @@ func ir_match_children(region: IrNode, pattern: SyntaxNode, subject: IrNode,
             let payload = yes.children.last!
             ir_match_test(yes, part, payload, owners, boolean, false)?
             let result = yes.children.last!
-            ir_cleanup(yes, owners, depth, null)?
-            owners.truncate(depth)
-            ir_end(yes, part, IrKind.Yield, result, boolean)?
+            ir_yield(yes, part, result, boolean, owners, depth)?
             ir_end(no, part, IrKind.Yield, previous, boolean)?
         }
         index += 1
@@ -995,9 +989,7 @@ func ir_match_test(region: IrNode, pattern: SyntaxNode, subject: IrNode,
     let depth = len(owners)
     ir_match_test(no, next!, subject, owners, boolean, true)?
     let result = no.children.last!
-    ir_cleanup(no, owners, depth, null)?
-    owners.truncate(depth)
-    return ir_end(no, pattern, IrKind.Yield, result, boolean)
+    return ir_yield(no, pattern, result, boolean, owners, depth)
 }
 
 // A package owns the storage. Each selection belongs to its own region,

@@ -1380,6 +1380,24 @@ that attachment order. Three native generations agreed on C and headers.
 The O2 rebuild passed 365 enum cases, 50 formatting checks and 11 Chapter
 19 executions. We did not measure speed.
 
+## Can a unit yield need cleanup?
+
+In `src/ir/lowering.ly`, both branches of `ir_match_select` yield unit.
+Neither sends a value to the join, but copying bindings or trying the next
+alternative can create temporary owners. Save the depth before either arm.
+Call `ir_yield` with a null input and the unit type. It skips the ownership
+transfer, emits releases above the saved depth, restores the stack and
+terminates the region. The second arm starts with the same owners as the first.
+
+In `ir_match_children` and `ir_match_test`, save the Boolean result before
+cleanup appends more nodes. Pass that result to `ir_yield`. Keep `ir_end`
+for the short circuit: it reuses a previous test without evaluating another
+payload or creating temporaries. Four calls replace four cleanup sequences
+at the cost of checking the result type for owned contents.
+
+Three native generations agreed on C and headers. The O2 rebuild passed
+365 enum cases, 50 formatting checks and 11 Chapter 19 executions.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
