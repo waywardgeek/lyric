@@ -250,6 +250,30 @@ Both native generations rejected the three examples at `s` without emitting
 C. Their compiler C and headers matched. The O2 rebuild passed the global
 module grader, including private access and qualified borrow checks.
 
+## Which name supplies the methods?
+
+Compare `T.zero()` with `value.zero()`. Both bases can resolve to symbols.
+Only the first names a type. In `src/semantics/expressions.ly`, after ruling
+out a variant call, pass the base and an initially null symbol slot to
+`semantic_call_base`. Look up a name at its use offset or a qualified name
+through a visible package. Ask the resulting symbol for `static_members()`.
+A value has no static namespace even if its type has one.
+
+Without a namespace, try a receiver. With one, a missing member, a nonfunction
+or a method requiring `self` means `LYC304`, not a receiver retry. Look up
+methods on the concrete struct or primitive, but bind the written `T`.
+Check a nonbuiltin signature in the declaring file and report a bad selection
+in the caller's file. No synthetic receiver is needed.
+
+Our first extraction wrote the selected method through a `var` parameter
+*after* checking the signature. The predecessor at `54a830c` reported
+`LYC330` at that write. A possible destruction path is not an observed
+teardown. End the borrow earlier: return from base lookup before checking
+signatures, and keep the final assignment local to `semantic_call`.
+
+Successive native C and headers matched. The O2 rebuild passed six static
+error checks, four Status execution cases and 79 static capability cases.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

@@ -1258,6 +1258,42 @@ func semantic_package_visible(source: SourceFile, group: SemanticPackage) -> boo
     return false
 }
 
+// Resolve the written base before checking signatures. A local name may
+// denote a value; its symbol alone does not commit us to type selection.
+func semantic_call_base(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, base: SyntaxNode, var symbol: SemanticSymbol?) -> Result<unit> {
+    if base.kind is SyntaxKind.Name {
+        symbol = scope_lookup_at(source, scope, semantic_name(source, base), base.span.start.offset)
+    } else if base.kind is SyntaxKind.Member {
+        let prefix: SyntaxNode = base.children.first!
+        let group = semantic_qualifier(analysis, source, prefix)
+        if group != null && semantic_package_visible(source, group!) {
+            symbol = semantic_package_member(source, group!, semantic_name(source, base))
+            if symbol != null && symbol!.kind is SymbolKind.Struct {
+                scope.check_package_qualifier(analysis, source, prefix)?
+            }
+        }
+    }
+    return Result<unit>.Ok(())
+}
+
+class SemanticSymbol {
+    // Bind the written T, but look up methods on its concrete type.
+    func static_members(self) -> SemanticScope? {
+        if !(self.kind is SymbolKind.Struct || self.kind is SymbolKind.Type) {
+            return null
+        }
+        if self.semantic_type == null {
+            return null
+        }
+        let concrete = self.semantic_type!
+        if concrete.kind is ScalarKind.Struct {
+            return concrete.class_symbol.child!.member_scope.child
+        }
+        return concrete.primitive_members.child
+    }
+}
+
 func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, expected: SemanticType?) -> Result<SemanticFact> {
     let callee: SyntaxNode = node.children.first!
@@ -1293,33 +1329,11 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             return semantic_variant_call(analysis, source, scope, node, binding!.symbol.parent!, inferred_variant)
         }
         var selected_method: SemanticSymbol? = null
-        // Type selection has no runtime receiver, not even a synthetic empty value.
         if callee.kind is SyntaxKind.Member {
             let base: SyntaxNode = callee.children.first!
             var symbol: SemanticSymbol? = null
-            if base.kind is SyntaxKind.Name {
-                symbol = scope_lookup_at(source, scope, semantic_name(source, base), base.span.start.offset)
-            } else if base.kind is SyntaxKind.Member {
-                let prefix: SyntaxNode = base.children.first!
-                let group = semantic_qualifier(analysis, source, prefix)
-                if group != null && semantic_package_visible(source, group!) {
-                    symbol = semantic_package_member(source, group!, semantic_name(source, base))
-                    if symbol != null && symbol!.kind is SymbolKind.Struct {
-                        scope.check_package_qualifier(analysis, source, prefix)?
-                    }
-                }
-            }
-            // T names a binding, but the concrete struct owns its methods.
-            var type_members: SemanticScope? = null
-            if (symbol != null && (symbol!.kind is SymbolKind.Struct || symbol!.kind is SymbolKind.Type) &&
-                symbol!.semantic_type != null) {
-                let concrete = symbol!.semantic_type!
-                if concrete.kind is ScalarKind.Struct {
-                    type_members = concrete.class_symbol.child!.member_scope.child
-                } else {
-                    type_members = concrete.primitive_members.child
-                }
-            }
+            semantic_call_base(analysis, source, scope, base, symbol)?
+            let type_members: SemanticScope? = if symbol != null { symbol!.static_members() } else { null }
             if type_members != null {
                 let member = type_members!.symbols.get(semantic_name(source, callee))
                 if member == null || !(member!.kind is SymbolKind.Function) {
