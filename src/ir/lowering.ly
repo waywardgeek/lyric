@@ -94,6 +94,20 @@ enum LowerStep {
     Block, InlineBlock, ArrayLoop, AdvanceArray, Generation, InitializeParameter, FinishParameter, Statement, Expression, Capture, Assemble, Address, Input, Choice, MatchStart, MatchArm, MatchBranch, ResultValue, FinishResult, FinishBinding,
     Source, Membership, Preserve, BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, Propagate, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
+class IrNode {
+    // Attach a fresh If while it is still a leaf. Only the accepted arm
+    // can have a different origin, as it does for a match body.
+    func attach_branch(self, region: IrNode, condition: IrNode, then_site: SyntaxNode) -> Result<unit> {
+        ir_operand(self, condition)?
+        ir_append(region, self)?
+        let function = self.function.parent!
+        let yes = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, then_site)
+        let no = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, self.origin)
+        ir_append(self, yes)?
+        return ir_append(self, no)
+    }
+}
+
 struct LowerTask {
     step: LowerStep,
     region: IrNode,
@@ -481,12 +495,9 @@ func ir_union_widen(region: IrNode, expected: SemanticType, subject: IrNode,
             ir_operand(test, subject)?
             ir_append(remaining, test)?
             let choice = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, expected, origin)
-            ir_operand(choice, test)?
-            ir_append(remaining, choice)?
-            selected = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, origin)
-            remaining = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, origin)
-            ir_append(choice, selected)?
-            ir_append(choice, remaining)?
+            choice.attach_branch(remaining, test, origin)?
+            selected = choice.children.first!
+            remaining = choice.children.last!
         }
         // Only the last remaining component can reach the final Else.
         let payload = IrNode(function, IrKind.UnionPayload, IrRole.None, IrResult.Value, part, origin)
@@ -870,12 +881,9 @@ func ir_match_select(region: IrNode, pattern: SyntaxNode, subject: IrNode, var o
     ir_match_test(region, pattern, subject, owners, boolean, false)?
     let test = region.children.last!
     let choice = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, unit_type, pattern)
-    ir_operand(choice, test)?
-    ir_append(region, choice)?
-    let yes = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, pattern)
-    let no = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, pattern)
-    ir_append(choice, yes)?
-    ir_append(choice, no)?
+    choice.attach_branch(region, test, pattern)?
+    let yes = choice.children.first!
+    let no = choice.children.last!
     let depth = len(owners)
     ir_match_copy(yes, pattern, subject, owners)?
     ir_cleanup(yes, owners, depth, null)?
@@ -901,12 +909,9 @@ func ir_match_children(region: IrNode, pattern: SyntaxNode, subject: IrNode,
         if !(part.kind is SyntaxKind.Wildcard) && !ir_whole_pattern(part) {
             let previous = region.children.last!
             let choice = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, boolean, part)
-            ir_operand(choice, previous)?
-            ir_append(region, choice)?
-            let yes = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, part)
-            let no = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, part)
-            ir_append(choice, yes)?
-            ir_append(choice, no)?
+            choice.attach_branch(region, previous, part)?
+            let yes = choice.children.first!
+            let no = choice.children.last!
             let depth = len(owners)
             ir_match_component(yes, subject, pattern, part, index, owners)?
             let payload = yes.children.last!
@@ -983,12 +988,9 @@ func ir_match_test(region: IrNode, pattern: SyntaxNode, subject: IrNode,
         return Result<unit>.Ok(())
     }
     let choice = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, boolean, pattern)
-    ir_operand(choice, matched)?
-    ir_append(region, choice)?
-    let yes = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, pattern)
-    let no = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, pattern)
-    ir_append(choice, yes)?
-    ir_append(choice, no)?
+    choice.attach_branch(region, matched, pattern)?
+    let yes = choice.children.first!
+    let no = choice.children.last!
     ir_end(yes, pattern, IrKind.Yield, matched, boolean)?
     let depth = len(owners)
     ir_match_test(no, next!, subject, owners, boolean, true)?
@@ -1136,12 +1138,9 @@ func ir_capture_display(region: IrNode, site: SyntaxNode, receiver: IrNode,
     alternatives.parts.push(tuple)
     let snapshot = canonical_union(table, alternatives)!
     let choice = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, snapshot, site)
-    ir_operand(choice, absent)?
-    ir_append(region, choice)?
-    let missing = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, site)
-    let present = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, site)
-    ir_append(choice, missing)?
-    ir_append(choice, present)?
+    choice.attach_branch(region, absent, site)?
+    let missing = choice.children.first!
+    let present = choice.children.last!
     let depth = len(owners)
     var result: IrNode? = absent
     ir_wrap(missing, snapshot, result, owners)?
@@ -1327,12 +1326,9 @@ func ir_tagged_parts(region: IrNode, site: SyntaxNode, captured: IrNode, selecti
             ir_operand(test, captured)?
             ir_append(remaining, test)?
             let branch = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, result, site)
-            ir_operand(branch, test)?
-            ir_append(remaining, branch)?
-            arm = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, site)
-            remaining = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, site)
-            ir_append(branch, arm)?
-            ir_append(branch, remaining)?
+            branch.attach_branch(remaining, test, site)?
+            arm = branch.children.first!
+            remaining = branch.children.last!
         }
         let parts = IrNode(function, IrKind.NewArray, IrRole.None, IrResult.Value, result, site)
         var arity = 1u64
@@ -1398,12 +1394,9 @@ func ir_optional_parts(region: IrNode, site: SyntaxNode, concrete: SemanticType,
     }
     let parts = canonical_array(selection.formatter.parent!.semantic_type!)
     let choice = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, parts, site)
-    ir_operand(choice, absent)?
-    ir_append(region, choice)?
-    let missing = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, site)
-    let present = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, site)
-    ir_append(choice, missing)?
-    ir_append(choice, present)?
+    choice.attach_branch(region, absent, site)?
+    let missing = choice.children.first!
+    let present = choice.children.last!
     let depth = len(owners)
     let text = IrNode(function, IrKind.NewArray, IrRole.None, IrResult.Value, parts, site)
     ir_record_text(missing, text, "null", owners)?
@@ -2437,12 +2430,9 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 // Keep condition holders through the body only on the true path.
                 if len(owners) > loop_depth {
                     let guard = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, boolean, node)
-                    ir_operand(guard, value!)?
-                    ir_append(region, guard)?
-                    let yes = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, node)
-                    let no = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, node)
-                    ir_append(guard, yes)?
-                    ir_append(guard, no)?
+                    guard.attach_branch(region, value!, node)?
+                    let yes = guard.children.first!
+                    let no = guard.children.last!
                     ir_end(yes, node, IrKind.Yield, value, boolean)?
                     ir_cleanup(no, owners, loop_depth, null)?
                     ir_end(no, node, IrKind.Yield, value, boolean)?
@@ -2537,12 +2527,9 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                         let matched = region.children.last!
                         ir_match_slots(region, node, owners)?
                         let gate = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, boolean, guard)
-                        ir_operand(gate, matched)?
-                        ir_append(region, gate)?
-                        let hit = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, guard)
-                        let miss = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, guard)
-                        ir_append(gate, hit)?
-                        ir_append(gate, miss)?
+                        gate.attach_branch(region, matched, guard)?
+                        let hit = gate.children.first!
+                        let miss = gate.children.last!
                         ir_end(miss, guard, IrKind.Yield, matched, boolean)?
                         schedule_exit(work, LowerStep.YieldValue, hit, guard, len(owners))
                         ir_match_bind(hit, node, subject, owners, boolean, unit_type)?
@@ -2557,12 +2544,9 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 let accepted = region.children.last!
                 let choice = IrNode(function, IrKind.If, IrRole.None,
                     IrResult.Value, node.fact!.semantic_type, node)
-                ir_operand(choice, accepted)?
-                ir_append(region, choice)?
-                let yes = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, arm_block)
-                let no = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, node)
-                ir_append(choice, yes)?
-                ir_append(choice, no)?
+                choice.attach_branch(region, accepted, arm_block)?
+                let yes = choice.children.first!
+                let no = choice.children.last!
                 work.push(LowerTask { step: LowerStep.ResultValue, region: region,
                     syntax: node, consumer: choice, parameter: null, depth: 0u64 })
                 let exit = if next!.semantic_continues { LowerStep.YieldValue } else { LowerStep.Restore }
@@ -2582,12 +2566,9 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     result_type = node.fact!.semantic_type
                 }
                 let choice = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, result_type, node)
-                ir_operand(choice, left)?
-                ir_append(region, choice)?
-                let yes = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, node)
-                let no = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, node)
-                ir_append(choice, yes)?
-                ir_append(choice, no)?
+                choice.attach_branch(region, left, node)?
+                let yes = choice.children.first!
+                let no = choice.children.last!
                 work.push(LowerTask { step: LowerStep.ResultValue, region: region,
                     syntax: node, consumer: choice, parameter: null, depth: 0u64 })
                 let first: SyntaxNode = node.children.first!
@@ -2966,12 +2947,9 @@ func ir_propagate(region: IrNode, node: SyntaxNode, declaration: SemanticSymbol,
     let condition = region.children.last!
     let depth = len(owners)
     let choice = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, selected, node)
-    ir_operand(choice, condition)?
-    ir_append(region, choice)?
-    let success = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, node)
-    let failure = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, node)
-    ir_append(choice, success)?
-    ir_append(choice, failure)?
+    choice.attach_branch(region, condition, node)?
+    let success = choice.children.first!
+    let failure = choice.children.last!
     if status {
         let unit_value = IrNode(function, IrKind.Constant, IrRole.None, IrResult.Value, selected, node)
         ir_append(success, unit_value)?

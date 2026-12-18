@@ -1362,6 +1362,24 @@ changing the source line count. The revised native generations agreed on
 C and headers. The O2 rebuild passed 365 enum cases, 50 formatting checks
 and 11 Chapter 19 executions. We did not measure speed.
 
+## Attach the branch while it is a leaf
+
+In `src/ir/lowering.ly`, construct a fresh `If` with its result type and
+origin. Call `IrNode.attach_branch` with the enclosing region, condition
+and source of the accepted arm. Connect the condition first. An operand
+is not a child: the branch is still a leaf, so `ir_append` need not walk
+ancestors to rule out a cycle. Attach the branch, then create and append
+`Then` and `Else` in order. Only after success may callers use the first
+and last child links as the two regions.
+
+As in the archived `FunctionLowering.cs` at `851a433`, a match can give
+its accepted region the body’s location. Keep the branch origin for `Else`.
+The twelve callers still decide what each path evaluates and cleans up.
+This saves 22 source lines, not twelve walks: the old code already used
+that attachment order. Three native generations agreed on C and headers.
+The O2 rebuild passed 365 enum cases, 50 formatting checks and 11 Chapter
+19 executions. We did not measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
