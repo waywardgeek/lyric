@@ -895,19 +895,24 @@ func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: Semanti
     if borrowed != (node.kind is Borrow) {
         return false
     }
-    let count = node.operands.get_count()
+    let input = node.operands.first
     if symbol.kind is Parameter && ir_external_parameter(symbol) {
-        return count == 0u64 && symbol.parameter_function.parent == declaration
+        return input == null && symbol.parameter_function.parent == declaration
     }
-    if (!(symbol.kind is Local) && !(symbol.kind is Parameter)) || count != (if borrowed { 1u64 } else { 0u64 }) {
+    if !(symbol.kind is Local) && !(symbol.kind is Parameter) {
         return false
     }
     if borrowed {
-        let address: IrNode = node.operands.first!.definition.parent!
+        if input == null || input != node.operands.last {
+            return false
+        }
+        let address: IrNode = input!.definition.parent!
         if (!(address.result is Address) || address.semantic_type.parent != symbol.semantic_type ||
             (!symbol.read_only_storage && !address.is_writable())) {
             return false
         }
+    } else if input != null {
+        return false
     }
     var scope = symbol.scope.parent
     while scope != null && scope!.function.parent == null {

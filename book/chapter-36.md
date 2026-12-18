@@ -1903,6 +1903,24 @@ The source line count stayed the same. Three native generations agreed on
 C and headers. The O2 rebuild passed 24 drivers, including 112 Chapter 7,
 48 tuple, 76 struct-value and 365 enum cases. We did not measure speed.
 
+## Where does a borrow get its address?
+
+In `src/ir/operations.ly`, `ir_valid_storage` first checks that the node
+kind agrees with the symbol's borrowing mode. An external parameter gets
+its storage from the caller. Require no operand and check that the parameter
+belongs to this function. A parameter inside a generator expansion cannot
+claim that exception merely because it is called a parameter.
+
+For other local or parameter storage, require no operand unless borrowed.
+For a borrow, require a present first slot equal to the last. Two null links
+would otherwise pass. Follow that slot to the definition and check its
+address category, type and required write permission.
+
+This replaces a count walk with endpoint checks. Valid storage already had
+at most one operand. Three native generations agreed on C and headers. The
+O2 rebuild passed 24 drivers, including 45 generator executions and 20
+expected rejections. These clients did not inject malformed storage nodes.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
