@@ -1864,6 +1864,25 @@ cover the domain is necessary but not sufficient; literals may repeat.
 Three native generations agreed on C and headers. The O2 rebuild passed
 21 drivers. The example is a walkthrough, not a separate test or a timing.
 
+## Check both halves before descending
+
+Start with every `u8` literal once. Replace 255 with another zero. The
+row count is still 256, but the high bit splits the rows into 129 and 127.
+The second half cannot cover 128 values. We can reject it before searching
+the first half.
+
+In `semantic_literal_rows`, keep the cheap row bound before building offsets.
+Once wildcard tails alone fall short, every integer needs a literal row for
+the uncovered tail. Check the actual number of literal offsets at the root.
+In `semantic_integer_split`, partition those offsets in place. The bit mask
+is also the number of values required in each half. Check both lengths
+before recursing. Now every leaf has at least one row. Equal literals still
+reach the same leaf, where their different tails can matter.
+
+Three native generations agreed on C and headers. The O2 rebuild passed
+21 drivers, including 197 enum executions and 168 expected rejections.
+The uneven split is a walkthrough, not a separate test or a timing result.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

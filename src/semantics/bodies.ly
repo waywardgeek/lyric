@@ -584,9 +584,6 @@ func semantic_choice_rows(rows: [SyntaxNode?], width: u64, column: u64,
 // the domain. Equal constants reach one leaf and keep all their own tails.
 func semantic_integer_split(rows: [SyntaxNode?], width: u64, column: u64,
     var offsets: [u64], first: u64, end: u64, bits: u64, var tails: [SyntaxNode?]) -> bool {
-    if end - first < (1u64 << bits) {
-        return false
-    }
     var index = first
     if bits == 0u64 {
         if column + 1u64 == width {
@@ -617,6 +614,10 @@ func semantic_integer_split(rows: [SyntaxNode?], width: u64, column: u64,
             middle += 1
         }
         index += 1
+    }
+    // The mask is also the number of distinct values needed in each half.
+    if middle - first < mask || end - middle < mask {
+        return false
     }
     return (semantic_integer_split(rows, width, column, offsets, first, middle, bits - 1u64, tails) &&
         semantic_integer_split(rows, width, column, offsets, middle, end, bits - 1u64, tails))
@@ -656,6 +657,9 @@ func semantic_literal_rows(rows: [SyntaxNode?], width: u64, column: u64, kind: S
         start += width
     }
     let count = len(offsets)
+    if count < (1u64 << bits) {
+        return false
+    }
     return semantic_integer_split(rows, width, column, offsets, 0u64, count, bits, tails)
 }
 
