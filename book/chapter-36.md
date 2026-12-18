@@ -113,6 +113,25 @@ error until rollback; the nesting limit still survives rollback. The O2
 rebuild passed the 246 Chapter 3 cases, including diagnostic and depth
 checks. Native C and headers matched across generations.
 
+## Roll back a choice, not a copy of the parser
+
+The archived C# parser at `2677e28` saves a cursor, the split-token flag
+and a node count before trying a generic alternative. Lyric's counted locals
+already release rejected drafts. What about diagnostics? In `src/parser/cursor.ly`,
+`ParseState` owns the message. Neither error writer replaces an existing error.
+So `ParseCheckpoint` needs only the index, `half_close` and `had_error`.
+
+Undo alternatives in nesting order. Never restore across `LYC203`. Otherwise
+restore the cursor and leave any preexisting error alone. If a clear state
+acquired a syntax error, clear the code and message and reset the position to
+byte zero, line and column one: even success returns that field. A checkpoint
+cannot replay a discarded diagnostic after an outer rollback. Revisit this
+rule if error writers start replacing earlier messages.
+
+The O2 rebuild passed 165 recognition, 74 tree and seven boundary cases.
+Native C and headers matched across generations. The checkpoint no longer
+copies a message; this is not a timing measurement.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

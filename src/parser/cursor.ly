@@ -21,20 +21,22 @@ struct ParseState {
         return ParseCheckpoint {
             index: self.index,
             half_close: self.half_close,
-            code: self.code,
-            error_position: copy self.error_position,
-            message: copy self.message,
+            had_error: self.code != 0u32,
         }
     }
 
-    // Resource exhaustion must never become an ordinary failed grammar choice.
-    func restore(self, var saved: ParseCheckpoint) {
-        if self.code != 203u32 {
-            self.index = saved.index
-            self.half_close = saved.half_close
-            self.code = saved.code
-            self.error_position = copy saved.error_position
-            self.message = copy saved.message
+    // Alternatives roll back in nesting order. First-error recording leaves
+    // a preexisting diagnostic intact; only a new syntax error needs undoing.
+    func restore(self, const saved: ParseCheckpoint) {
+        if self.code == 203u32 {
+            return
+        }
+        self.index = saved.index
+        self.half_close = saved.half_close
+        if !saved.had_error && self.code != 0u32 {
+            self.code = 0u32
+            self.error_position = Position { offset: 0u64, line: 1u64, column: 1u64 }
+            self.message = []
         }
     }
 
@@ -53,9 +55,7 @@ struct ParseState {
 struct ParseCheckpoint {
     index: u64,
     half_close: bool,
-    code: u32,
-    error_position: Position,
-    message: [u8],
+    had_error: bool,
 }
 
 const PARSE_RESOURCE_MESSAGE: [u8] = "Parser nesting limit exceeded."
