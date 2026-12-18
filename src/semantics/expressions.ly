@@ -202,8 +202,8 @@ func semantic_unique_variant(source: SourceFile, name: Sym,
 // win, and payload compatibility must never disambiguate a constructor name.
 func semantic_variant_hint(source: SourceFile, scope: SemanticScope,
     callee: SyntaxNode) -> SemanticSymbol? {
-    let name = semantic_name(source, callee)
     if callee.kind is SyntaxKind.Name {
+        let name = semantic_name(source, callee)
         if scope_lookup_at(source, scope, name, callee.span.start.offset) != null {
             return null
         }
@@ -215,6 +215,7 @@ func semantic_variant_hint(source: SourceFile, scope: SemanticScope,
         if base.kind is SyntaxKind.Name {
             let owner = scope_lookup_at(source, scope, semantic_name(source, base), base.span.start.offset)
             if owner != null && owner!.kind is SymbolKind.Enum {
+                let name = semantic_name(source, callee)
                 let variant = owner!.member_scope.child!.symbols.get(name)
                 if variant != null && variant!.kind is SymbolKind.Variant {
                     return variant
@@ -269,7 +270,7 @@ func semantic_global_member(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_hint_step(source: SourceFile, scope: SemanticScope,
     table: CanonicalTypes, node: SyntaxNode, var declaration: SemanticSymbol?) -> SyntaxNode? {
     // A qualified constructor has a type qualifier, not a runtime receiver.
-    // Complete its hint here without reading names or installing bindings.
+    // Look up names for the hint without installing bindings.
     if node.semantic_phase == SEMANTIC_CLEAR {
         if node.kind is SyntaxKind.Member {
             let prefix: SyntaxNode = node.children.first!

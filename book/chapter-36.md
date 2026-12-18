@@ -1531,6 +1531,22 @@ at the common lookup. Three native generations agreed on C and headers. The
 O2 rebuild passed the preceding checks and 45 generator executions and 20
 rejections. We did not measure speed.
 
+## When does a variant hint need a spelling?
+
+Compare `point.x` with `Choice.Number`. In `src/semantics/expressions.ly`,
+`semantic_variant_hint` first asks whether the base is a simple name that
+resolves to an enum. If `point` is a local variable, stop there. Only for
+an enum like `Choice` do we need the member spelling to search its scope.
+Evaluation still has to check `x`. Discovery looks up names without
+installing bindings.
+
+For a bare `Number`, read the spelling immediately. A visible lexical
+declaration wins over a variant with the same name. One extra source line
+avoids copying and interning the member spelling for this search when the
+base rules out an enum. Three native generations agreed on C and headers.
+The O2 rebuild passed the preceding checks, including 365 enum cases.
+We did not measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
