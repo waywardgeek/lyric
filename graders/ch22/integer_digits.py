@@ -73,12 +73,20 @@ if __name__ == "__main__":
             options.append(option)
     dll_index = next((index for index, arg in enumerate(sys.argv)
                       if Path(arg).name == "Lyric.dll"), None)
-    if dll_index is None:
-        raise SystemExit("Supply the candidate dotnet command and Lyric.dll path.")
+    native = dll_index is None
+    if native:
+        if len(sys.argv) != 2:
+            raise SystemExit("Supply the native compiler or dotnet and Lyric.dll.")
+        dll_index = 1
     original = Path(sys.argv[dll_index]).resolve()
     with tempfile.TemporaryDirectory(prefix="lyric-digits-") as temporary:
         installed = Path(temporary) / "compiler"
-        shutil.copytree(original.parent, installed)
+        if native:
+            installed.mkdir()
+            shutil.copy2(original, installed / original.name)
+            shutil.copytree(original.parent / "stdlib", installed / "stdlib")
+        else:
+            shutil.copytree(original.parent, installed)
         library = installed / "stdlib"
         (library / "format-test.ly").write_text(
             "package std.format\n"
@@ -92,7 +100,7 @@ if __name__ == "__main__":
             "    return signed_digits(value, radix, upper)\n"
             "}\n"
             "pub func test_pad(value: [u8], width: u32, left: bool, zero: bool) -> [u8] {\n"
-            "    return pad_field(ref value, width, left, zero)\n"
+            "    return pad_field(value, width, left, zero)\n"
             "}\n"
             "pub func test_signed_field(value: i64, sign: u8) -> [u8] {\n"
             "    return format_signed(value, 10u64, false, sign, 6u32, false, true)\n"
@@ -104,7 +112,7 @@ if __name__ == "__main__":
             "    return format_bool(value, 6u32, true)\n"
             "}\n"
             "pub func test_bytes_field(value: [u8]) -> [u8] {\n"
-            "    return format_bytes(ref value, 6u32, false)\n"
+            "    return format_bytes(value, 6u32, false)\n"
             "}\n", encoding="utf-8")
         sys.argv[dll_index] = str(installed / original.name)
         result = runner.main(cases=CASES, overflows=(), rejections=(),

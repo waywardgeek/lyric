@@ -1,186 +1,382 @@
-# Chapter 28 — Standard-Library Floating-Point Formatting
+# Chapter 28 — Optimization, execution contracts, and exact numerical primitives
 
-## Introduction
+**Edition 1 status:** Bill accepted Chapter 28 and authorized its commit. The original
+implementation and final campaigns are verified; the follow-up reciprocal
+optimization also passed its numerical campaign and measured comparison. The
+later byte-resize emission optimization has 16 focused checks, not a fresh full
+regression campaign. No new independent review or reconstruction is claimed.
 
-A numerical library is not finished integration when users must copy its source to print a number. Our Ryu implementation already supplies independent numerical evidence and measured performance. This chapter makes that implementation the standard library's floating-point conversion engine without adding a native formatting backend, duplicating its algorithms, or changing interpolation's evaluation order.
+The later ordinary-Lyric workspace and paired-digit implementation was adopted
+into the Ryu library and construction teaching. Its numerical campaigns and
+existing within-10%-of-matched-upstream performance requirement remain separate
+from the compiler feature checks here; Chapter 29 integrates that library work.
+The development record preserves the earlier experiments and final frozen
+receipts. Those results are Edition 1 evidence, not an Edition 2 reconstruction.
 
-There are no new persistent compiler objects or ownership relationships. The existing semantic facts select existing function symbols, lowering emits ordinary calls, and the returned byte arrays use ordinary aggregate ownership. Ryu's numerical records remain value-like.
+## Purpose and prerequisites
 
-## TL;DR
+Start from Chapter 27. The following prerequisites describe the historical C#
+verification recipe, not the implementation language of this edition. At chapter
+entry, migrate invocation to the accepted Lyric predecessor while preserving
+the existing checks and supplied-library provenance. Do not invent a new launcher
+or require recreating older Ryu implementations. The original recipe used the
+existing .NET 10 SDK, restored compiler dependencies,
+Python 3, and a C11 compiler named `cc` on PATH. Do not download dependencies as
+part of these experiments. Run commands from the repository root. The Ryu sources
+are the retained library under `third_party/ryu/src`; its provenance and license
+remain in that directory's parent. Ryu is still a Lyric library, not a native
+formatting backend.
 
-- Ship the authoritative `third_party/ryu/src` sources as package `std.ryu` in the compiler's adjacent standard library.
-- Keep numerical spelling in Ryu and sign/width/alignment policy in `std.format`.
-- Bind separate `format_f32` and `format_f64` functions. Widening an f32 to f64 before conversion would change the requested shortest representation.
-- Remove the old float-capability rejection, not the type and option checks.
-- Extend the existing lowering path with presentation and precision arguments. Do not create a second interpolation pipeline.
-- Preserve capture of every interpolation field before converting the first one.
-- Stage independently supplied numerical candidates into disposable compiler environments, and hash every environment input consumed by staging.
+This increment separates three decisions that are often accidentally combined:
+how hard the native compiler optimizes, which dynamic preconditions Lyric checks,
+and whether the user explicitly requests diagnostic bookkeeping. It then uses a
+small exact integer primitive and two library algorithms to reduce numerical
+formatting overhead without relaxing floating-point semantics.
 
-## Start with the public contract
+## 1. Keep three independent controls
 
-The language specification already defines floating-point formatting. Implement those rules rather than choosing a backend's defaults:
+The default optimization level is `-O0`. Accept exactly one of `-O0`, `-O1`, `-O2`,
+or `-O3`; reject duplicates and unsupported levels instead of silently choosing
+the last one. The native driver passes the selected level to `cc`. For `--emit-c`,
+the level controls Lyric's instrumentation; the caller must separately pass the
+matching level when compiling the resulting C.
 
-- No presentation or precision means shortest, correctly rounded text for the original binary width.
-- Precision without a presentation means general (`g`) formatting.
-- Explicit `f`, `e`, and `g` default to precision six. Fixed counts fractional digits, scientific counts digits after the decimal point, and general counts significant digits.
-- General precision zero is rejected statically, including precision-only zero.
-- Precision conversion rounds the original binary value to nearest, ties to even. Do not round a shortest decimal approximation a second time.
-- Preserve negative zero. Emit canonical lowercase `inf` and `nan`; ignore a NaN's stored sign bit. An explicitly requested plus or space sign still applies to `nan`.
-- Nonfinite values use spaces rather than numeric zero padding. Finite sign-aware zero padding, alignment, and width reuse the existing numeric padding rules.
+Safety is independent of optimization. Safe programs retain required dynamic
+checks at every level. `--unsafe` trusts dynamic preconditions at every level;
+it does not disable typing, initialization analysis, borrow checking, cleanup,
+or ordinary effects. Neither option permits general fast-math reassociation.
 
-For example, f32 `0.1` has shortest spelling `0.1`. Widening that exact f32 value to f64 exposes its binary approximation and can require `0.10000000149011612`. The two outputs describe different original-width contracts, not an inconsistency in Ryu.
+Debugging is independent of both. Emit a manual diagnostic call stack when
+`optimizationLevel == 0 || debugChecks`. Thus default O0 retains the stack but
+is not debug mode; optimized programs omit it unless `--debug` is requested.
+Optimized unsafe debug programs intentionally pay for requested diagnostics.
+Immediate failure locations remain even when the manual stack is absent.
 
-## One authoritative library, shipped with the compiler
+Keep one integer on `Compilation`. The native Lyric driver parses options once:
+use a negative local until the first level, so even a second explicit zero
+is a duplicate. Accept only an ASCII digit from 0 through 3 after `-O`, for
+native builds or `--emit-c`, not checking or standalone header output. Resolve
+the default before dispatch. Pack the chosen option as one NUL-terminated
+argument for `cc`. Keep C/header and executable publication unchanged.
 
-Keep the implementation in `third_party/ryu/src`. Change its package declarations to `std.ryu` and add build and publish content mappings in `compiler/Lyric.csproj` that place those same sources under `stdlib/ryu` beside the compiler. Ship the retained license alongside them. A build output is a distribution copy, not a second editable implementation.
+In emission, gate frame declarations, frame walkers, function entry registration,
+and return restoration consistently. Do not alter cleanup scheduling to remove
+stack frames. Ownership and diagnostic instrumentation have different purposes.
 
-Lyric imports name source directories; package names are declared by those sources. Do not assume `import "std.ryu"` searches a package registry. `stdlib/format.ly` imports its sibling directory `"ryu"` and uses `alias std.ryu as ryu`. Because the compiler already loads the standard library, ordinary callers need neither a directory import nor a private copy of the numerical source. A direct numerical client may use the same alias.
+## 2. Remove enforcement, not valid-program behavior
 
-This distinction matters for independent tests. Loading both a bundled package and a copied candidate with the same declared name produces duplicate declarations. Changing the package spelling alone does not solve candidate selection; the test environment must select exactly one implementation.
+Unsafe omits ordinary dynamic arithmetic overflow, divisor, shift, cast, bounds,
+nullable, variant, reference-count overflow, and invalid Result construction
+checks. Allocation-size overflow, class-slot exhaustion, and nonzero allocation
+failure remain checked: invalid backing storage must never be published, even in
+unsafe mode. These failures are fatal diagnostics, not recoverable Results. It also omits the dynamic refusal to grow an array whose element has no
+default value. Such growth remains invalid; static initialization rules remain.
+Invalid unsafe operations may inherit C undefined or implementation-defined
+behavior. They are not programs whose safe diagnostics we promise to preserve.
 
-Verify distribution separately from compilation: compare shipped source bytes with the authoritative files and compile a direct client from a disposable working directory outside the repository. A C# build alone cannot establish library lookup or relocation behavior.
+Lower the assertion argument like any other argument. Its effects, including
+printing or changing a caller's slot, must occur exactly once in both modes.
+In safe mode call the checking helper. In unsafe mode substitute unit at the
+call **after** evaluating the argument into its own temporary. Discarding an
+unevaluated C expression instead would lose effects. Edition 1 skipped the
+condition; do not reproduce that shortcut.
 
-## Keep library integration affordable during checking
+Other checks can be omitted at their existing emission boundaries, but do not
+gate allocation integrity on the emitted safe-check constant. Shared array
+allocation helpers always check count-times-stride overflow before malloc/realloc
+and null results before publication. Array push checks length-plus-one overflow;
+class growth checks handle-space exhaustion. Retain overflow, Result construction,
+and resize preconditions have separate policies. Audit helper and caller levels.
+Keep allocation algorithms and publication order unchanged: a failed realloc
+must not replace the old pointer, length, or capacity. Clear holders before
+releasing owned children.
 
-Automatically loading Ryu also makes its function bodies part of ordinary checking. The retained generic-discovery boundary fixture specializes a legal chain to depth 1,024 and reuses an existing specialization at that boundary. Its 30-second limit exposed a cost that numerical formatting tests did not: with the new library, checking took about 74 seconds, compared with about 5.4 seconds for the same Debug compiler using the earlier standard library. These are diagnostic measurements, not a general compiler benchmark.
+Do not delete a conditional merely because it looks defensive. Signed minimum
+remainder by -1 must still produce zero without invoking C's invalid operation.
+Capacity saturation can be part of computing a valid request. Explicit wrapping
+arithmetic retains its specified behavior. Reference increments/decrements,
+destruction, and recursive element cleanup remain unconditional. Explicit abort
+and real output/flush failures remain program behavior. Requested debug checks,
+including stale identities and unbalanced destruction, remain under debug mode.
+Compile-time floating-point target-shape and no-fast-math requirements remain;
+unsafe need not perform the runtime representation probes.
 
-The lifetime phase in `compiler/Semantics/LifetimeEffects.cs` computes shared interprocedural summaries to a fixed point. A forward-only sweep can run against the direction in which facts need to travel. On this fixture, instrumentation observed 1,027 sweeps of 1,106 bodies: most rounds changed only one summary while rechecking unrelated library functions. Convergence alone consumed about 71.8 seconds.
+Unused checked arithmetic helper definitions may remain in emitted C. Audit the
+selected call path rather than declaring failure merely because a diagnostic
+string exists in an unused helper. Conversely, inspect generated or preprocessed
+branches before optimization when proving guard omission: dead-code elimination
+is not evidence that unsafe selected the intended path.
 
-Preserve the analysis, but alternate complete forward and reverse sweeps. Make one local list of the existing function references from `bodies.Keys`, visit it during convergence, and reverse it after each sweep. This list is temporary traversal state, not a second owner of the function model or a copied summary. All effect dictionaries and graph summaries remain the same authoritative objects.
+## 3. Add one exact unsigned primitive
 
-The reason this is sound is monotonicity: effect, obligation, target, and cause sets only gain members; summary flags only become true. An entire sweep that adds nothing establishes the fixed point regardless of direction. Do not stop after a changing sweep, skip functions on an assumed call dependency, or change the final validation order. Keep the existing final diagnostic pass in original body order. Alternating direction is a small ordering improvement, not an optimal dependency scheduler; arbitrary graphs may still require multiple rounds.
+Declare `mul_wide_u64(left: u64, right: u64) -> (u64, u64)`. Its result is low word
+then high word, with exact mathematical product `low + high * 2^64`. It is defined
+for every pair of unsigned 64-bit inputs, allocates nothing, and has identical
+results in safe and unsafe modes. No general `u128` type is introduced.
 
-The isolated alternate-order experiment reduced this fixture to five sweeps and about 1.2 seconds of total checking. Preserve the unchanged retained generic grader—including its timeout—and the broader lifetime regressions as acceptance checks. Do not raise a deadline to hide avoidable work, or treat a faster diagnostic experiment as full compiler verification.
+Add one builtin identity in Common. Semantic builtin registration uses the existing
+canonical tuple interning operation for two `u64` components and two `u64`
+parameters. Ordinary call lowering already evaluates arguments left to right,
+once each, and carries the resolved builtin identity. Keep that path and its IR;
+there is no reason to add a new opcode or rediscover the builtin by spelling.
 
-## Typed formatter contracts
+At emission, write the helper's two outputs directly into the canonical tuple's
+`item0` and `item1` fields. Do not create a second C result struct or compute the
+product twice. When the C compiler advertises a full-width unsigned extension,
+widen before multiplication and split the result. Otherwise use four 32-bit limb
+products. If `a = a1*2^32+a0` and `b = b1*2^32+b0`, compute the low product, add its
+upper half into one cross product, split that carry, then combine the other cross
+product and finally the high product. Keep intermediate sums within `u64`; a naive
+sum of both full cross products can overflow. The retained fallback comments and
+Ryu arithmetic chapter explain these bounds. Preserve the pinned upstream
+attribution for the adapted portable arithmetic.
 
-Add two ordinary library operations in `stdlib/format.ly`, with the same option types and only their first argument differing:
+Ryu's `multiply_wide` keeps its existing `WideProduct` interface. Its body now
+destructures the builtin tuple and constructs that library value. The compiler
+knows no Ryu type. This is a Chapter 28 compiler prerequisite, not a retroactive
+claim about the historical Chapter 24 reconstruction.
 
-```text
-format_f32(value: f32, presentation: u8, precision: u32,
-           sign: u8, width: u32, left: bool, zero: bool) -> [u8]
-format_f64(value: f64, presentation: u8, precision: u32,
-           sign: u8, width: u32, left: bool, zero: bool) -> [u8]
-```
+## 4. Improve digit writing without changing rounding
 
-The presentation byte is an internal call contract, not new language syntax: ASCII `f`, `e`, and `g` request the corresponding precision conversion; zero requests shortest. The checker admits the options before lowering makes this call. The precision argument is unused by shortest conversion.
+Audit the shared decimal block writer taught in the Ryu construction. Its caller supplies a block fitting
+at most nine decimal digits and a requested width. For zero width, do nothing.
+Otherwise save the old buffer length, resize once by the width, and fill only the
+new suffix from right to left with `value % 10`, then `value / 10`. This preserves
+leading zeroes and the existing prefix. Acquire no element address before resize.
+Constant division also gives the native optimizer a simpler operation than a
+changing divisor. Keep the numerical rounding algorithms and tables unchanged.
 
-Each wrapper obtains an owned byte spelling from the width-matched Ryu function. It then passes that spelling to the existing `pad_number`. That helper already handles a leading minus and explicit signs; stripping signs into a new suffix view would duplicate policy unnecessarily.
+Scientific formatting likewise reuses its rounded digit owner, as taught at its construction point. Finish all carry and
+exponent decisions before changing its layout. Compute space for sign, first
+digit, optional decimal point, and fractional digits; resize before indexed writes.
+Move retained digits backwards so overlapping destinations cannot destroy unread
+source digits. Write the sign and decimal point, fill requested zero padding, and
+append the exponent. Return this owner instead of allocating a second output
+buffer and copying into it. Precision zero, negative values, carry into a new
+exponent, and padding exercise different offsets and must be tested separately.
 
-Identify nonfinite inputs by the all-ones IEEE exponent field through the existing `f32_bits` or `f64_bits` operation. This test selects padding policy only. Ryu still owns numerical conversion, canonical NaN spelling, and negative-zero handling. Supply `zero && !nonfinite` to `pad_number`.
+The library's Chapter 4 and Chapter 5 teach these algorithms at their construction
+points. Historical array-copy workarounds are not current language semantics.
+The rounded significant-digit count and final formatted length remain distinct
+facts even when `len` itself is inexpensive.
 
-The temporary spelling has ordinary local ownership. It remains live through padding; the padded result is separately owned and returned through existing ownership lowering. No global buffer, cached mutable formatting state, or special cleanup mechanism is needed.
+## 5. Make unsafe tests actually observe results
 
-## Admit floats without weakening validation
+An unsafe assertion still computes its argument but cannot report a mismatch.
+Use explicit mismatch output and exact expected stdout in both modes. Test
+argument effects separately from failure reporting.
 
-In `compiler/Semantics/Check.cs`, update both the interpolation helper selection and the builtin `to_string` attachment. Select `format_f32` or `format_f64` from the actual scalar kind. Declare their exact signatures in the existing formatter-signature validation table.
+Also remove invalid unsafe executions that expect a deliberately omitted guard.
+Keep the corresponding safe failure and inspect unsafe generated code instead.
+Never replace an intended diagnostic with “any nonzero exit,” which could accept
+a crash. Update reported case counts when test selection changes.
 
-Remove the deliberate “floating-point formatting is not implemented” capability rejection. Also include floats in the ordinary `to_string` admission condition; removing only the diagnostic leaves the later admission gate closed.
+The focused graders below use independent Python integers for wide multiplication,
+force the portable C path with `-U__SIZEOF_INT128__`, check left-to-right argument
+markers, test native-driver optimization forwarding, and inspect preprocessed
+allocation guards. The allocation fake replaces only malloc/realloc with null
+results. In safe and unsafe modes, the real emitted helpers must reject size
+overflow before allocation and report nonzero allocation failure before publishing
+storage. An exit observer checks that a failed reserve leaves the original
+descriptor unchanged; zero-sized requests require no allocator call. Both native
+O0 and O2 are exercised. This does not simulate every allocator or experimentally
+exhaust class-handle space; the caller-side capacity checks also require source
+review.
 
-Retain all incompatible-option checks. Integer presentations on floats, float presentations on integers, and general precision zero remain errors. The retained Chapter 22 semantic cases that previously expected capability refusal now become positive admissions; unrelated negative fixtures must not change.
+## 6. Build and run the focused checks
 
-## Extend the shared lowering path
-
-`FormatValue` in `compiler/IR/FunctionLowering.cs` already loads a captured field, widens it to the selected helper's declared parameter type, appends option values, and emits an ordinary call. Preserve that structure.
-
-For a float field, append presentation, precision, and sign. Choose presentation as follows:
-
-1. Use the explicit presentation if supplied.
-2. Otherwise use `g` if precision was supplied.
-3. Otherwise use the zero tag for shortest.
-
-Use the supplied precision or six when omitted. Continue through the shared width, alignment, and zero-padding argument construction. Nonfloat fields keep their existing radix/uppercase/sign argument shape.
-
-Do not eagerly convert f32 into a universal f64 argument. The selected f32 helper's first parameter is the mechanism that preserves original width through the existing widening operation.
-
-Neither this branch nor the library wrapper should reevaluate a field expression. Interpolation first captures all fields once, left to right, and only then performs conversion. Test this with observable mutations and later fields reading the final state. Output comparisons must occur outside Lyric assertions so they remain meaningful in unsafe execution.
-
-## Independent candidates need independent environments
-
-`third_party/ryu/graders/candidate_environment.py` provides setup, not numerical grading. Given a compiler and candidate source directory, it copies the compiler's neighboring managed runtime files and adjacent standard library into a temporary environment, removes that copy's bundled `ryu`, installs the supplied candidate there, and returns the staged DLL path. It never changes the original installation.
-
-Every oracle, vector test, allocation check, and benchmark must actually invoke that returned DLL. Merely creating the staged tree while still executing the original compiler silently tests the wrong library. Generated clients use `alias std.ryu as ryu`, not an import of a second candidate directory.
-
-Keep candidate source hashes separate from compiler-environment hashes. The environment fingerprint covers the managed runtime files and the standard library except bundled `ryu`, which staging replaces. Numerical campaigns compare both fingerprints before and after execution. The performance gate requires a numerical receipt for the same candidate, grader tree, compiler DLL, and staged environment. Old receipts without that environment identity remain historical evidence, not current acceptance.
-
-Prove selection directly: a supplied candidate containing a deliberately malformed uniquely named source file must produce a diagnostic naming that file. A generic nonzero exit could instead be a broken launcher and is not sufficient. Also test that a non-Ryu standard-library change alters the fingerprint, while a change to the replaced bundled package does not.
-
-## Exercises and verification
-
-Bill accepted the chapter and walkthrough. At the accepted commit boundary, broader regression and renewed performance verification continue in the background; their pending status is recorded in the development notes, not treated as a pass. The following focused command is executable from the repository root with the existing offline .NET 10 SDK and a built compiler:
-
-```sh
-: "${DOTNET:?Set DOTNET to the installed .NET 10 executable}"
-COMPILER="$PWD/compiler/bin/Release/net10.0/Lyric.dll"
-python3 third_party/ryu/graders/environment.py --dotnet "$DOTNET" \
-  --compiler "$COMPILER" --candidate "$PWD/third_party/ryu/src"
-python3 graders/ch22/formatting.py "$DOTNET" "$COMPILER"
-python3 graders/ch22/formatting.py --unsafe --soa --debug "$DOTNET" "$COMPILER"
-```
-
-The retained runner takes the compiler command positionally. Do not substitute the named options used by the Ryu graders. Passing means exit zero with all exact stdout and specified failure checks satisfied, not merely successful compilation.
-
-Required final coverage includes semantic admission/rejection, all four layout combinations in safe and valid unsafe execution, full Debug/Release Ryu campaigns, the retained compiler regressions, and the public four-workload performance gate. Ryu Chapter 6 documents the latter campaigns and their evidence contracts. Execute timing only after correctness work is idle. No reviewer, student reconstruction, or human walkthrough is implied by a passing automated campaign.
-
-### Broader regression commands
-
-With `DOTNET` set to the installed SDK and the repository root as the working
-directory, run the cumulative checks:
-
-```sh
-DOTNET_GENERATE_ASPNET_CERTIFICATE=false make test DOTNET="$DOTNET"
-```
-
-Run the published matrix in `graders/ch25/README.md` with this repository as
-`CANDIDATE` and the same SDK. The built assembly is `Lyric.dll` (capital L); use
-that spelling on case-sensitive filesystems. Then run the retained suites into
-a fresh evidence directory:
+Run from `edition-2` with `COMPILER` the absolute path to one native build
+beside its deployed `stdlib`. Repeat with a fresh directory for the other build.
+The historical `--dotnet` argument takes a launcher; `/usr/bin/env` executes the
+candidate directly. Finish each serial run before changing any inputs.
 
 ```sh
 set -eu
-: "${DOTNET:?Set DOTNET to the installed .NET 10 executable}"
-REGRESSION_RESULTS=$(mktemp -d)
-for suite in focused later layouts model-syntax; do
-    python3 graders/fixit-copy/regressions.py \
-        --candidate "$PWD" --dotnet "$DOTNET" \
-        --suite "$suite" --output "$REGRESSION_RESULTS/$suite"
+: "${COMPILER:?Set COMPILER to the native executable}"
+export PYTHONDONTWRITEBYTECODE=1
+# Run safe failures. Inspect active C instead of executing invalid unsafe growth.
+python3 graders/ch09/layout.py --chapter-28 "$COMPILER"
+python3 graders/ch10/array_defaults.py --chapter-28 "$COMPILER"
+for g in precondition_guards allocation_guards; do
+    python3 "graders/ch27/$g.py" "$COMPILER"
 done
-printf 'Retained regression receipts: %s\n' "$REGRESSION_RESULTS"
+for g in wide_multiply optimization byte_resize; do
+    python3 "graders/ch27/$g.py" --dotnet /usr/bin/env --compiler "$COMPILER"
+done
+work=$(mktemp -d)
+python3 graders/ch27/stage_ryu.py "$work/port"
+python3 "$work/port/graders/run_all.py" --candidate "$work/port/src" \
+    --compiler "$COMPILER" --dotnet /usr/bin/env --receipts "$work/results"
 ```
 
-The four suites currently contain 23, 114, 112, and 39 commands respectively.
-Require zero exits, complete passing receipts, and unchanged inputs. Retain the
-printed results directory until its logs are reviewed; remove only that disposable
-directory when the evidence is no longer needed. Ryu Chapter 6 provides the full
-numerical and performance commands: 53 checks per compiler configuration, then
-the four-workload Release unsafe/O3 gate. A numerical receipt must match the
-candidate, graders, compiler, and standard-library environment used for timing.
+Inspect all 53 results (table bounds once, thirteen suites in four modes),
+including allocation logs, exit files and unchanged input hashes. Keep the
+receipts. This checks numerical behavior, not the Chapter 29 speed target.
 
-## Take it for a Spin
+Stage a copy, never edit the supplied library. Use `var` for caller output
+slots and unmarked arguments. Borrow table rows with ordinary bindings.
+A byte binding would snapshot the byte: write directly to the indexed slot
+while the cursor is unchanged. Pin the writer before rewriting those stores.
+The native loader scans flat library files. Stage prefixed files there;
+their package declarations, not their filenames, identify `std.ryu`.
+An alias alone cannot load a missing package.
 
-Use a built Chapter 28 compiler and its adjacent standard library. This makes no network calls and needs no credentials. From the repository root:
+### Historical Edition 1 recipe (repository root, not the native commands)
 
 ```sh
 set -eu
-: "${DOTNET:?Set DOTNET to the installed .NET 10 executable}"
-COMPILER="$PWD/compiler/bin/Release/net10.0/Lyric.dll"
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-cat > "$work/main.ly" <<'LYRIC'
-package main
+: "${DOTNET:?Set DOTNET to the installed .NET 10 dotnet executable}"
+ROOT="$PWD"
+for configuration in Debug Release; do
+    DOTNET_GENERATE_ASPNET_CERTIFICATE=false "$DOTNET" build compiler/Lyric.csproj \
+        -c "$configuration" --no-restore --nologo --tl:off
+    DLL="$ROOT/compiler/bin/$configuration/net10.0/Lyric.dll"
+    python3 graders/ch27/allocation_guards.py "$DOTNET" "$DLL"
+    python3 graders/ch27/precondition_guards.py "$DOTNET" "$DLL"
+    python3 graders/ch27/optimization.py --dotnet "$DOTNET" --compiler "$DLL"
+    python3 graders/ch27/wide_multiply.py --dotnet "$DOTNET" --compiler "$DLL"
+done
+```
+
+These are focused checks, not cumulative acceptance. Run the retained Chapters
+1–15 campaign, Chapter 26 ownership matrix, later/layout/model-syntax regressions,
+and Ryu numerical/allocation campaigns serially with frozen source and grader
+inputs. Rebuilding campaigns cannot promise unchanged DLL hashes; consumers of a
+finished build should freeze those hashes too. Record complete receipts and logs.
+Use the following public runners after the focused checks. The Chapter 26
+[matrix instructions](../graders/ch25/README.md) contain the complete shell block;
+run that block between the cumulative command and the retained consumers below.
+It rebuilds both configurations. Do not run these campaigns concurrently.
+
+```sh
+make test CHAPTER=15 DOTNET="$DOTNET"
+```
+
+After the Chapter 26 matrix finishes, retain receipts in a fresh directory:
+
+```sh
+set -eu
+: "${DOTNET:?Set DOTNET to the installed .NET 10 dotnet executable}"
+ROOT="$PWD"
+EVIDENCE=$(mktemp -d)
+printf 'Retained evidence: %s\n' "$EVIDENCE"
+for suite in focused later layouts model-syntax; do
+    python3 graders/fixit-copy/regressions.py --suite "$suite" \
+        --candidate "$ROOT" --dotnet "$DOTNET" --output "$EVIDENCE/$suite"
+done
+for configuration in Debug Release; do
+    python3 third_party/ryu/graders/run_all.py --dotnet "$DOTNET" \
+        --compiler "$ROOT/compiler/bin/$configuration/net10.0/Lyric.dll" \
+        --candidate "$ROOT/third_party/ryu/src" \
+        --receipts "$EVIDENCE/ryu-$configuration"
+done
+```
+
+The retained suites currently contain 23, 114, 112, and 39 commands; each Ryu
+campaign contains 53 checks, including allocation behavior in all four layouts.
+Require zero exits, complete passing manifests, and every referenced log. Ryu's
+runner records its own candidate/grader input hashes; separately freeze compiler
+and remaining campaign inputs as described above. Preserve this evidence directory
+for inspection, then remove it deliberately when it is no longer needed. These
+commands do not install or publish anything. The completed Chapter 28 verification
+and its acceptance boundary are summarized in Section 9.
+
+## 7. Practical walkthrough
+
+Set `COMPILER` to the absolute path of the finished native Lyric compiler.
+Compile a full-width product in default safe mode and optimized unsafe mode.
+Explicit comparisons make wrong answers observable in both modes.
+
+The expected
+product of two maximum words has low word 1 and high word `2^64-2`.
+
+```sh
+set -eu
+: "${COMPILER:?Set COMPILER to the native executable}"
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT HUP INT TERM
+cat > "$WORK/main.ly" <<'LYRIC'
 func main() {
-    println(to_string(0.1f32));
-    println(f"{1.25:.1f}");
-    println(f"{1250.0:.2e}");
-    println(f"{-0.0:08.1f}");
+    let (low, high) = mul_wide_u64(18446744073709551615, 18446744073709551615)
+    if low != 1 { println("bad low") }
+    if high != 18446744073709551614 { println("bad high") }
+    println("wide ok")
 }
 LYRIC
-"$DOTNET" "$COMPILER" "$work/main.ly" -o "$work/demo"
-"$work/demo" > "$work/actual" 2> "$work/stderr"
-printf '0.1\n1.2\n1.25e+03\n-00000.0\n' > "$work/expected"
-cmp "$work/expected" "$work/actual"
-test ! -s "$work/stderr"
-cat "$work/actual"
+printf 'wide ok\n' > "$WORK/expected"
+"$COMPILER" "$WORK/main.ly" -o "$WORK/safe"
+"$WORK/safe" > "$WORK/actual" 2> "$WORK/errors"
+cmp "$WORK/expected" "$WORK/actual"
+test ! -s "$WORK/errors"
+"$COMPILER" "$WORK/main.ly" -O3 --unsafe -o "$WORK/lean"
+"$WORK/lean" > "$WORK/actual" 2> "$WORK/errors"
+cmp "$WORK/expected" "$WORK/actual"
+test ! -s "$WORK/errors"
 ```
 
-The lines demonstrate original-width shortest conversion, ties-to-even rounding, scientific precision, and negative-zero padding. This small demonstration does not establish full numerical correctness or performance; those have separate independent checks. Human use and acceptance remain separate from our execution of these commands.
+The shell removes its disposable directory on exit. Successful output comparison
+proves these two executions, not every product or every optimization combination;
+the graders provide the broader oracle and mode coverage. Human walkthrough
+acceptance remains a separate event.
+
+## 8. Interpret measurements narrowly
+
+Measure baseline and candidate in the same session with the same compiler,
+native reference sources, input set, optimization flags, repeats, and sample
+count. Pass O2 to both Lyric emission and C compilation. Otherwise a comparison
+may accidentally measure default shadow-stack instrumentation. Preserve hashes
+and checksums; matching checksums alone do not replace numerical oracles.
+
+The development experiments found a binary64 core benefit from wide multiplication,
+then a block-writing benefit and another scientific-buffer benefit. Fixed formatting
+did not improve from the scientific-only change. Scientific formatting remained
+slower than the native owned-result wrapper; the earlier improver's experimental
+near-parity result was not reproduced. Allocation counts describe instrumented
+generated calls, not total process memory or a universal leak proof. Detailed
+session numbers and retained artifact paths belong in the development record,
+not as portable performance promises in the language contract.
+
+
+## 9. Verified evidence and acceptance boundary
+
+The original Edition 1 final serial verification passed:
+
+- Cumulative Chapters 1–15 with Debug and Release compilers; all 257 frozen inputs remained unchanged.
+- The published Chapter 26 matrix: both compiler configurations, four runtime layouts, static refusals, and allocation checks at C O0 and O2.
+- All 288 retained commands: focused 23, later 114, layouts 112, model-syntax 39.
+- Ryu's complete 53-check campaign with each Debug and Release compiler, including four layouts, numerical oracles, and allocation checks.
+
+The retained and Ryu consumers used frozen source and compiler binaries. Every
+recorded check exit and log was audited. The public focused commands and native
+walkthrough also passed for both configurations. Setup failures in external
+campaign wrappers were corrected separately; passing stages were audited from
+saved evidence rather than needlessly rerun.
+
+The development record contains receipt locations and the failed setup attempts.
+Bill subsequently accepted the compiler chapter and its walkthrough, as recorded
+in the development history. The later Ryu follow-up was verified and approved for a scoped commit, but no separate human walkthrough was reported for that follow-up.
+No new independent review or student reconstruction was performed. None of these
+receipts establishes Edition 2 verification or human acceptance.
+
+
+## Historical precision reciprocal follow-up
+
+These Edition 1 measurements precede the adopted workspace follow-up described
+above; they are not the final workspace performance-gate result.
+
+The precision converter's final remainder calculation now uses an exact reciprocal
+instead of four dependent reductions. Ryu Chapter 5 teaches the full-domain proof,
+column carries, and why the low 32 quotient bits suffice; no public arithmetic
+contract is narrowed. The expanded independent oracle covers 11,236 products.
+Debug and Release each passed all 53 Ryu checks, plus unsafe/O3 precision arithmetic
+in all four layouts per configuration, with frozen-input hashes verified.
+
+A separate unsafe/O3 comparison (both compilation stages, 2,000 repetitions,
+nine randomized measured samples after warmup) reduced median fixed-format time
+from 75.935 to 68.466 ms and scientific time from 42.047 to 38.146 ms: 9.8% and
+9.3% less time respectively. Complete owned results still took 1.36 times and
+1.49 times the native C wrapper's time. Checksums matched and all 55 timing
+inputs remained unchanged. These are workload-specific measurements of the
+reciprocal change, not universal performance guarantees or evidence attributing
+the remaining gap to allocation or output assembly. Numerical correctness comes
+from the independent oracle campaign, not the timing checksums.

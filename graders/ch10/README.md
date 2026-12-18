@@ -1,14 +1,14 @@
 # Chapter 10 graders — under development
 
 The retained suite covers canonical types, tuples, structs, array-growth defaults,
-and contained borrows while preserving earlier chapters. Chapter 10 teaching,
+and the storage boundary while preserving earlier chapters. Chapter 10 teaching,
 independent review, reconstruction, and human acceptance remain unfinished; passing
 these graders alone does not complete the chapter.
 
-From the repository root, using Python 3 and an already built compiler:
+From `edition-2`, using Python 3 and an already built compiler:
 
 ```sh
-python3 graders/ch10/canonical.py /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch10/canonical.py build/O2/lyric
 python3 graders/ch10/canonical.py --selfcheck
 ```
 
@@ -84,7 +84,7 @@ provide additional evidence and are not retained reconstruction graders.
 ## Tuple execution slice
 
 ```sh
-python3 graders/ch10/tuples.py /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch10/tuples.py build/O2/lyric
 ```
 
 Requires Python 3 and a C11 compiler (`CC`, default `clang`). Each of the twenty-two
@@ -95,7 +95,7 @@ a 30-second timeout. Twenty-six retained negative fixtures require exit 1, empty
 and the fixture-specified located diagnostic (`LYC301`, `LYC302`, `LYC304`, `LYC308`, `LYC326`, `LYC330`, or `LYC334`) on stderr; a crash or unrelated rejection fails.
 The fixture identifiers and complete inputs are public in `tuples.py`.
 
-These checks run in both configurations as part of `make test`. The current
+These checks run in both native compiler builds (see [Section 8](../../book/chapter-10.md#8-exercises-and-completion-checks)). The current
 source slice supports scalars, nested tuples, owned array contents, ordinary and
 counted class handles, and writable component borrows. Checks cover independent
 array copies, counted finalization, saved object identities across later arguments
@@ -104,16 +104,15 @@ cover nested and singleton patterns, one initializer evaluation, mutable versus
 immutable bindings, independent array copies, immediate discard cleanup, retained
 counted leaves, cleanup invalidation of named leaves, and duplicate/hidden names.
 
-Struct and contained-reference checks are described below. Tuple array-growth
+Struct and storage checks are described below. Tuple array-growth
 defaults exist exactly when every component has a default; structs never have
 implicit array-growth defaults, even when their fields declare defaults.
 Cleanup-safe internal empty holders do not imply public defaults.
 
 ## Struct declarations and finite layout
 
-Run `python3 graders/ch10/structs.py COMPILER [ARG ...]` from the repository
-root (for example, supply `dotnet compiler/bin/Debug/net10.0/Lyric.dll`).
-All 20 named cases in that file are retained and included in `make test`.
+Run `python3 graders/ch10/structs.py COMPILER [ARG ...]` from `edition-2` (for example, supply `build/O2/lyric`).
+All 20 named cases in that file are retained and run with both native builds.
 They invoke `--check-library`: success requires exit 0 and empty stdout/stderr;
 failure requires exit 1, empty stdout, and one correctly located diagnostic
 with the expected code. `LYC341` rejects infinite inline struct layouts;
@@ -124,16 +123,16 @@ before layout validation. Inline struct/tuple cycles are invalid; array
 backing storage and class handles do not contribute recursively to inline size.
 Every struct is checked, including one reached only through an array.
 This declaration suite also checks inline method signatures and bodies. It does
-not by itself establish execution or contained-borrow support; the value suite
+not by itself establish execution or the storage restriction; the value suite
 below exercises construction, defaults, and method execution.
 
 ## Struct values and explicit field defaults
 
 ```sh
-python3 graders/ch10/struct_values.py /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch10/struct_values.py build/O2/lyric
 ```
 
-All named cases in `struct_values.py` are retained and included in `make test`.
+All named cases in `struct_values.py` are retained and run with both native builds.
 The runner shares the tuple suite's process harness, not its fixtures. It requires
 Python 3 and a C11 compiler (`CC`, default `clang`). Positive cases require successful
 C emission with empty stderr, then successful C compilation and execution at both
@@ -155,31 +154,35 @@ caller locals. Every declared default is type-checked even when overridden.
 Default calls participate in transitive destruction and borrow-invalidation checks;
 conditional defaults also preserve returned ownership through local cleanup.
 
-Method checks cover value-copy receivers, explicit writable reference receivers,
-static calls, receiver snapshots, and later-argument borrow invalidation. Separate
+Method checks cover borrowed receivers and explicit copies, `var self`, static
+calls, receiver snapshots, and later-argument borrow invalidation. The stable
+`struct-method-no-autoborrow` case now refuses `(copy p).set(2)` with `LYC327`:
+a temporary cannot stand in for the existing writable slot required by `var self`.
+The former missing-marker refusal (`LYC325`) no longer applies: `p.set(2)` is
+the correct way to update the caller’s `p`. Separate
 qualified bodies match the original member by canonical parameter/result types,
-reference modes, and receiver status. Ordinary parameter names may differ: the
-body uses its own names, while both declarations and bodies obey no-shadowing.
+reference modes, and receiver status. Parameter names must match exactly.
+Both declarations and bodies obey no-shadowing.
 All signatures must match exactly; there is one callable, not a wrapper or a new
 overload. `LYC342` rejects missing, duplicate, undeclared, or mismatched bodies.
 These fixtures place declarations and bodies in one input file; they do not
 establish configured multi-file package support.
 
-Array-growth defaults and aggregate-contained references have separate retained
+Array-growth defaults and stored-reference refusals have separate retained
 suites below; the struct-value suite alone does not establish those behaviors.
 
 
 ## Aggregate array-growth defaults
 
-From repository root, after building the supplied implementation:
+From `edition-2`, after building the supplied implementation:
 
 ```sh
-python3 graders/ch10/array_defaults.py /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch10/array_defaults.py build/O2/lyric
 ```
 
 Requires Python 3 and a C11 compiler (`CC`, default `clang`); no downloads. The
 eight permanent fixture identifiers in `array_defaults.py` are **retained**;
-`make test` runs these for Debug and Release. The default command above runs
+run these for O0 and O2. The default command above runs
 only these retained cases: six successful executions and two runtime rejections.
 
 Four identifiers are **chapter-only**: `default-struct-forbidden`,
@@ -191,7 +194,7 @@ not run these four historical rejections against the later compiler. To complete
 Chapter 10, include both retained and chapter-only cases:
 
 ```sh
-python3 graders/ch10/array_defaults.py --chapter-only /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch10/array_defaults.py --chapter-only build/O2/lyric
 ```
 
 Each selected fixture is emitted in safe and unsafe mode, compiled at both `-O0`
@@ -217,42 +220,11 @@ Chapter 18 instead checks that admitted inert growth does not invoke it. These
 checks are not an allocation-leak or sanitizer proof.
 
 
-## Contained-reference structs
+## Struct storage and parameter borrowing
 
-From the repository root, after building the supplied implementation:
+Run `python3 graders/ch10/borrowed_structs.py COMPILER [ARG ...]` using the tuple runner's invocation and comparison rules. The filename stays stable. The former 20 execution and 23 rejection fixtures described a superseded language that permitted stored aliases. They are retired, not passing evidence for this revision.
 
-```sh
-python3 graders/ch10/borrowed_structs.py /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
-```
-
-All 20 execution and 23 rejection fixtures are retained, with stable identifiers
-and complete public inputs in `borrowed_structs.py`. They run in both build
-configurations through `make test`, using the tuple runner and its Python 3/C11
-prerequisites. Positive cases require compiler exit 0 and empty stderr, C compilation
-at both `-O0` and `-O2`, and execution with exit 0, exact stdout bytes, and empty
-stderr. Each subprocess has a 30-second timeout. Negative cases require compiler
-exit 1, empty stdout, and a located error containing the fixture's expected code;
-the harness does not compare the entire stderr byte-for-byte. A crash, timeout,
-or unrelated diagnostic is not a passing rejection.
-
-A holder copy copies aliases, not their referents or lifetimes. The controls cover
-local copies, nested inline occurrences, live references to other holders, earlier
-value snapshots, branch/destructuring results, synchronous helper effects, caller
-replacement and swaps, and write-through from by-value wrappers. An immutable
-wrapper cannot have its inline storage replaced, but its reference field still
-permits writes to the writable storage borrowed at construction. Reference defaults
-require explicit reference syntax and exact referent types, and their returned
-aliases are checked after initializer cleanup. Separate controls exercise direct address defaults and ordinary value defaults returning an aggregate that contains an alias. Return and array escapes, including
-wrappers and forward-declared array element types, require `LYC343`; invalidated
-or expired borrows require the fixture's lifetime diagnostic.
-
-Recursive formal reachability uses a finite graph: distinct parameter/field
-occurrences remain separate, while repeated referent types along a path fold into
-cycles. Writes to locations representing multiple possibilities preserve untouched
-alternatives. This conservative policy may reject safe programs. The recursive
-fixture checks analysis of an uncalled helper, not runtime traversal or construction
-of a cyclic value. Each positive ordinary-object default control allocates one
-process-lived object; it is not object-reclamation or sanitizer evidence.
+`borrow-struct-parameter` requires a helper to update both a nested point and an array in caller storage without changing a prior copy. Require exact `ok` output at native O0 and O2. Seven `stored-ref-` cases (scalar, readonly, array, recursive, tuple, element and default) require a located `LYC343`, exit 1 and empty stdout even though no holder is constructed. A later lifetime error or a parser failure is not a substitute.
 
 ## Class-stored aggregate bootstrap regression
 
@@ -260,10 +232,10 @@ process-lived object; it is not object-reclamation or sanitizer evidence.
 explicit-copy independence, recursive array/counted payload cleanup, and preserved
 unmanaged-storage and definite-initialization refusals. It uses the tuple harness:
 exact stdout, empty stderr, exit zero at native `-O0` and `-O2`; refusals require
-the intended diagnostic and no emitted C. Run from the repository root:
+the intended diagnostic and no emitted C. Run from `edition-2`:
 
 ```sh
-python3 graders/ch10/class_struct_fields.py /path/to/dotnet /path/to/Lyric.dll
+python3 graders/ch10/class_struct_fields.py "$DOTNET" "$LYRIC_BOOTSTRAP"
 ```
 
 This is retained bootstrap repair coverage, not a new Chapter 2 student gate.

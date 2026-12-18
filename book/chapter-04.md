@@ -4,22 +4,25 @@
 
 ![Scopes, declarations and checked expressions. Text relationships and class descriptions follow.](figures/ch04-common.svg)
 
+![Chapter 4 temporary analysis relationships](figures/ch04-temporary.svg)
+
 **New data structures.**
 
-- **SemanticAnalysis:** The compilation-owned analysis of all source trees. Owns every scope and checked fact, including incomplete construction.
-- **SemanticScope:** A lexical namespace that owns declaration symbols. Analysis owns every scope; a function also owns its function scope. Lexical parent/child links are non-owning.
-- **SemanticSymbol:** The identity of a declaration, owned by its scope. User declarations link to syntax; builtins need no invented syntax node. Function symbols also own their function scope.
-- **SemanticFact:** A checked expression: its type, optional constant and resolved declaration. Analysis owns it; syntax and declaration links let checking and emission share the same result.
-- **SemanticFailure:** A value-like exception carrying a Diagnostic to unwind semantic checking. It does not own semantic model objects.
-
-Types are scalar/byte-array enum values at this stage. The structured type descriptor arrives in Chapter 7. Non-owning semantic dependencies still participate in invalidation: deleting a declaration retires facts that depended on it.
+- **CanonicalTypes:** One create-only canonical type table per compiler process, explicitly passed into compilations. It finds the complete key before constructing a permanent type.
+- **SemanticType:** A create-only canonical identity. Chapter 4 uses scalar kinds and one byte-array identity shared by `string` and `[u8]`.
+- **SemanticAnalysis:** The compilation-owned analysis of all source trees. It owns scopes, identifies the global scope, and records the first located diagnostic.
+- **SemanticScope:** A lexical namespace owning symbols through a `HashIndex` keyed by permanent `Sym` names. Analysis owns every scope; a function also owns its function scope. Lexical parent/child links are nonowning.
+- **SemanticSymbol:** An ordinary scope-owned declaration identity, not a counted value. It retains its declaration through a maintained syntax relationship. Function symbols retain parameter order through a separate nonowning list of the same parameter symbols.
+- **SemanticFact:** A counted value class held directly by syntax and checking locals. It contains a permanent type, value/place category, and optional exact integer value—not an ordinary symbol handle.
+- **IdentifierBinding:** An ordinary dependent owned by both the identifier occurrence and its resolved symbol. Destroying either removes the binding from the survivor; a use does not keep a symbol alive.
+- **Temporary algorithm fields:** Arithmetic discovery state belongs directly on syntax nodes; assignment state belongs on local symbols. Until dynamic extensions are implemented, label these as resident temporary-extension fields. Nested branch saves contain plain boolean values, not sets, maps, membership objects, or per-expression work-entry graphs.
 
 [Text relationships and source fields](figures/ch04-relationships.md).
 
 <!-- common-diagram:end -->
 
 <!-- canonical-forward-link -->
-**Later revision:** Chapter 10 replaces the flat type descriptor and class-only type-user links with canonical identities, and extends scopes and body identities. [See the explicitly revised model](chapter-10.md). This figure describes the model at this chapter.
+Chapter 7 extends the canonical type model with array dependencies; [Chapter 10](chapter-10.md) adds tuple positions and extends scopes and body identities.
 
 
 ## TL;DR
@@ -50,13 +53,13 @@ The [language specification](../lyric-language-spec.md) remains the language con
 
 ## Build the semantic model before traversing bodies
 
-Keep shared declarations and persistent state in Common, with matching partial implementations in Semantics. The parser and model invoke operations declared in Common; they do not reach into semantic implementation helpers. The driver connects parsing and checking.
+Keep shared declarations and persistent state in Common, with matching implementations in the semantics module. The parser and model invoke operations declared in Common; they do not reach into semantic implementation helpers. The driver connects parsing and checking.
 
 ### One analysis belongs to the compilation
 
 An analysis belongs to `Compilation`, not to one `SourceFile`. Function declarations can eventually span multiple files, and a compilation needs one global namespace. Attaching an analysis to each source would duplicate standard declarations and make cross-file references awkward.
 
-A compilation owns at most one `SemanticAnalysis`. The analysis owns all semantic scopes and all checked expression facts. Each owned object retains its owner backlink. The current command-line interface reads one file, but that does not change the correct owner of the model.
+A compilation owns at most one `SemanticAnalysis`. The analysis owns all semantic scopes. Counted expression facts are held directly by syntax nodes and checking locals; they are not registered in an analysis-owned fact collection. The current command-line interface reads one file, but that does not change the correct owner of the model.
 
 A lexical scope has a weak parent relationship and a collection of weak lexical children. These edges describe lookup, not recursive ownership. The analysis owns even a scope whose construction or checking has not finished. This makes cleanup possible without requiring a completed lexical tree.
 
@@ -68,29 +71,33 @@ Each supported function-body or conditional-arm block gets a distinct scope belo
 
 A symbol records its name, declaration role, type, mutability, owning scope, and optional syntax declaration. Start with the roles Function, Parameter, Local, and Type. A function symbol's type is its result type; a local or parameter symbol's type is its value type. An unfinished type is not a dynamic type.
 
-A user declaration has a weak link to its syntax node, and that node has the reverse declared-symbol link. Standard declarations have no source node. Do not invent source positions for them.
+A user symbol has a maintained `refs` link to its counted syntax declaration, retaining that node once and providing its reverse declared-symbol link. Standard declarations have no source node. Do not invent source positions for them.
 
 Function signatures have one authoritative representation: the function's ordered parameter symbols in its function scope, plus the function symbol's result type. Parameter count and indexed parameter access traverse those symbols. Do not copy the types into a second signature array that can drift out of sync.
 
-Lookup searches the current scope and then lexical parents, never siblings. Adding a symbol refuses an already-visible name before changing either membership. This enforces no-shadowing through the actual scope structure. Collection order matters too: register all top-level names before introducing parameters or locals, so later top-level declarations cannot evade a no-shadowing check performed earlier.
+Acquire diagnostic spellings only in error branches. `Sym.get_name()` returns an independent byte copy; successful name reads and calls need the identity, not a copied spelling. Source-to-Sym conversion still has its own cost, distinct from index lookup.
+
+Lookup searches the current scope’s owning `HashIndex` by permanent `Sym`, then lexical parents, never siblings. The symbol reuses the cached spelling hash and compares `Sym` identities; scope lookup does not repeatedly hash or compare source bytes. Adding a symbol refuses an already-visible name before changing either membership. This enforces no-shadowing through the actual scope structure. Collection order matters too: register all top-level names before introducing parameters or locals, so later top-level declarations cannot evade a no-shadowing check performed earlier.
 
 ### Facts identify checked expressions
 
-A `SemanticFact` records a checked type, its syntax node, an optional resolved symbol, and an optional exact integer constant. The analysis owns it. Syntax has a reverse fact link; each symbol retains its uses. These are persistent relationships, not temporary traversal references.
+A `SemanticFact` records a checked permanent type, expression category, and an optional exact integer constant. It is a counted value class: syntax holds the accepted fact directly, and checking locals can hold unpublished results. There is no fact registry, syntax backlink, or counted symbol hidden inside the fact. Publish a complete result after successful checking rather than mutating one shared fact into different branch states.
 
-For a variable expression, the fact identifies the variable's symbol. For a call, the call fact identifies the function symbol and records the result type. Do not attach a misleading fact that treats the bare function name as a value of its result type. Later code generation can follow the call fact directly rather than repeat name lookup.
+Name resolution is a separate maintained relationship. An `IdentifierBinding` joins the identifier occurrence and its ordinary symbol, and both prerequisites strongly own it. The identifier reaches its resolution through this binding; the symbol can enumerate uses. A call resolves through its callee identifier and stores its result type on the call fact. A bare function name is not a value of its result type. The binding constructor explicitly borrows its counted syntax parent (`const ref SyntaxNode`); it must not release a last by-value parent holder at constructor exit.
 
-Type identities are value-like enum values. Use one byte-array identity for both `string` and `[u8]`: the alias must not become a nominally distinct type. An exact integer constant is also value-like; `BigInteger` is useful in the C# bootstrap because it represents every Lyric integer boundary without host overflow. A missing constant means unknown, not zero. No holder backlinks are needed for these values.
+Construct the canonical type table once in the driver and reach it through the compilation. Both table and type identities are create-only. The factory searches the complete key before constructing a type: allocating a duplicate permanent candidate and then discovering a match would leak that candidate permanently. Hash equality is not key equality. Scalar kind is the complete Chapter 4 key; `string` and `[u8]` return the same identity. Permanent storage grows with distinct encountered types and is not reclaimed when analysis ends. Later composite and nominal keys need their own complete-key and referent-lifetime design; permanence does not make an ordinary referenced declaration immortal.
+
+An exact integer constant is value-like: a present flag, sign, and unsigned magnitude represent all supported integer boundaries without overflowing a signed host intermediate. Missing means unknown, not zero. Such values need no holder backlinks.
 
 ### Invalidate and destroy deliberately
 
 Source or syntax mutation can invalidate resolutions across the compilation. Retire analysis before removing or changing referenced input structure. Adding a source clears analysis after its successful attachment. Validate relationship changes first: refusing an invalid insertion must not destroy an otherwise valid analysis. Adding semantic annotations is not a syntax mutation and must not invalidate the analysis being built.
 
-Every constructor registers through the appropriate relationship methods. If a later attachment fails, unwind the completed memberships through normal destruction. For example, a fact attaches to analysis, syntax, and optionally symbol; failure at any later step must leave no escaped earlier link. Each add/remove operation updates both ends before returning.
+Constructors establish memberships through the maintained relationship methods. Validate duplicate names before constructing a symbol. The scope index owns symbols; the ordered parameter list only supplies call order. Both directions of each relationship are generated and maintained, including removal from every surviving parent during destruction.
 
-Destroy analysis facts before scopes. A fact detaches from its symbol uses and syntax backlink, then leaves its analysis. Destroying a symbol retires its function scope, declaration link, and dependent facts before removing scope ownership. Destroying a scope detaches its function and lexical links, detaches weak children without destroying them, destroys owned symbols, and removes analysis ownership. Re-read maintained collections during cleanup so multiply owned scopes are not destroyed twice.
+Destroying analysis destroys its scopes and symbols. Symbol destruction destroys identifier bindings and clears their links on surviving syntax nodes. Declaration memberships release their counted syntax references. Function scopes may have both analysis and function owners; generated cleanup removes both memberships without a second manual destruction pass. Never inspect a saved handle after a cascade could have destroyed it.
 
-Backlinks make dependencies reachable; ownership determines lifetime. Neither substitutes for the other, and C# garbage collection does not repair a stale semantic graph. Keep destruction idempotent. Check failed construction, refused attachment, and destruction from each owning direction with your own focused model tests as well as reading the code.
+Counted facts contain no ordinary analysis or symbol handles, so their storage can safely survive analysis teardown. Nevertheless, a previous fact is not evidence that changed syntax has been rechecked: clear accepted annotations when starting a new run or invalidating syntax. Type identities survive independently for the process lifetime. Generated cleanup owns relationship detachment and counted releases; do not duplicate it in finalizers or invent a retirement graph.
 
 ## Resolve declarations before checking uses
 
@@ -106,7 +113,7 @@ All three have real parameter symbols and function scopes. Call checking must no
 
 These string-only signatures are the output primitives, not the whole long-term convenience interface. Callers should not have to manually convert and concatenate every value. The planned everyday interface is string interpolation, for example `println(f"Count: {count}, total: {total}")`. Formatting produces a string independently of output, so that same text can be sent to a file, diagnostic, or test; plain printing never interprets formatting directives in its input. Interpolation is not supported by this chapter’s semantic increment. A later increment must establish formatting rules for numbers and user-defined values before implementing it. Direct generic printing such as `println(count)` remains a possible convenience, not a requirement here. For this chapter, passing a non-string argument still correctly fails type checking.
 
-`assert` is an ordinary standard function, not new statement grammar. Require exactly one `bool` argument and a unit result through the same call checker. Both `assert(true)` and `assert(false)` are semantically valid: the false case is a runtime assertion failure, not a constant-expression rejection. No implicit integer-to-bool conversion or optional message is provided. The next chapter implements its execution; later optimized and unsafe builds must preserve it.
+`assert` is an ordinary standard function, not new statement grammar. Require exactly one `bool` argument and a unit result through the same call checker. Both `assert(true)` and `assert(false)` are semantically valid: the false case is a runtime assertion failure, not a constant-expression rejection. No implicit integer-to-bool conversion or optional message is provided. The next chapter implements its execution. Optimization preserves safe-mode assertions. In unsafe mode, evaluate the condition exactly once but do not report failure on false. Typing and lifetime checking still apply.
 
 Use three passes over user functions:
 
@@ -150,9 +157,18 @@ Implement a read-only type-hint walk over suffixes, resolved names, direct-call 
 
 Do not implement those walks with unbounded recursion. Precedence climbing builds a long left-associated chain with shallow parser recursion, but its tree still has a deep left spine. Repeatedly scanning each left subtree for hints also makes a chain quadratic. The parser's recursion guard cannot protect this later pass.
 
-For each expression entry, build a temporary node-to-hint map bottom-up with an explicit stack of `(node, ready)` frames. On first visiting a supported binary or group/unary hint node, push its completion frame and then its children. On completion, combine the already-computed child hints. Names, suffixes, and direct-call results are leaves of this discovery walk; call arguments are checked separately against their parameter expectations. Each discovery node is visited a bounded number of times. Discard the map after checking the expression; it is algorithm storage, not another persistent semantic model.
+For each expression entry, use the syntax tree's maintained parent, ordered
+child, and sibling links for bounded iterative postorder. Remember the entry
+root as the boundary; do not ascend into the enclosing expression. A small
+phase value distinguishes first arrival from completion. Do not replace a
+recursive stack with an array of ordinary node handles: that would make an
+informal graph whose entries do not detach when their targets are destroyed.
 
-Use a second stack of `(node, expected type, ready)` frames for actual checking. For a binary node, push parent completion, then right, then left. Supply each child with its sibling's hint, falling back to the incoming expectation. This LIFO order preserves left-before-right checking. Group frames pass the expectation inward. Parent completion reads the checked types and constants from child facts and creates its own fact once. Direct signed literals remain one check, so their positive magnitude is not separately rejected. Calls resolve their signature and check arguments in source order using the same expression entry point. Parser-bounded nested calls do not require recursively walking the unbounded arithmetic spine.
+Keep discovery fields directly on syntax nodes as explicitly labeled temporary extensions: a computed flag, optional permanent type hint, expected type, and traversal phase as needed by the algorithm. A completed absent hint differs from an unvisited node. These fields are discovery state, not accepted `SemanticFact`s. Combine completed child hints on postorder completion; names, suffixes, and direct-call result types supply leaves. Call arguments are checked against their own parameter expectations. Each discovery node is visited a bounded number of times. The cleanup walk uses the same phase invariant: a zero-phase subtree was not entered by this invocation, or has already been cleared by a nested argument invocation. Skip its descendants rather than repeatedly scanning nested calls. Capture the checking result, clear scratch, and only then return success or propagate failure.
+
+Actual checking traverses the same bounded tree in source order. Supply each arithmetic child's expectation from its sibling's hint, falling back to the incoming expectation; complete the left child before the right. Groups pass expectations inward. On completion, read child facts and construct the parent fact once. Direct signed literals remain one check so their positive magnitude is not separately rejected. Parser-bounded nested calls may invoke checking on their argument subtrees without recursively traversing an unbounded arithmetic spine.
+
+Name the six traversal states: clear, hint-left pending, hint-right pending, ready, value-left pending, and value-right pending. A pending state resumes after that child; ready separates completed discovery from evaluation. Initialize temporary fields clear, define their valid interval, and restore them on success and error. Nested expression checks must not reset an outer traversal's active fields; use the entered subtree as the boundary. A cleanup traversal of existing syntax relationships is sufficient unless measurement or a concrete algorithm need justifies a nonowning visited-cleanup relationship. Do not allocate per-node work objects, retained entries, or a delayed-destruction graph merely to hold fields on nodes already in hand. Permanent hinted types need no cleanup relationship; counted accepted facts remain separate from this scratch state.
 
 The retained `long-context` and `long-neighbor` cases each contain 4,000 terms. They require silent success, not a timing threshold; existing negative arithmetic cases still require each intermediate overflow to be diagnosed.
 
@@ -162,16 +178,18 @@ After checking the operands of `+`, `-`, or `*`, determine the operation type. I
 
 A binding contains a name pattern, optional type annotation, and optional initializer. This increment supports only simple names. Resolve the annotation and check the initializer before registering the new local. That prevents accidental forward or self-reference. Infer an omitted type from the initializer; a declaration without an initializer needs its annotation under the syntax contract.
 
-Maintain two temporary sets of symbol identities while checking a function:
+Maintain two temporary-extension booleans directly on each local or parameter symbol while checking a function:
 
-- **Definitely assigned:** initialized on every path that reaches this point. Reading a local or parameter requires membership.
-- **Possibly assigned:** initialized on at least one reaching path. Assigning immutable storage requires absence from this set.
+- **Definitely assigned:** initialized on every path that reaches this point. Reading requires this flag.
+- **Possibly assigned:** initialized on at least one reaching path. Assigning immutable storage requires this flag to be false.
 
-An initialized binding enters both sets. An uninitialized binding enters neither. A successful assignment enters both. Parameters start in both and are immutable. Thus an uninitialized `let` may receive its value once, whereas a `var` may be reassigned.
+An initialized binding sets both; an uninitialized binding clears both. Successful assignment sets both. Parameters start with both true and are immutable. Thus an uninitialized `let` may receive its value once, whereas a `var` may be reassigned.
 
 An assignment target is not a read. Resolve its symbol, check mutability and the right-hand expression against its declared type, then record a target fact and mark assignment. This permits first initialization without allowing `x = x` to read an uninitialized value. Only simple-name `=` assignment is supported here.
 
-These sets are algorithm state, not extra persistent fields on every symbol. Assignment depends on the path being checked; a single mutable `Assigned` flag on a declaration would confuse alternatives.
+For nested branches, each symbol carries a stack of small value-only frames: incoming definite/possible and then-arm definite/possible. These are plain booleans, not symbol handles, copied sets, membership objects, or local maps. At branch entry enumerate visible Local symbols through the existing scope relationships and push their incoming state. Stop before the global scope: scanning unrelated function/type declarations adds work without contributing assignment state. Parameters are immutable and assigned on entry in this chapter, so they need no branch frames. Select by stable symbol kind, never by current assignment flags; every stage must visit the same locals even when an arm changes those flags. After the then arm save its outgoing values, restore incoming values before checking else, and merge according to continuation. Pop the frame on every exit, including errors. Nested branches use separate frames; a single unversioned `Assigned` flag would still be incorrect.
+
+Only symbols visible at branch entry participate in that branch's merge. Arm-local symbols belong to the arm's lexical scope and do not escape. Walking visible scopes costs work proportional to their local symbols at each branch; this is not a claim of constant-time joins or measured speed parity with the C# set-copying implementation. No second identity registry is needed for symbols already reachable from their scopes.
 
 ## Join only paths that reach the next statement
 
@@ -182,8 +200,8 @@ For a return, check its expression against the function result type, or use unit
 For statement-position `if`:
 
 1. Check that the condition is boolean.
-2. Save the incoming definite and possible sets.
-3. Check the then-block in its own lexical scope and save its outgoing sets and continuation result.
+2. Save the incoming definite and possible values on visible symbols.
+3. Check the then-block in its own lexical scope and save its outgoing values and continuation result.
 4. Restore the same incoming state before checking the alternative. An absent else is an unchanged continuing path. An else-if recursively uses the same procedure.
 5. If both paths continue, intersect definite assignment and union possible assignment.
 6. If exactly one continues, use only its state. If neither continues, there is no outgoing execution path.
@@ -204,7 +222,7 @@ func show(flag: bool) {
 
 Every path reaching the call initialized `text`; the returning path does not weaken that conclusion. Conversely, assigning an uninitialized `let` in only one continuing arm does not permit a read afterward, and it prevents a second assignment afterward: that assignment could occur twice on one path. This is why intersection alone is insufficient; possible assignment needs union.
 
-On block exit, remove flow-set entries for locals owned by that block scope. Do not destroy their symbols. Semantic facts still reference them, and the analysis must preserve them for later passes. Outer assignments remain in the sets for the join.
+On block exit, retain the block-owned symbols for later passes. Their assignment flags do not participate in an enclosing branch join because those symbols were not visible at branch entry. Identifier bindings retain navigation, not symbol lifetime; facts contain no symbol handles. Outer symbols retain their outgoing flags for the join.
 
 Semicolon discard markers are structural and can be skipped, including after return. Other following statements currently receive the unsupported diagnostic rather than being silently left unchecked. Standalone block statements and value-producing `if` remain explicitly unsupported; do not treat a statement conditional's unit fact as an implementation of branch-result typing.
 
@@ -220,68 +238,72 @@ Keep all earlier inspection modes and their contracts. Source inspection may sti
 
 ## Exercises and completion
 
-Start from your accepted Chapter 3 implementation. Do not inspect this chapter's reference compiler or private construction notes. You may read all public chapters, language contracts, graders, and fixtures. Keep graders read-only; your own diagnostic tests do not replace them.
+Start from your accepted Chapter 3 implementation. This is reference-assisted construction: you may consult the supplied C# reference to understand algorithms and challenge your design, but implement the candidate in idiomatic Lyric with its actual ownership and relationship rules. Private construction notes are not inputs. You may read all public chapters, language contracts, graders, and fixtures. Keep graders read-only; your own diagnostic tests do not replace them.
 
-1. Declare and implement the semantic graph and complete relationship operations. Exercise refusal, failed-constructor unwind, analysis invalidation, and cleanup from both owning directions. Review declarations and destruction as well as behavior.
+1. Declare and implement the semantic graph and complete relationship operations. Exercise refusal without partial attachment, analysis invalidation, and cleanup from both owning directions through surviving objects. Review declarations and destruction as well as behavior.
 2. Add range-based type operations and one byte-array identity. Implement ordinary builtin signatures, top-level collection, signature construction, entry checks, and direct-call resolution.
 3. Add source-ordered locals, assignment facts, initialized-read checking, and typed returns. Add contextual integer literals and checked constant `+`, `-`, and `*` without changing evaluation order.
 4. Add block scopes and statement conditionals using continuing-path joins. Reject unsupported nodes explicitly. Preserve semantic facts for later compilation and retire them before source mutation.
-5. Connect both checking modes, then run the cumulative suite below in Debug and Release. Every required case must pass; a timeout, crash, or arbitrary nonzero exit is not the expected rejection.
+5. Connect both checking modes, then run the cumulative suite below at native `-O0` and `-O2`. Every required case must pass; a timeout, crash, or arbitrary nonzero exit is not the expected rejection.
 
-Prerequisites are Make, Python 3.10+, and the .NET 10 SDK with C# 14. The retained separate PEG comparison also needs Node 22+ and the pinned Peggy dependency from Chapter 3. The tested bootstrap SDK is 10.0.403. No new package, credential, network access, or installation is required. From your solution's repository root:
-
-```sh
-make test
-```
-
-If the SDK is not on PATH, preserve your chosen absolute override:
+Use Python 3.10+ and the native candidate’s documented build command. Build
+both `-O0` and `-O2` configurations and run this complete group against each
+resulting executable from the repository root:
 
 ```sh
-make test DOTNET=/absolute/path/to/dotnet
+CANDIDATE=/absolute/path/to/candidate-executable
+for grader in ch01/grade.py ch02/tokens.py ch02/unicode.py ch03/recognition.py ch03/trees.py ch03/boundaries.py; do
+    python3 "edition-2/graders/$grader" -- "$CANDIDATE" || exit "$?"
+done
+python3 edition-2/graders/ch04/check.py --chapter=4 "$CANDIDATE"
 ```
 
-With public graders mounted outside your solution, supply their root with `GRADERS=/absolute/path/to/graders`. The target builds both configurations before grading, runs the comparison-helper self-check, and fails on any build or grader failure. It includes the retained compiler checks from Chapters 1–3 plus the 79 named Chapter 4 cases; the required PEG comparison is invoked separately below. There are no Chapter 4-only cases. Unsupported-boundary cases remain retained until an agreed later increment revises their contract.
+For supplied frozen inputs, replace `edition-2/graders` with their absolute
+grader directory. Unlike the earlier graders, Chapter 4 takes the compiler
+command directly, without a `--` separator. Each semantic case has a 15-second
+limit. Require `82/82 semantic cases passed` and exit zero. Keep `--chapter=4`:
+later selections intentionally revise milestone-only unsupported-feature cases.
+The public grader inventory classifies those transitions; do not weaken an
+expectation merely because a later reference compiler implements more features.
 
-To invoke only this chapter's grader against an independently supplied executable:
+The retained earlier checks require 82 source cases, 58 token cases, 99,826 NFC
+vectors, XID classification across all 1,112,064 scalars, seven malformed Unicode
+requests, 74 exact syntax trees, 165 recognition cases, and seven parser boundary
+cases in each configuration. Historical C# `make test`, Debug/Release, and SDK
+recipes are not candidate build instructions.
 
-```sh
-python3 /absolute/path/to/graders/ch04/check.py /absolute/path/to/dotnet /absolute/path/to/Lyric.dll
-```
-
-Unlike the earlier graders, this entry point takes the command directly, without a `--` separator. Each invocation has a 15-second limit. Success is `79/79 semantic cases passed` and exit zero. This isolated command is useful during construction but is not cumulative completion.
-
-The retained earlier checks include 82 source cases, 58 token cases, 99,826 NFC vectors, XID classification across all 1,112,064 scalars, seven malformed Unicode requests, 66 exact syntax trees, 143 parser recognition cases, and seven parser boundary/resource cases in each configuration. The independent PEG comparison remains a required retained check, separate from `make test`. After the Release build, run it against your own compiler from the solution root:
-
-```sh
-DOTNET=dotnet node tools/peg/test.mjs graders/ch03/cases.json
-```
-
-Substitute your absolute SDK and Node paths when needed. Use Chapter 3's pinned dependency setup only if it is absent; a prepared offline student bundle needs no download. Require exit zero and all 143 authored expectations to pass. Prior Chapter 3 success does not substitute for this run against the current implementation. The checker shares your lexer and independently recognizes syntax; it is not a semantic oracle.
+Also run the separate required [Chapter 3 PEG comparison](chapter-03.md#exercises-and-completion)
+against the current native candidate lexer, using the explicit command array,
+Node 22+, and the supplied offline Peggy dependency. Require exit zero, all 185
+grammar rules, adapter negative controls, and all 165 authored expectations.
+No download, credentials, or installation is needed. Previous Chapter 3 success
+does not substitute for checking the current implementation. This recognizer
+shares the lexer and independently checks syntax; it is not a semantic oracle.
 
 Passing source graders does not prove every ownership invariant or every possible program. Your structural self-review and focused lifecycle tests matter too. The human walkthrough below is a separate acceptance activity, not an automated result you can claim on the human's behalf.
 
 ## Take it for a Spin
 
-From the repository root, run:
+After the Chapter 4 candidate passes, use its native executable to try semantic
+checking directly. These commands do not emit or run compiled Lyric programs,
+use credentials, or access the network. Set `compiler` to an absolute path to
+your built candidate (the placeholder below must be replaced).
 
 ```sh
-make spin04
+compiler=/absolute/path/to/your/candidate-O0
+work=$(mktemp -d)
+printf '%s\n' 'func value() -> u8 { return 1 + 2 * 3 }' 'func main() {}' > "$work/good.ly"
+printf '%s\n' 'func value() -> string {}' 'func main() {}' > "$work/missing-return.ly"
+printf '%s\n' 'func main() { let message: string; println(message) }' > "$work/unassigned.ly"
+"$compiler" --check "$work/good.ly"
+"$compiler" --check "$work/missing-return.ly"
+"$compiler" --check "$work/unassigned.ly"
+rm -r "$work"
 ```
 
-Or use the same SDK override as your grader run:
-
-```sh
-make spin04 DOTNET=/absolute/path/to/dotnet
-```
-
-This builds Release, writes disposable examples in a temporary directory, checks them with the real compiler, and removes the files afterward. It uses no network, credentials, or paid service. The helper displays each example and labels a silent successful check; the compiler itself remains silent on success.
-
-Expect four demonstrations: hello world resolves without executing; a `u8` return provides context to `1 + 2 * 3`; a returning branch is excluded from the assignment join; and a read after only one assigning branch fails with LYC307. The last rejection is intentional and the helper verifies its status and output. You should not see the source program print “Hello, world!” as executed output.
-
-For your own `.ly` file after building, the underlying command is:
-
-```sh
-dotnet compiler/bin/Release/net10.0/Lyric.dll --check path/to/example.ly
-```
-
-Replace `dotnet` with your SDK path when needed. Use `--check-library` to omit the entry-point requirement. A zero exit with no output means this supported subset passed checking—not that it ran, that every Lyric feature exists, or that runtime safety has been demonstrated.
+The first command should exit zero with no output. The next two intentionally
+exit one: expect `LYC309` for the missing return and `LYC307` for the unassigned
+local, with source coordinates. Run the lines individually so those expected
+failures do not prevent cleanup in a shell configured to stop on errors. The
+examples come from the existing public cases; this native walkthrough awaits
+execution with the Chapter 4 candidate and human use is separate from grading.

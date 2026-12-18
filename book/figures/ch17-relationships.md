@@ -23,12 +23,11 @@ The module grouping survives analysis retirement; package membership does not.
 The optional one-slot scope arrow is hollow; the companion, not the arrow alone,
 explains absence during construction/destruction. Filled arrowheads mean many.
 
-Source checks: Common/SourceModule.cs, Common/SemanticPackage.cs,
+Historical Edition 1 source map: Common/SourceModule.cs, Common/SemanticPackage.cs,
 Model/SourceModule.cs, Semantics/SemanticPackage.cs, Source/SourceFile.cs,
 Model/Model.cs. Render from the adjacent DOT files with Graphviz; generated SVGs
 are the manuscript assets. Chapter-page placement/print validation is still pending.
 
 The existing symbol/declaration relationship changes cardinality, rather than being
-introduced again here. See the evolution note in ch04-relationships.md (and the
-existing Chapter 10 context view). Non-class symbols remain single-declaration;
+introduced again here. See the evolution note in ch04-relationships.md. Non-class symbols remain single-declaration;
 ordinary contributed classes retain all reciprocal declaration links.

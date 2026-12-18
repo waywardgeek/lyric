@@ -46,28 +46,26 @@ def main():
                 emitted = run(compiler + ["--emit-c"] + (["--soa"] if soa else []) + [str(source)])
                 assert emitted.returncode == 0 and not emitted.stderr, emitted.stderr
                 text = emitted.stdout.decode()
-                # Ambient library classes also allocate. Identify the fixture
-                # owner through destruction metadata, retaining its real allocator.
-                bodies = list(re.finditer(
-                    r'static ly_unit (\w+)_destroy_body\([^\n]*\)\n\{', text))
-                owners = [match.group(1) for match in bodies
-                          if r'"\"Box.destroy\""' in text[match.end():match.end() + 220]]
-                assert len(owners) == 1, owners
-                allocators = re.findall(r"static\s+([^\n]+?)\s+(\w+)_allocate\(const char \*file", text)
-                allocators = [(result, name) for result, name in allocators if name == owners[0]]
-                assert len(allocators) == 1, allocators
-                result_type, name = allocators[0]
+                # This single-class fixture has one allocator. Check its actual
+                # nominal typedef rather than relying on a fixed class number.
+                names = re.findall(r'static (ly_c\d+) \1_new\(ly_site site\) \{', text)
+                # The adjacent library may contribute other allocators. Both
+                # Box constructions must use the same unique definition.
+                sites = re.findall(r'= (ly_c\d+)_new\(.*handles\.ly', text)
+                assert len(sites) == 2 and sites[0] == sites[1], sites
+                name = sites[0]
+                assert names.count(name) == 1, names
                 if soa:
-                    assert result_type == "uint32_t", ("SoA handle type", result_type)
+                    assert f"typedef uint32_t {name};" in text, "SoA handle type"
                     assert f"static ly_array {name}_next_free;" in text, "missing separate free-link array"
                     assert f"static ly_array {name}_references;" in text, "missing separate count array"
-                    assert f"{name}_slot" not in text, "AoS metadata remains in SoA output"
+                    assert f"{name}_meta" not in text, "AoS metadata remains in SoA output"
                 else:
-                    assert result_type.replace(" ", "") == f"{name}_record*", ("AoS handle type", result_type)
-                    record = re.search(r"struct " + re.escape(name) + r"_record\s*\{(.*?)\}", text, re.S)
+                    assert f"typedef struct {name}_record *{name};" in text, "AoS handle type"
+                    record = re.search(r"struct " + name + r"_record\s*\{(.*?)\}", text, re.S)
                     assert record, "missing object record"
-                    assert "uint64_t references;" in record[1], "count is not in object record"
-                    assert re.search(re.escape(name) + r"_record\s*\*\s*next_free;", record[1]), "free link is not in object record"
+                    assert "uint64_t refs;" in record[1], "count is not in object record"
+                    assert f"{name} next;" in record[1], "free link is not in object record"
                     assert f"{name}_slots" not in text, "separate production AoS metadata remains"
                 c_source = root / "handles.c"
                 c_source.write_bytes(emitted.stdout)
@@ -85,19 +83,20 @@ def main():
                 probe = text.replace("int main(void)", "int original_main(void)")
                 empty = "UINT32_C(0)" if soa else "NULL"
                 first_index_check = "if (first != UINT32_C(1)) return 94;" if soa else ""
-                exhaust = f"{name}_next = UINT64_C(4294967296);" if soa else ""
-                fresh = (f'(void){name}_allocate("probe", 1, 1); return 95;'
-                         if soa else f'{name}_release(&reused, "probe", 1, 1); return 0;')
+                exhaust = f"{name}_used = UINT64_C(4294967296);" if soa else ""
+                fresh = (f'(void){name}_new(site); return 95;'
+                         if soa else f'{name}_release(&reused, site); return 0;')
                 probe += f'''
 int main(void) {{
-    {result_type} first = {name}_allocate("probe", 1, 1);
+    ly_site site = {{"probe", 1, 1}};
+    {name} first = {name}_new(site);
     if (first == {empty}) return 91;
     {first_index_check}
-    {result_type} saved = first;
-    {name}_release(&first, "probe", 1, 1);
+    {name} saved = first;
+    {name}_release(&first, site);
     if (first != {empty}) return 92;
     {exhaust}
-    {result_type} reused = {name}_allocate("probe", 1, 1);
+    {name} reused = {name}_new(site);
     if (reused != saved) return 93;
     {fresh}
 }}

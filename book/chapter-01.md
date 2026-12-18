@@ -52,7 +52,7 @@ So we begin with bytes, give them one unambiguous source encoding, and refuse to
 
 Build the first executable part of the Lyric compiler: a source reader that strictly decodes UTF-8, rejects forbidden literal characters, and reports precise locations. Its inspection mode exposes what the real reader sees. It does not recognize tokens, check identifiers, parse programs, or generate C.
 
-Use C# 14 and .NET 10 for this edition. Establish the Common/functional-module architecture immediately, with a compilation that owns source files through complete two-way relationships. Build against the public grader contract and pass all 82 retained Chapter 1 cases. The exact command-line and output requirements have one authoritative home in [the grader contract](../graders/README.md).
+Use Lyric, compiled by the existing bootstrap compiler. The implementation may use bootstrap facilities that the candidate does not yet implement. Establish the Common/functional-module architecture immediately, with a compilation that owns source files through complete two-way relationships. Build against the public grader contract and pass all 82 retained Chapter 1 cases. The exact command-line and output requirements have one authoritative home in [the grader contract](../graders/README.md).
 
 ## Start with bytes, not guesses
 
@@ -68,7 +68,7 @@ Three quantities must remain distinct:
 
 Our diagnostic columns count scalars. For example, `é` encoded as U+00E9 occupies two bytes but advances one column; `😀` occupies four bytes and also advances one column. A tab advances one column, regardless of how a terminal displays it. Byte offsets start at zero; lines and columns start at one.
 
-C#'s `char` is a UTF-16 code unit, not a general Unicode scalar. Use a strict scalar decoder such as `Rune.DecodeFromUtf8`, and examine its status. Do not accept the replacement rune it may supply on a failed decode. Both incomplete and invalid sequences are errors when scanning a complete source file.
+Decode Unicode scalar values from the bytes, not code units from a host string. Check the sequence length, continuation bytes, shortest encoding, and scalar range. Both incomplete and invalid sequences are errors when scanning a complete source file; do not replace them with a replacement scalar and continue.
 
 ### Non-canonical UTF-8 is not non-NFC text
 
@@ -82,7 +82,7 @@ Do not invent the eventual AST or a universal compiler-pass framework. This chap
 
 A **Compilation** owns the source files loaded for its work. Each **SourceFile** retains a reference to that compilation, its supplied path, its original byte buffer, and its logical destruction state. The compilation retains its source collection and its own destruction state. A **Diagnostic** is value-like: an error code, message, byte offset, line, and column. It need not retain a source object or track holders. The driver already knows which source it is reporting on.
 
-Place shared type declarations, persistent fields, and callable signatures in **Common**. Supply matching partial bodies in functional directories. Compile all parts into one assembly. Useful responsibility boundaries are:
+Place shared type declarations, persistent fields, and callable signatures in **Common**. Supply their implementations in functional modules using the bootstrap’s existing declaration/body facilities. This preserves the dependency discipline without prescribing C# partial types or an assembly layout. Useful responsibility boundaries are:
 
 - **Model:** construction, attachment, removal, and logical destruction.
 - **Source:** decoding, source-wide character classification, position tracking, and inspection events.
@@ -92,13 +92,13 @@ Functional implementations use Common's declared vocabulary, not another module'
 
 ### Make ownership true at both ends
 
-A source constructor takes its strong owning compilation and establishes the relationship through that parent's add operation. Prepare the source's fields before registering it. The add operation refuses a destroyed parent, destroyed source, or existing membership before changing either end. Add to the collection before setting the backlink: a failed collection allocation must not leave a backlink to a membership that never existed.
+A source constructor takes its strong owning compilation and establishes the relationship through that parent's add operation. Prepare the source's fields before registering it. For live objects, the add operation refuses an existing membership before changing either end. Destroyed objects are not valid inputs: do not inspect a destroyed handle to check its state. Allocation failure follows the bootstrap’s allocation-integrity policy, not a new recoverable attachment protocol.
 
 Removal validates the relationship, removes the collection entry, and clears the source's parent reference before returning. It does not destroy the source. A wrong-parent or duplicate attachment attempt must not quietly reparent an object or leave half a relationship.
 
-Destroying a source calls its parent's remove operation, if attached, and marks its logical lifetime ended. Destroying the compilation closes further attachment and repeatedly destroys a remaining source. Do not pre-remove each source: its destruction owns the complete detach. Make repeated destruction harmless, and refuse scanning a destroyed source.
+Destroying a source ends its lifetime and removes its parent membership through the relationship operation. Destroying the compilation destroys its owned sources. Use the bootstrap’s generated relationship and field cleanup; a user final hook must not duplicate it. Do not pre-remove owned sources or inspect a source after destruction. Unlike a logically destroyed C# object still allocated by the GC, a destroyed Lyric object cannot be scanned, reattached, or destroyed again.
 
-The driver encloses its work in cleanup that destroys the compilation on success and ordinary errors. .NET garbage collection eventually reclaims memory, but it does not maintain these logical relationships for us. The source buffer is owned by the source and is not mutated after loading; short-lived local references used to transfer or scan it are not additional persistent model relationships.
+The driver destroys the compilation on success and ordinary errors, after reporting diagnostics that need its sources. The source buffer is owned by the source and is not mutated after loading; short-lived local references used to transfer or scan it are not additional persistent model relationships. Chapter 8 teaches the object lifetime that the bootstrap already supplies, and Chapter 13 teaches the relationship cleanup.
 
 ## Scan in source order
 
@@ -150,45 +150,73 @@ The walkthrough found a small distinction between machine correctness and human 
 
 ## Exercises
 
-Implement this chapter in your assigned solution workspace. Use only this teaching, the language specification, readable graders/Unicode fixtures, and your own work. Do not inspect the reference compiler, its table generator, or private authoring notes. You own implementation changes; report suspected grader defects to the orchestrator rather than editing expected results.
+The 82 retained behavioral cases are unchanged. The public grader accepts the
+compiler command after `--`. The fresh implementation lives beside the book in
+`edition-2/src`; use the original C# reference where helpful, but reuse no retired
+candidate code. Cadence implements and reviews with Bill. Consequential uncertainty
+or bootstrap changes require discussion, not weakened expected results.
 
 ### 1. Build the source reader and command-line interface
 
-Create a C# 14/.NET 10 executable with the architecture, relationships, scanner behavior, and diagnostics described above. A convenient layout is `compiler/` with a single project and Common, Model, Source, and Driver directories. The exact internal type names are not graded output, but the ownership and module rules are requirements.
+Create a Lyric executable with the architecture, relationships, scanner behavior, and diagnostics described above. Common declares the vocabulary; Source, Output, and Driver implement their responsibilities using directory modules, quoted imports and matching package names. The exact internal type names are not graded output, but the ownership and module rules are requirements.
 
 Support `--unicode-version` and `--inspect-source FILE` exactly as specified in the grader contract. Use actual decoding and property classification, not fixture-specific answers. Do not add tokenization, an AST, code generation, or a general testing framework to this chapter.
 
 ### 2. Run the retained graders
 
-Prerequisites are a .NET 10 SDK supporting C# 14, Python 3.10 or newer, the public graders, and their adjacent `unicode/` data directory. The demonstrated environment is SDK 10.0.403 on macOS ARM64. The bootstrap requires no NuGet packages. Use an offline NuGet configuration with cleared package sources; an SDK-only build does not need a network feed.
+#### Fresh local implementation
 
-From your solution workspace, with the project at `compiler/Lyric.csproj`:
-
-```sh
-dotnet build compiler/Lyric.csproj --nologo --tl:off
-python3 "$GRADERS/ch01/grade.py" -- dotnet compiler/bin/Debug/net10.0/Lyric.dll
-```
-
-Set `GRADERS` to the absolute path of the supplied read-only graders directory before running the command. Replace `dotnet` with the installed host's absolute path if necessary. If your project/output path differs, supply the actual executable command after `--`; the grader appends operation arguments. The public grader README documents the complete invocation boundary.
-
-Repeat for Release:
+From the repository root, select the approved existing bootstrap and runtime
+recorded in `edition-2/docs/ch01-implementation-review.md`:
 
 ```sh
-dotnet build compiler/Lyric.csproj -c Release --nologo --tl:off
-python3 "$GRADERS/ch01/grade.py" -- dotnet compiler/bin/Release/net10.0/Lyric.dll
+export LYRIC_BOOTSTRAP=/absolute/path/to/approved/Lyric.dll
+export DOTNET=/absolute/path/to/dotnet
+OPT=0 sh edition-2/build.sh
+OPT=2 sh edition-2/build.sh
+python3 edition-2/graders/ch01/grade.py -- ./edition-2/build/O0/lyric
+python3 edition-2/graders/ch01/grade.py -- ./edition-2/build/O2/lyric
+python3 edition-2/graders/ch01/check_comparisons.py
 ```
 
-Both builds and both grader runs are required. Each grader run must exit zero and report **82 passed; 0 failed**. All Chapter 1 cases are retained; there are no chapter-only tests. Chapter 0 has no executable grader to replay. Future chapters must continue passing these cases through the real inspection mode.
+The script never rebuilds the bootstrap. It links the matching standard-library
+native file implementation using its generated header. O0 and O2 are native
+optimization settings; language safety remains enabled in both. Generated files
+stay under ignored `edition-2/build`. Both builds pass all 82 cases and the grader
+comparison self-check passes. Human walkthrough execution is not claimed.
 
-The cases cover accepted output, locations, line endings, malformed encodings, forbidden-property boundaries, source contexts, first-error ordering, and invocation errors. Expected rejection means the correct diagnostic and exit status, not a crash or arbitrary failure. These are representative regression checks, not exhaustive enumeration of every UTF-8 byte sequence.
+Both builds and both grader runs are required. Each grader must exit zero and
+report **82 passed; 0 failed**. All Chapter 1 cases are retained; no cases are
+chapter-only. Chapter 0 has no executable grader. Future chapters must keep passing
+these cases through the real inspection mode. Coverage includes output, locations,
+line endings, malformed encodings, forbidden-property boundaries, first-error
+ordering and invocation errors. Rejections require the intended diagnostic and
+status, not crashes or arbitrary failures. These are representative regressions,
+not exhaustive enumeration of every UTF-8 byte sequence.
+
+Common declares shared vocabulary; Source implements construction, loading and
+scanning; Output handles formatting; Driver orchestrates them. A pass-through Model
+module is unnecessary. In this chapter native code handles OS boundaries, not UTF-8 or JSON. Later chapters can also adapt existing libc services, such as width-specific decimal conversion. Keep language policy and compiler algorithms in Lyric.
+
+The loader reads 64-KiB chunks and pushes their bytes into source-owned storage.
+Bill accepted this bounded extra copying/append cost compared with File.ReadAllBytes.
+Generated-C inspection found descriptor borrowing in scanning/output and geometric
+array growth, not whole-array copies per byte read. Speed parity is unmeasured.
+Use immutable formatting fragments and a reused record buffer to avoid allocating
+fresh fragments per scalar. Keep source policy distinct from Unicode whitespace:
+ordinary spaces are allowed; BOM is forbidden even at byte zero. Follow the exact
+public schema and diagnostics rather than remembered examples. Failed attempts and
+corrections are recorded in `docs/ch01-implementation-review.md`.
 
 ### 3. Check the model, not just its output
 
-Read your Common declarations and trace construction, refused attachment, removal, source destruction, and compilation destruction. Verify that both relationship ends agree, refused operations leave them unchanged, destroyed objects cannot be reattached, and repeated destruction is harmless. Explain why partial constructors and methods compile into the same objects rather than runtime wrappers.
+Read your Common declarations and trace construction, refused attachment, removal, source destruction, and compilation destruction. Verify that both relationship ends agree and refused operations on live objects leave them unchanged. After destroying a source, inspect removal through the surviving compilation, not the dead source. Explain how the shared declarations and functional implementations describe the same objects without runtime wrappers.
 
 You may write extra tests for your own confidence. They do not replace the graders or automatically carry forward across executions. Report actual checks and any assistance accurately. Passing CLI tests alone does not establish structural compliance.
 
 ## Take it for a Spin
+
+The commands below are the first edition’s C# walkthrough. Preserve its input examples and expected observations when supplying the Lyric candidate’s invocation at chapter entry; no replacement launcher is specified here.
 
 From the repository root, run:
 

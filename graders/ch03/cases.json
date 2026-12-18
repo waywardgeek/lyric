@@ -286,7 +286,7 @@
   },
   {
     "id": "types",
-    "source": "type All = ref gen [(A, B,)]? | fn() -> Result<unit>\ntype Tuple = (A, B)\ntype Group = (A)\ntype Array = [A | B]\ntype Qualified = a.b.Box<Outer<Inner<T>>>\ntype Optional = T?",
+    "source": "type All = gen [(A, B,)]? | fn() -> Result<unit>\ntype Tuple = (A, B)\ntype Group = (A)\ntype Array = [A | B]\ntype Qualified = a.b.Box<Outer<Inner<T>>>\ntype Optional = T?",
     "accept": true,
     "expression": false
   },
@@ -442,7 +442,7 @@
   },
   {
     "id": "ref-prefix",
-    "source": "ref a[0] + b",
+    "source": "read(ref a[0]) + b",
     "accept": true,
     "expression": true
   },
@@ -844,7 +844,7 @@
   },
   {
     "id": "struct-reference-method",
-    "source": "struct Point { x: i32\nfunc translate(self: ref Point, dx: i32) { self.x = self.x + dx } }",
+    "source": "struct Point { x: i32\nfunc translate(self, dx: i32) { self.x = self.x + dx } }",
     "accept": true
   },
   {
@@ -916,5 +916,10 @@
     "id": "retired-abstract-relation",
     "accept": false,
     "source": "interface I { relation Single P:a C:b }"
+  },
+  {
+    "id": "create-only-class",
+    "source": "create_only class Ticket {}",
+    "accept": true
   }
 ]

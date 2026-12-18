@@ -12,7 +12,7 @@ the chapters that introduced them.
   detaches it without retiring the pointee. This is compiler-model invalidation,
   never runtime destruction of the memory addressed by a foreign pointer.
 
-Source checks: `compiler/Common/SemanticTypes.cs`,
+Edition 1 source map (historical): `compiler/Common/SemanticTypes.cs`,
 `compiler/Semantics/NativePointerTypes.cs`, and canonical construction/retirement
 in `compiler/Semantics/CanonicalTypes.cs`.
 
@@ -35,7 +35,7 @@ in `compiler/Semantics/CanonicalTypes.cs`.
   clears the saved pointer before reading again; copying must occur before
   advancement or close. The adapter does not separately free this pointer.
 
-Source checks: `examples/ch20/files/files.ly` and its `adapter.c`, plus
+Edition 1 source map (historical): `examples/ch20/files/files.ly` and its `adapter.c`, plus
 `examples/ch20/directories/directories.ly` and its `adapter.c`. External OS/libc
 objects do not receive fabricated model back-pointers. The wrappers enforce the
 ownership obligations; these are not new compiler graph relationships.
@@ -51,11 +51,12 @@ ownership obligations; these are not new compiler graph relationships.
 - `entry-name`: `DirectoryEntry.name` stores an independent byte-array value,
   copied before the native stream advances. It is not the borrowed native name.
 
-Source checks: the Lyric declarations and result construction in the same file
+Edition 1 source map (historical): the Lyric declarations and result construction in the same file
 and directory wrappers. Counts, error categories, and boolean classifications
 are scalar facts, not relationship-bearing objects. Value-like results require
 no holder back-pointers. No actual class inheritance is introduced here.
 
-All three rendered figures were inspected as images. Final chapter page-scale
-layout inspection remains pending; image inspection alone does not establish
-print-page legibility.
+The Edition 1 record reports image inspection of all three rendered figures.
+This is historical evidence, not a fresh Edition 2 rendering review. Final
+chapter page-scale layout inspection remains pending; image inspection alone
+does not establish print-page legibility.

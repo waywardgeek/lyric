@@ -12,58 +12,57 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 CASES = [
-    ('generator-mutable-aggregate-capture', '''func change(values: ref [u32]) -> gen u32 {
+    ('generator-mutable-aggregate-capture', '''func change(var values: [u32]) -> gen u32 {
     values[0] = 7u32
     yield values[0]
     values[0] = 9u32
 }
 func main() {
     let values = [1u32, 2u32]
-    for number in change(ref values) {
+    for number in change(values) {
         if number == 7u32 { print("Y") }
         values[1] = 8u32
     }
     if values[0] == 9u32 && values[1] == 8u32 { print("A") }
 }
 ''', b'YA'),
-    ('generator-readonly-aggregate-capture', '''func inspect(values: const ref [u32]) -> gen u32 {
+    ('generator-readonly-aggregate-capture', '''func inspect(const values: [u32]) -> gen u32 {
     yield values[0]
     if values[0] == 8u32 { print("P") }
 }
 func main() {
     let values = [3u32]
-    for number in inspect(ref values) {
+    for number in inspect(values) {
         if number == 3u32 { print("Y") }
         values[0] = 8u32
     }
     if values[0] == 8u32 { print("A") }
 }
 ''', b'YPA'),
-    ('generator-borrow-break-leaves-owner', '''func inspect(values: ref [u32]) -> gen u32 {
+    ('generator-borrow-break-leaves-owner', '''func inspect(var values: [u32]) -> gen u32 {
     yield values[0]
     print("BAD")
 }
-func inspect_first(values: ref [u32]) {
-    for number in inspect(ref values) {
+func inspect_first(var values: [u32]) {
+    for number in inspect(values) {
         if number == 4u32 { print("Y") }
         return
     }
 }
 func main() {
     let values = [4u32]
-    inspect_first(ref values)
+    inspect_first(values)
     values.push(5u32)
     if len(values) == 2u64 && values[0] == 4u32 { print("A") }
 }
 ''', b'YA'),
 ]
-# Keep explicit acquisitions above as compatibility controls. These variants
-# exercise the same producer/consumer behavior with the new default mode.
+# Compare explicit slot and read-only parameters with ordinary borrowing.
+# Neither changes the spelling of a call.
 for name, source, expected in list(CASES):
     CASES.append((
         name + "-default",
-        source.replace("values: ref [u32]", "values: [u32]")
-              .replace("(ref values)", "(values)"),
+        source.replace("var values:", "values:").replace("const values:", "values:"),
         expected,
     ))
 

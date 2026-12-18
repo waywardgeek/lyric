@@ -5,7 +5,39 @@ directory outside the candidate and read-only to the builder. No grader obtains
 compiler or library implementation from the reference checkout. The candidate
 must carry its own compiler-adjacent standard library.
 
-## Requirements and invocation
+## Edition 2 — Chapter 24
+
+Run from `edition-2` for each native build. Set `COMPILER` to its absolute
+executable path. The three two-word drivers use `/usr/bin/env` as a launcher;
+the other graders take the executable directly. Supply the parent grammar but
+use this candidate's lexer. Use the existing offline Node/Peggy installation.
+
+```sh
+set -eu
+: "${COMPILER:?Set COMPILER to the absolute native executable}"
+export LYRIC_CANDIDATE_ROOT="$(cd .. && pwd)" NODE_PATH="$PWD/../tools/peg/node_modules"
+LYRIC_LEXER_COMMAND=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$COMPILER")
+export LYRIC_LEXER_COMMAND
+python3 graders/ch03/recognition.py --fixtures graders/ch23/syntax.json -- "$COMPILER"
+node tools/peg/test.mjs graders/ch23/syntax.json
+for test in scalar_rejections module_constants; do
+    python3 "graders/ch23/$test.py" /usr/bin/env "$COMPILER"
+done
+for flags in '' '--debug' '--soa' '--soa --debug'; do
+    # Split only these fixed flag lists.
+    python3 graders/ch23/module_execution.py /usr/bin/env "$COMPILER" $flags
+    for test in scalar_constants aggregate_constants float_bits static_storage; do
+        python3 "graders/ch23/$test.py" $flags "$COMPILER"
+    done
+done
+```
+
+The marker recognition case uses an external signature. Ordinary read-only
+parameters use `const`; writable slot requests use `var` with unmarked calls.
+Scalar bindings save values. The imported view and allocation observer borrow
+aggregate storage; the owner control uses explicit `copy`.
+
+## Historical Edition 1 requirements and invocation
 
 Run from the public book/grader checkout root. Set `CANDIDATE_ROOT` to the
 absolute implementation root and `DOTNET` to an existing .NET 10 SDK executable.

@@ -1,18 +1,16 @@
-# Chapter 21 — real floating-point execution
+# Chapter 22 — real floating-point execution
 
-Run from the candidate repository root with Python 3, an installed .NET 10/C# 14 SDK,
-and the supported C11 compiler. No grader installs tools or downloads inputs.
-The implementation is C# with generated C; the independent graders are Python.
+Run from the Edition 2 root with Python 3 and the supported C11 compiler. No grader installs tools or downloads inputs.
 
 ```sh
-DOTNET=${DOTNET:-dotnet}
-python3 graders/ch21/floats.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch21/floats.py --soa --debug "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch21/target.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+compiler="$PWD/build/O0/lyric"
+python3 graders/ch21/floats.py "$compiler"
+python3 graders/ch21/floats.py --soa --debug "$compiler"
+python3 graders/ch21/target.py "$compiler"
 ```
 
-Build first. [Chapter 21](../../book/chapter-21.md) publishes the required
-Debug/Release four-layout matrix, cumulative obligations, prerequisites, and
+Build first. [Chapter 22](../../book/chapter-22.md) publishes the required
+O0/O2 four-layout matrix, cumulative obligations, prerequisites, and
 walkthrough. These sample commands do not replace that matrix. Supply the candidate
 compiler explicitly. Graders may reside in a separate read-only checkout;
 `floats.py` imports the public Chapter 5 runner from that public grader tree.
@@ -63,13 +61,13 @@ These are focused conformance/regression cases, not an exhaustive IEEE-754 proof
 Target checks establish host behavior and advertised forbidden-flag rejection, not
 all targets or every unsafe flag combination. Foreign code must preserve the supported
 floating environment. The specification allows contraction. No cross-target bitwise
-identity, float formatting, math library API, foreign float-pointer ABI, or decimal
+identity, float formatting, math library API, or decimal
 parser API is introduced by these tests. Human walkthrough acceptance is separate.
 
 ## Unsafe conversion checks
 
 Run `python3 graders/ch21/unsafe.py COMPILER [ARG ...]` from the repository
-root, once per Debug/Release compiler. It exercises all four runtime layouts
+root, once per O0/O2 compiler. It exercises all four runtime layouts
 internally. `CC` selects the native compiler; each process has a 30-second timeout.
 Valid conversions run at C `-O0` and `-O2`, requiring exit 0, exactly
 `valid unsafe conversions\n` on stdout, and empty stderr. Cases check fractional
@@ -90,7 +88,7 @@ These checks do not establish behavior for undefined unsafe inputs.
 Run the independent native-boundary check from the repository root:
 
 ```sh
-python3 graders/ch21/foreign_float.py /path/to/dotnet compiler/bin/Release/net10.0/Lyric.dll
+python3 graders/ch21/foreign_float.py "$PWD/build/O2/lyric"
 ```
 
 The supplied compiler must implement `--emit-c` and `--emit-c-header`; `cc` is
@@ -105,7 +103,3 @@ counted-result cleanup. C size/precision assertions describe the supported local
 binary32/binary64 environment. This is not a cross-platform ABI or general
 lifetime proof. Existing pointer-admission and borrowed-buffer lease regressions
 remain applicable; this check does not introduce a new buffer-conversion API.
-
-For Edition 2, use `edition-2/graders/ch21/foreign_float.py` with the accepted
-candidate command at chapter entry. The bootstrap recipe is not a claim that
-candidate invocation migration or reconstruction has occurred.

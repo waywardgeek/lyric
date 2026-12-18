@@ -42,5 +42,20 @@ for name, body, method, guard in [
                      'LYR010: assertion failed', [method, 'main']))
 
 if __name__ == '__main__':
-    sys.exit(execution.main(cases=[], overflows=[], rejections=[],
-                            runtime_failures=FAILURES))
+    from multi_class import counted_links
+
+    # The participant methods precede both class declarations. Neither the
+    # guard nor any byte before it changes when counting the endpoints.
+    failures = []
+    refusals = []
+    for name, source, location, message, frames in FAILURES:
+        source = source.replace('impl ', 'relation ')
+        refusals.append((name + '-unmanaged-rejected', source, 'LYC304'))
+        failures.append((name, counted_links(source), location, message, frames))
+    # Chapter 5 checks exact runtime frames but only single-line compile
+    # errors. Use the same multiline semantic comparison as multi_class.
+    from tuples import main as check_semantics
+    invalid = check_semantics([], refusals, 'unmanaged-list')
+    runtime = execution.main(cases=[], overflows=[], rejections=[],
+                             runtime_failures=failures)
+    sys.exit(invalid or runtime)

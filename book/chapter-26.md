@@ -1,358 +1,214 @@
-# Chapter 26 — Making the Semantic Checker Navigable
-
-> **Accepted: expanded chapter text and human walkthrough.**
-> The initial checker extraction and its reviews are complete. The expanded
-> validator, lowering, and emitter work has also passed its final regression
-> campaigns. Earlier reviews cover only the initial checker slice. No language
-> behavior change, additional review, or reconstruction trial is claimed.
+# Chapter 26 — Transferring Local Ownership
 
 ## Introduction
 
-The preceding chapters strengthened ownership checking, but each change required
-finding the same boundaries inside a very large semantic-checking method. Type
-checking, body traversal, lifetime graph construction, and fixed-point solving
-were interleaved. The lifetime graph used integer operation codes, and its old
-legend did not include the newly added source-availability operations.
+This chapter checks the integration of local ownership transfer already taught
+with aggregate returns and global replacement. Historically, the explicit-copy
+repair left a costly boundary: returning a named array required `copy`, even when
+the function was finished with it. Edition 2 teaches eligible local-owner transfer
+at its construction points; do not recreate that temporary restriction.
 
-This chapter changes that organization without changing Lyric. It is a maintenance
-increment over Chapter 25, not a new ownership policy. The existing canonical
-symbols, checked facts, diagnostics, evaluation order, and runtime operations remain
-authoritative. We are making their implementation easier to locate and explain.
+Unlike a return, assignment into a whole global variable lets execution continue.
+Chapter 19 therefore introduces source availability across branches and loop
+backedges alongside global transfer. Audit that analysis together with alias
+expiry, ownership selection, and cleanup here.
 
-The following map shows execution phases, not classes or ownership relationships:
-
-```text
-Compilation.Check
-  declaration admission, types, permissions, and body checking
-  CheckLifetimeEffects
-    converge interprocedural summaries
-      CheckBorrows for each function
-        construct its control-flow lifetime graph
-        SolveGraph over that graph
-    check transitive restrictions
-    validate functions against the converged summaries
-  publish success, or use the existing semantic-failure path
-```
-
-No new persistent model relationship is introduced. SemanticAnalysis still owns
-the semantic model. The phase methods operate on it; graph tables and solver state
-are temporary analysis data, not additional owners of symbols or syntax.
+In Edition 1, the implementation, published focused matrix, and retained checks
+passed; the single code and text reviews completed, and Bill accepted the chapter
+and walkthrough. No Chapter 26 reconstruction trial was claimed. Those receipts
+do not verify an Edition 2 implementation or human walkthrough.
 
 ## TL;DR
 
-- Name lifetime operations according to their actual state transitions, including
-  all their producers and consumers. Do not rename numbers by guessing from one
-  call site.
-- Extract a phase only after establishing its real inputs and captured state.
-  The per-function lifetime checker needs the existing analysis and shared summary
-  tables, not a copied checking context.
-- Separate interprocedural convergence from ordinary body checking. Keep the same
-  summary objects, iteration order, and diagnostic ordering.
-- Put graph solving behind a local function boundary. A local boundary is useful
-  when the algorithm legitimately shares many graph tables with construction.
-  A large parameter bag would hide, rather than remove, those dependencies.
-- Preserve behavior with small checked transformations and independent retained
-  tests. Review structure separately: correct output does not prove that the code
-  is easier to understand.
+- At an owning return or whole-global replacement, an exact-type, whole named
+  local aggregate owner transfers implicitly. Parentheses do not change this.
+- Fresh expressions already supply owned values. `copy value` supplies an
+  independent aggregate value and preserves the source.
+- Borrowed parameters, local aliases, fields, indexed elements, and globals are
+  not eligible sources for implicit consumption. Use explicit copy where legal.
+- Transfer consumes the source unconditionally. A later use is an error, never a
+  request to silently change the earlier transfer into a copy.
+- Whole-local assignment can initialize the consumed name again. Reading,
+  borrowing, indexing, or modifying an element cannot do so. Every reaching path
+  must initialize it before use, including paths through loop backedges.
+- Old aliases do not retarget to the destination or revive after reinitialization.
+- Existing cleanup and contained-reference safety rules still apply.
 
-## 1. Map responsibilities before moving code
+There is no new runtime owner type, shared aggregate backing, reference count for
+array identity, or `move` keyword. Audit which existing storage
+operation the checked source selects.
 
-Begin with the entry operation and classify its local functions. Which inspect
-only their arguments? Which depend on initialization or branch state? Which own
-an entire later phase? Do not treat every local function as an extraction target.
+## Owners, aliases, and owning boundaries
 
-In this implementation, the large body-checking routines remain coupled to the
-current scope, expected types, and initialization state. Moving them behind an
-object containing all that state would merely relocate the complexity. They stay
-with body checking.
+A fresh array, struct, or tuple local owns its aggregate storage. A default binding
+to existing aggregate storage is instead a fixed-target alias, as the earlier
+aggregate construction teaches and Chapter 25 audits. Scalar and object-handle value behavior is unchanged.
 
-The per-function lifetime operation was different. Its outer capture was the
-SemanticAnalysis object, and five supporting operations could work entirely from
-their explicit arguments. That gives a meaningful extraction boundary: pass the
-analysis explicitly and move the independent helpers without changing their
-algorithms. A compiler-backed symbol inspection established these dependencies;
-text searches alone also matched ordinary statements and were not adequate proof.
+```lyric
+var global_path: [u8]
 
-Use the existing hub-and-spoke organization. Common declares the partial operation
-contracts on Compilation; the Semantics implementations supply their bodies in
-the same assembly. There is no new service interface, callback bag, lookup registry,
-or second copy of analysis state.
+func publish() {
+    let path = [47u8, 116u8, 109u8, 112u8]
+    global_path = path
+    // path is consumed here. Reading or borrowing it is an error.
+}
+```
 
-The demonstrated source map is:
+The global receives ownership; the local's later cleanup must not free the same
+backing storage. Replacing an already populated global releases its old value in
+the normal way. Globals still have no implicit shutdown sweep.
 
-- `compiler/Common/CheckingOperations.cs`: shared partial operation declarations
-  and their contracts.
-- `compiler/Common/LifetimeOperation.cs`: value-like graph operation vocabulary.
-- `compiler/Semantics/Check.cs`: admission, type and body checking, and orchestration.
-- `compiler/Semantics/CheckingFacts.cs`: argument-based checking helpers.
-- `compiler/Semantics/LifetimeEffects.cs`: interprocedural summary convergence and
-  transitive restrictions.
-- `compiler/Semantics/LifetimeChecking.cs`: per-function graph construction and
-  its local solver.
+Use `global_path = copy path` when both values must remain available. That is an
+explicit cost decision, not a fallback chosen from later control flow.
 
-These paths explain this implementation; they are not acceptance requirements for
-an independently written equivalent design. Cohesion and explicit dependencies
-matter, not private helper names or a target number of lines per file.
+The eligibility rule is deliberately small. Strip grouping from the source and
+require a whole name resolving to a non-reference local, with the exact boundary
+type. A field inside an owning struct is not a whole local. Neither is an array
+element. A local alias remains borrowed even when its spelling looks like an
+ordinary variable. A global is not a consumable local owner.
 
-## 2. Give graph transitions meaningful names
+Preserve normal type admission before selecting transfer. A conversion that wraps
+an array into another value is not permission to treat the array's storage as the
+wrapper's storage. Preserve the stronger prohibition on borrowed-reference
+results before reporting an explicit-copy requirement.
 
-The lifetime graph is not runtime IR. Its operations describe what analysis must
-remember or reject along possible control-flow paths. Preserve existing payloads
-and successor edges while replacing the operation tag with a named enum.
+## Carry one checked decision into later phases
 
-Audit every producer, helper parameter, comparison, and handler. Keep explicit
-numeric values during this mechanical change so the old and new representations
-can be compared. Those values are internal bookkeeping, not a public ABI.
+The C# checker records `SemanticFact.TransfersOwnership` on the outer
+operand. Edition 2 uses the ownership fact already on the bound symbol.
+After type checking, `semantic_transferable` in `src/semantics/bodies.ly`
+asks whether a name's symbol `owns_aggregate`. For other expressions it
+asks `semantic_fresh_aggregate`. A grouped name must identify the same
+holder. A borrowed alias has a name too, but not the ownership bit.
+Reject other existing storage with the explicit-copy diagnostic.
 
-Several distinctions deserve names rather than a generic cleanup operation:
+Qualification does not change a global's identity. `state.saved` must resolve to
+the same canonical global symbol used by the ordinary assignment logic. Do not
+invent a second qualified-global transfer path.
 
-- `ReleaseHolder` applies release effects and clears occupancy. `MoveHolder`
-  clears occupancy without releasing the transferred contents.
-- `PartiallyReleaseHolder` does not clear possible occupancy: some contents can
-  remain live.
-- `EndLocalStorage` invalidates aliases to local storage independently of whether
-  the local owns counted contents.
-- `RequireAvailableSource`, `ConsumeSource`, and `ResetSource` track whether the
-  whole local owner may be used after transfer and reinitialization.
-- Contained-reference operations attach, load, select, and store referent slots.
-  They must preserve the actual target and invalidation history, not merely the
-  wrapper's identity.
+## Audit continuing execution against Chapter 19
 
-Source availability, alias validity, and holder occupancy remain separate facts.
-Resetting a consumed variable does not revive an old alias. Moving its holder does
-not run the finalizer that releasing the holder would run. Naming the operations
-makes these differences visible without changing their implementation.
+The [global transfer lesson](chapter-19.md#transfer-into-global-storage-without-reviving-old-aliases)
+already established availability at joins and loop backedges. Preserve that
+analysis as you review returns. A cleanup holder, a readable source and a
+valid previously selected address answer three different questions. A move
+empties the holder without running the transferred value's finalizers. A new
+whole store restores the source, not an expired descriptor alias. An interior
+row follows the moved backing and can expire when the new owner replaces it.
+Retain the relocated checks in `graders/ch18` rather than creating another
+transfer suite here.
 
-A mechanical replacement still needs checking. One attempted substitution matched
-an operation-number prefix and produced malformed names for larger codes. A
-reversible textual transformation alone did not catch that error. Validate the
-resulting enum members, compile, and compare normalized executable code before
-relying on behavioral tests.
+## Select the owner before emitting the existing transfer
 
-## 3. Extract the per-function analysis without copying its state
+The old lowering path read a named aggregate as an owned value, recursively
+copying it, and then moved that copy into the return result. Seeing an IR move was
+therefore not evidence of copy elimination.
 
-The lifetime operation receives the current SemanticAnalysis, function symbol,
-checked body, and interprocedural summary tables. The summary tables remain the
-same mutable objects across calls. Replacing them with copies would change
-convergence even if each individual function appeared to work.
+In `src/ir/lowering.ly`, `ir_return_value` wraps and protects the result,
+then moves owned contents **before** `ir_cleanup` and `ir_end`. A field
+default supplied by address instead needs a staged copy. At a global store,
+skip the usual staged address copy only for a `Local` whose symbol owns the
+aggregate. Other address sources still need independent storage; even a
+self-assignment must secure the incoming contents before release. An explicit
+`copy` has already produced its own value. Plain inline values with no owned
+contents have no backing allocation to eliminate.
 
-Preserve its two uses: summary discovery and final validation. Discovery reports
-whether summaries grew; validation uses the converged information to diagnose
-unsafe paths. Keep optional checking hooks and the failure behavior intact rather
-than introducing a second checking pipeline.
+The existing transfer empties the source before later cleanup can release it
+again. `Store` transfers the incoming value before releasing the destination's
+old contents. Preserve that ordering and preserve old-value finalizer effects.
+Do not add a parallel move emitter or bypass ordinary typed cleanup.
 
-Move the capture-free helpers with their contracts. Match the actual partial
-Compilation declaration, including accessibility and modifiers, and include the
-framework imports needed by their bodies. Directory placement does not create a
-separate assembly or grant access to implementation-only sibling vocabulary.
+### A fresh address is not an empty destination
 
-There is a subtle C# consequence. A local helper that always throws can contribute
-to the compiler's local control-flow reasoning. After extracting that helper into
-an ordinary method, one caller no longer satisfied definite-assignment analysis.
-The correction was an explicit unreachable throw after the diagnostic call,
-matching an existing pattern. It did not invent a default semantic value or change
-the diagnostic. Do not silence such a failure with fabricated initialization.
+In `src/ir/effects.ly`, `ir_occupancy` must treat `Global` as potentially
+occupied even though it produces an address rather than a field place. A
+previous call may have left the last counted reference in that slot. Moving
+the incoming owner empties the source, not the old destination. Include the
+old value's possible release effects when checking the store: a finalizer can
+destroy an object whose handle the caller plans to use next. Missing this
+case made `global-replacement-cleanup` compile instead of reporting `LYC330`.
+Do not execute the invalid client.
 
-## 4. Separate graph construction from solving at the right scale
+## Keep unrelated storage contracts intact
 
-After graph construction records the normal-fallthrough FunctionExit, invoke the
-local SolveGraph operation. Explicit return paths already have their own exits.
-Move the solver's worklist and per-node arrays into that local operation, leaving
-the graph's authoritative tables in the enclosing per-function analysis.
+Native indexed aggregate reads remain detached values, not managed borrowing
+sources. Package qualification is not a runtime receiver. In particular,
+`ObserveArray` must establish an actual receiver fact before following the inline
+struct or tuple projection branch. A package-qualified global has no such receiver;
+let it reach canonical-symbol selection instead. The qualified-global regression
+exposed a null assumption here; fixing the guard preserved the language contract
+rather than changing the fixture's expected value.
 
-Why not extract another class or a many-argument method? The solver region reads
-35 surrounding values and uses nine helpers. Some helpers also publish ordered
-interprocedural obligations. A service bag would obscure these relationships and
-create a misleading independent component. The local function gives the phase a
-name and bounds its working state without pretending its graph is independent.
+## Verification and exercises
 
-Preserve the solver body, joins, iteration, and operation handling during this
-step. This is not an opportunity to change the fixed-point algorithm, optimize
-storage, or alter conservative rejection behavior. A newly discovered correctness
-problem requires its own agreed correction, not an undocumented refactoring fix.
+Audit admission, graph consumption/reset checks, alias expiry, and lowering
+as separate checked steps. Preserve the purpose of the original negative baseline:
+an obsolete explicit-copy refusal must not mask a missing use-after-transfer
+check. Test successful reinitialization as well as refusals so an implementation
+which rejects every loop cannot pass.
 
-## 5. Make interprocedural convergence an explicit phase
+Use the public commands and comparison contracts in
+[`graders/ch25/README.md`](../graders/ch25/README.md). These checks are retained:
+return and global behavior, source restrictions, consumption through branches and
+loops, finalizer hazards, and differential allocation. The allocation checks
+instrument real generated-C allocator calls at both optimization levels. They are
+not timing, process-memory, or universal leak-freedom measurements.
 
-After all function bodies and concrete layouts have been checked, call the
-interprocedural phase with the analysis and the function-to-body map. This phase
-creates the summary tables, repeatedly analyzes functions until those summaries
-stop growing, prepares transitive restrictions, and performs final validation.
+Cleanup hazards are compile-only. Require the intended located lifetime diagnostic;
+a parser failure, crash, unrelated rejection, or arbitrary nonzero exit is not a
+pass. Successful counted-leaf tests separately verify that transferring the source
+does not finalize its leaves early, while replacing the destination does release
+its former leaves.
 
-Keep the table identities and order unchanged. In particular, the absence of an
-established returning path is not an identity replacement: prematurely publishing
-an unchanged target could contaminate recursive or forward-call summaries.
-Contained-reference exit information includes invalidation causes and expiration,
-not only target paths. Initializer graphs use result positions rather than handles
-from a particular graph build.
-
-The phase remains inside the existing semantic failure boundary. Extracting it
-must not publish partial success, reorder diagnostics, or bypass rollback. Its
-only required outer inputs are the analysis and checked bodies; its finalizer and
-relationship preparation state stays inside the phase.
-
-Finish with a source-seam review. Move comments with the operations they explain.
-A block-reachability comment left above a void generator-loop checker was misleading
-even though every executable statement still worked; it belongs above the boolean
-block-checking operation. Remove unused imports only after checking actual uses.
-
-## Extend the responsibility map beyond checking
-
-Inspect large handwritten operations throughout the compiler, rather than treating
-line count as a limit or the checker as the only problem. Generated Unicode data
-is a different case: its size represents pinned language data, not tangled control
-flow. Preserve that data and its acceptance rules.
-
-### Separate structural validation from opcode contracts
-
-The IR already declares two independent operations in Common: `ValidateStructure`
-and `ValidateOperations`. The first validates membership, ownership, and control-flow
-shape; the second validates typed opcode contracts. Put the unchanged structural
-operation in `IR/StructuralValidation.cs`, leaving opcode validation in
-`IR/Validation.cs`. Both remain implementations of the same `IrProgram`; do not
-introduce a validator object, duplicate program state, or change validation order.
-Compare the moved body and remaining operation before testing both valid IR and
-intentionally invalid ownership cases.
-
-### Separate program assembly from function lowering
-
-`LowerIr` assembles the program and retains the failure handler responsible for
-cleaning up a partially built result. `LowerFunction` implements one function's
-storage selection, expression scheduling, and cleanup. Its temporary state belongs
-inside that invocation, not in a shared lowering context.
-
-Check the function's complete dependencies before extraction. Here the function
-body has no outer-state captures and needs only the stateless unsupported-diagnostic
-helper. Declare both operations in Common and implement them in
-`IR/FunctionLowering.cs`, retaining the original parameter list and execution order.
-The diagnostic operation is named `UnsupportedLowering` to distinguish its role.
-Do not move error recovery into individual expression helpers or release an owner
-at a different point merely to make extraction easier. Compare the bodies, then
-exercise IR validation, ownership, emitted C, and local ownership transfers.
-
-### Name discovery before emitting layouts
-
-An emitter's sections are not automatically independent modules. This emitter
-shares an output buffer, generated names, and layout inventories. Passing a bundle
-of those facts to new objects would hide rather than remove the dependencies.
-
-Within the existing emitter, separate `DiscoverAggregateLayouts` from
-`AggregateLayouts`. The discovery phase follows all required roots, including
-native signatures that may be unused by ordinary code. It assigns names and fills
-the same per-invocation inventories. Keep its visited sets local to that phase.
-The emission phase calls discovery first, then writes forward declarations and
-complete definitions in the previously established order.
-
-Discovery follows arrays and native pointers to find required types. Complete
-C definition ordering follows inline aggregate components instead: a pointer can
-refer to an incomplete declared type. Confusing those traversals can reject legal
-indirection or emit a field before its layout exists. Preserve traversal order
-exactly because it also determines generated names. Check both ordinary aggregate
-emission and native struct/header and pointer cases.
-
-### Leave coupled operations together when that is clearer
-
-A helper's immediate captures do not describe its full dependency chain. Type-hint
-lookup reaches type reading, which in turn reaches layout readiness and generic
-specialization. Moving the first helper alone does not create an independent phase.
-Similarly, parser operations share cursor and backtracking state, and native-name
-encoding is already cohesive with its naming operation. Do not extract these merely
-to shorten a file. Record the dependency-based decision, not a claim that their
-current organization can never improve.
-
-## Exercises and completion contract
-
-Start from the accepted Chapter 25 implementation and preserve its public behavior.
-Implement the responsibility boundaries above without changing language rules,
-diagnostics, ownership, or evaluation order. Keep Common declarations separate
-from implementations and retain one authoritative analysis state.
-
-For each extraction, record its actual inputs and captures, compare the moved body,
-build, and run focused lifetime/transfer checks. Inspect operation producers and
-consumers together. Review the final source map as a reader: can you find body
-checking, convergence, graph construction, and solving without reconstructing the
-whole checker?
-
-The required retained verification is:
-
-1. `make test` for Chapters 1–15 in Debug and Release.
-2. The complete shell matrix in [Chapter 25's grader contract](../graders/ch25/README.md),
-   including both compiler configurations, four runtime layouts, intended refusals,
-   and allocation observations at C O0/O2.
-3. The four suites in the [retained grader contract](../graders/fixit-copy/README.md):
-   `focused`, `later`, `layouts`, and `model-syntax`.
-
-Use those linked command blocks verbatim with your own absolute compiler, SDK,
-public-grader, and candidate paths. They document prerequisites and differing
-invocation interfaces. The retained runner takes a fresh results directory and
-writes individual command logs and exits; it does not build the compiler or hash
-inputs for you. Build before running it, freeze inputs during each campaign, and
-record source and compiler hashes before and after. A complete receipt containing
-failed checks is not a pass.
-
-All existing behavioral checks remain retained. No chapter-only exemption or
-source-layout gate is introduced here. Expected refusals must produce their
-specified diagnostics, not a crash or arbitrary nonzero exit. Source review,
-independent reconstruction, and human use are separate from these automated checks.
+Run retained earlier checks as well. Historically, Chapter 26 replaced exactly
+two Chapter 25 ownership-boundary expectations: returning a local owner and
+assigning a local owner into a global became successful cases. Edition 2 teaches
+those rules earlier; reconcile the copied fixtures at their chapter entry, retaining
+their purposes. Borrowed and projected source refusals remain. Do not broadly
+weaken the old grader to accommodate the migration.
 
 ## Take it for a Spin
 
-This walkthrough uses an already built Chapter 26 compiler with its adjacent
-standard library. It creates a disposable native program, runs it, and removes the
-workspace. It needs Python 3, the existing .NET SDK, and a working C compiler; it
-performs no network access or installation. Set DOTNET and COMPILER to your own
-absolute paths first. The program demonstrates unchanged default borrowing and
-explicit-copy independence, not a performance result.
+Use a built native compiler with its adjacent library, Bash and the local C
+compiler. Substitute the absolute executable path. The program clears its global.
 
-```sh
-set -eu
-: "${DOTNET:?Set DOTNET to the dotnet executable}"
-: "${COMPILER:?Set COMPILER to the built Lyric.dll}"
+```bash
+set -euo pipefail
+compiler=/absolute/path/to/lyric
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cat > "$work/main.ly" <<'LYRIC'
+var saved: [u8]
+
+func make_path() -> [u8] {
+    let path = [47u8, 116u8, 109u8, 112u8]
+    return path
+}
+
 func main() {
-    let owner = [10i32, 20i32]
-    let alias = owner
-    let independent = copy owner
-    alias[0] = 30i32
-    assert(owner[0] == 30i32)
-    assert(independent[0] == 10i32)
+    let path = make_path()
+    let snapshot = copy path
+    saved = path
+    // path is consumed. Only whole-local initialization may restore its use.
+    path = [9u8]
+    let current = path
+    current[0] = 8u8
+    assert(path[0] == 8u8)
+    assert(saved[0] == 47u8)
+    assert(snapshot[0] == 47u8)
+    saved[0] = 33u8
+    assert(snapshot[0] == 47u8)
+    saved = []
+    println("transfer, copy, and reinitialization passed")
 }
 LYRIC
-"$DOTNET" "$COMPILER" "$work/main.ly" -o "$work/program"
-"$work/program"
-printf 'Borrow and copy behavior preserved.\n'
+"$compiler" "$work/main.ly" -o "$work/demo"
+"$work/demo" > "$work/actual.txt"
+printf 'transfer, copy, and reinitialization passed\n' > "$work/expected.txt"
+cmp "$work/expected.txt" "$work/actual.txt"
+cat "$work/actual.txt"
 ```
 
-Expected output is exactly `Borrow and copy behavior preserved.` followed by a
-newline, with successful compilation and program exit. The native program itself
-is silent. A nonzero exit prevents the success message. Human walkthrough acceptance
-remains a separate decision.
-
-## Verification status
-
-The expanded implementation and construction teaching are complete. Final
-frozen-input campaigns passed: `make test` Chapters 1–15 in Debug and Release,
-the published Chapter 25 configuration/layout and allocation matrix, and all
-288 retained commands (23 focused, 114 later, 112 layouts, 39 model-syntax).
-All 227 frozen retained-campaign inputs, including both compiler DLLs, were
-unchanged. Focused extraction checks and final evidence paths are recorded in the
-[development record](notes/ch26-development.md).
-
-These regressions support behavior preservation; they are not an exhaustive
-equivalence proof. The reviews and executed practical walkthrough described below
-cover only the earlier checker slice, not the subsequent validator, lowering, and
-emitter work. No additional reviewers or student trial were authorized. Bill accepted the expanded chapter text and walkthrough, then explicitly
-authorized a local commit. This does not extend the scope of the earlier reviews.
-
-For that earlier slice, `make test` passed
-Chapters 1–15 in Debug and Release. The Chapter 25 matrix passed with unchanged
-source inputs, followed by all 288 retained commands (23 focused, 114 later,
-112 layouts, and 39 model/syntax) with unchanged source and compiler DLL hashes.
-The corrected practical walkthrough passed with exact output and empty stderr.
-One independent code review and one text review are complete. Neither found a
-required implementation or construction-teaching correction; the text review's
-stale review-status wording has been corrected here. No independent student
-reconstruction or human acceptance is claimed. Earlier construction chapters
-remain historical; this maintenance explanation must be incorporated at their
-relevant construction points before a future whole-book reconstruction.
+The exact one-line comparison and assertions must succeed. This walkthrough is
+separate from the graders and from human acceptance. It demonstrates behavior,
+not allocation counts or speed.

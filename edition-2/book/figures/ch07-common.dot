@@ -1,9 +1,0 @@
-digraph Common {
-  graph [rankdir=TB, bgcolor="white", pad=0.15, nodesep=0.4, ranksep=0.5];
-  node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=17, fillcolor="#edf4fb"];
-  edge [fontname="Helvetica", fontsize=13, arrowsize=1.05];
-  CanonicalTypes [label="CanonicalTypes\npermanent process table"];
-  SemanticType [label="SemanticType\npermanent canonical identity\nkind + cached hash"];
-  CanonicalTypes -> SemanticType [style=dashed, label="HashIndex refs\ncomplete TypeKey lookup", tooltip="Permanent identities; lookup before construction; no analysis teardown"];
-  SemanticType -> SemanticType [style=dashed, label="arrays / element\nLinkedList refs", tooltip="Maintained element navigation; no reclamation cascade"];
-}

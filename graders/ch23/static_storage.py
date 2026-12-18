@@ -45,8 +45,9 @@ const rows:[Row] = [Row { bytes:[65u8,66u8], count:2i32 }]
 CASES = {
     'borrow-static': PREFIX + '''
 func main() {
-    let byte = const ref rows[0].bytes[1]
-    let count = const ref rows[0].count
+    let row = rows[0]
+    let byte = row.bytes[1]
+    let count = row.count
     assert(byte == 66u8)
     assert(count == 2i32)
 }
@@ -55,7 +56,8 @@ func main() {
 func main() {
     var duplicate = copy rows
     duplicate[0].bytes[1] = 90u8
-    let byte = const ref rows[0].bytes[1]
+    let row = rows[0]
+    let byte = row.bytes[1]
     assert(byte == 66u8)
     assert(duplicate[0].bytes[1] == 90u8)
 }

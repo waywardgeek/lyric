@@ -1,30 +1,22 @@
 package std.io
 
-// The descriptor is borrowed. This operation neither owns nor closes it.
-// The const reference borrows caller storage without an array-value copy.
-// The inner foreign call exposes those same bytes only during the synchronous call.
-// NativeWrite is shared with the owned File adapter.
-extern "C" func lyric_posix_write(fd:i32, bytes:[u8])->NativeWrite
+// The adapter returns a byte count or a negative, platform-independent reason.
+extern "C" func descriptor_write(fd: i32, bytes: const ref [u8]) -> i64
 
-// One operating-system write, not write-all. A successful short count is useful
-// progress: the caller decides how and when to send the remaining bytes.
-pub ffi func write_once(fd:i32, bytes:const ref [u8])->Result<u64> {
-    let outcome = lyric_posix_write(fd, bytes)
-    if outcome.error == 0 { return Result<u64>.Ok(outcome.count) }
-    if outcome.error == 1 {
-        return Result<u64>.Err(Status.error(StatusCode.InvalidArgument, "invalid write descriptor or request"))
+// Borrow both descriptor and bytes. A short write is successful progress.
+pub ffi func write_once(fd: i32, const bytes: [u8]) -> Result<u64> {
+    let count = descriptor_write(fd, const ref bytes)
+    if count >= 0 {
+        return Result<u64>.Ok(count as u64)
     }
-    if outcome.error == 2 {
-        return Result<u64>.Err(Status.error(StatusCode.OutOfRange, "write count exceeds native range"))
+    if count == -1 {
+        return Status.error(StatusCode.InvalidArgument, "Invalid write descriptor or count")
     }
-    if outcome.error == 3 {
-        return Result<u64>.Err(Status.error(StatusCode.Unavailable, "write interrupted or would block"))
+    if count == -2 {
+        return Status.error(StatusCode.Unavailable, "Write interrupted or would block")
     }
-    if outcome.error == 4 {
-        return Result<u64>.Err(Status.error(StatusCode.FailedPrecondition, "write pipe has no reader"))
+    if count == -3 {
+        return Status.error(StatusCode.FailedPrecondition, "Pipe has no reader")
     }
-    if outcome.error == 5 {
-        return Result<u64>.Err(Status.error(StatusCode.ResourceExhausted, "write storage exhausted"))
-    }
-    return Result<u64>.Err(Status.error(StatusCode.Unknown, "native write failed"))
+    return Status.error(StatusCode.Unknown, "Write failed")
 }

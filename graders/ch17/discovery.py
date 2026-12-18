@@ -94,41 +94,45 @@ def main():
         assembly = work / 'bin/Debug/net10.0/Probe.dll'
         root = work / 'program'
 
-        def put(relative, text):
-            path = root / relative
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
-
         def observe(input_path):
             return json.loads(run([args.dotnet, str(assembly), str(input_path), str(root)]))
 
-        def source(path, module, imports):
-            return dict(path=path, module=module, imports=imports)
+        scenarios(root, observe, 'DirectoryNotFoundException')
 
-        put('main.ly', 'import "common"\nimport "left"\n')
-        put('other.ly', '')
-        put('common/a.ly', 'import "left"\n')
-        put('left/b.ly', 'import "common"\nimport "common"\n')
-        put('ignored/bad.ly', 'not a valid declaration !!!')
-        expected = dict(diagnostic=None, error=None, graph=dict(
-            modules=['.', 'common', 'left'], sources=[
-                source('common/a.ly', 'common', ['left']),
-                source('left/b.ly', 'left', ['common']),
-                source('main.ly', '.', ['common', 'left']),
-                source('other.ly', '.', [])]))
-        assert observe(root) == expected, 'directory closure/cycle/root-relative discovery'
-        expected['graph']['sources'].pop()
-        assert observe(root / 'main.ly') == expected, 'single-file isolation'
-        put('common/a.ly', 'not a valid declaration !!!')
-        result = observe(root)
-        assert result == dict(diagnostic=dict(path='common/a.ly', code='LYC201'),
-                              error=None, graph=dict(modules=[], sources=[])), result
-        put('common/a.ly', '')
-        put('main.ly', 'import "missing"\n')
-        result = observe(root)
-        assert result == dict(diagnostic=None, error='DirectoryNotFoundException',
-                              graph=dict(modules=[], sources=[])), result
-        print('PASS: 4 discovery scenarios (closure, single file, parse rollback, I/O rollback)')
+
+def scenarios(root, observe, missing_error):
+    def put(relative, text):
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def source(path, module, imports):
+        return dict(path=path, module=module, imports=imports)
+
+    put('main.ly', 'import "common"\nimport "left"\n')
+    put('other.ly', '')
+    put('common/a.ly', 'import "left"\n')
+    put('left/b.ly', 'import "common"\nimport "common"\n')
+    put('ignored/bad.ly', 'not a valid declaration !!!')
+    expected = dict(diagnostic=None, error=None, graph=dict(
+        modules=['.', 'common', 'left'], sources=[
+            source('common/a.ly', 'common', ['left']),
+            source('left/b.ly', 'left', ['common']),
+            source('main.ly', '.', ['common', 'left']),
+            source('other.ly', '.', [])]))
+    assert observe(root) == expected, 'directory closure/cycle/root-relative discovery'
+    expected['graph']['sources'].pop()
+    assert observe(root / 'main.ly') == expected, 'single-file isolation'
+    put('common/a.ly', 'not a valid declaration !!!')
+    result = observe(root)
+    assert result == dict(diagnostic=dict(path='common/a.ly', code='LYC201'),
+                          error=None, graph=dict(modules=[], sources=[])), result
+    put('common/a.ly', '')
+    put('main.ly', 'import "missing"\n')
+    result = observe(root)
+    assert result == dict(diagnostic=None, error=missing_error,
+                          graph=dict(modules=[], sources=[])), result
+    print('PASS: 4 discovery scenarios (closure, single file, parse rollback, I/O rollback)')
 
 
 if __name__ == '__main__':

@@ -17,11 +17,11 @@ runner.CASES = [
 const rounded: f32 = 16777217f32
 const negative: f64 = -0.0f64
 const forward: f64 = negative
-func bits(value: const ref f64) -> u64 { return f64_bits(value) }
+func bits(const value: f64) -> u64 { return f64_bits(value) }
 func main() {
     assert(f32_bits(rounded) == 1266679808u32)
     assert(f64_bits(negative) == 9223372036854775808u64)
-    assert(bits(const ref forward) == 9223372036854775808u64)
+    assert(bits(forward) == 9223372036854775808u64)
     println("static floats")
 }
 ''', b'static floats\n'),
@@ -41,10 +41,10 @@ func main() { println(to_string(first)); println(to_string(second)) }
 ''', b'42\n42\n'),
     ("constant-readonly-borrow", '''
 const answer: u64 = 42u64
-func read(value: const ref u64) -> u64 { return value }
+func read(const value: u64) -> u64 { return value }
 func main() {
-    let alias = const ref answer
-    println(to_string(read(const ref alias)))
+    let alias = answer
+    println(to_string(read(alias)))
 }
 ''', b'42\n'),
 ]

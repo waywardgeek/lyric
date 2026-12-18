@@ -1,4 +1,4 @@
-"""Retained unsafe-mode checks. Usage: python3 unsafe.py --chapter=6|7|8 DOTNET ASSEMBLY.
+"""Retained unsafe-mode checks. Usage: python3 unsafe.py --chapter=6|7|8|9 DOTNET ASSEMBLY.
 
 Valid programs must emit C and run with exit 0, stdout b'ok', empty stderr at
 -O0/-O2. Unsafe exceptional inputs are emission-only: no runtime result is
@@ -15,10 +15,10 @@ arguments = sys.argv[1:]
 chapter = 6
 if arguments and arguments[0].startswith('--chapter='):
     chapter = int(arguments.pop(0).split('=', 1)[1])
-if chapter not in (6, 7, 8) or not arguments:
-    raise SystemExit('Usage: unsafe.py --chapter=6|7|8 COMPILER [ARG ...]')
+if chapter not in (6, 7, 8, 9) or not arguments:
+    raise SystemExit('Usage: unsafe.py --chapter=6|7|8|9 COMPILER [ARG ...]')
 compiler = arguments
-layouts = ([], ['--soa']) if chapter >= 8 else ([],)
+layouts = ([], ['--soa']) if chapter >= 9 else ([],)
 cc = shlex.split(os.environ.get('CC', 'cc'))
 valid = [
     ('arithmetic', 'func calc(a:i32,b:i32)->i32 { var n=a+b; n*=b; n-=a; n/=b; return -n }; func main() { if calc(6,3)==-7 { print("ok") } }'),
@@ -80,7 +80,7 @@ with tempfile.TemporaryDirectory(prefix='lyric-unsafe-') as directory:
                 assert (execution.returncode, execution.stdout, execution.stderr) == (0, b'ok', b''), (label, execution)
                 passed += 1
         print('PASS', label)
-    # Chapter 27: unsafe assertions are erased before argument evaluation.
+    # Both modes evaluate the condition once. Only safe mode checks its result.
     # Safe assertions remain Lyric checks, independent of C's NDEBUG macro.
     for label, text in [
         ('false', 'func main() { assert(false) }'),
@@ -101,7 +101,7 @@ with tempfile.TemporaryDirectory(prefix='lyric-unsafe-') as directory:
                         expected = (json.dumps(str(source)) + ':1:15: runtime error LYR010: assertion failed\n  in "main"\n').encode()
                         assert (execution.returncode, execution.stdout, execution.stderr) == (1, b'', expected), execution
                     else:
-                        expected = b'' if label == 'false' else (b'ok' if unsafe_mode else b'conditionok')
+                        expected = b'' if label == 'false' else b'conditionok'
                         assert (execution.returncode, execution.stdout, execution.stderr) == (0, expected, b''), (label, unsafe_mode, execution)
                     passed += 1
         print('PASS assertion', label)
@@ -109,7 +109,7 @@ with tempfile.TemporaryDirectory(prefix='lyric-unsafe-') as directory:
     rejected = subprocess.run(compiler + ['--emit-c', '--unsafe', str(source)], capture_output=True, timeout=30)
     assert rejected.returncode == 1 and not rejected.stdout and b'LYC304' in rejected.stderr, rejected
     passed += 1
-    print('PASS erased assertion still type checked')
+    print('PASS unsafe assertion still type checked')
     for label, statement, diagnostic in exceptional:
         source.write_text('func main() { '+statement+' }')
         safe = subprocess.run(compiler + ['--emit-c', str(source)], capture_output=True, timeout=30)
@@ -118,13 +118,13 @@ with tempfile.TemporaryDirectory(prefix='lyric-unsafe-') as directory:
         assert unsafe.returncode == 0 and unsafe.stdout and not unsafe.stderr, (label, unsafe)
         passed += 1
         print('PASS emission-only', label)
-    source.write_text('func main() { println(true) }')
+    source.write_text('func main() { display(true) }\nfunc display(text: string) { println(text) }')
     rejected = subprocess.run(compiler + ['--emit-c', '--unsafe', str(source)], capture_output=True, timeout=30)
     assert rejected.returncode == 1 and not rejected.stdout and b'LYC304' in rejected.stderr, rejected
     passed += 1
     print('PASS type checking retained')
     if chapter >= 7:
-        source.write_text('func main() { var a=[1]; let r=ref a[0]; a.push(2); r=3 }')
+        source.write_text('func main() { var a=[[1]]; let r=a[0]; a.push([2]); r[0]=3 }')
         rejected = subprocess.run(compiler + ['--emit-c', '--unsafe', str(source)], capture_output=True, timeout=30)
         assert rejected.returncode == 1 and not rejected.stdout and b'LYC326' in rejected.stderr, rejected
         passed += 1

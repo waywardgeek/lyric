@@ -5,6 +5,6 @@ edge [fontname="Helvetica", fontsize=13, arrowsize=1.05];
 "ParticipantBinding" [label="ParticipantBinding", fillcolor="#edf4fb"];
 "SemanticSymbol" [label="SemanticSymbol\n(existing)", fillcolor="#ffffff"];
 "SemanticFact" [label="SemanticFact\n(existing)", fillcolor="#ffffff"];
-"ParticipantBinding" -> "SemanticSymbol" [id="participant-symbol-views", color="#a74b00", penwidth=1.2, style=dashed, arrowhead=normal, label="declared\nvalue\nviews", tooltip="ParticipantBinding.ViewSymbols -> SemanticSymbol; reverse SemanticSymbol.ParticipantView"];
-"ParticipantBinding" -> "SemanticFact" [id="participant-fact-views", color="#a74b00", penwidth=1.2, style=dashed, arrowhead=normal, label="expression\nviews", tooltip="ParticipantBinding.ViewFacts -> SemanticFact; reverse SemanticFact.ParticipantView"];
+"ParticipantBinding" -> "SemanticSymbol" [id="participant-symbol-views", color="#a74b00", penwidth=1.2, style=dashed, arrowhead=normal, label="declarations", tooltip="declarations / participant_view"];
+"ParticipantBinding" -> "SemanticFact" [id="participant-fact-views", color="#a74b00", penwidth=1.2, style=dashed, arrowhead=normal, label="observations", tooltip="observations / participant_view"];
 }

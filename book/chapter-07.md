@@ -2,25 +2,25 @@
 
 <!-- common-diagram:start -->
 
-![Array types remain values. Text relationships and class descriptions follow.](figures/ch07-common.svg)
+![Canonical array identities depend on their element identities; Chapter 7.](figures/ch07-common.svg)
 
 **New data structures.**
 
-- **SemanticType:** An immutable value describing a scalar kind and array nesting depth. It replaces the earlier scalar-only enum; Chapter 8 adds an optional nominal class identity.
+- **SemanticType:** A process-permanent create-only canonical identity. This chapter extends the earlier scalar and byte-array cases to arrays of any supported element type. Chapter 8 adds nominal class identity.
 
-`SemanticSymbol` and `SemanticFact` now store this descriptor. Type equality compares scalar kind and nesting depth; there is no recursive hierarchy or intern table in this chapter.
+`SemanticSymbol` and `SemanticFact` continue to reference canonical types. Array identity is determined by the canonical element type, using the same process-wide canonical table introduced in Chapter 4.
 
 [Text relationships and source fields](figures/ch07-relationships.md).
 
 <!-- common-diagram:end -->
 
 <!-- canonical-forward-link -->
-**Later revision:** Chapter 10 replaces the flat type descriptor and class-only type-user links with canonical identities, and extends scopes and body identities. [See the explicitly revised model](chapter-10.md). This figure describes the model at this chapter.
+[Chapter 10](chapter-10.md) extends these canonical identities with tuple positions and extends scopes and body identities.
 
 
 ## TL;DR
 
-Extend your Chapter 6 compiler with dynamic arrays of integers, booleans, and nested arrays. Treat `string` as `[u8]`, not as a separate immutable runtime object. Array assignment, ordinary arguments, and value returns preserve recursively independent values. Add checked indexing, `len` returning `u64`, and writable `push`, `reserve`, `resize`, and `truncate` methods.
+Extend your Chapter 6 Lyric compiler with dynamic arrays of integers, booleans, and nested arrays. Treat `string` as `[u8]`, not as a separate runtime type. Ordinary exact-type array bindings and parameters borrow storage; explicit `copy` creates recursive independence. Fresh results own storage, and eligible whole owning locals can transfer that storage on return. Add checked indexing, `len` returning `u64`, and writable `push`, `reserve`, `resize`, and `truncate` methods.
 
 Then add explicit reference parameters and fixed local aliases. A reference selects existing storage; it does not own that storage. Prove that selected storage remains valid through its last possible use, including uses after branches, loop back edges, and helper calls. References are not exclusive: overlapping scalar writes are allowed. Relocating an array and then using an old element reference is not.
 
@@ -30,9 +30,9 @@ Start from your Chapter 6 solution. The [public grader contract](../graders/ch07
 
 ## An array value is not its allocation
 
-Consider a program that builds numbers, copies them, and changes the copy. If both variables contain the same data pointer, changing one changes the other. That violates Lyric's value semantics even if the program never accesses invalid memory.
+Consider a program that builds numbers, explicitly copies them, and changes the copy. The copy must have independent storage: changing it must not change the original. An ordinary borrowed binding is different: it selects existing storage rather than requesting an independent snapshot.
 
-The same rule applies at every nested level. Copying `[[1], [2]]` must produce independent outer slots and independent inner arrays. Copying only the outer descriptor buffer is insufficient. An ordinary function parameter receives an independent value too. A reference parameter is the explicit way to modify caller storage.
+The explicit-copy rule applies at every nested level. Copying `[[1], [2]]` must produce independent outer slots and inner arrays; copying only the outer descriptor buffer is insufficient. Ordinary exact-type array parameters borrow caller storage. Explicit reference parameters retain their acquisition syntax, but neither borrowed parameter form owns the selected payload.
 
 Use one generated C descriptor for all supported arrays:
 
@@ -46,25 +46,21 @@ The empty descriptor has a null pointer and zero length and capacity. It is safe
 
 This storage policy is for ordinary dynamic arrays. Later class storage uses indexed object handles: class backing growth may move field descriptors, while separately allocated array payload has its own lifetime. A stable descriptor does not make its backing allocation stable, and a stable object handle does not make its field addresses stable.
 
-## Represent the type without a registry
+## Extend canonical identity to arrays
 
-The earlier scalar enum and special byte-array entry cannot express `[i32]` and `[[bool]]`. Replace that representation with an explicitly value-like immutable type consisting of a scalar kind and a nonnegative array nesting depth. Depth zero means the scalar itself. Adding an array layer increments depth; selecting an element decrements it, and requires a positive depth.
+Extend the existing process-wide create-only canonical table to arrays. The complete key contains the kind and permanent canonical element identity: `[[bool]]` refers to `[bool]`, which refers to `bool`. Look up the complete key before constructing an identity, compare full keys despite hash collisions, and cache the immutable hash. Maintain reciprocal element-to-array navigation. Compilation reaches the table through its existing relationship; analysis destruction does not destroy canonical types. Permanent identities have no analysis retirement cascade and do not reclaim shared elements. Element selection follows the canonical link and requires an array type.
 
-Audit every consumer of the old enum, including switches, constant patterns,
-helper enumeration, and default-value assumptions. A successful declaration
-change does not establish that checking and emission use the new type consistently.
-Keep kind and depth authoritative in this one value rather than maintaining an
-old enum-based classification beside it.
+Extend checking and emission consistently for the canonical array form, including switches, constant patterns, helper enumeration, and default-value assumptions. A successful declaration change does not establish that every consumer understands arrays. Keep the canonical type authoritative rather than maintaining a second kind/depth classification beside it.
 
-Structural equality is sufficient for this vocabulary. `string` and `[u8]` are the same type value. There is no mutable type registry, identity ownership, or holder backlink to maintain for these values. Continue declaring shared fields and callable signatures in Common and implementing operations in Semantics. Enumerate the predefined types deliberately rather than attempting enum enumeration on the new type representation.
+Use the canonical registry’s hash buckets and complete-key comparison: hashing locates candidates, while the full element identity determines equality. `string` and `[u8]` share one identity. Common retains the shared declarations, and Semantics implements their operations. Keep the permanent identities and reciprocal element links described above; do not add a second structural type representation.
 
-Numeric predicates must require depth zero before examining the scalar kind. Otherwise an array of signed integers could accidentally satisfy an integer operation. Integer width and range operations continue to reject noninteger types. Arrays convert only to the identical array type; do not silently introduce recursive element conversion for an already existing array value.
+Numeric predicates must require a scalar type before examining its kind. Otherwise an array of signed integers could accidentally satisfy an integer operation. Integer width and range operations continue to reject noninteger types. Arrays convert only to the identical canonical array type; do not silently introduce recursive element conversion for an already existing array value.
 
 Read array type syntax recursively. Preserve ordinary lexical type lookup at its leaves. The parser already supplies array literals with their element expressions as children, and index expressions with container and index children. Extend the existing expression traversal and hint discovery rather than building a second expression checker.
 
 An expected array type supplies its element type as context to each literal element. A contextual empty literal is valid. An empty literal without an array context is rejected. For the bounded uncontextualized construction here, the first element supplies the candidate element type, and every later element must safely convert to it. Use homogeneous or explicitly contextualized examples; this implementation strategy is not a settled general mixed-literal inference policy for the full language.
 
-An index must have an integer type, signed or unsigned. Its result type is the container's element type. A writable indexed destination must ultimately belong to an initialized writable binding. `let` arrays and ordinary parameters remain immutable storage; introducing a reference must not bypass that restriction.
+An index must have an integer type, signed or unsigned. Its result type is the container’s element type. A writable indexed destination must select initialized writable storage. A borrowed `let` binding fixes its selection, not the mutability of its referent; read-only storage cannot acquire writes through an alias.
 
 ## Resolve length and mutations once
 
@@ -85,11 +81,11 @@ The receiver is selected before the argument is evaluated. This is observable wh
 
 Declare the ordinary standard builtin `capacity(array) -> u64` with the same any-array parameter contract as `len`. Resolve its builtin identity through the semantic symbol, not its source spelling. It accepts immutable arrays too: observing capacity does not grant writes.
 
-Ordinary array copies allocate exactly the live length, recursively for nested arrays. They do not preserve spare reservation. This is now observable, so copy-elision must preserve it: after `a.reserve(100u64); let b = a`, `capacity(b)` equals `len(b)`, while `capacity(a)` still reports the reservation. References observe the original descriptor.
+Explicit array copies allocate exactly the live length, recursively for nested arrays. They do not preserve spare reservation. After `a.reserve(100u64); let b = copy a`, `capacity(b)` equals `len(b)`, while `capacity(a)` still reports its reservation. An ordinary borrowed binding observes the original descriptor and capacity. Copy-elision must preserve these distinctions.
 
-A capacity query is not an ordinary copying array read. For names and field selections, read the selected descriptor; unwrap groups without copying. For indexing, select the containing descriptor, evaluate the index once, bounds-check against length, and observe the selected child descriptor. For computed arrays, evaluate the expression normally once and observe its resulting descriptor. Snapshot each indexed descriptor selection before evaluating a later nested index. Record these selections in the existing temporary-borrow graph: a later index may call a helper that invalidates the earlier selection. Computed arrays remain owned temporaries. Save the capacity in a u64 temporary immediately, preserving left-to-right evaluation. Do not retain a new borrow or introduce another owner just to inspect metadata.
+A capacity query observes selected storage without copying it. For names and field selections, read the selected descriptor; unwrap groups without copying. For indexing, select the containing descriptor, evaluate the index once, bounds-check against length, and observe the selected child descriptor. For computed arrays, evaluate the expression normally once and observe its resulting descriptor. Snapshot each indexed descriptor selection before evaluating a later nested index. Record these selections in the existing temporary-borrow graph: a later index may call a helper that invalidates the earlier selection. Computed arrays remain owned temporaries. Save the capacity in a u64 temporary immediately, preserving left-to-right evaluation. Do not retain a new borrow or introduce another owner just to inspect metadata.
 
-Use the retained capacity fixtures to distinguish reserve at length zero, tight copies, nested descriptors, reference aliases, value parameters, truncate retaining storage, and resize(0) releasing it. Assertions from Chapter 5 can express these expectations directly.
+Use the retained capacity fixtures to distinguish reserve at length zero, explicit tight copies, nested descriptors, borrowed aliases and parameters, truncate retaining storage, and resize(0) releasing it. Assertions from Chapter 5 express these expectations. Migrate obsolete implicit-copy expectations at chapter entry without discarding these purposes.
 
 ## Allocate without arithmetic surprises
 
@@ -109,23 +105,25 @@ Use a recursive copy helper parameterized by the checked nesting depth and scala
 
 Release traverses only live children, recursively drops them, frees the outer allocation, and resets the descriptor to empty. Spare slots own nothing and must not be traversed. Copying preserves values; releasing ends ownership; moving transfers an already independent value without copying it again.
 
-The simplest initial emitter makes array-valued reads into independent owned temporaries. A literal installs its evaluated children into a new parent array, moving nested temporary descriptors and resetting their sources. A string literal may have static source bytes, but the expression result is an owned array copy. There is no shared-static-string ownership exception. Keep the static template readable, for example `static const uint8_t bytes[] = "Hello, World!";`, with an explicit Lyric length excluding C’s terminator. The copy creates the ordinary independently owned `[u8]` value that can be transferred and released; it is not a conversion to a null-terminated string. Avoiding this allocation for a print-only literal is a possible later optimization, not a different string ownership rule.
+Array-valued ordinary reads borrow selected storage; explicit `copy` invokes the recursive copy helper. Array literals create owned storage and install their elements according to the checked ownership roles, transferring owned nested results and emptying their holders. Ordinary byte-string literals create fresh owned arrays initialized from static C bytes. Keep those initializer bytes readable and retain an explicit Lyric length excluding C’s terminator. The static initializer is not freed; the fresh array follows ordinary owner cleanup. Chapter 24 separately introduces permanent read-only backing for named static constants.
 
-An ordinary call evaluates arguments left to right into temporaries. Array value arguments transfer their independent values to the callee's parameter owners; reset the caller's moved temporaries. Reference arguments do not transfer or reset caller storage. Printing borrows its evaluated text for output while the caller retains responsibility for the temporary's cleanup.
+An ordinary call evaluates arguments left to right. Borrowed array parameters select existing storage and own no payload. Fresh owned argument temporaries remain caller-owned through the call and are cleaned afterward; register any owned returned result before that cleanup. Explicit reference arguments select their exact storage without transfer. Printing borrows its evaluated text while the caller retains responsibility for any owned temporary.
 
-This baseline copies more than necessary: even ordinary reads used only for `len` or scalar indexing can copy arrays. Preserve correct semantics first. Copy elimination is permitted only when lifetime, evaluation order, and independence remain equivalent; the current implementation is not evidence of optimized array traversal.
+Do not implement borrowing as an implicit copy optimization: it is the storage contract. Explicit copying must retain recursive independence. Copy-elision optimization remains deferred unless it preserves the established lifetime, evaluation order, and independence guarantees.
 
 ### Put cleanup on every exit
 
-Maintain temporary emitter bookkeeping: a stack of emitted scopes, each listing its owned array descriptors. This is compiler work, not another persistent semantic ownership model. Register owned locals, ordinary array parameters, and array temporaries. Do not register reference parameters or reference locals as owners of their referents.
+Maintain temporary emitter bookkeeping: a stack of emitted scopes, each listing its owned array descriptors. This is compiler work, not another persistent semantic ownership model. Register actual owners: fresh results, explicit copies, and their owning holders. Do not register borrowed parameters, borrowed bindings, or explicit reference bindings as owners of their referents.
 
-A normal scope exit releases registered values in reverse order. Moved descriptors remain on the cleanup list but have been reset to empty. Assignment evaluates its RHS before releasing the old array destination, then transfers the new value. This ordering makes self-assignment through an independent value read safe.
+A normal scope exit releases registered owners in reverse order. Transferred descriptors remain on the cleanup list but are empty. Select an assignment destination before evaluating its RHS, then recheck that selection after RHS effects before replacing the old value. An independent snapshot comes from explicit copy, not an assumed copy on ordinary read.
 
-Returning an array first produces the independent return value. Clean the function's owned scopes while excluding that result, unlink the activation frame, and return it to its new owner. Returning a reference binding in a value-returning function copies the referent; reference returns themselves remain unsupported.
+Returning an eligible whole owning array local transfers its value: save the result and empty its holder before scope cleanup. Fresh owned results transfer directly. Borrowed bindings and projected elements require explicit `copy` for an owned return. Clean the remaining owners, unlink the activation frame, and return the result. Track availability separately from empty cleanup state: an emptied holder cannot be read as an initialized value. Reference returns remain unsupported.
 
-A value-producing conditional owns its result outside the C branches. Only the chosen branch computes and transfers its value. Branch cleanup must not release the transferred result. A short-circuit RHS has its own cleanup scope inside the conditional C block; skipped branches must never mention uncreated temporary storage.
+A value-producing conditional or block owns its array result. When its selected result borrows existing storage, recursively copy that storage into the result owner; when it supplies a fresh owned result, transfer that owner without copying it again. Only the chosen conditional branch executes, so even when both arms borrow, copy only the selected arm. This computed-result boundary is distinct from an ordinary read: `let b = a` and `let b = (a)` borrow, whereas `let b = if condition { a } else { [2] }` owns an independent result, copying `a` only when that arm is selected. This block-result rule applies in supported value-producing contexts, such as conditional arms; it does not introduce standalone block-expression syntax.
 
-A while loop needs an emitted scope for each iteration's condition temporaries as well as its body scope. False-condition exit, break, and continue release every scope being left, but not enclosing owners. Return releases the whole function. Keep the existing nearest-loop control targets.
+Keep a conditional's result owner outside the C branches. Obtain its owned result before cleaning up the chosen branch or block; cleanup must not release transferred storage. Carry the same acquisition and transfer decisions into lifetime events, rather than treating possible-origin flags as proof of ownership. A short-circuit RHS has its own cleanup scope inside the conditional C block; skipped branches must never mention uncreated temporary storage.
+
+Give each attempt its own condition temporaries. Release them on a failed test and on the successful backedge. Body fallthrough is the only path back to the test; a return cleans up the entire function instead.
 
 Ownership bookkeeping must follow emitted evaluation, not assume every syntax child produced a temporary. Constant-folded scalar groups skip child emission. Only array-valued groups require ownership transfer from their child; an unconditional lookup of a nonexistent scalar child temporary is a compiler bug.
 
@@ -133,64 +131,63 @@ Ownership bookkeeping must follow emitted evaluation, not assume every syntax ch
 
 Separate C declaration names from accesses to stored values. A reference parameter or local is declared as a pointer to its referent's C type. Reading or assigning the binding dereferences that pointer. The symbol's value type remains the referent type; an explicit immutable storage-mode flag distinguishes reference bindings from owners.
 
-Accept a local alias such as:
+The declaration tells the compiler when to select a writable slot:
 
 ```lyric
-var count = 1
-let slot = ref count
-slot += 1
+func increment(var slot: i32) {
+    slot += 1
+}
+
+func main() {
+    var a = [1]
+    let snapshot = a[0]
+    increment(a[0])
+    assert(snapshot == 1 && a[0] == 2)
+}
 ```
 
-Direct indexed assignment supports `=` in this increment. The retained compound operators still target named scalar storage, including fixed aliases: use `let slot = ref a[0]` followed by `slot += 1`. Direct `a[0] += 1` remains unsupported; writable indexing does not silently expand the Chapter 6 compound-target contract.
+The scalar read saves a value. The argument selects storage once. Forwarding `slot` to another `var` parameter passes the same location, not a pointer to a pointer. Require initialized, writable storage of exactly the declared type: a temporary has no caller slot and widening an `i32` would not produce an `i64` slot in the caller. Compound assignment works on the named parameter. Use `a[0] = a[0] + 1` for a direct indexed update, not `a[0] += 1`.
 
-The `let` fixes the selected storage identity. Assignment through `slot` changes `count`; it does not retarget `slot`. Require `let`, a reference initializer, and an exact referent type for an explicit reference annotation. A `var` alias is not a second spelling for a rebindable reference.
+An existing array binds differently: `let r = row` borrows its descriptor. `let r: [u8] = row` must give the same result when `row` contains bytes. Preview the type of a conditional arm ending in `r[0]` before choosing the width of arithmetic on the result. For an inferred binding, follow its initializer. For an annotation, count the array layers, resolve the named leaf, then rebuild the layers from the inside out using the normal array-element rule. Preview does not acquire storage or publish checking facts.
 
-Type preview inside value-producing blocks must preserve the referent's read type for both annotated and inferred aliases. Unwrap a `ref T` annotation, and traverse an inferred `ref storage` initializer to obtain the selected storage's type, including indexed storage. Do not default an unresolved reference initializer to i32. This preview acquires no storage and creates no semantic facts; the real checker still enforces acquisition and permissions. A redundant annotation must not change arithmetic width: a conditional tail reading an inferred alias to u8 remains u8 just like an explicitly annotated alias. Adding one to 255u8 must overflow before its result could widen to an i64 or u16 destination. Otherwise preview has changed language semantics, not merely missed an optimization.
+Why test overflow? If the byte is `1u8`, adding one and widening to `i64` gives two even when preview chooses the wrong width. With `255u8` the addition must trap **before** the result could widen to `i64` or `u16`. Losing the annotation's array shape can silently suppress that trap.
 
-Reference parameters require explicit `ref` at each call. An existing alias forwarded with `ref slot` selects the same storage, not a reference-to-reference. There is no widening conversion when selecting existing storage: `ref i32` cannot stand in for `ref i64`. Require initialized writable storage and reject addresses of value temporaries.
-
-Provide a storage-selection path separate from ordinary value-expression emission. For a name, obtain its actual local storage or dereferenced alias. For indexing, select the containing storage, evaluate the index once, check bounds, and materialize the selected element pointer. Continue left to right through nested indexing. An ordinary value read may copy; a storage selection must not borrow that copy by accident.
+Provide a storage-selection path separate from ordinary value-expression emission. For a name, obtain its actual local storage or dereferenced alias. For indexing, select the containing storage, evaluate the index once, check bounds, and materialize the selected element pointer. Continue left to right through nested indexing. Ordinary aggregate reads borrow selected storage; explicit copies create different storage. Selection must not accidentally target an implicit temporary copy.
 
 For signed indices, reject negative values before comparing their unsigned magnitude with the `u64` length. Perform this check before pointer arithmetic or dereference. Clang cannot infer Lyric's initialized length from a raw allocation pointer, and allocation capacity is not the correct bound. Emit explicit checks and leave proven redundancy elimination to later optimization. A sanitizer is useful evidence about the implementation, not a replacement for language bounds checks.
 
 ## Stable through the last possible use
 
-A reference to an array descriptor differs from a reference into its backing:
+The same binding rule can select storage at two different depths:
 
 ```lyric
-var a = [1]
-let descriptor = ref a
-let element = ref a[0]
-element = 7
-descriptor.push(2)
+func main() {
+    var rows = [[1]]
+    let descriptor = rows
+    let row = rows[0]
+    row[0] = 7
+    descriptor.push([2])
+    assert(rows[0][0] == 7 && rows[1][0] == 2)
+}
 ```
 
-The descriptor storage remains valid across its payload growth. The old element pointer may not. The program above can be accepted because `element` has no later use. Adding a later write through `element` must reject. Acquiring a fresh element reference after growth is valid; recreating an index or allocation never revives the old reference.
+`descriptor` borrows the outer descriptor, which survives growth. `row` borrows a descriptor **inside** the outer backing, which may move. The last use of `row` precedes growth. The assertion selects fresh storage. Moving `row[0] = 7` after the push must instead produce `LYC326` there.
 
 Keep definite-assignment checking and borrow invalidation analysis separate. The former asks whether storage was initialized; the latter asks whether selected storage may have ceased to be valid before a use. Both consume the same resolved symbols and checked syntax.
 
-Build a temporary control-flow graph with events for acquisition, use, and backing invalidation, plus control joins and call obligations. A selected path consists of its authoritative root symbol and nesting depth. A root descriptor is depth zero; each indexing step increases depth. Aliases resolve to the original selected path, not to a new owning root.
+Walk existing checked syntax directly, preserving acquisition, use, backing invalidation, control joins, and call obligations in evaluation order. A selected path is an existing declaration or fresh-expression root plus nesting depth. The root descriptor is depth zero; indexing increases depth. Fixed borrowed aliases resolve through their initializer. Provenance identifies storage, not validity. Sibling indices are not distinguished, so equal root/depth paths may overlap; this precision limit can reject safe operations on distinct nested children.
 
-Preserve the earlier expression-depth guarantees in this new pass too. Walk long
-expression spines, including nested short-circuit operators, with staged explicit
-work stacks rather than adding recursive traversal hidden inside the graph builder.
-Parsing and ordinary checking can both succeed while a later recursive pass still
-overflows. Executing a few pointer examples successfully also does not establish
-borrow safety: rejection and control-flow checks must exercise invalidation paths.
+Use iterative traversal for long expression spines. Resident temporary-extension fields on syntax hold phase, continuation, active-selection state, and invalidation. Plain value branch and loop frames save booleans, not copied cause sets or per-expression event objects. A maintained touched-node relationship enrolls nodes before traversal. Because syntax is counted, membership temporarily retains it. Detach each membership before clearing fields and frame buffers on every exit, including failure.
 
-This first abstraction deliberately does not distinguish sibling indices. Paths at the same root and depth may overlap. It can reject safe operations on distinct nested children. State that precision limit honestly rather than turn it into a language-level ban or claim complete acceptance of all safe programs.
+Mutations invalidate deeper backing selections, not the receiver descriptor. A later invalid use reports `LYC326`. Acquisition clears only that occurrence's history; deriving through an alias first uses its older initializer selection, so a fresh occurrence cannot revive a stale alias. Active assignment targets and method receivers must survive RHS or argument evaluation; invalidating them reports `LYC324` at the invalidating target or receiver. Index receivers instead receive the ordinary final stale-use check after index evaluation. Earlier selected arguments are checked after later argument effects and before applying callee effects.
 
-### Propagate invalidation, not lexical expiration
+Scalar writes do not invalidate backing. Growth and shrink methods conservatively may invalidate regardless of spare capacity or a runtime no-op argument. Array-valued assignment selects its destination, evaluates the RHS, uses the selected destination, then invalidates backing below it as the old value is replaced. This applies to owners, borrowed array aliases, and nested array slots. Replacing `a[0]` invalidates an earlier selection inside its old backing, but a descriptor alias to the `a[0]` slot itself survives. Replacement effects enter helper summaries just like growth effects. Mutation after the last use need not be rejected; aliases do not remain locked until lexical scope exit.
 
-Give each acquired borrow a handle. The dataflow state records pairs of a borrow handle and a possible invalidation cause. A mutation at depth `d` invalidates selected backing beneath that depth, not the descriptor at depth `d` itself. Scalar writes do not invalidate storage. This implementation conservatively treats the growth and shrink methods as possible backing invalidations, independent of current spare capacity or runtime no-op arguments.
+Branches restore incoming state for the alternative and union only continuing arms. Loop frames distinguish entry, accumulated header and condition-false exit. Backedges union into the header until it stops growing; acquisition may still clear current-path flags on each iteration. Capture the walk result before unconditional cleanup.
 
-Array-valued assignment also emits a backing-invalidation event: select the destination, evaluate the RHS, use the selected destination, then invalidate backing below that destination depth as its old value is released and replaced. This applies to an owning binding, an array reference alias, and a nested array slot. For example, after `let element = ref a[0][0]`, replacing `a[0]` invalidates a later use of `element`. A descriptor alias to `a[0]` itself survives replacement because its slot stays in place. Scalar assignment does not invalidate storage. Replacement mutations enter helper summaries exactly as growth-method mutations do.
+Local diagnostic walks compare concrete roots. Summary walks focus on one exported mutation effect at a time, giving each invalid flag a known cause without a copied cause collection. A later use through a potentially overlapping borrowed formal adds a durable directional requirement. Different formals may alias at the caller: substitute actual paths before testing concrete overlap. Apply ordered callee requirements before unordered mutation effects. Ordinary array parameters borrow descriptors and participate without explicit reference syntax.
 
-At an acquisition, clear only that handle's previous invalidation history. At a use, test its possible causes. Deriving a new alias first uses the old alias, so it cannot launder invalid storage. A mutation with no subsequent use does not itself produce a stale-use error; this is how last-use behavior is obtained without forcing aliases to remain live until lexical scope exit.
-
-Branch joins union possible invalidations from continuing paths. A returning branch has no successor. Short-circuit evaluation includes both the skipped path and the evaluated-RHS path. Create and register loop header and exit targets before traversing the condition, not merely before the body: a value-producing condition can itself contain `break`. Loop edges return to the condition, and break and continue target the correct nearest loop exit or header. A worklist propagates states until no edge adds information. An outer alias can therefore become invalid on the next iteration, while a loop-local acquisition clears its own history each time it is executed.
-
-Include temporary selections. Indexed assignment selects its destination before RHS effects and uses it afterward. A nested method selects its receiver before its argument. A call selects each reference argument in order and must keep earlier selections valid while later arguments run. The earlier direct nested-selection guard can conservatively reject root mutation during that interval; the graph also covers invalidation arriving through helper effects.
+Bound mutation and used-path depths by canonical parameter nesting. Per-effect traversal and pairwise facts trade repeated walks for avoiding event graphs and copied flow-state sets. The approved quadratic pair domain is acceptable for ordinary parameter counts; do not claim linear complexity, allocation-free frame growth, or measured speed parity. Verify ordering, branch alternatives, loop backedges, reacquisition, and recursive forwarding explicitly.
 
 ## Helpers need ordering, not just a mutation flag
 
@@ -199,20 +196,24 @@ These two bodies have the same set of operations but different safety when their
 - write through an element reference, then grow its containing array;
 - grow the array, then write through the old element reference.
 
-Do not summarize both as merely “may resize.” Collect every function signature, check all bodies to produce authoritative facts, and only then derive interprocedural summaries. Initialize reference formals as acquired aliases at function entry; otherwise later reads through them would be invisible to the graph.
+Do not summarize both as merely “may resize.” Collect every function signature, check all bodies to produce authoritative facts, and only then derive interprocedural summaries. Initialize all borrowed formals as acquired aliases at function entry, including ordinary aggregate parameters as well as explicit reference parameters; otherwise later reads through them would be invisible to the traversal.
 
-For each function retain two temporary summary sets:
+For each function retain two kinds of durable semantic facts, not copied summary sets:
 
-1. Possible backing mutations, expressed as reference-formal roots and relative depths.
+1. Possible backing mutations, expressed as borrowed-formal roots and relative depths.
 2. Ordered obligations saying a mutation through one formal may precede a use through another already selected formal.
 
-Inside a body, distinct reference formals might overlap at a caller. Preserve the mutation cause rather than prematurely treating different names as independent owners. If a later use has a different formal root, export an obligation. If paths already share a root and the used path lies deeper than the mutation, the use is unsafe.
+Inside a body, distinct borrowed formals might overlap at a caller. Preserve the mutation cause rather than prematurely treating different names as independent owners. If a later use has a different formal root, export an obligation. If paths already share a root and the used path lies deeper than the mutation, the use is unsafe.
 
-At a call, map reference formals to the actual selected paths in parameter order. Substitute roots and add relative depths. Check the callee's ordered obligations using those actual paths. Then propagate its possible mutations into the caller's state for later caller uses. Do not invent a use of every argument after every mutation: that would incorrectly reject a valid write-before-grow helper.
+At a call, map borrowed formals to the actual selected paths in parameter order. Substitute roots and add relative depths. Check the callee's ordered obligations using those actual paths. Then propagate its possible mutations into the caller's state for later caller uses. Do not invent a use of every argument after every mutation: that would incorrectly reject a valid write-before-grow helper.
 
-If substitution still leaves two distinct caller formals, propagate the obligation to that caller's summary. If it establishes overlapping storage, report the call as unsafe. Independent local owners do not acquire artificial overlap merely because they have the same array type.
+If substitution still leaves two distinct caller formals, propagate the obligation to that caller's summary. If it establishes overlapping storage, report the call as unsafe. Independent local owners do not acquire artificial overlap merely because they have the same array type. Writes through borrowed aggregate parameters affect caller storage and must enter the summary; a local binding alone does not make that storage private. An explicit independent copy can have private mutations.
 
-Iterate mutation and obligation sets monotonically across all functions until no summary changes. The supported type nesting bounds the paths, and the summaries add facts rather than retract them. This handles forward calls, forwarding helpers, and recursive call groups. After convergence, run the diagnostic pass with the complete summaries. Do not accept a body using only whatever effects happened to be known when its declaration was visited.
+A parameter owns its mutation-depth facts; each directional requirement connects one effect to the formal path used afterward. Look up an existing fact before allocation. These are semantic relationships, not copied incoming flow states or membership wrappers.
+
+Schedule functions through a nonowning `TailLinked` pending relationship. Append a function only if it is not already pending; remove the first before analyzing it, allowing a recursive change to enqueue it again. Existing resolved call bindings provide reverse caller navigation. A genuinely new exported fact schedules affected callers; unchanged facts schedule nothing. Initially schedule every function, then process until the pending list is empty. Do not repeatedly sweep stable functions whose inputs have not changed. The supported type nesting bounds the paths, and summaries add facts rather than retract them. After convergence, run the diagnostic pass with the complete summaries.
+
+Quadratic parameter-pair facts and straightforward per-parameter traversal are acceptable for ordinary functions. Defending performance against malicious sources such as a function with ten thousand parameters is not a goal. This allowance does not justify copied transient sets, redundant per-expression objects, or repeated whole-program sweeps. Scratch flags belong on existing objects. The touched-node relationship records cleanup obligations without becoming a lookup set; counted syntax membership retains until detachment.
 
 These are synchronous, nonescaping references in the current subset. They do not establish safety for classes, destruction effects, threads, foreign calls, reference returns, or captured escaping storage. Extend the contracts before accepting those features.
 
@@ -220,70 +221,83 @@ These are synchronous, nonescaping references in the current subset. They do not
 
 Preserve the existing silent-success and empty-stdout-on-rejection contracts. Bounds failures use `LYR006`; allocation-size overflow uses `LYR007`; allocator refusal uses `LYR008`. Continue the established quoted filename, source location, and quoted function trace format. Index diagnostics use the existing first anchored child location, not a newly guessed bracket span.
 
-The public negative fixtures distinguish invalid index types, immutable destinations, bad method arguments, malformed reference bindings, missing explicit `ref`, and invalidated borrows. `LYC326: Borrowed storage may have been invalidated.` identifies a later unsafe use, or the call where actual overlap establishes a helper violation. An unrelated unsupported-feature rejection does not satisfy a lifetime fixture. `LYC324` remains the earlier temporary nested-selection rejection.
+The public negative fixtures distinguish invalid index types, immutable destinations, bad method arguments, non-storage arguments, read-only forwarding, and invalidated borrows. `LYC326: Borrowed storage may have been invalidated.` identifies a later unsafe use, or the call where actual overlap establishes a helper violation. An unrelated unsupported-feature rejection does not satisfy a lifetime fixture. `LYC324` remains the earlier temporary nested-selection rejection.
 
-Testing successful output alone cannot establish ownership. During development, real-allocator probes checked allocation balance and sanitizer behavior for the initial value and growth slices; a bounded injected `realloc` refusal checked fatal OOM handling without exhausting the host. The earlier 90-case suite also passed AddressSanitizer and UndefinedBehaviorSanitizer at both optimization levels, before the twelve alias-preview regressions were added. The current 102-case suite passed ordinary cumulative checks in Debug and Release; those twelve cases were not rerun under sanitizers. The earlier sanitizer run was not a fresh allocation-balance proof. Verified host behavior is Apple Clang on ARM64 macOS, not a general portability or complete memory-safety proof.
+Testing successful output alone cannot establish ownership. During development, real-allocator probes checked allocation balance and sanitizer behavior for the initial value and growth slices; a bounded injected `realloc` refusal checked fatal OOM handling without exhausting the host. The earlier 90-case suite also passed AddressSanitizer and UndefinedBehaviorSanitizer at both optimization levels, before the twelve alias-preview regressions were added. The historical 102-case suite passed ordinary cumulative checks in Debug and Release; those twelve cases were not rerun under sanitizers. Those results predate the current 112-case contract and are not Edition 2 candidate evidence. The earlier sanitizer run was not a fresh allocation-balance proof. Verified host behavior is Apple Clang on ARM64 macOS, not a general portability or complete memory-safety proof.
 
 ## Exercises and completion
 
 Starting from your Chapter 6 implementation, construct this increment in the order taught: type vocabulary and checking, independent owned storage and cleanup, growth operations, scalar storage aliases, local array invalidation, and parameter-specific helper effects. Preserve the real lexer, parser, facts, scopes, symbols, diagnostics, and emission pipeline. No fixture-shaped alternate implementation or bypass of earlier checks is acceptable.
 
-Use your own prerequisite implementation and the public chapters, grader code, flags, fixtures, and expected results. Do not read a Chapter 7 target solution or private author repair history. The grader files are read-only requirements. Diagnostic tests you write for your own understanding do not replace or silently become retained requirements.
+Use your own Chapter 6 implementation and the public chapters, contracts, graders, and fixtures. You may consult the supplied C# reference for requirements and useful algorithms, adapting them to Lyric ownership rather than mechanically translating C# containers or cleanup. Private author repair history is not a construction input; public graders remain readable but not student-editable. The grader files are read-only requirements. Diagnostic tests you write for your own understanding do not replace or silently become retained requirements.
 
-Prerequisites are Python 3, Make, .NET 10/C# 14, the existing local Node/Peggy setup, and an installed C compiler supporting the Chapter 6 exact-width checked-arithmetic builtins. `CC` selects the C compiler and optional flags. Work from the repository root. None of these commands installs tools or downloads packages.
+Implement this increment in Lyric, retaining Common declarations and the existing functional-module responsibilities. Run from the repository root with Python 3, the existing offline Node/Peggy setup, and a C compiler with exact-width types, `__has_builtin`, and all three checked-arithmetic builtins. Apple Clang 21 was verified in the historical C# execution; that is not a cross-platform guarantee. `CC` selects the compiler and optional flags. No command below installs tools or downloads packages.
 
-Required cumulative checks:
-
-```sh
-make test
-DOTNET=dotnet node tools/peg/test.mjs graders/ch03/cases.json
-```
-
-With an SDK outside PATH:
+Supply an absolute candidate executable path and repeat this block for candidate builds at `-O0` and `-O2`:
 
 ```sh
-make test DOTNET=/absolute/path/to/dotnet
-DOTNET=/absolute/path/to/dotnet node tools/peg/test.mjs graders/ch03/cases.json
+CANDIDATE=/absolute/path/to/candidate-executable
+python3 edition-2/graders/ch01/check_comparisons.py || exit 1
+for grader in ch01/grade.py ch02/tokens.py ch02/unicode.py \
+              ch03/recognition.py ch03/trees.py ch03/boundaries.py; do
+  python3 "edition-2/graders/$grader" -- "$CANDIDATE" || exit 1
+done
+python3 edition-2/graders/ch04/check.py --chapter=7 "$CANDIDATE" || exit 1
+python3 edition-2/graders/ch05/run.py "$CANDIDATE" || exit 1
+python3 edition-2/graders/ch06/run.py "$CANDIDATE" || exit 1
+python3 edition-2/graders/ch06/unsafe.py --chapter=7 "$CANDIDATE" || exit 1
+python3 edition-2/graders/ch07/run.py "$CANDIDATE" || exit 1
 ```
 
-The Make target builds Debug and Release before grading and runs all retained suites through Chapter 7. The separate PEG command must report all 143 cases; the smaller default run is not this required comparison. The Chapter 4 semantic suite continues to use `--chapter=6`, preserving its approved value-if transition.
+The six earlier compiler runners use `--`; the semantic, emission, control-flow and unsafe runners accept the compiler command directly, without that separator. Emission runners independently compile generated programs at both `-O0` and `-O2`. Retain the separate required PEG comparison using [Chapter 3's explicit candidate lexer command](chapter-03.md#exercises); never substitute the reference compiler. These commands are not a reported Chapter 7 candidate pass.
 
-To supply an independently built compiler directly to the newest grader:
+The semantic selector retains the Chapter 6 value-if transition. The unsafe selector now includes bounds/borrow checks; it does not execute invalid arithmetic as a success test. Preserve all earlier retained suites, not just the new array cases.
 
-```sh
-python3 graders/ch07/run.py dotnet compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch07/run.py dotnet compiler/bin/Release/net10.0/Lyric.dll
-```
-
-Replace `dotnet` with your selected SDK executable if needed. All 112 named Chapter 7 cases are retained; there are no Chapter 7-only cases. Successful emission requires exit 0, nonempty C, and empty stderr. Executables compile and run at both `-O0` and `-O2` with exact output bytes and exit status. Negative cases require their specified diagnostics, locations, and traces. A crash, timeout, or arbitrary nonzero exit is not an expected rejection. Each subprocess has the shared harness's 20-second limit. Generated C formatting and temporary identifier spelling are not grading requirements.
+All 112 named Chapter 7 cases are retained; there are no Chapter 7-only cases. Successful emission requires exit 0, nonempty C, and empty stderr. Executables compile and run at both `-O0` and `-O2` with exact output bytes and exit status. Negative cases require their specified diagnostics, locations, and traces. A crash, timeout, or arbitrary nonzero exit is not an expected rejection. Each subprocess has the shared harness's 20-second limit. Generated C formatting and temporary identifier spelling are not grading requirements.
 
 An optional supporting-toolchain diagnostic run is:
 
 ```sh
 CC='cc -fsanitize=address,undefined -fno-sanitize-recover=all' \
-  python3 graders/ch07/run.py dotnet compiler/bin/Debug/net10.0/Lyric.dll
+  python3 edition-2/graders/ch07/run.py "$CANDIDATE"
 ```
 
 Completion requires the cumulative checks, separate PEG comparison, and structural adherence. Read your declarations and principal execution paths as a new student: where is each authoritative fact, which values own allocations, when does ownership transfer, and which control edges release storage? Passing examples do not substitute for those answers. Human use remains a separate acceptance step.
 
 ## Take it for a Spin
 
-From the repository root, run:
+From `edition-2`, use a disposable directory and an already-built native candidate. This emits C and runs a local program; it uses no network or credentials and does not install the compiler.
 
 ```sh
-make spin07
+CANDIDATE=build/O2/lyric
+work=$(mktemp -d) || exit 1
+cat > "$work/main.ly" <<'LY'
+func main() {
+    var numbers: [i32] = [3, 5];
+    let original_length = len(numbers);
+    numbers.push(8);
+    var independent = copy numbers;
+    independent.resize(5);
+    independent[0] = 13;
+    numbers.truncate(1);
+    assert(original_length == 2u64);
+    assert(len(numbers) == 1u64);
+    assert(len(independent) == 5u64);
+    assert(numbers[0] == 3);
+    assert(independent[0] == 13);
+    assert(independent[3] == 0);
+}
+LY
+"$CANDIDATE" --emit-c "$work/main.ly" > "$work/main.c" || exit 1
+cc -std=c11 -O0 "$work/main.c" -o "$work/demo" || exit 1
+"$work/demo" || exit 1
+rm -r "$work"
 ```
 
-Or select the SDK explicitly:
-
-```sh
-make spin07 DOTNET=/absolute/path/to/dotnet
-```
-
-This builds Release first, prints the Lyric examples, emits C, invokes your installed `CC`, and runs disposable local executables. It requires the same tools as the exercises. There are no credentials, network requests, or service costs. Temporary Lyric sources, generated C, and executables are removed automatically.
-
-The first example grows an array from one through five and prints `Sum is 15`. It makes an ordinary copy and passes only that copy to a reference helper, which changes its first element and pushes another element. You should see `Original unchanged` and `Copy changed`.
-
-The second example uses an element alias for the last time, grows the array, and acquires a fresh alias. It prints `Fresh reference works`. The third attempts to use the old alias after growth and must produce the exact `LYC326` rejection. The walkthrough treats that intended rejection as success, not as an executable to run.
-
-Read the printed programs. In a disposable copy, compare a helper that writes the selected element before growth with one that grows first and writes afterward. Explain why overlapping scalar references are allowed but a reference into moved backing is not. The automated walkthrough has been exercised; the human's own walkthrough and acceptance are still separate. This chapter does not authorize installation, publication, or advancement to another increment.
+Expected: no output and exit zero. The explicit copy owns independent backing;
+resizing and changing it do not change `numbers`. Default growth creates zero
+integer elements. For a bounds demonstration, insert `assert(numbers[2] == 0);`
+just before the closing brace and rerun the block. Expect exit 1 with
+`LYR006: array index out of bounds` and a Lyric call trace. The index fails
+before the assertion can test the value. Do not run that case under `--unsafe`.
+Remove the disposable directory after inspecting failures.

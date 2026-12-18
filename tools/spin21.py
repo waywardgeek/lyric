@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Demonstrate Chapter 21 floating-point behavior using a Release compiler.
-
-Build first with make spin21. Uses only local tools and temporary files; it
-never runs invalid unsafe code. This walkthrough is not the full grader suite.
-"""
+"""Demonstrate Chapter 22 with the supplied native compiler in safe mode."""
 import argparse
 from pathlib import Path
 import subprocess
@@ -48,11 +44,9 @@ def run(command):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("dotnet", help="installed dotnet executable")
-    parser.add_argument("--candidate-root", type=Path, default=Path.cwd())
+    parser.add_argument("compiler", type=Path)
     args = parser.parse_args()
-    assembly = args.candidate_root.resolve() / "compiler/bin/Release/net10.0/Lyric.dll"
-    compiler = [args.dotnet, str(assembly)]
+    compiler = [str(args.compiler.resolve())]
 
     # Context-manager cleanup also runs when compilation or an assertion fails.
     with tempfile.TemporaryDirectory(prefix="lyric-spin21-") as temporary:

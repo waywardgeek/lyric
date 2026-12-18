@@ -55,16 +55,16 @@ def main():
             short = compile_case(compiler, example, root, f"short{index}", '''func main() {
     var bytes:[u8] = []
     bytes.resize(1048576)
-    match write_once(1, const ref bytes) {
+    match write_once(1, bytes) {
         Ok(count) => { assert(count > 0); assert(count < len(bytes)) }
         Err(error) => { assert(false) }
     }
     // After the short write fills the pipe, another byte must report would-block.
     let extra:[u8] = [7u8]
-    match write_once(1, const ref extra) {
+    match write_once(1, extra) {
         Ok(count) => { assert(false) }
         Err(error) => {
-            match (const ref error).code() {
+            match error.code() {
                 Unavailable => { }
                 _ => { assert(false) }
             }
@@ -93,10 +93,10 @@ def main():
 
             broken = compile_case(compiler, example, root, f"broken{index}", '''func main() {
     let extra:[u8] = [7u8]
-    match write_once(1, const ref extra) {
+    match write_once(1, extra) {
         Ok(count) => { assert(false) }
         Err(error) => {
-            match (const ref error).code() {
+            match error.code() {
                 FailedPrecondition => { }
                 _ => { assert(false) }
             }

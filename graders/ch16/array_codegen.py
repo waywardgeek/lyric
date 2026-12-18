@@ -30,7 +30,7 @@ def run():
         options.append('--debug' if option == '--runtime-debug' else option)
     command = sys.argv[1:]
     if not command:
-        raise SystemExit('usage: array_codegen.py [--soa] [--runtime-debug] DOTNET Lyric.dll')
+        raise SystemExit('usage: array_codegen.py [--soa] [--runtime-debug] COMPILER [ARG ...]')
     cases = []
     with tempfile.TemporaryDirectory(prefix='lyric-array-inline-') as directory:
         for reference in (False, True):
@@ -45,7 +45,7 @@ def run():
             if result.returncode:
                 raise AssertionError(result.stderr.decode(errors='replace'))
             generated = result.stdout.decode()
-            definitions = list(re.finditer(r'^static [^\n]+ ly_s\d+\([^\n]*\)\n\{', generated, re.M))
+            definitions = list(re.finditer(r'^static [^\n;{}]+ f\d+\([^\n]*\) \{', generated, re.M))
             # Library bodies are unrelated to this fixture's copy obligations.
             mains = [definition for definition in definitions
                      if r'"\"main\""' in generated[definition.end():definition.end() + 220]]
@@ -64,9 +64,9 @@ def run():
                 raise AssertionError(f'{name}: expected {expected} element copies, got {copies}')
             if copies and not re.search(r', 1, sizeof\(int32_t\)', copies[0]):
                 raise AssertionError('The required copy must be the depth-one row, not the source array.')
-            if len(re.findall(r'^\s*ly_ir\d+_condition: ;', body, re.M)) != 2:
+            if len(re.findall(r'^\s*test\d+: ;', body, re.M)) != 2:
                 raise AssertionError('Expected two directly expanded array loops.')
-            if re.search(r'\bly_s\d+\(', body[body.index('{') + 1:]):
+            if re.search(r'\bf\d+\s*\(', body[body.index('{') + 1:]):
                 raise AssertionError('Array traversal must not introduce source-function calls.')
             print('PASS ' + name + ' structure')
             cases.append((name, program, b''))

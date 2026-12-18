@@ -2,7 +2,7 @@
 """Retained C-backend check for direct scalar generator expansion.
 
 The candidate supplies C through --emit-c. This intentionally tests the current
-C backend's documented inspection vocabulary (ly_sN source functions), not an
+C backend's documented inspection vocabulary (fN source functions), not an
 arbitrary alternate backend. Runtime behavior is independently tested at O0/O2.
 No producer/callback source function, indirect call, or allocation may appear in
 this allocation-free numerical caller. This is not a timing benchmark.
@@ -39,7 +39,7 @@ def run():
         options.append('--debug' if option == '--runtime-debug' else option)
     command = sys.argv[1:]
     if not command:
-        raise SystemExit('usage: inline_codegen.py [--soa] [--runtime-debug] DOTNET Lyric.dll')
+        raise SystemExit('usage: inline_codegen.py [--soa] [--runtime-debug] COMPILER [ARG ...]')
     with tempfile.TemporaryDirectory(prefix='lyric-generator-inline-') as directory:
         source = Path(directory) / 'numeric.ly'
         source.write_text(SOURCE)
@@ -54,7 +54,7 @@ def run():
         # The standard library contributes ordinary source definitions. Select
         # this fixture's main by activation identity, not emission order/count.
         definitions = list(re.finditer(
-            r'^static [^\n;{}]+ (ly_s\d+)\([^\n]*\)\n\{', text, re.MULTILINE,
+            r'^static [^\n;{}]+ (f\d+)\([^\n]*\) \{', text, re.MULTILINE,
         ))
         mains = [definition for definition in definitions
                  if r'"\"main\""' in text[definition.end():definition.end() + 220]]
@@ -73,12 +73,12 @@ def run():
         calls = re.findall(r'\b([A-Za-z_]\w*)\s*\(', body)
         # Only checked numeric arithmetic is needed by this body. No source
         # function, allocation, callback, or runtime generator operation is needed.
-        permitted = {'if', 'UINT64_C', 'ly_u32_add', 'ly_u32_sub', 'ly_u32_div'}
+        permitted = {'if', 'UINT64_C', 'ly_u32_add', 'ly_u32_sub', 'ly_udiv', 'ly_compare_integer'}
         unexpected = sorted(set(calls) - permitted)
         if unexpected or re.search(r'\(\s*\*', body):
             print('FAIL generator-inline: unexpected calls', unexpected)
             return 1
-        if not re.search(r'\buint32_t\b', body) or not re.search(r'goto ly_ir\d+_condition;', body):
+        if not re.search(r'\buint32_t\b', body) or not re.search(r'test(\d+): ;[\s\S]*goto test\1;', body):
             print('FAIL generator-inline: numeric storage or inline loop missing')
             return 1
         print('PASS generator-inline: identified source main, inline loop, no producer call/frame/allocation')

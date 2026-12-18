@@ -1,16 +1,11 @@
-// A single intrusive membership, with storage at both endpoints.
+// A membership occupies both slots or neither. The binding owns any
+// reference charge; the two structural slots are borrowed links.
 package std.relations
 
 pub interface OneToOne<parent P, child C> {
     class P {
         child: C?
 
-        pub func get_child(self) -> C? {
-            return self.child
-        }
-
-        // Neither occupied endpoint may be overwritten: refusal leaves both
-        // existing memberships intact. The operation publishes both links.
         pub add func insert(self, child: C) {
             prepare {
                 assert(self.child == null)
@@ -29,14 +24,14 @@ pub interface OneToOne<parent P, child C> {
             child.parent = null
         }
 
-        // Keep membership visible to the child's finalizer. Its destruction
-        // fragment performs the complete detach before the next iteration.
         partial owns destroy(self) {
-            // A finalizer can change membership; inspect the live slot again.
+            // Finalization sees the link. Child teardown detaches it;
+            // user cleanup may also have attached a different child.
             while self.child != null {
                 self.child!.destroy()
             }
         }
+
         partial refs destroy(self) {
             if self.child != null {
                 self.remove(self.child!)
@@ -46,10 +41,6 @@ pub interface OneToOne<parent P, child C> {
 
     class C {
         parent: P?
-
-        pub func get_parent(self) -> P? {
-            return self.parent
-        }
 
         partial owns destroy(self) {
             if self.parent != null {

@@ -32,7 +32,7 @@ Writing the scanning loop is the easy part. Knowing exactly what it must recogni
 
 Turn Chapter 1's validated source into tokens. Keep original bytes authoritative, attach each token to its source, and retain exact spans rather than copying spelling. Recognize Unicode identifiers, typed numbers, operators, comments, and literals without asking a parser what the characters mean. A small lexical mode stack handles interpolation and significant newlines. Pin identifier properties and normalization to Unicode 16.0.0. Reject non-NFC identifiers with a suggestion; never silently rewrite them.
 
-Build this increment on your accepted Chapter 1 implementation. The [language specification](../lyric-language-spec.md) and [PEG](../lyric-grammar.peg) define the language; the [public Chapter 2 contract](../graders/ch02/README.md) defines inspection records and diagnostics. All Chapter 1 behavior remains available. There is still no AST, expression parser, type checker, or generated program.
+Build this increment on your accepted Chapter 1 implementation. The [language specification](../../lyric-language-spec.md) and [PEG](../../lyric-grammar.peg) define the language; the [public Chapter 2 contract](../graders/ch02/README.md) defines inspection records and diagnostics. All Chapter 1 behavior remains available. There is still no AST, expression parser, type checker, or generated program.
 
 ## Tokens are decisions about spelling
 
@@ -44,13 +44,13 @@ The same separation applies elsewhere. A token stream may contain an unmatched o
 
 ## Extend the model, not a second source representation
 
-Chapter 1's compilation owns sources. Now each source strongly owns an ordered collection of tokens, and each token retains its source backlink. A token records its kind, byte offset and length, starting line and scalar column, optional numeric suffix, and optional decoded literal bytes. Its spelling is obtained from its source span. Do not maintain a second authoritative copy of source text.
+Chapter 1's compilation owns sources. Now each source strongly owns an ordered collection of tokens, and each token retains its source backlink. A token records its kind, byte offset and length, starting line and scalar column, optional numeric suffix, and optional decoded literal bytes. Its spelling is obtained from its source span. Do not maintain a second authoritative copy of source text. A `Span` composed of value-like positions can be stored directly in the token class. It needs no owning-parent links of its own. Initialize the field in the constructor before attaching the token; use an explicit copy when accepting a borrowed aggregate whose storage must be independent.
 
-Decoded bytes are a different fact from spelling. The source spelling `"\xFF"` contains quotes and escape characters; its value contains one byte, 255. That value is not necessarily UTF-8. Represent it as value-like byte data owned by the token, transferred at construction and not subsequently mutated. It needs no holder backlinks. A missing value and an empty literal value are different: use null for the former and an empty array for the latter.
+Decoded bytes are a different fact from spelling. The source spelling `"\xFF"` contains quotes and escape characters; its value contains one byte, 255. That value is not necessarily UTF-8. Represent it as value-like byte data owned by the token, transferred at construction and not subsequently mutated. It needs no holder backlinks. A missing value and an empty literal value are different. Lyric does not provide a general nullable-array type: represent presence explicitly, for example with a boolean tag and an owned byte array. The tag is authoritative for presence; an empty array alone cannot distinguish the two cases. Render absence as JSON `null` and a present empty value as `[]`. The same distinction applies to an optional suffix.
 
-Declare persistent state, relationships, constructors, and callable operations in Common. Implement matching partial members in Model, Lexer, and Unicode modules. Functional modules use Common's vocabulary, not sibling implementation helpers. The driver constructs and connects the system. Compile the partial sections into the same assembly, with no service bag or wrapper connecting declarations to bodies.
+Declare persistent state, relationships, constructors, and callable operations in Common. Supply their implementations in Model, Lexer, and Unicode modules using Lyric's existing declaration/body facilities. Functional modules use Common's vocabulary, not sibling implementation helpers. The driver constructs and connects the system; no service bag or wrapper connects declarations to bodies.
 
-A token constructor initializes its data, then calls the source's add method. That method validates that both objects are alive and the token is unattached before changing either end. Removal validates membership, removes the token, and clears its backlink before returning. Refused changes leave both ends unchanged. Token destruction calls removal and is idempotent. Source destruction first detaches the source from its compilation, then destroys its tokens; tokens remove themselves rather than being pre-detached by their parent.
+A token constructor initializes its data, then calls the source's add method. Given live objects, that method validates that the token is unattached before changing either end. Removal validates membership, removes the token, and clears its backlink before returning. Refused changes leave both ends unchanged. Use Lyric's existing generated relationship and field cleanup: destruction removes the token's membership, and destroying a source destroys its owned tokens and removes its compilation membership. Do not duplicate that cleanup in a final hook or call a token again after destruction. The original C# implementation could inspect logically destroyed objects; a destroyed Lyric object is no longer usable.
 
 Preserve token order for inspection. Append is sufficient for construction. Destroying from the end, and searching from that end when removing a token, keeps the normal cascade linear overall. Do not search the entire growing collection on every attachment when the backlink already establishes that the token is unattached. That unnecessary check would turn token construction into quadratic work.
 
@@ -142,55 +142,59 @@ The source inspection mode retains its earlier boundary. Unicode inspection reta
 
 ### 1. Extend your accepted implementation
 
-Work in your assigned solution workspace using your accepted Chapter 1 code, this teaching, the specification/PEG, public graders, and pinned Unicode fixtures. Do not inspect the Chapter 2 reference compiler, generated tables, reference generator, or private development history. You own implementation changes. Report suspected grader defects; do not edit graders or expectations to obtain a pass.
+Work in your assigned solution workspace using your accepted Chapter 1 code, this teaching, the specification/PEG, public graders, and pinned Unicode fixtures. You may consult the supplied C# reference compiler and its Unicode generator to understand algorithms and challenge your design. Build and maintain the candidate in idiomatic Lyric rather than mechanically translating C#. Keep private development history outside the assignment; report reference assistance honestly. You own implementation changes. Report suspected grader defects; do not edit graders or expectations to obtain a pass.
 
 Implement the Unicode operations, token model, lexer, and two new inspection modes described above. Preserve the architecture and lifecycle rules. You may write diagnostic tests for confidence; only the designated graders and fixtures carry forward across executions.
 
 ### 2. Run the cumulative retained checks
 
-Prerequisites remain C# 14/.NET 10 and Python 3.10+. No additional runtime package is needed. Use the supplied pinned Unicode files; tests require no network. Keep the read-only `graders/` and `unicode/` directories adjacent. Set `GRADERS` to the absolute graders path and `DOTNET` to your SDK executable. Commands below run from your solution workspace, assuming `compiler/Lyric.csproj` and the standard output path. Substitute your actual executable command after each `--` if necessary.
+Implement this chapter in Lyric using the supplied bootstrap compiler; the public graders use Python 3.10+. Use the supplied pinned Unicode files; tests require no network. Keep the read-only `graders/` and `unicode/` directories adjacent. Set `GRADERS` to the absolute graders path.
+
+Build the same candidate as two native executables, with `-O0` and `-O2`, using its documented build command and the supplied bootstrap. This maps the historical C# Debug/Release obligation to native optimization configurations; it adds no layout or runtime-mode matrix. Set `CANDIDATE_O0` and `CANDIDATE_O2` to their absolute executable paths. Do not point these variables at the reference compiler. Record the actual build commands in the candidate README and results.
 
 ```sh
-export DOTNET="${DOTNET:-dotnet}"
-"$DOTNET" build compiler/Lyric.csproj --nologo --tl:off
-python3 "$GRADERS/ch01/grade.py" -- "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 "$GRADERS/ch02/unicode.py" -- "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 "$GRADERS/ch02/tokens.py" -- "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+python3 "$GRADERS/ch01/grade.py" -- "$CANDIDATE_O0"
+python3 "$GRADERS/ch02/unicode.py" -- "$CANDIDATE_O0"
+python3 "$GRADERS/ch02/tokens.py" -- "$CANDIDATE_O0"
+python3 "$GRADERS/ch01/grade.py" -- "$CANDIDATE_O2"
+python3 "$GRADERS/ch02/unicode.py" -- "$CANDIDATE_O2"
+python3 "$GRADERS/ch02/tokens.py" -- "$CANDIDATE_O2"
 ```
 
-Repeat for Release:
-
-```sh
-"$DOTNET" build compiler/Lyric.csproj -c Release --nologo --tl:off
-python3 "$GRADERS/ch01/grade.py" -- "$DOTNET" compiler/bin/Release/net10.0/Lyric.dll
-python3 "$GRADERS/ch02/unicode.py" -- "$DOTNET" compiler/bin/Release/net10.0/Lyric.dll
-python3 "$GRADERS/ch02/tokens.py" -- "$DOTNET" compiler/bin/Release/net10.0/Lyric.dll
-```
-
-Both builds and all six grader invocations are required. Each configuration must pass all 82 Chapter 1 cases, all 58 token cases, 99,826 NFC vectors, XID membership for all 1,112,064 scalars, and seven malformed Unicode-request cases. All are retained; there are no chapter-only checks. Stable group identifiers and comparison rules are in the grader READMEs and readable fixtures. Unicode's batched check permits 120 seconds; individual token and malformed-request cases permit ten seconds. Do not drop the Unicode check because it is larger than the focused token cases.
+Both native builds and all six grader invocations are required. Each configuration must pass all 82 Chapter 1 cases, all 58 token cases, 99,826 NFC vectors, XID membership for all 1,112,064 scalars, and seven malformed Unicode-request cases. All are retained; there are no chapter-only checks. Stable group identifiers and comparison rules are in the grader READMEs and readable fixtures. Unicode's batched check permits 120 seconds; individual token and malformed-request cases permit ten seconds. Do not drop the Unicode check because it is larger than the focused token cases.
 
 Success means exit zero and every expected check passing. A negative case passes only for the specified exit, diagnostic, location, and empty stdout—not a crash, timeout, or unrelated error. The token cases are representative, not exhaustive enumeration. During reference development, graders also rejected successfully built disposable variants that bypassed NFC, accepted unknown suffixes, or suppressed newlines inside braces; no student is required to copy those mutations.
 
 ### 3. Explain the relationships and boundaries
 
-Trace construction, refused attachment, arbitrary token removal, re-lexing, failed lexing, and compilation destruction. Check both relationship ends and demonstrate why repeated destruction is harmless. Explain where the original bytes live, why literal values are not duplicate source authority, and why no parser is needed to tokenize `123u16` or nested f-strings. Trace an NFC blocked-composition case and a newline inside a brace nested within parentheses. CLI passes do not substitute for this structural self-check.
+Trace construction, refused attachment, arbitrary token removal, re-lexing, failed lexing, and compilation destruction. Check both relationship ends. Generated teardown removes maintained memberships; do not duplicate it with handwritten structural cleanup. Destroy only live objects, and after a cascade fetch the next token from the surviving owner rather than inspecting a saved, possibly destroyed handle. Re-lexing drains existing live tokens before adding their replacements. Explain where the original bytes live, why literal values are not duplicate source authority, and why no parser is needed to tokenize `123u16` or nested f-strings. Trace an NFC blocked-composition case and a newline inside a brace nested within parentheses. CLI passes do not substitute for this structural self-check.
 
-Report actual checks, assistance, and remaining limits. Completion also requires your human collaborator's use; passing graders do not authorize advancing a chapter trial or installing a compiler.
+Report actual checks, assistance, and remaining limits. Human walkthrough acceptance remains separate from automated completion. Advance only within the human-authorized chapter range; passing graders do not authorize installation or publication.
 
 ## Take it for a Spin
 
-From the repository root, run:
+From `edition-2`, build with the approved bootstrap as documented in the README:
 
 ```sh
-make spin02
+OPT=0 bash build.sh
+printf '%s\n' 'let name = 123u16' '"\xFF"' 'f"value {name}"' > /tmp/lyric-ch02-sample.ly
+build/O0/lyric --inspect-tokens /tmp/lyric-ch02-sample.ly
 ```
 
-This builds Release automatically, then runs the [small walkthrough script](../tools/spin02.py).
-As in Chapter 1, you need Make, .NET 10, and Python 3.10+. If the SDK is not on
-PATH, use `make spin02 DOTNET=/absolute/path/to/dotnet`. No tools are installed.
-The demonstration uses disposable local files with no credentials, paid calls,
-network services, or persistent processes.
+Use a disposable path of your choosing rather than overwriting an existing file.
+Observe an integer token with suffix `u16`, a string value `[255]`, and separate
+interpolation text/expression markers around the identifier. In a second disposable
+file, try the decomposed identifier `e` followed by U+0301. It produces LYC101 at
+byte zero, line one, column one, suggesting the composed spelling. The successful
+sample is a lexical demonstration, not a complete compilable program. Remove your
+disposable files afterward. Human walkthrough use remains separate from automated
+checks; this migration of the instructions is not a claim that Bill ran them.
 
-For the full retained test suite in both Debug and Release, run `make test`.
+## Fresh implementation record
 
-Observe one integer token with suffix `u16`, a string value `[255]`, and separate interpolation text/expression markers around the identifier. The decomposed identifier produces LYC101 at byte zero, line one, column one, with the composed spelling suggested. The successful sample is a lexical demonstration, not a complete compilable program. Temporary files are removed automatically. Try this with your human collaborator before acceptance; the author's executed demonstration cannot replace that use.
+The fresh local Chapter 2 implementation passes both safe native builds' 58 token
+cases, 99,826 NFC vectors, 1,112,064 scalars, seven malformed requests, and retained
+82 source cases. The comparison self-check passes too. See
+[`ch02-implementation-review.md`](../docs/ch02-implementation-review.md) for commands,
+source review, size/cost comparison, and preserved failures. Earlier pilot evidence
+does not verify this fresh implementation. Measured speed parity is not claimed.

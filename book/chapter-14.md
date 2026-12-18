@@ -1,13 +1,20 @@
 # Chapter 14 — Closing the Single-Threaded Safety Boundary
 
-This chapter is accepted. Its central goal is single-threaded memory safety
-for the supported safe language, assuming a correct compiler/runtime and correct
-trusted relationship algorithms. The ownership correction below supports that
-milestone; completing a patch list is not sufficient evidence of safety. The bounded author audit, post-migration cumulative checks, and automated walkthrough
-have passed. Both independent reviews and fresh isolated reconstruction are complete. Bill has approved the prose and the `spin14` walkthrough. The [reconstruction receipt](notes/ch14-student-acceptance.md) records the checks and their limits. Layout-specific production handles
-are a separate representation improvement, not a prerequisite for this guarantee.
+The original Edition 1 chapter was accepted after its bounded author audit,
+cumulative checks, independent reviews, isolated reconstruction, and Bill’s
+walkthrough. The [reconstruction receipt](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch14-student-acceptance.md)
+records that historical evidence and its limits; it does not certify this edition.
 
-## Introduction
+This chapter’s central goal is single-threaded memory safety for the supported
+safe language, assuming a correct compiler/runtime and correct trusted relationship
+algorithms. Completing a patch list is not sufficient evidence of safety.
+Layout-specific production handles are a separate representation improvement,
+not a prerequisite for that guarantee.
+
+> **Edition 2 integration audit.** This chapter adds no stored compiler-model
+> relationships. It audits the participant-container ownership introduced in
+> Chapter 13 and the production layouts introduced in Chapter 9, together with
+> the lifetime and initialization rules built through the earlier chapters.
 
 Until now, to my knowledge, Rust has been the only practical memory-safe
 systems programming language that doesn't require a tracing garbage collector.
@@ -15,33 +22,33 @@ Unfortunately, it comes with a straitjacket. You organize your program around
 its ownership rules, or you pay for a way around them—often with reference
 counting.
 
-That is not how I want to build software. Both the Ensemble AI coding agent and
-the Lyric compiler use a hub-and-spoke module layout with explicit relationships
-between objects. Ordinary objects keep back-pointers to their parents. An object
-can belong to more than one parent, and those connections are part of the model,
-not something to hide or reconstruct when needed. This style of interconnected
-objects runs against the grain of idiomatic Rust. I do not want to redesign my
-data structures to please a borrow checker, or reference-count objects whose
-lifetimes their parents already determine.
+The original Chapter 14 established container ownership and revised the production
+layouts after Chapter 13. Edition 2 teaches those construction lessons earlier so
+there is no temporary borrowed-container ban or universal-index backend to undo.
+Here, bring the completed paths together and audit their single-threaded safety.
+The original development and reconstruction receipts are Edition 1 evidence, not
+verification of this Lyric implementation.
 
 In short, Rust is a pain. Lyric is the solution.
 
-This chapter takes on the milestone that makes that statement matter:
-single-threaded memory safety. Not just fewer bugs, and not just a debug mode
-that catches some dangling references. I want to build the data structures I
-actually need and have the compiler enforce safe access to them. I have never
-succeeded at this myself before. Getting it right here takes us beyond what I
-have been able to build so far.
+The original chapter changed the physical class representation: production AoS
+uses stable object pointers, while production SoA uses compact 32-bit indices and
+separate metadata arrays. Debug mode keeps fresh allocation identities. Chapter 9
+now constructs the production layouts; this audit checks their integration.
+The original performance goal was to win representative benchmarks, not merely
+match them. Representation and allocator checks do not establish that performance
+result, which requires later measurement.
 
 We are not stopping at a demonstration. We'll self-host within a week. I want
 to use Lyric to build Lyric, with the same explicit relationships and readable
 architecture that brought us this far.
 
-Lyric does not have all the support Rust has today. But in the age of AI, that
-matters far less. Have your bot wrap or port what you need, test it, and publish
-it for others to use on the upcoming lyriclang.org site. Every useful library
-we share makes the next project easier. We do not need to wait for someone else
-to build the ecosystem we want.
+1. Audit the owning-container rule from Chapter 13 without introducing a second
+   borrowed-container representation.
+2. Audit ordinary-object invalidation, counted ownership, references through calls,
+   and initialized storage as one safety contract.
+3. Check the production AoS pointer and SoA index layouts introduced in Chapter 9,
+   without weakening the debug identity checks.
 
 ## TL;DR
 
@@ -72,17 +79,25 @@ Inside maintenance, an inferred scalar participant local can borrow a handle.
 Ordinary application copies, however, acquire ownership. An ordinary container
 also acquires ownership, even when constructed inside maintenance:
 
-```lyric
-let saved = [self.first!, self.first!]
-```
+A scalar participant binding used to maintain a relationship borrows its handle.
+That fact does not make a containing array or tuple borrowed element storage.
+The container owns its counted elements. An ordinary aggregate parameter borrows
+the container storage; an explicit recursive copy creates a separate owner, and
+an eligible whole-local return transfers the existing owner before cleanup.
+Check the resulting element retains and releases at the actual ownership boundary,
+not merely from the presence or absence of a `ref` annotation.
 
-Both entries identify the same object; neither clones it. They contribute two
-ordinary references in addition to the attachment. Removing the attachment leaves
-the array keeping the child alive. Cleaning up the array releases both elements.
-The null assertion `!` checks the source handle; it does not decide the ownership
-of the destination.
+Chapter 13 now teaches this owning-container rule directly. Audit that its
+implementation uses the ordinary recursive ownership operations for counted class
+leaves. Do not introduce per-element borrow flags or exemptions from cleanup.
+Borrowed aggregate parameters do not acquire a second cleanup owner; actual
+container owners release their elements when cleared or destroyed.
 
-An explicitly concrete scalar owner followed by an array copy has another owner:
+Ownership transfer is distinct from retain. An IR `Move` into an owning holder
+transfers the existing ownership and empties the source holder. An explicit
+independent copy requires the appropriate recursive retains. A borrowed aggregate
+parameter receives a storage address, not a transferred cleanup holder. The
+existing interpreter and emitted execution checks must agree with those roles.
 
 ```lyric
 let owned: Node = self.first!
@@ -97,25 +112,24 @@ different lookup views.
 
 ## 2. Reuse the existing ownership transfer
 
-The checker formerly called `RequireAggregateElementView` for tuple/array type
-annotations, literals, element assignment and array push. That temporary gate
-rejected participant aggregates before ordinary typing and lowering could handle
-them. Remove that gate and its calls; retain type compatibility, writable-root
-protection and lifetime checks.
+Try an array whose first element reads a counted child from a link. Evaluating
+its second element might remove that child's last membership. If we wait for
+both elements before retaining the first, we may retain a dead object.
 
-`IR/Lowering.cs` already has the required owning-boundary operation in `Transfer`:
+Follow the operand loop in `src/ir/lowering.ly`. For each array or tuple input:
 
-1. Values with no owned contents need no ownership transfer.
-2. A borrowed counted scalar observation first acquires a holder through `Ref`.
-3. `Move` transfers that holder to its installing consumer and empties the source.
-4. Cleanup can safely visit the emptied temporary without releasing another count.
+1. Evaluate it once and apply the destination’s nullable conversion.
+2. Call `ir_protect` **before scheduling the next input**. A borrowed counted
+   observation needs a `Ref` now. Use `ir_stage_copy` for owned contents read
+   through an aggregate address. Keep these holders on the cleanup stack
+   in case a later input exits early.
+3. Once all inputs are ready, `ir_transfer_inputs` moves the owners into the
+   construction. A `Move` empties its source; cleanup must not release it again.
 
-`NewArray` and `NewTuple` already transfer their operands through this path. A
-container therefore owns each counted element without changing the canonical
-class type or teaching the emitter a separate ownership rule. Existing recursive
-copy/drop handles nested storage and retained class handles normally. Ordinary
-aggregate helper parameters/results also use ordinary ownership; the scalar
-participant-parameter exception does not apply to an array or tuple.
+For `push`, secure a selected element before growing its containing array.
+For an ordinary aggregate argument, borrow the storage instead. The caller
+keeps fresh owners through result capture. None of these decisions requires
+another kind of array or a runtime tag on each element.
 
 This increment adds no stored compiler relationships and needs no new model
 diagram. Existing semantic endpoint identity still governs scalar maintenance
@@ -182,6 +196,16 @@ emitter as safe merely because its last source-level use has passed: callbacks
 and generated loop accesses remain uses. Conversely, a hypothetical emitter hazard
 is not an accepted-language hole when a required checker rule already rejects it.
 
+Now change the callback. Let a counted item navigate through a nonowning
+relationship to a box whose tuple holds an array of two items. Truncate it
+to zero. The last item’s final hook can call `reserve` on that very array
+before its relationship detaches. Reservation destroys no item, so the
+own-class rule does not reject it. But it can move the backing before the
+loop reaches the other item. Check `emission_managed_arrays` in
+`src/emission/classes.ly`: Chapter 9’s private suffix must own both slots
+before the first release. The callback must see length zero and the caller
+must see the callback’s capacity change.
+
 ## 5. Preserve order through calls and cleanup
 
 A summary saying “this function destroys a Node” is sufficient to invalidate a
@@ -208,12 +232,12 @@ and ordered obligations together to a fixed point before final diagnostics. The
 public direct and mutually recursive controls distinguish those two orders.
 
 
-Aggregate copies containing borrowed storage references (`ref` values) preserve
-their targets, not extend their
-lifetimes. Track their occurrence paths through copies and helper arguments. The
-public cross-call cases test nested aliases, generic specialization, forwarding,
-and finalizer-induced mutation as well as direct calls. Safe-order controls are
-essential: rejecting every overlapping call would conceal an inadequate analysis.
+Edition 2 rejects stored references, including fields of local records. To
+exercise nested aliases, put a tuple of records on an owner, bind a local
+alias to an existing record and pass a field through a writable parameter.
+Write before destroying the owner, then reverse the order. The first must
+pass and the second must reach LYC326. A stored-reference example that
+stops at LYC343 never tests the ordering proof.
 
 A saved field receiver illustrates why storage identities matter. A saved object
 handle may survive relocation of its class table, while a saved pointer into that
@@ -244,7 +268,7 @@ multiplying. Check a push or class-slot increment before adding one, and bound
 geometric capacity growth before addition. Otherwise a wrapped allocation size
 could produce a small buffer followed by a large write. Keep the old pointer until
 `realloc` succeeds; report allocation failure rather than publishing a null
-replacement. The retained Chapter7 oversized-reserve case checks the intended
+replacement. The retained Chapter 7 oversized-reserve case checks the intended
 size-overflow diagnostic without trying to exhaust the machine's memory. That
 case is not an allocator-failure injection test.
 
@@ -281,21 +305,19 @@ before body analysis and lowering. Do not interpret either as an opaque call wit
 no effects. Future callbacks or foreign functions must supply a conservative effect
 contract or remain rejected wherever safety depends on unknown effects.
 
-Reference-containing local structs and tuples carry their alias targets through
-copies and calls; they do not own those targets. The current endpoint rejects
-borrow-containing function results and array elements at type admission, including
-empty arrays and generic specializations. For permitted initializers, preserve the
-result graph through cleanup: a field address obtained from a temporary counted
-owner expires when that owner is cleaned up. Returning an ordinary object result
-also requires checking its validity after local finalizers run, not only when the
-return expression is evaluated.
+A local alias to a field of a temporary counted owner cannot outlive that
+owner’s cleanup. A saved ordinary result must likewise survive all local
+finalizers. In `src/ir/effects.ly`, check `ir_object_inputs` at `Return`,
+not just at the expression that produced the result. The class-level check
+can reject even a finalizer that destroys a different instance. That is
+conservative rejection, not evidence that this particular result died.
 
 ## 8. Make the physical layout match its purpose
 
-The previous backend used a 64-bit index for every object in both layouts. User
-fields followed AoS or SoA, but allocator metadata always lived in an array of
-structs. This chapter replaces that compromise. Ownership remains expressed by
-neutral IR; the backend changes where a handle points, not who owns a reference.
+Audit the Chapter 9 physical representation against the ownership-neutral IR.
+The historical backend used a universal 64-bit index and AoS allocator metadata;
+that was an intermediate design, not a step this edition asks you to recreate.
+Physical layout determines where a handle points, not who owns a reference.
 
 For production AoS, forward-declare each nominal record type before defining
 aggregate layouts or function signatures. A class value becomes a pointer to that
@@ -335,22 +357,28 @@ for AoS and zero for SoA; cleanup-safe bits still do not initialize a source
 nonnullable value. Typed field initialization and dirty-slot regrowth remain required.
 
 Debug mode deliberately retains monotonically fresh 64-bit allocation identities,
-its identity-to-slot map, and the old empty sentinel. Its metadata is diagnostic
+its identity-to-slot map, and zero for an empty handle. Its metadata is diagnostic
 storage, not the production format or a benchmark configuration. Preserve the
 identity checks after reuse and allocation growth. The Chapter 14 successor to the
 debug-mode grader changes only how its injected C probe reaches metadata: it still
 checks destruction enters with count one, balanced temporary owners leave count
 one, release empties its holder, and removing the destruction hold is detected.
-The historical Chapter 13 grader remains available for that earlier endpoint.
+The historical Chapter 13 grader remains available for its original endpoint;
+at chapter entry, align its retained checks with the layouts already constructed
+in this edition rather than require the superseded metadata representation.
 
 The goal is winning representative benchmarks. Direct pointers and compact indices
-are design choices toward that goal, not evidence that we have won. The current
-checks establish representation, finalization and allocator behavior at C O0/O2;
+are design choices toward that goal, not evidence that we have won. The original
+checks established representation, finalization and allocator behavior at C O0/O2;
 they do not measure speed or peak memory. Source acceptance remains conservative
 across layouts: AoS pointer stability does not exempt a field borrow from the
 allocation effects that the same program must respect in SoA.
 
 ## Required safety audit
+
+The [Edition 2 implementation audit](notes/ch14-safety.md) maps the actual
+checker, lowering and runtime paths to verified receipts and explicit limits.
+It is separate from the historical Edition 1 reconstruction evidence above.
 
 The central milestone of this chapter is single-threaded memory safety for the
 supported safe subset, not merely completion of its patches. Assuming correct
@@ -395,16 +423,16 @@ Run the complete retained suite in both compiler configurations after the focuse
 checks. In your audit record, map at least these enforcement paths to evidence:
 
 - Physical-field initialization and persistent-field admission in the checker:
-  Chapter8 initialization/lifetime cases, Chapter 13 persistent-field refusals, and
+  Chapter 9 initialization/lifetime cases, Chapter 13 persistent-field refusals, and
   Chapter 14 `safety_initialization.py`.
 - Ordered effects, recursive summaries and contained aliases in the checker:
-  Chapter8 lifetime cases, Chapter10 `borrowed_structs.py`, and Chapter 14
+  Chapter 9 lifetime cases, Chapter 10 `borrowed_structs.py`, and Chapter 14
   `safety_calls.py`. Include valid last-use controls, not only refusals.
 - Ownership transfers, cleanup exits, membership accounting and destruction order
-  in typed IR: Chapter9 ownership checks and Chapter 13 participant/relationship
+  in typed IR: Chapter 9 ownership checks and Chapter 13 participant/relationship
   tests, plus Chapter 14 ordinary-container executions.
-- Runtime initialized-length and nullable checks in emission: Chapter7 array
-  failures, Chapter12 nullable cases, and Chapter 14 `safety_access.py`.
+- Runtime initialized-length and nullable checks in emission: Chapter 7 array
+  failures, Chapter 12 nullable cases, and Chapter 14 `safety_access.py`.
 - Unsupported opaque/indirect calls at admission: Chapter 14
   `safety_boundaries.py`. Do not report rejected syntax as supported functionality.
 
@@ -415,37 +443,23 @@ it is not a formal proof or a substitute for the other chapter checks.
 
 ## Exercises — demonstrated increments
 
-Starting from accepted Chapter 13, implement the owning-container rule and the
-layout-specific production handles above. Complete the required safety audit.
-Use the documented commands and exact comparison contract in
-[the Chapter 14 grader guide](../graders/ch14/README.md). All named cases in that
-suite are retained. Preserve the Chapter 13 scalar relationship and participant-IR
-checks. The cumulative Make target uses Chapter 14 successors for the temporary aggregate
-restriction and the metadata-specific debug probe. Historical Chapter 13 graders
-remain available for that endpoint; their behavior controls are preserved by the
-successors. Run the new handle contract in both compiler configurations too.
+Starting from accepted Chapter 13, audit and complete the integration of the
+owning-container rule and layout-specific production handles already taught.
+Preserve the required safety audit and the existing Chapter 14 cases. All named
+cases in the Chapter 14 guide are retained. Before chapter entry, reconcile its
+public invocation and affected earlier fixtures with the accepted Lyric
+predecessor. Preserve scalar relationship, participant-IR, debug, and container
+behavior checks; do not require obsolete aggregate refusals or old metadata
+layouts first. The historical successor graders document that migration, not
+permission to weaken their behavioral purpose.
 
 ### Run the required checks
 
-Work from the project root, starting with the accepted Chapter 13 compiler and
-readable public graders through Chapter 14. Use installed Python 3, the .NET 10
-SDK, a C11 compiler, and the already-installed grammar tooling described in
-Chapter 0. No download or installation is part of these commands. Set `DOTNET`
-to your SDK executable and `CC` if your C compiler is not the default `cc`:
-
-```sh
-DOTNET=/path/to/dotnet
-make DOTNET="$DOTNET" PYTHON=python3 test
-```
-
-For graders outside your solution workspace, add
-`GRADERS=/absolute/path/to/graders` to the same command. Supply your own compiler
-implementation, not an existing chapter solution. The target builds both Debug
-and Release and must finish with exit 0 and every retained suite passing. The
-[public guide](../graders/ch14/README.md) gives focused commands, comparison rules,
-and retained case inventories. An intended rejection needs its specified
-nonzero exit and diagnostic; a crash or timeout is not a passing rejection.
-Do not run known-invalid unsafe programs.
+From `edition-2`, build the fully checked O0 and O2 native compilers as in
+Chapter 13. Run the [public commands](../graders/ch14/README.md) and retained
+checks through Chapter 13 with the substitutions listed there. Keep the C11
+O0/O2 executions, comparison checks and grammar fixtures. An intended refusal
+requires its specified exit and diagnostic. Do not execute invalid unsafe code.
 
 Submit your implementation, the required source-audit enforcement map above,
 actual test results, and explicit unresolved limits. Required work includes the
@@ -458,25 +472,19 @@ Human acceptance remains separate from automated success.
 
 ## Take it for a Spin
 
-Run from the project root with the same installed SDK and C compiler:
+From `edition-2`, with the native O2 compiler built, run:
 
 ```sh
-make DOTNET=/path/to/dotnet PYTHON=python3 spin14
+python3 tools/spin14.py build/O2/lyric
 ```
 
-For Bill's installed SDK, the command is:
-
-```sh
-make DOTNET=/Users/bill/.local/share/ensemble-dotnet10/dotnet spin14
-```
-
-This builds Release and prints the complete example from `tools/spin14.py`.
-The example attaches a counted child, lets its original local owner leave scope,
-and enters a relationship method that copies the child into an ordinary array.
-Removing membership releases the attachment's reference, but the array still owns
-its element. The final hook therefore runs at array cleanup, not at removal.
-The example then truncates and regrows an integer array, checking that its regrown
-element is initialized, and destroys the now-empty parent.
+The script prints the complete example. Follow the owners:
+attach a counted child, let its original local owner leave scope, and enter a
+relationship method that copies the child into an ordinary array. Removing
+membership releases its reference, but the array still owns its element.
+The final hook runs at array cleanup, not removal. Then truncate and regrow an
+integer array, check the regrown element’s initialization, and destroy the empty
+parent.
 
 The script emits and runs C at O2 for AoS and SoA, each in production and runtime
 debug mode. Expect these six lines once under each of the four mode headings:
@@ -499,7 +507,6 @@ temporary source path. No C executable is generated or run for that candidate.
 The script verifies exact successful output and empty stderr, plus the intended
 compile-time rejection, and exits nonzero if either differs. All source, C, and
 executables created for the demonstration live in a temporary directory and are
-removed on exit. The ordinary Release build products remain in the compiler build
-directory. There are no credentials, network services, paid calls, installations,
+removed on exit. The native compiler stays in its build directory. There are no credentials, network services, paid calls, installations,
 or persistent application data. The walkthrough is not a performance benchmark,
 formal proof, or exhaustive test of trusted relationship algorithms.

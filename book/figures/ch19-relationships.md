@@ -19,10 +19,10 @@ payload. No existing compiler relationship is drawn again.
 - `details-code`: ErrorDetails stores one StatusCode value. The library factory
   refuses Ok; the code is a recovery category, not a mutable relationship.
 - `details-message`: ErrorDetails stores one owned byte-array value. Its ordinary
-  cleanup drops that array. status_message returns an independent value copy,
+  cleanup drops that array. `Status.message()` returns an explicit independent copy,
   not a borrow into the shared details.
 
-Source: stdlib/errors.ly. ErrorDetails is private and its fields have no public
+Historical Edition 1 source map: stdlib/errors.ly. ErrorDetails is private and its fields have no public
 mutators; this is public-API immutability, not a new immutable-class mechanism.
 Result and Status are ordinary source declarations, not mirrored compiler layouts.
 The compiler uses their canonical symbols and validates the representation it

@@ -63,6 +63,17 @@ internal static class LibraryLifecycleProbe
 '''
 
 
+PROGRAM = """
+enum Box<T> { Ok(value:T), Err(error:Status) }
+func status() -> Status { return Status.ok() }
+func number() -> Result<i32> { return Result<i32>.Ok(7) }
+func done() -> Result<unit> { return Result<unit>.Ok(()) }
+func plain() -> i32 { return 7 }
+func plainUnit() {}
+func box() -> Box<i32> { return Box<i32>.Ok(7) }
+"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--candidate-root', type=Path, required=True)
@@ -100,15 +111,7 @@ def main():
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
 
-        put('program/main.ly', """
-enum Box<T> { Ok(value:T), Err(error:Status) }
-func status() -> Status { return Status.ok() }
-func number() -> Result<i32> { return Result<i32>.Ok(7) }
-func done() -> Result<unit> { return Result<unit>.Ok(()) }
-func plain() -> i32 { return 7 }
-func plainUnit() {}
-func box() -> Box<i32> { return Box<i32>.Ok(7) }
-""")
+        put('program/main.ly', PROGRAM)
         # The production build combines ordinary library sources with the
         # authoritative Ryu port. Load the same composition without changing
         # the candidate tree; older candidates need only their own stdlib.

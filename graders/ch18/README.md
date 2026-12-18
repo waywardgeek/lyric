@@ -1,4 +1,4 @@
-# Chapter 18 graders (increment in development)
+# Chapter 19 graders (directory ch18)
 
 ## Retained syntax checks
 
@@ -8,27 +8,32 @@ immutable globals, missing types, and patterns. Local initialized bindings remai
 valid. Recognition is not proof that global storage or defaultability checking
 works; the focused storage/default graders below test those separate increments.
 
-From the candidate root, with `DOTNET` set to an installed .NET 10 SDK executable
-and Debug/Release compiler builds available:
+From Edition 2, set `compiler` to the absolute native executable and `OPT`
+to its build level (0 or 2). Repeat with both builds. Export the same pinned
+bootstrap settings used by `build.sh` for the disposable IR observer.
 
 ```sh
-python3 graders/ch03/recognition.py --fixtures graders/ch18/syntax.json -- "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch03/trees.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch03/recognition.py -- "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-DOTNET="$DOTNET" node tools/peg/test.mjs graders/ch18/syntax.json
-DOTNET="$DOTNET" node tools/peg/test.mjs graders/ch03/cases.json
-DOTNET="$DOTNET" node tools/peg/test.mjs
+set -eu
+export OPT
+export LYRIC_CANDIDATE_ROOT="$(cd .. && pwd)"
+export NODE_PATH="$PWD/../tools/peg/node_modules"
+export LYRIC_LEXER_COMMAND="$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$compiler")"
+python3 graders/ch03/recognition.py --fixtures graders/ch18/syntax.json -- "$compiler"
+python3 graders/ch03/trees.py "$compiler"
+python3 graders/ch03/recognition.py -- "$compiler"
+node tools/peg/test.mjs graders/ch18/syntax.json
+node tools/peg/test.mjs graders/ch03/cases.json
+node tools/peg/test.mjs
 ```
 
-Repeat handwritten-parser commands with Release. Peggy uses the Release compiler
-lexer and the installed local Peggy dependencies; it is independent parsing, not
+Peggy uses the candidate lexer and installed local dependencies;
+it is independent parsing, not
 independent lexing. No download is part of these commands. The existing public
 recognition harness defines the exact acceptance and located LYC201 rejection
 protocol; crashes and unrelated errors are not expected rejections. The tree
 suite checks the public global's name, annotation, visibility, and absent initializer.
 
-All listed checks must pass. These are not yet the complete Chapter 18 acceptance
-suite. Existing expression fixtures formerly wrapped in top-level `let` now run
+All listed checks must pass. Also run the storage checks below. Existing expression fixtures formerly wrapped in top-level `let` now run
 inside functions, preserving their positive and negative expression requirements.
 
 ## Inert defaults through array growth (retained)
@@ -36,10 +41,10 @@ inside functions, preserving their positive and negative expression requirements
 Run from the repository root, supplying the candidate compiler command:
 
 ```sh
-python3 graders/ch18/defaults.py /path/to/dotnet /path/to/Lyric.dll
-python3 graders/ch18/defaults.py --soa /path/to/dotnet /path/to/Lyric.dll
-python3 graders/ch18/defaults.py --debug /path/to/dotnet /path/to/Lyric.dll
-python3 graders/ch18/defaults.py --soa --debug /path/to/dotnet /path/to/Lyric.dll
+python3 graders/ch18/defaults.py "$compiler"
+python3 graders/ch18/defaults.py --soa "$compiler"
+python3 graders/ch18/defaults.py --debug "$compiler"
+python3 graders/ch18/defaults.py --soa --debug "$compiler"
 ```
 
 Prerequisite: an existing C compiler (`cc`). This reuses the public Chapter 10
@@ -63,17 +68,17 @@ The positive struct cases replace four historical Chapter-10-only rejection
 checks, with Bill's approval of the Chapter 18 contract transition. Chapter 10's
 `array_defaults.py --chapter-only` retains those original milestone expectations;
 its default cumulative mode runs only the eight permanent checks. Do not run the
-historical struct rejections as acceptance requirements for a Chapter 18 compiler.
+historical struct rejections as acceptance requirements for a Chapter 19 compiler.
 
 ## Global storage and effects (retained)
 
-From the candidate root, with `DOTNET` naming the installed .NET SDK host:
+Run `globals.py` in the same four modes as `defaults.py`:
 
 ```sh
-python3 graders/ch18/global_declarations.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch18/globals.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch18/global_modules.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch18/global_ir.py --candidate-root . --dotnet "$DOTNET"
+python3 graders/ch18/global_declarations.py "$compiler"
+python3 graders/ch18/globals.py "$compiler"
+python3 graders/ch18/global_modules.py "$compiler"
+python3 graders/ch18/global_native.py .
 ```
 
 All named cases are retained. Declaration checking has ten cases: scalar, array, tuple, nullable handle,
@@ -92,13 +97,30 @@ is a general leak-freedom claim.
 ## Global object and qualified lifetime (retained)
 
 ```sh
-python3 graders/ch18/global_safety.py "$DOTNET" compiler/bin/Debug/net10.0/Lyric.dll
+python3 graders/ch18/global_safety.py "$compiler"
 ```
 
 Ten check-only cases cover direct/forwarded global-held object destruction,
 reference-parameter aliasing, and local/helper counted-final-hook destruction,
 with last-use controls. The reused Chapter 14 runner retains its historical
-chapter label in the summary; the ten named fixtures are Chapter 18 checks. Rejections require the exact
+chapter label in the summary; the ten named fixtures are Chapter 19 checks. Rejections require the exact
 located LYC326 diagnostic; no unsafe program executes. `global_modules.py` also
-checks qualified array replacement before/after borrow use. Repeat with Release.
+checks qualified array replacement before/after borrow use. Repeat with both builds.
 These bounded checks do not claim arbitrary destructor-cascade coverage.
+
+## Continuing after a transfer (Edition 2 Chapter 19)
+
+Run `python3 graders/ch18/global_rejections.py "$compiler"` with each native
+compiler. The sixteen check-only cases distinguish unavailable owners (LYC307),
+stale aliases (LYC326) and borrowed sources requiring explicit copy (LYC306).
+The writable alias now uses ordinary binding; the read-only selection passes the
+source to a `const` parameter. Neither needs a reference marker.
+
+Run `python3 graders/ch18/transfers.py "$compiler"` and
+`python3 graders/ch18/global_allocations.py "$compiler"` in all four runtime
+modes (before the compiler path supply neither flag, `--soa`, `--debug`, or both). The twelve execution
+cases compare exact output at both C optimization levels. The five allocation
+inputs compare real generated allocator calls, not RSS: transferring a named or
+grouped owner must cost no more than the fresh control under the observer's
+exact comparison. Explicit copy needs independent storage. The programs clear
+the global explicitly to check balance without assuming a shutdown sweep.

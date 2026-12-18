@@ -18,12 +18,12 @@ ffi func arm() { let _ = directory_test_arm() }
 ffi func fail() { let _ = directory_test_fail() }
 func exercise() -> Status {
     let path: [u8] = "empty"
-    let directory = open_directory(const ref path)?
+    let directory = open_directory(path)?
     arm()
     match directory.next() {
         Result.Ok(unexpected) => { fail() }
         Result.Err(error) => {
-            match (const ref error).code() {
+            match error.code() {
                 StatusCode.Unknown => { }
                 _ => { fail() }
             }
@@ -38,7 +38,7 @@ func exercise() -> Status {
 }
 func main() {
     let status = exercise()
-    if !(const ref status).is_ok() { fail() }
+    if !status.is_ok() { fail() }
     println("read error then EOF")
 }
 '''

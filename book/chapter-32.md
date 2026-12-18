@@ -1,292 +1,214 @@
-# Chapter 32 — Hashing Relationships and a Real Dictionary
+# Chapter 32 — Static capabilities
 
-![Canonical relationship arguments and their dependencies](figures/ch32-arguments.svg)
+![A canonical type owns its builtin member scope](figures/ch31-capabilities.svg)
 
-`MultiClassArgument` binds one declaration-position argument to its canonical
-`SemanticType`. The relationship instance owns the binding; the type retains a
-reverse dependency so retirement cannot leave an instance using a destroyed type.
-Arguments include both class participants and ordinary types such as the key.
-`ParticipantBinding` remains the existing, separate endpoint model: a key type is
-not an extra parent or child and must not receive relationship-private privileges.
+**`SemanticType`** is the canonical identity of a type in the permanent canonical type store. Primitive capability operations belong to a member scope attached to that identity. This does not create a runtime interface object or a second type registry.
 
-![Dictionary entry ownership and enumeration](figures/ch32-dict.svg)
+**`SemanticScope`** owns the symbols declared in it. A primitive member scope has a `type_owner` back-reference and belongs to that type alone. The analysis owns the uses of those permanent methods, not their declarations. Analysis ownership and scope-to-symbol ownership were introduced in Chapter 4; the figure shows only the new type-to-scope relationship. See [the relationship record](figures/ch31-relationships.md) for its lifecycle.
 
-`Dict<K,V>` is an ordinary identity class. Its HashIndex membership owns actual
-`DictEntry<K,V>` objects. Its second, weak ArrayList membership enumerates those
-same objects for `keys()`; it does not own another copy or promise insertion order.
-An entry holds a private key and public writable value. Its constructor takes the
-dictionary, initializes its fields, then establishes both relationships. Entry
-destruction detaches both ends of both memberships using ordinary relationship
-cleanup. The diagrams use the notation introduced earlier; the dependency edge
-is not ownership. The [coverage inventory](figures/ch32-relationships.md) records
-the source locations and avoids repeating earlier model relationships.
+**`SemanticSymbol`** remains the authoritative callable signature: parameters, result type, reference modes, and selected builtin operation. Existing function symbols represent primitive methods too. A builtin does not need invented source syntax or an executable wrapper function.
 
 ## Introduction
 
-A hash is a filter, not an identity. Two different keys may have the same hash,
-and a useful table must still distinguish them. We first build a reusable index
-of actual children, then make a dictionary its consumer. Symbols need not come
-first: integers, bytes and user-defined value keys already exercise the design.
+A generic function should be able to say what it needs without prescribing how its caller's type is implemented. A function that compares two keys needs equality. It does not necessarily need a relationship implementation, additional storage, or runtime dispatch.
 
-The implementation is deliberately bounded. It uses scalar eight-slot control
-byte groups, not SIMD. It makes no benchmark or adversarial-resistance claim.
-Ordered hashing is deferred until executable relationship composition can supply
-one coherent API; structural inheritance alone does not combine contributed
-storage and operations. Duplicating the hash algorithm is not our workaround.
+Chapter 30 supplied canonical generic specialization. Chapter 31 used interfaces to contribute relationship members and maintain ownership. This chapter adds a different use of interface declarations: inspect the methods a concrete type already has and reject a specialization when those methods do not satisfy its requirements.
 
 ## TL;DR
 
-- Separate all type arguments from the subset that are relationship participants.
-- Infer a generic implementation's complete arguments from either concrete endpoint;
-  reject underdetermined endpoint patterns rather than search for combinations.
-- Let public operations on explicitly bound types be usable by generic libraries
-  without a reverse import of the application. Private operations stay private.
-- Store nullable borrowed child links in slots and ordinary bytes in controls.
-  Membership owns children; rehashing does not detach or reattach them.
-- Finish a candidate group before treating an empty control byte as absence.
-  Tombstones never stop lookup. Fingerprints never replace key equality.
-- Validate duplicates before a marked add operation. Clear endpoints before
-  membership release. Do not put insertion effects inside `assert`.
-- Copy Dict keys and values into entries; update values without replacing entries.
-  Key accessors copy out, and `get` returns the actual entry.
+- Function constraints are checked at specialization, after concrete type bindings and the function signature exist.
+- `T: Contract` on a function type parameter and `where T: Contract` impose the same structural obligation. Multiple obligations accumulate.
+- Satisfaction uses existing accessible methods. It does not inject members, attach relationship roles, or introduce runtime dispatch.
+- Match canonical parameter and result types, reference modes, and receiver identity. Similar spelling or arity alone is not sufficient.
+- Primitive operations are ordinary selected builtin symbols in canonical type-owned scopes. Checking, lifetime analysis, lowering, and emission must agree about their receivers.
+- Ship the standard contracts as ordinary declarations in `stdlib/core.ly`, not magic compiler-recognized names.
 
-## 1. Give relationship arguments their own meaning
+## 1. Describe a requirement, not an implementation
 
-`HashIndex<parent P, child C, K>` has three type arguments but only two endpoints.
-The parser already accepts this distinction; rejecting K as a third participant
-was a semantic implementation gap, not a need for new syntax.
-
-Keep an ordered binding for every argument, including the endpoints. Canonical
-argument identities participate in instance matching and lifetime dependencies.
-Maintain the type's reverse dependency and the instance's owning list together,
-with rollback on failed attachment. Destroying a binding retires its live instance;
-instance retirement drains bindings and contributions without repeated destruction.
-A depended-on type is not an unused unlinked type.
-
-Guard type-side removal before changing either endpoint. A published binding
-cannot detach while its instance is live: refusal leaves its type backlink, the
-type's dependency collection, and the instance's owning collection unchanged.
-Permit removal during attachment rollback before the binding has an instance,
-or after both the instance and binding have entered retirement. This distinction
-preserves rollback without permitting a live relationship to lose a dependency.
-
-Do not change `ParticipantBinding.Position` into a syntax index. Translate a
-compressed participant position through `ParticipantParameterIndex` when reading
-a declaration parameter. Ordinary arguments cannot have endpoint labels or class
-contributions and do not receive participant views. Preserve existing all-class
-interfaces when no explicit roles distinguish ordinary arguments.
-
-## 2. Discover generic implementations at concrete endpoints
-
-A declaration such as this must work for more than one manually listed key type:
+Start with a small contract:
 
 ```lyric
-impl<K: Hashable, V>
-    std.relations.HashIndex<Dict<K,V>:index, DictEntry<K,V>:owner, K> owns
+interface HasCode<T> {
+    class T {
+        func code(self) -> u64;
+    }
+}
+
+func read_code<T>(value:T) -> u64 where T: HasCode {
+    return value.code()
+}
 ```
 
-Validate the template first. Each endpoint pattern must expose every variable;
-`Parent<K>` paired with `Child<V>` cannot determine the complete binding from
-either endpoint and is rejected in this increment. Match nominal patterns by
-canonical template identity and recursively match arguments. Repeated occurrences
-must infer the same type. A nonmatching endpoint is not a compiler error.
+The participant name `T` in the interface is bound to the concrete type being checked. The requirement has no body. A concrete type satisfies it when it already exposes an accessible method with the required signature. No `relation` binding is needed solely to certify that fact.
 
-Use a checker-local discovery queue, not a persistent second template registry.
-Publish a canonical nominal identity before recursive discovery, finish its
-ordinary members, then enqueue it. Drain earlier discoveries once declarations
-are available, and enqueue later specializations too. A re-entry guard allows
-binding one endpoint to discover the other without recursively duplicating the
-same relationship. Resolve substitutions in a temporary declaration-parented
-scope, then send the concrete arguments through the normal relationship binder.
-Persistent contributed scopes belong to the admitted instance, not that temporary
-scope. Destroy temporary scopes on rejection as well as success.
+A qualified direct declaration is another supported spelling:
 
-Repeated discovery of the same source implementation reuses its instance; a
-second source implementation declaring the same relationship remains a duplicate.
-Instance identity includes every canonical argument, endpoint label and policy.
-If a contributed method already sees an identical ordinary type binding through
-its generic endpoint, reuse it rather than constructing a duplicate symbol.
-Participant bindings still establish their own relationship views.
+```lyric
+interface HasCode<T> {
+    func T.code(self) -> u64;
+}
+```
 
-Annotations such as `K: Hashable` use Chapter 31's structural checker before
-contributions attach. `impl ... where` is not parsed here. Do not silently discard
-annotations or claim general interface constraints beyond this supported path.
+Admit participant blocks first. Their member scopes tell us whether a block already exists. Then admit direct requirements into those same scopes, creating one if necessary. In source order an earlier `T.code` could make the first `class T` look like a second block.
 
-## 3. Resolve operations without reverse imports
+Both spellings feed the same matching operation. Reject duplicate requirement names, including duplicates spread across these two forms. Reject a direct declaration naming a participant other than the declared one.
 
-The library imports no application module, yet its explicitly bound child and key
-types must provide public methods. Ordinary name lookup still selects the concrete
-method. Accessibility then recognizes canonical arguments of the enclosing
-relationship or nominal specialization. This is permission to use public operations
-on an explicit bound type, not permission to search arbitrary application types
-or bypass private fields and methods.
+This is intentionally a bounded structural slice: one participant per contract, bodyless ordinary method requirements, and ordinary concrete implementations. Do not silently accept storage contributions, independently generic required methods, generators, or relationship-role binding as structural requirements. Those need their own semantics, not an approximate match.
 
-Structural checking also needs two contexts. Requirement types resolve in the
-contract's lexical scope; implementation accessibility normally uses the original
-constraint use site, including through inherited requirements. An explicitly bound
-relationship argument permits public implementation methods even when that use
-site itself is inside a generic library. Keep that permission transient and carry
-it through inherited checks. Do not add a second signature table or runtime dispatch.
+Check every reader of the widened syntax. The first native version passed all three drivers but crashed on `relation HasCode<Key>` with the direct spelling. The contributor assumed every member named a participant block and unwrapped a missing role. In `semantic_bind_interface`, reject direct functions and `extends` among the immediate children before constructing the application. Diagnose the client’s binding using the client’s file. Do not reject functions *inside* a participant block: those can be real contributions.
 
-## 4. Initialize storage without confusing ownership
+## 2. Check constraints through the specialization
 
-Relationship-contributed ordinary arrays begin with valid empty descriptors,
-alongside the existing initialized relationship bookkeeping. Unrelated ordinary
-class arrays still require initialization. The generated allocation must actually
-supply that descriptor before definite-initialization checking admits its use.
+Keep the generic template authoritative. Concrete syntax clones may omit parameter annotations, so read annotation requirements through the specialization's template relationship rather than copying them into another registry.
 
-`controls: [u8]` is an ordinary owned byte array. `slots: [C?]` and
-`scratch: [C?]` are approved direct participant-handle buffers. Their slots are
-borrowed links: writing a slot does not establish ownership or retain membership.
-The nullable element type permits clearing slots; an empty descriptor alone does
-not make a non-nullable element nullable. Unwrap only an occupied slot.
+First establish the concrete function signature. Then validate annotations and `where` requirements under the active signature-check guard. This ordering makes concrete types available without recursively restarting the same signature check.
 
-The earlier restrictions on managed buffers remain: no whole-buffer copy,
-replacement, escape or ordinary aggregate borrowing. Ordinary control arrays do
-not acquire those restrictions; their explicit copies are independent values.
+The two forms can be combined:
 
-## 5. Implement the unordered index
+```lyric
+func inspect<T: HasCode>(value:T) -> u64 where T: AnotherContract {
+    return value.code()
+}
+```
 
-Read `stdlib/relations-hash-index.ly` alongside this algorithm. Each child stores
-its parent and current slot. The parent stores slots, scratch, control bytes and
-membership length. Child methods `get_hash` and `key_equals` read the child's
-stable private key without copying it out on every probe. They must agree with
-K's operations; signatures alone cannot prove those laws.
+Every obligation must hold. Repeated `where` requirements use commas, such as `where T: HasCode, T: AnotherContract`; do not invent a `+` conjunction syntax. An unknown contract is a diagnostic, not an empty set of requirements.
 
-The table-boundary mixer combines XOR, a rotation and explicitly wrapping
-multiplication by a large odd constant. Its output is internal, not a stable hash
-API. Controls encode empty as zero, deleted as one, and occupied as a high-bit tag
-carrying seven mixed-hash bits. Start with eight slots and double when the next
-insertion would exceed seven-eighths occupancy. Thus group count is a power of two.
+Resolve unqualified contract names with visible lexical lookup. Resolve qualified names through the existing qualified-declaration path. Both must preserve package accessibility. A qualified-only resolver is insufficient: it can reject valid bare names while making negative tests appear to pass for the wrong reason.
 
-Lookup chooses an initial group from the mixed hash. Visit all eight positions,
-checking full key equality only for matching tags. Remember whether an empty
-control was encountered, but finish the group before returning absent. A deleted
-slot is not empty. If no match or stopping empty exists, advance by one group,
-then two, then three, modulo group count. Triangular probing visits every group
-under this power-of-two invariant. Bound the loop by group count even when
-removals leave no never-used slot. Placement follows the same sequence and uses
-an empty or deleted position.
+Function type-parameter annotations are supported here. Nominal class and enum annotations remain outside this increment; reject them rather than dropping their constraints during cloning.
 
-`try_insert` first requires a detached child and a supplied key equal to its key.
-If lookup finds an existing key it returns false before mutation. Otherwise grow
-if needed and invoke a private marked add helper. That helper places the child,
-sets its parent, and increments length as one relationship operation. Keep the
-conditional refusal outside the marked helper; marked structural operations are
-not conditional half-attachments.
+## 3. Resolve requirements without injecting members
 
-Growing moves all borrowed handles into scratch and clears their old slots,
-resizes the primary slots and controls, clears controls, and places the same
-children again. Placement updates each child's slot. Clear scratch before
-shrinking it. No add/remove operation occurs during rehash: identities, owning
-memberships and reference counts do not change.
+For each contract, create a temporary scope under the contract's declaration scope. Bind its participant name to the concrete canonical type there. This gives requirement types their declaration-site meaning and access rules.
 
-Removal validates parent and slot identity before mutation. Clear the slot, mark
-the tombstone, clear the child's parent and slot, and decrement length before
-membership release can finalize it. Owning teardown destroys occupied children
-while attached; child cleanup removes their memberships. Reference teardown calls
-remove without destroying children. No rename API is provided: keys remain stable
-while attached. Explicit repositioning and ordered traversal are deferred.
+Do not use a relationship `MultiClassInstantiation` for this work. That object owns contributed members and endpoints; structural satisfaction must not acquire those effects. Likewise, do not create a synthetic executable function merely to reuse signature checking: doing so can attach state and schedule a body.
 
-## 6. Build Dict as a consumer
+Resolve each required parameter and result in the temporary substitution scope. Look up the actual method in the concrete declaration's member scope, or in the canonical primitive type's own member scope. Require a function accessible from the **constrained function’s** source. Keep that access context unchanged down the inheritance chain. A contract library need not import a future caller’s `CallerKey`, and the library’s access to its own package-private methods must not grant that access to a client. Check ordinary source signatures on demand; compiler-built symbols already have their complete signatures.
 
-`stdlib/dict.ly` supplies ordinary generic classes, not compiler-recognized Dict
-objects. Entry construction copies key and value before calling index insertion,
-then attaches the weak enumeration membership. Store the insertion Boolean and
-assert it separately: unsafe compilation may erase an assertion's condition,
-so an assertion must not perform required insertion effects.
+Compare:
 
-`set` looks up the key. If present, assign `copy value` to that same entry's
-public value; ordinary assignment releases the old value and preserves entry
-identity. Otherwise construct a new entry with its owning dictionary. `get`
-returns the nullable actual entry, `has` tests membership, and `remove` destroys
-the actual entry or returns false when absent. Do not manufacture copied entries.
+- Parameter count and canonical parameter type identity.
+- Reference versus value mode, and write permission for references.
+- The canonical result type, including unit when no result is declared.
+- Whether parameter zero is a `self` receiver rather than an ordinary static parameter.
+- Whether that receiver is plain `self` or explicitly annotated. Check this declaration fact separately from canonical type/reference modes; builtin instance receivers use implicit acquisition.
 
-`get_key` returns a copy of private storage. `keys()` traverses the weak dense
-ArrayList and returns copied keys in unspecified order. Dense removal may reorder
-that list. Byte-array inputs and returned keys are independent; mutable class
-handles inside arbitrary keys are not magically frozen by copying. Require stable
-hash/equality state while attached. Floats have no automatic Hashable policy.
+The two receiver checks matter even when types and reference modes match. A static function whose first parameter happens to have the owner's type is not an instance method. Plain borrowing struct `self` and an explicitly annotated receiver also have distinct call contracts; preserve that distinction instead of inferring everything from canonical types.
 
-Preserve ordinary lifetime analysis. The current class-wide conservative
-invalidation can reject a later use of another object of the same nominal type
-after destruction. A passing duplicate-refusal test can use one parent, detach an
-old child, insert a replacement with its key, refuse reattachment, then clean up
-both. Do not weaken lifetime rules just to accommodate a cross-parent fixture.
+Array, tuple, and value-struct parameters follow ordinary aggregate borrowing rules. Scalar values do not become writable borrows simply because their function is spelled as a method. Classes retain their handle semantics.
 
-## Exercises and completion
+Destroy the temporary scope on both successful and rejected checks. The original C# implementation used `finally`; the Lyric implementation must preserve the cleanup responsibility, not that language-specific mechanism. Its lexical parent must not accidentally make it owned by the caller's live specialization: destroying a specialization-owned scope can retire more than this temporary check.
 
-Implement the compiler prerequisites, library and documented boundaries above.
-The visible graders live outside the compiler under `graders/ch32/`. They import
-the library beside the supplied DLL, so rebuild before testing library edits.
-The [grader contract](../graders/ch32/README.md) lists retained cases, comparisons,
-commands and the bounded regression selection. Read it rather than treating any
-nonzero exit or crash as an expected rejection.
+## 4. Check inherited obligations in place
 
-Completion requires the applicable checks, structural code review, accurate
-teaching and human use—not merely one successful dictionary demonstration.
-The reference work so far used focused Release checks; no broad whole-language
-campaign or student reconstruction is claimed. This chapter remains in construction.
+A contract may extend another single-participant contract. Resolve the base argument in the current substitution scope, resolve the base contract with ordinary visibility rules, and recursively check it before the derived requirements.
 
-The retained argument-dependency model check is also required:
+Mark the contract symbol `checking_bases` while checking obligations. Save the result, clear the flag and destroy the substitution scope before returning that result. An early `?` at this boundary would skip cleanup. A diamond can reach the same base again after the first branch returns; a cycle returns to a still-active ancestor. Do not flatten inherited members into copied declarations or cache an independent satisfaction graph. Empty derived contracts still inherit their base obligations.
+
+This implementation diagnoses an inheritance cycle when the contract is used for satisfaction. It is not a whole-program audit of unused interface inheritance graphs. Malformed base applications and unsupported arities must still be rejected, not ignored.
+
+After the bases pass, check this contract's requirements in written order.
+Registration groups participant blocks before direct methods to catch duplicate
+contributions. That order does not decide which missing method to report. Walk
+the contract syntax again. Check a qualified function where it appears; at a
+participant class check its members in order before continuing. Include fields:
+they cannot satisfy a method requirement. Follow each declaration's symbol link
+and use the concrete type's index for lookup, never for diagnostic ordering.
+
+## 5. Give canonical primitives ordinary member symbols
+
+Think of the scope on `i32` as the place to find `add`, not the place to find the components of a tuple. Each analysis declares its own name for `i32`. The type behind that name and its operations survive the analysis.
+
+The first version attached each primitive scope to both type and analysis. The pointer probe keeps two analyses alive on one canonical store. The second reused the first analysis’s scalar methods, then tried to install another byte-array scope in an occupied slot. Guarding just that insertion would still let retiring the first analysis destroy the second’s methods.
+
+Instead, guard registration in `semantic_primitive_members` for scalars and bytes alike. This also handles `usize` naming `u64`. Pass the type as the fourth `SemanticScope` argument and no analysis. The type owns the namespace, the namespace owns the methods, and each method owns its parameter scope, also constructed without an analysis. No signature needs a source file. In IR, allow a primitive symbol reference or call only from the same canonical store. Executable bodies still require the exact analysis.
+
+A use is different. Syntax may survive for rechecking, so neither the syntax nor a permanent symbol guarantees timely retirement of `IdentifierBinding`. Pass the requesting analysis to the constructor. When the symbol’s scope has a type owner, prepend the binding to `analysis.primitive_uses` as a third owning parent. Generated teardown drains that list and detaches each binding from syntax and symbol. Keep the symbol’s uses doubly linked: otherwise removing each older use might scan all the newer analysis’s uses. This costs a previous link plus the two analysis-list links on every binding, even when the latter are unused.
+
+The source-level probes are constructor clients too. Pass `null` for the new type owner in `expansion_probe.ly`, `package_probe.ly` and `formatter_probe.ly`. These scopes are not primitive namespaces. The first cumulative run stopped while building the formatter probe, before it could check any observations. Keep those observations unchanged.
+
+This is source-reviewed lifecycle behavior. The focused execution suite does not measure compiler allocation leaks or independently prove every destruction order.
+
+Treat static operations separately from instance receivers. `T.zero()` and `i32.one()` select a member through a type namespace and insert no receiver. `value.add(other)` inserts the selected signature's `self`. Calling an instance operation through a type must remain an error. Bind `T` to the source type parameter, but look up the operation on its concrete type. Even a zero-argument operation needs an empty function scope. Creating the scope only when adding `self` made all four identity examples fail IR validation. Fix registration, not the validator: an empty signature and an absent signature are different facts.
+
+Carry the same selected symbol through checking, lifetime analysis, lowering, and emission. In particular, lifetime argument indexing must account for the implicit receiver. Adding semantic lookup without updating that indexing caused a real out-of-range failure during development.
+
+For arrays, admit a canonical member only when that scope actually contains the selected name. Otherwise continue through the existing array-operation checker. An overbroad member-scope branch intercepted `resize` even though it was not a newly registered capability operation.
+
+## 6. Implement the primitive operations
+
+The shipped declarations are ordinary public interfaces in `std`:
+
+- `Equatable<T>` requires `equals(self, other:T) -> bool`.
+- `Comparable<T>` extends equality and requires `less(self, other:T) -> bool`.
+- `Hashable<T>` extends equality and requires `get_hash(self) -> u64`.
+- `Numeric<T>` requires receiverless `T.zero()` and `T.one()`, plus `add(self, other:T)` and `mul(self, other:T)`, each returning `T`.
+
+Integers provide all four contracts. Boolean provides equality, ordering, and hashing, with `false` before `true`, but not numeric operations. Floating types provide equality and numeric operations, not implicit ordering or hashing. IEEE equality remains intact: signed zeros compare equal, and NaN does not equal itself.
+
+Use existing arithmetic emission for numeric methods. Integer `add` and `mul` must retain ordinary safe overflow checks and unsafe policy; do not bypass those rules with unchecked C expressions. The implementation shares the arithmetic-selection tail with operator emission. Its operands are already evaluated and captured. Integer ordering uses `<`, not subtraction that can overflow. Zero and one emit constants of the selected concrete type.
+
+Strings are byte arrays. Their methods borrow descriptors; they do not copy or own either buffer. Equality first compares lengths and then compares exactly those bytes. Skip `memcmp` for empty buffers. Ordering compares the common prefix as unsigned bytes, then uses length when the prefixes are equal. Embedded zero bytes are data, not terminators; no UTF-8 decoding, normalization, or locale participates.
+
+Byte hashing walks the exact bytes with an allocation-free FNV-1a implementation. Integer hashing converts to an unsigned representation; Boolean hashes to zero or one. These are implementation choices, not promises of particular numeric hashes, strong distribution, cryptographic security, or collision resistance. Equal values must hash equally; unequal values may collide. Hash-table consumers must still resolve collisions with equality.
+
+The compiler verifies signatures, not algebraic laws in arbitrary user methods. A method named `equals` can still be incorrectly implemented. In particular, a mutable key's stability policy belongs to its future collection contract, not to this structural checker.
+
+## Exercises and retained checks
+
+Implement this slice on the Chapter 31 endpoint. Preserve earlier documented behavior, including ordinary array operations and the explicit-versus-implicit struct receiver distinction. The reference also includes the approved plain-struct-`self` borrowing correction taught in Chapters 10 and 20; it is not a special exception for capability calls.
+
+From `edition-2`, set `COMPILER` to the absolute path of the built native executable with its adjacent, updated standard library. The shared drivers take two command words; `/usr/bin/env` launches the executable without adding compiler flags.
 
 ```sh
-python3 graders/ch32/argument_model.py "$DOTNET" .
+python3 graders/ch31/static_capabilities.py /usr/bin/env "$COMPILER"
+python3 graders/ch31/visibility.py /usr/bin/env "$COMPILER"
+python3 graders/ch31/arithmetic.py /usr/bin/env "$COMPILER"
 ```
 
-Its second argument is the candidate source root, not the compiler DLL. Python
-checks observations from the real compiler model: live dependency detachment
-must refuse without changing either endpoint, and type-driven retirement must
-clear the instance's argument bindings. This is a focused lifecycle check, not a
-claim of general leak freedom. See the grader contract for its offline build and
-comparison rules.
+All named cases in these three public graders are retained; there are no Chapter-31-only cases. Their stable names identify the requirements. Read the fixtures and imported runners: successful cases require the specified stdout and successful exit; refusals require their intended diagnostic, not an arbitrary exception or nonzero exit. The arithmetic runner checks exact safe-overflow diagnostics and stack locations at native O0 and O2. It deliberately does not execute undefined unsafe overflow.
+
+The verified focused baseline is 45 execution cases and 34 compile refusals in `static_capabilities.py`, six executions and four refusals in `visibility.py`, and three cases in `arithmetic.py`. Execution cases run at native O0 and O2. This baseline is not a claim that the full earlier retained suite ran against this increment. Full cumulative acceptance, independent review, and student reconstruction must be recorded separately; none is established merely by these counts.
 
 ## Take it for a Spin
 
-This local example needs the existing .NET 10 SDK and native C compiler. It uses
-no credentials or network service, and does not install the compiler. From the
-repository root, substitute your SDK path if different:
+Use the same `COMPILER` as above. This example is local and requires no credentials or network access. It specializes the same ordinary `std.Numeric` contract for integers and floats:
 
 ```sh
-set -eu
-DOTNET=/Users/bill/.local/share/ensemble-dotnet10/dotnet
-DOTNET_GENERATE_ASPNET_CERTIFICATE=false "$DOTNET" build compiler/Lyric.csproj \
-  -c Release --no-restore --nologo --tl:off
-work=$(mktemp -d /tmp/lyric-ch32.XXXXXX)
-trap 'rm -rf "$work"' EXIT
+work=$(mktemp -d "${TMPDIR:-/tmp}/lyric-ch32.XXXXXX")
 cat > "$work/main.ly" <<'LYRIC'
-package main
+func next<T: std.Numeric>(value:T) -> T {
+    let one = T.one()
+    return value.add(one)
+}
 func main() {
-    let words = std.collections.Dict<[u8], i32>()
-    words.set("answer", 41)
-    let original = words.get("answer")!
-    words.set("answer", 42)
-    let updated = words.get("answer")!
-    println(f"{original == updated} {updated.value} {words.len()}")
-    let independent_key = updated.get_key()
-    independent_key[0] = 88u8
-    let original_present = words.has("answer")
-    let changed_present = words.has("Xnswer")
-    println(f"{original_present} {changed_present}")
-    let removed = words.remove("answer")
-    println(f"{removed} {words.len()}")
-    words.destroy()
+    let integer = next(6)
+    let floating = next(6.0)
+    println(f"{integer} {floating.equals(7.0)}")
 }
 LYRIC
-"$DOTNET" compiler/bin/Release/net10.0/Lyric.dll "$work/main.ly" -o "$work/demo"
+"$COMPILER" "$work/main.ly" -o "$work/demo"
 "$work/demo"
+sed 's/next(6)/next(true)/' "$work/main.ly" > "$work/bool.ly"
+if "$COMPILER" --check "$work/bool.ly" > "$work/out" 2> "$work/err"; then
+    exit 1
+else
+    test "$?" = 1
+fi
+test ! -s "$work/out"
+grep -q 'error LYC303:' "$work/err"
 ```
 
-Expected stdout is three lines, with empty stderr and exit zero:
+Expected output:
 
 ```text
-true 42 1
-true false
-true 0
+7 true
 ```
 
-The first line demonstrates identity-preserving update, the second demonstrates
-key-copy independence, and the third observes removal. The extracted program and
-published shell block were executed successfully during construction. Expected
-stdout above describes the program; the preceding SDK build also prints its build
-report. Bill's human walkthrough acceptance remains pending.
+The second file tries `next(true)` without changing the first. Inspect `"$work/err"`: Boolean is not numeric. A contract is a requirement checked before execution, not a branch that tries an operation at runtime.
+
+Remove only the disposable directory you created:
+
+```sh
+rm -r "$work"
+```

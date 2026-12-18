@@ -204,9 +204,6 @@ pub interface HashIndex<parent P, child C, K> {
     class C {
         parent: P?
         slot: u64
-        pub func get_parent(self) -> P? {
-            return self.parent
-        }
         // A detached child has no successor. While attached, resume after its
         // recorded slot; get_first/get_next together scan each slot at most once.
         // Any membership mutation invalidates an in-progress enumeration.

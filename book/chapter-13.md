@@ -1,10 +1,23 @@
 # Chapter 13 — Maintained Relationships and Generated Teardown
 
+![Nonowning IR worklist used during mutation-safe traversal](figures/ch13-in-flight.svg)
+
+- **`IrFunction`** already strongly owns all its IR nodes, as drawn in Chapter 9.
+  During one optimizing pass it also holds the nonowning pending-node relation.
+- **`IrNode`** is an explicitly destructible object, not a counted or value-like
+  handle. A pending node records its worklist membership and neighboring links;
+  complete add/remove operations maintain both ends. Destruction detaches a
+  pending node without destroying other nodes. The worklist does not prolong
+  node lifetime or replace the function's existing ownership.
+
+
 ## The model we extend
 
 Use [Chapter 12's model guide](chapter-12.md) for the existing relationships.
-This increment adds no new stored compiler-object edges. It extends what the
-existing objects mean and what operations may do:
+The relationship implementation extends the existing compiler model. The Lyric
+adaptation also adds one approved nonowning in-flight IR worklist, described below,
+so an optimizing pass never examines an object after destruction. The existing
+objects continue to carry the language relationships and operations:
 
 - **`MultiClassInstantiation`** remains the analysis/template-owned specialization.
   Its immutable `RelationshipPolicy` now distinguishes a policy-free binding from
@@ -15,8 +28,8 @@ existing objects mean and what operations may do:
   links, participant parameters/locals, designated operations, and hidden teardown
   fragments. Do not copy those answers into independent mutable flags.
 - **`IrFunction`, `IrNode`, and `IrOperand`** remain the executable graph.
-  Membership accounting is explicit in this graph. The scalar `ObservesReceiver`
-  calling contract records proven receiver borrowing; it is not a new object link.
+  Membership accounting is explicit in this graph. `borrowedReceiver` reports
+  the input convention, not whether the method returns an owned handle.
 - **`ParticipantRole`, `RelationshipPolicy`, and `RelationshipOperation`** are
   value-like enum designations, not allocated relationship objects. Runtime debug
   allocation identities belong to emitted C storage, not the compiler's semantic
@@ -99,7 +112,7 @@ interface DoublyLinkedList<parent P, child C> {
     // P contributes first/last and append/remove.
     // C contributes parent/previous/next.
 }
-impl DoublyLinkedList<Graph:nodes, Node:graph> owns
+relation DoublyLinkedList<Graph:nodes, Node:graph> owns
 ```
 
 The roles belong to endpoint occurrences, not concrete classes. The same class
@@ -116,6 +129,30 @@ keeps the parent alive. These policies do not make arbitrary list algorithms
 correct: the relationship author must preserve reciprocal links, uniqueness and
 reachability. The compiler supplies accounting and lifecycle orchestration around
 that trusted algorithm.
+
+### Keep implementation calls inside the binding
+
+`HashIndex.try_insert` checks the key, refuses duplicates and grows the table
+before calling `attach`. Calling `attach` directly skips those guarantees.
+Use `private add func attach(self, child: C)` to express both facts: this is
+an internal operation, and a successful call adds one membership. The same
+privacy boundary hides `place`, which also runs during rehashing and must not
+add a second membership.
+
+Keep the visibility marker on the declaration. Before checking a private call,
+find the nearest enclosing function. For a contributed target require the same
+application backlink on caller and target. Both roles may cooperate. Neither a
+second binding with different labels nor the concrete class alone supplies this
+privilege. For an ordinary private method require an ordinary caller with the
+same declaring type. Refuse inaccessible calls with `LYC301`. Exercise both
+instance and type selection; knowing the receiver type is not authorization.
+
+Check writable scalar participant parameters at signature completion, even if
+the method is never called. Require `private` (`LYC308` otherwise): a helper
+writing a borrowed link must not expose that assignment convention to a caller
+with an ordinary owning slot. Keep value arguments, read-only inputs and
+unrelated owning slots distinct. Inside the binding the author remains
+responsible for using the right slots and restoring all structural invariants.
 
 ### Separate preparation from structural mutation
 
@@ -139,6 +176,13 @@ normal return from the structural portion. Analyze helpers and cleanup effects
 as well as direct assignments when checking that preparation does not mutate the
 relationship. Merely searching for assignment syntax misses a local finalizer
 that calls a mutating helper.
+
+A designated add/remove method returns unit and places its child immediately
+after `self`. Trailing placement arguments are allowed; they do not identify
+additional membership children or acquire membership ownership. Lower the
+membership operation from the checked designated-child parameter, not from an
+exact two-parameter assumption or a search for every participant-shaped argument.
+This is the signature rule used by the later concrete relationship algorithms.
 
 In `IR/Lowering.cs`, the `Membership` helper emits result-free
 `MembershipRetain` or `MembershipRelease` only for a counted child under `refs`.
@@ -191,6 +235,11 @@ after each operation. A child may detach from several parents or trigger another
 cascade, so a saved successor is not a reliable continuation. This drain is
 trusted teardown code, not an implementation of the deferred safe-iterator feature.
 
+Extend Chapter 9’s `semantic_drop_calls_user` here. A selected teardown
+fragment can run user code even if the class has no `final`. Check the
+actual roles with `semantic_fragment`. Follow owning fields, including
+contributed payloads, but skip structural handles just as destruction does.
+
 The lifetime checker must also understand why the active fragment receiver survives
 that cascade. Generated destruction keeps this object's storage allocated until all
 fragments return and reclamation runs. When entering a fragment, record the exact
@@ -214,8 +263,8 @@ must not turn incomplete storage into an initialized source value.
 
 A local lifetime check cannot clear a stale handle hidden in another object's
 field. Reject unmanaged persistent ordinary-object handles at declaration checking,
-even if the program never exercises that field. This is the deliberate end of
-Chapter 12's temporary allowance for manually detached ordinary links. Counted
+even if the program never exercises that field. This continues Chapter 12's declaration-level storage rule and adds admission
+for maintained relationship slots; it is not an attachment-state analyzer. Counted
 fields remain legal: their holders retain their targets. Local arrays and aggregates
 are not automatically persistent fields and remain subject to their own lifetime checks.
 
@@ -236,14 +285,11 @@ attachment and teardown algorithms. No runtime tracking is added by this check.
 
 The public rejection controls cover scalar, nullable, tuple and nested-array
 ordinary handles, policy-free contributions, and unrelated relationship fields.
-The current compiler rejects struct-valued class fields earlier as unsupported;
-that control is not evidence of executed struct-field traversal. Counted-field
-and maintained-list execution controls must continue to pass. Chapter 12's
-historical fixtures remain intact. Explicit Chapter 13 successors preserve lookup,
-initialization, counted ownership, alias removal and refusal checks under the new
-storage rule; see the public grader guide. The author cumulative Make target has
-passed in both configurations; review, independent reconstruction and human
-walkthrough acceptance remain separate completion evidence.
+Finish resolving members before checking persistent storage. A later struct
+can hide an ordinary handle. Follow its fields and the element types of nested
+arrays and tuples; reject the unmanaged handle with LYC304. Keep the original
+Chapter 12 sources for regression inputs and run their Chapter 13 successors:
+these separate forbidden storage from legal aliasing and counted cleanup.
 
 ## Initialize nullable links and require nonnullable construction
 
@@ -274,10 +320,10 @@ fields awaiting a later attachment operation.
 
 Initialization does not by itself grant permission to modify protected links.
 The relationship's construction path must also preserve its maintenance rules.
-The current concrete-constructor write gate rejects direct writes to contributed
-managed links; completing a valid nonnullable relationship construction path is
-still unresolved. Do not mistake that implementation gap for a nullable-only
-language rule, or weaken read-before-initialization checks to accommodate it.
+The concrete-constructor write gate rejects direct writes to contributed managed
+links. Mandatory relationships and a nonnullable construction path are deferred
+beyond this book. Preserve the explicit rejection; do not claim that cleanup-safe
+storage initializes a required parent, or weaken read-before-initialization checks.
 
 ## Borrow participant handles; own the attachment
 
@@ -370,30 +416,57 @@ borrowing or complete single-threaded memory safety.
 
 ### Simplify ownership without depending on the optimization
 
-Run structural, operation and execution validation before `SimplifyOwnership`,
-then run all three again before publishing IR. The transformation changes real
-operand/use relationships through `ReplaceChild`, `SetDefinition`, and
-`InsertAfter`; each graph edit must preserve reciprocal links and reserve capacity
-before detaching the old relationship. Do not rewrite only the emitted C.
+Validate the graph after lowering. Run `ir_simplify` once during construction,
+then `ir_check` to validate the changed graph and check lifetimes. Inspection
+can check the result again but must not mutate the published graph.
 
-`IR/Ownership.cs` scans snapshots because it may delete nodes while visiting a
-function. It replaces an eligible `Ref` and its matching cleanup uses with `Load`
-only when the remaining uses are proven observations in the same region. Its
-intervening-instruction check rejects effectful operations; an observation after
-a call or cleanup cannot justify erasing the owner that kept the value alive.
-The proof window must include the matching cleanup itself, not stop at the last
-ordinary use. Even a retained value with no ordinary uses can delay finalization;
-unused ownership is not unobservable ownership. A field-loaded holder is not
-automatically the same as the borrowed receiver.
+The ownership simplification pass uses a nonowning, doubly linked `in_flight`
+relationship between a function and its pending IR nodes. The function still
+strongly owns every node, including detached drafts; worklist membership adds no
+ownership. At pass entry, populate the worklist in traversal order with the
+existing nodes. Detach the next node before processing it, then fetch the next
+pending node from the surviving function after processing completes. Generated
+node destruction removes any pending membership in both directions, so deleting
+a later node cannot leave a dead handle waiting to be visited. Nodes created by
+the pass remain function-owned but are not queued until the next pass. Permit
+one active pass; on early exit, detach the remaining memberships without
+destroying their nodes. No liveness registry or snapshot of destructible handles
+is needed.
 
-Infer the scalar `ObservesReceiver` contract only for counted instance methods
-whose actual self uses are nonescaping observations. A method returning self must
-remain owning. Propagate known borrowed helper calls to a fixed point; unknown or
-recursive dependencies without a proof remain conservative. When a newly borrowed
-callee no longer consumes a receiver `Move`, pass the original holder, remove the
-transfer, and insert its release immediately after the call. Keeping that holder
-through argument evaluation and the call preserves both lifetime and finalization
-timing. Leaving it until the enclosing block ends would change observable behavior.
+Start at a storage-backed `Ref` and walk forward through execution siblings.
+Count operand occurrences, not instructions: `x == x` uses `x` twice. Subtract
+observations in binary comparisons and require one remaining use at the matching
+`Unref`. Allow plain loads and constants (including null) in between. Normally
+stop at any possible effect, even after the last comparison. A call can remove
+the last other owner; the temporary then determines when `final` runs.
+
+There is a useful exception. `ir_stable_snapshot` recognizes a direct immutable
+value local, including a by-value parameter protected by its caller. Exclude
+participant borrows, slot aliases, fields and array elements. The binding itself
+keeps the handle alive across calls. Count each call operand that uses the holder;
+no call consumes it. Other temporary retains and releases may intervene, but not
+release of the source, a move, a store or a control-flow boundary. `ir_valid_call`
+checks the same source rule for the resulting load. In `box.show()` the call now
+observes `Load(box)` and the local's own release stays after the call. In contrast,
+a call result already carrying independent ownership has no such matching retain.
+
+With that proof, change the opcode in place to `Load` and destroy the cleanup.
+No operand needs redirecting. Its deletion cancels a pending visit if there is
+one. A promoted observation with a value input is not a storage load: leave it
+alone. The queue decides which candidates to visit, never execution order.
+
+Do not infer a second calling convention from the method body. The caller
+protects the evaluated counted receiver across later arguments and the call.
+The callee borrows `self`. A method that only prints needs no retain or release
+of its own. A method that returns `self` still borrows its input: emit `Ref` on
+`self`, then `Move` from that new holder into the result. Cleanup of the emptied
+holder is harmless; releasing the receiver would take the caller’s reference.
+
+Trace both methods in `graders/ch13/debug_mode.py`. Follow operands to establish
+which holder moved, and region children to establish when. The caller secures
+the result before releasing its argument temporaries. Returning the same object
+therefore neither depends on a borrowed result nor requires rewriting calls
+after discovering which methods let their receivers escape.
 
 Correct teardown must not depend on eliminating every temporary self reference.
 At last counted release, clear the releasing holder first, decrement the count,
@@ -403,15 +476,14 @@ do not release the hold through the ordinary release helper and recurse into
 destruction again. Debug verifies the final count and rejects repeated teardown.
 This is a correctness rule, not a measured performance claim for simplification.
 
-### Keep the scalar participant boundary explicit
+### Keep scalar borrowing distinct from container ownership
 
-This chapter does not yet carry participant views through aggregate elements.
-Reject participant tuple/array annotations and direct insertion of borrowed
-participant-view values into tuple/array literals, element assignments or `push`
-with `LYC304`. Check annotations while resolving their child types and values
-while their semantic facts still retain the participant view. Restrict value
-checks to the matching maintained relationship, not every use of the concrete
-class. Nested aggregate construction is checked at each element boundary.
+Participant views may appear in aggregate elements under the ordinary container
+ownership rules. A borrowed scalar observation does not make an aggregate element
+borrowed: storing a counted participant handle in an array or tuple acquires the
+ordinary owning holder. Likewise, reading a counted field through a borrowed
+participant retains for an owning result. Preserve the container's backing
+storage and element cleanup; do not remove them to imitate scalar borrowing.
 
 Do not remove aggregate cleanup as a shortcut: array backing storage and ordinary
 counted elements still need ownership. A relationship may explicitly bind a value
@@ -420,18 +492,9 @@ aggregate. Application-side containers remain ordinary owners too. The public
 controls remove the child's attachment while keeping an ordinary aggregate owner,
 and require finalization only when that owner leaves scope.
 
-Chapter 14 replaces these temporary rejection contracts with ordinary owning
-container behavior. Copying a borrowed participant observation into a container
-acquires ownership; delayed finalization until container cleanup is correct, not
-a defect. Scalar participant borrowing does not propagate into aggregate elements. Chapter 13 deliberately makes
-no completed single-threaded memory-safety claim; that closure belongs to
-Chapter 14. That patch chapter also plans distinct production handles—C pointers
-with `NULL` for AoS, and 32-bit indices with reserved null slot zero for SoA—and
-explicit rejection of unsupported mandatory relationship construction, which is
-deferred beyond this book. Those are later boundaries,
-not this chapter's representation or acceptance requirements. Its focused lifetime,
-ownership, teardown, and access-boundary audit must precede the broader safety
-milestone.
+A contributed array field is a different problem. Here its declaration still
+fails with LYC306. Chapter 31 introduces managed buffers whose slots borrow;
+only then can we reach the check against replacing one with an owning array.
 
 ## Safe, unsafe, and debug execution
 
@@ -498,8 +561,11 @@ In debug output, give each class an append-only table mapping allocation identit
 to physical slot indices. A handle is an identity, still represented as a `uint64_t`;
 the allocator's free list contains slots, never identities. Allocate or reuse a
 slot, initialize its storage, append its slot index to the identity table, and
-return the new identity. Never recycle that identity. Reserve `UINT64_MAX` as the
-existing null sentinel and fail on identity exhaustion instead of wrapping.
+return the new identity. Never recycle that identity. Use one-based identities and slot numbers.
+Zero denotes a null handle or a tombstone in the table. Check exhaustion
+before incrementing. In debug AoS, recover the chunk and offset from the
+validated slot minus one; in SoA, use the checked column index. Production
+keeps its AoS pointers and SoA `u32` indices without this history table.
 
 A resolver checks the handle against the identity count before reading the table.
 It rejects a tombstone, an out-of-range slot, or a free slot. It permits the
@@ -542,21 +608,21 @@ invalid input, and runs valid nullable programs in both modes. Previous Chapter 
 results remain evidence for the previous contract; the development notes record
 fresh focused verification of this agreed change.
 
-The combination of `--debug` with `--unsafe` has not been certified by these
-probes. The treatment of resource-exhaustion guards (allocation failure,
-allocation-size overflow and reference-count overflow) needs explicit resolution.
-Do not silently remove these existing guards or describe their current behavior
-as verification of the new mode contract.
+The historical probes did not certify the combination of `--debug` with
+`--unsafe`; that remains a limit of their evidence, not a new language rule.
+Apply the accepted later unsafe policy: reference-count mechanics remain
+mandatory, while unsafe may omit dynamic reference-count overflow checks.
+Allocation-size overflow, class-slot exhaustion, and nonzero allocation failure
+remain checked in every mode. Never publish invalid backing storage. Chapter27
+retains the focused mode and allocation checks; its policy resolves this original
+open question without enlarging the historical probes’ coverage.
 
 ## Exercises and completion checks
 
-Start from your accepted Chapter 12 compiler, not the author's Chapter 13 solution.
-Use an installed .NET 10 SDK, Python 3, a C11 compiler, Node, and the already
-installed Peggy dependency under `tools/peg`. Run commands from the solution
-repository root. Do not install dependencies as a side effect of a test command.
-The public graders are Python/JavaScript, independent of both C# implementation
-and the planned Lyric implementation edition; neither C# nor Lyric is a grader
-language here.
+Start from the Chapter 12 compiler. Use the compatible bootstrap and its
+matching library described above, Python 3, the installed Node/Peggy tools
+and a C11 compiler. Run the native candidates, not the bootstrap, as the
+subjects of the graders.
 
 1. Extend parsing and specialization for endpoint roles, binding policy, designated
    add/remove methods, preparation blocks and policy-selected teardown fragments.
@@ -568,48 +634,25 @@ language here.
    Exercise ordinary owning cascades, counted reference memberships, aliases,
    independent holders, and multiple memberships. Do not implement these as
    fixture-specific source recognition or C-only accounting exceptions.
-4. Enforce persistent-field admission, definite initialization, and this chapter's
-   scalar participant boundary. Keep ordinary owning containers legal. Preserve
-   the public Chapter 12 fixtures; use the named migration successors rather than
-   changing old expected results to conceal a new rejection.
+4. Enforce persistent-field admission and definite initialization. Keep borrowed
+   scalar observations distinct from ordinary owning participant-container elements.
+   Reconcile the existing Chapter 12 migration and superseded participant-container
+   refusals at chapter entry against these taught contracts, preserving their
+   ownership and cleanup purposes rather than weakening expectations to obtain a pass.
 5. Add the debug-only allocation-identity lookup and test both live access and
    stale access after slot reuse. Keep production output free of that machinery.
    Document the accepted raw-address detection limit.
 
-Set the tool paths for your environment, then run the retained suite:
-
-```sh
-export DOTNET=/path/to/installed/dotnet
-export CC=clang
-make test DOTNET="$DOTNET" PYTHON=python3
-```
-
-If graders are supplied outside your solution, use their read-only root instead:
-
-```sh
-make test DOTNET="$DOTNET" PYTHON=python3 GRADERS=/absolute/path/to/public/graders
-```
-
-This command must exit zero after both Debug and Release builds and every listed
-runner. The exhaustive Unicode sweep is required, even though it is slower than
+Use the [native commands](../graders/ch13/README.md) for both O0 and O2,
+including the six syntax comparisons against the independent grammar.
+The exhaustive Unicode sweep is required, even though it is slower than
 focused checks. The target includes both runtime modes for the relationship
 suite, debug identity controls, participant IR inspection, aggregate-boundary
 controls, and the explicit Chapter 12 migration. A successful build or newest
 runner alone does not complete the exercise. Keep grader source and expectations
 read-only; diagnostic experiments in your own workspace do not replace them.
 
-Run the independent grammar contracts too:
-
-```sh
-node tools/peg/test.mjs
-node tools/peg/test.mjs graders/ch11/type-syntax.json
-node tools/peg/test.mjs graders/ch11/matchtype-syntax.json
-node tools/peg/test.mjs graders/ch12/multi-class-syntax.json
-node tools/peg/test.mjs graders/ch13/relationship-syntax.json
-```
-
-Use the actual external grader path in these commands when applicable. These
-commands check syntax, not ownership or executable safety. Required fixtures and
+The grammar commands check syntax, not ownership or executable safety. Required fixtures and
 exact stream/exit contracts are documented in
 [the Chapter 13 grader guide](../graders/ch13/README.md). Successful execution
 requires exit zero and exact expected stdout with the stated stderr conditions;
@@ -617,9 +660,10 @@ a negative case requires its intended diagnostic, not an arbitrary failure or
 crash. Never execute the deliberately invalid unsafe examples.
 
 Behavioral cases are retained unless the public guide explicitly marks a chapter
-boundary replacement. Chapter 13's temporary participant-aggregate rejections
-must be deliberately replaced alongside Chapter 14's accepted contract; they
-must not silently disappear. Structural self-review is also required: trace
+boundary replacement. The original Chapter 13 participant-aggregate rejections
+are superseded by the accepted owning-container contract now taught here.
+Reconcile them at this chapter's entry; preserve their purpose with the existing
+container controls rather than silently dropping coverage. Structural self-review is also required: trace
 actual identity, backlink maintenance, refusal without mutation, teardown, and
 IR ownership rather than infer those properties from passing output tests.
 
@@ -629,13 +673,13 @@ acceptance. This chapter does not certify completed single-threaded memory safet
 
 ## Take it for a Spin
 
-From the repository root, with the installed SDK and C compiler used above:
+From `edition-2` with the O2 compiler built, run:
 
 ```sh
-make spin13 DOTNET="$DOTNET" PYTHON=python3
+python3 tools/spin13.py build/O2/lyric
 ```
 
-The target builds Release, prints the complete Lyric example from
+The script prints the complete Lyric example from
 `tools/spin13.py`, emits C with runtime debug enabled, and compiles/runs it at
 O2 in both AoS and SoA layouts. It uses local temporary files only: no credentials,
 network calls, installation, or external services. Override `CC` if your compiler
@@ -666,5 +710,25 @@ to run known-invalid memory accesses. This example demonstrates the counted
 reference policy; the retained suite separately covers ordinary owning cascades.
 
 The author running this walkthrough does not replace your human acceptance.
-Ordinary ownership for participant-containing aggregates and the layout-specific
-pointer/u32 representation change belong to Chapter 14, not hidden requirements of this walkthrough.
+Chapter 14 audits the participant-container ownership taught here and the
+layout-specific pointer/u32 representation introduced in Chapter 8. Its audit is
+not a hidden requirement of this walkthrough.
+
+## What did the implementation cost?
+
+Compare the compiler changes from `663b7f8` to `01302d0` with the original
+C# chapter (`94cb532` to `14dd2fe`). The Lyric changes touch more files
+because Common declarations and implementations are separate. They reuse the
+call cleanup stack: save its depth before the receiver, secure the result,
+then release the suffix in reverse. There is no search through surrounding
+regions for owners. The simplifier trades resident worklist links for safe
+cancellation without taking a snapshot of instructions that might be deleted.
+
+One local comparison repeated the walkthrough with distinct bindings and
+verified the four lines per binding from both compilers’ emitted C. Alternate
+compiler order and exclude a warmup. At 128 bindings the median of five fresh
+processes was 52 ms to check and 74 ms to emit C for native O2, versus 715 ms
+and 2,134 ms for Release C# with `--fast`. These include startup: even the
+empty control took C# 434 and 555 ms respectively. They measure neither the
+isolated optimizer nor the speed of generated programs. `--fast` skips a
+bootstrap lifetime pass; never use those timings as a correctness run.

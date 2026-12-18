@@ -1,44 +1,23 @@
 # Chapter 11 — specialization relationships
 
-Prerequisite source: `0ea3d8e617bbb3c15680b7fabd2e7df415ced1dd`. Current source is freshly extracted and lifecycle fingerprints are checked.
-
-Heavy solid arrows: strong ownership; deleting the parent destroys its children. Thin dashed arrows: non-owning links; deleting the holder does not destroy the target. Gray dotted arrows: stored value data. Purple dashed arrows: dependencies retired when their declaration is destroyed. Open arrowhead: one slot, possibly absent; filled arrowhead: potentially many. Back-references are maintained but not drawn twice.
-
-These figures draw each new relationship once. Existing co-owners are not duplicated:
-[source-owned syntax](ch03-common.svg), [scope-owned symbols and analysis-owned scopes](ch04-common.svg),
-and [canonical dependencies](ch10-type-users.svg). Lexical scope children remain non-owning.
-
-The two SemanticSymbol roles in the first view are different objects: a lookup-visible template
-and its concrete callable. Both directions of each relationship are maintained by the named add/remove operations.
+Read each solid arrow as ownership, each dashed arrow by its label (ordinary navigation or counted retention), and each dotted arrow as an argument value. A slash separates the parent role from its maintained reverse role. An ownership arrow need not be the only path to a child.
 
 ## Template and concrete callable ownership
 
-- **analysis-specializations**: `SemanticAnalysis.Specializations` → `GenericSpecialization`; strong.
-  Reverse: `GenericSpecialization.Analysis`. New reciprocal ownership introduced for concrete generic functions.
-- **template-specializations**: `SemanticSymbol.Specializations` → `GenericSpecialization`; strong.
-  Reverse: `GenericSpecialization.Template`. New reciprocal ownership introduced for concrete generic functions.
-- **specialized-function**: `GenericSpecialization.Function` → `SemanticSymbol`; strong.
-  Reverse: `SemanticSymbol.Specialization`. The concrete symbol remains scope-owned but is excluded from lexical name lookup.
+`SemanticAnalysis.instances / GenericSpecialization.discovery` owns instances in first-discovery order. `SemanticSymbol.instances / GenericSpecialization.template` also owns them, indexed within one template by ordered type identities. These are different collections: a new instance goes into both, and a cache hit adds to neither.
+
+`GenericSpecialization.owned_scopes / SemanticScope.instance` includes a private declaration scope. Its `symbols / scope` index owns the concrete function. `GenericSpecialization.callable / SemanticSymbol.specialization` supplies direct navigation only. The template remains the public lookup result even in a recursive call. The function also joins the original source’s `body_owners` list for provenance.
 
 ## Ordered bindings and canonical dependencies
 
-- **generic-bindings**: `GenericSpecialization.Bindings` → `GenericBinding`; strong.
-  Reverse: `GenericBinding.Specialization`. New reciprocal ownership introduced for concrete generic functions.
-- **generic-type-users**: `SemanticType.GenericBindings` → `GenericBinding`; dependency.
-  Reverse: `GenericBinding.Type`. Type retirement cascades through a binding to its specialization, never to the other bound types.
+`arguments` owns a copy of the ordered sequence, not the permanent identities it contains. The first two positions in the example are distinct occurrences of the same type. Their identity cannot retire, so no reverse retirement list is needed. The stored hash is valid only while the entire key is fixed.
 
 ## Independent checked bodies and scope lifetimes
 
-- **specialized-syntax**: `GenericSpecialization.Nodes` → `SyntaxNode`; strong.
-  Reverse: `SyntaxNode.Specialization`. Copied nodes retain source co-ownership and offsets without becoming parsed roots.
-- **specialized-scopes**: `GenericSpecialization.Scopes` → `SemanticScope`; strong.
-  Reverse: `SemanticScope.Specialization`. Lexical parent links are weak; explicit co-ownership retires every concrete-body scope.
+The function retains a fresh declaration through `declaration / declared_symbol`. Each counted syntax parent retains its children, not vice versa. The original parsed root never adopts the copy. A retained copy can outlive a symbol; its byte offsets alone do not keep the source text alive.
+
+The analysis owns every scope through `scopes / analysis`. An instance additionally owns its binder scope, function scope and lexical descendants. The private declaration scope is not the lexical parent: look up names from the parameter scope through the binder scope to globals. The lexical links are nonowning.
 
 ## Retirement order
 
-Clear derived IR first, mark the specialization retired, then destroy its callable, all concrete-body scopes,
-copied syntax, and binding occurrences. Finally detach from the template and analysis.
-Destroying a live owned part first retires its specialization; the retired flag prevents reentrant cascades.
-Type retirement follows bindings toward specializations, never toward other shared type arguments.
-Copied syntax retains source offsets and source ownership, but does not become a parsed root.
-Its facts and declaration links require explicit cleanup because it cannot clear the analysis constructing it.
+Replace the entire analysis, including its IR. Do not retire individual instances, symbols or scopes from a published program. Once readers have finished, generated teardown removes co-owner links, destroys owned objects and releases counted declarations. Reacquire through surviving owners. Check a fresh analysis before publishing a replacement.

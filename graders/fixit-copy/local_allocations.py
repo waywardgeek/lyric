@@ -21,8 +21,6 @@ CASES = {
     'owner-only': '''
 func main() {
     let bytes:[u8] = [1,2,3]
-    let observed = const ref bytes[0]
-    assert(observed == 1)
 }
 ''',
     'default-alias': '''
@@ -30,7 +28,7 @@ func main() {
     let bytes:[u8] = [1,2,3]
     let alias = bytes
     alias[0] = 9
-    let observed = const ref bytes[0]
+    let observed = bytes[0]
     assert(observed == 9)
 }
 ''',
@@ -143,8 +141,8 @@ func main() {
     let bytes:[u8] = [1,2,3]
     let independent = copy bytes
     independent[0] = 9
-    let original = const ref bytes[0]
-    let changed = const ref independent[0]
+    let original = bytes[0]
+    let changed = independent[0]
     assert(original == 1)
     assert(changed == 9)
 }

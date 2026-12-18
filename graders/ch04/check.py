@@ -86,7 +86,7 @@ CASES = [
     ("no-main", 'func greet() {}', ("LYC305", "Executable requires a main function.")),
     ("main-parameter", 'func main(x: string) {}', ("LYC305", "main must have no parameters and return unit.")),
     ("argument-count", 'func main() { print() }', ("LYC303", "Function 'print' expects 1 argument(s), got 0.")),
-    ("argument-type", 'func main() { print(true) }', ("LYC304", "Expected [u8], got bool.")),
+    ("argument-type", 'func main() { greet(true) }\nfunc greet(text: string) { println(text) }', ("LYC304", "Expected [u8], got bool.")),
     ("parameter", 'func greet(text: string) { println(text) }\nfunc main() { greet("Hi") }', None),
     ("library", 'func greet() { println("Hi") }', None),
     ("unicode-location", 'func main() { println("é"); missing() }', ("LYC301", "Unknown name 'missing'.")),
@@ -100,13 +100,13 @@ def main():
     chapter = 4
     if command and command[0].startswith("--chapter="):
         option = command.pop(0)
-        if option not in {"--chapter=4", "--chapter=5", "--chapter=6", "--chapter=7", "--chapter=8"}:
-            raise SystemExit("Supported chapter selections: 4, 5, 6, 7, 8")
+        if option not in {"--chapter=4", "--chapter=5", "--chapter=6", "--chapter=7", "--chapter=8", "--chapter=9"}:
+            raise SystemExit("Supported chapter selections: 4, 5, 6, 7, 8, 9")
         chapter = int(option.split("=", 1)[1])
     if not command:
-        raise SystemExit("Usage: check.py [--chapter=4|5|6|7|8] COMPILER [ARG ...]")
+        raise SystemExit("Usage: check.py [--chapter=4|5|6|7|8|9] COMPILER [ARG ...]")
     cases = list(CASES)
-    if chapter >= 8:
+    if chapter >= 9:
         # Empty class declarations are now checked. This does not assert that
         # construction, lifetime checking or either C storage layout works.
         cases = [("class-declaration-supported", source, None)

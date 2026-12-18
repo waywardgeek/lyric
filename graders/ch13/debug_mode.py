@@ -38,7 +38,51 @@ def run(command):
     return subprocess.run(command, capture_output=True, timeout=30)
 
 
-def main():
+def check_receivers(functions):
+    show, = (f for f in functions if f["name"] == "show")
+    keep, = (f for f in functions if f["name"] == "keep")
+    # The caller holds the evaluated snapshot through the call, not a Move.
+    main, = (f for f in functions if f["name"] == "main")
+    nodes = main["nodes"]
+    call, = (n for n in nodes if n["kind"] == "Call" and n["symbol"] == "show")
+    box, = (n for n in nodes if n["kind"] == "Local" and n["symbol"] == "box")
+    # The immutable local protects this receiver. No second owner or release.
+    snapshot, = (n for n in nodes if n["kind"] == "Load" and n["operands"] == [box["id"]])
+    assert not any(n["kind"] == "Ref" and n["operands"] == [box["id"]] for n in nodes)
+    assert not any(n["kind"] == "Unref" and n["operands"] == [snapshot["id"]] for n in nodes)
+    assert call["operands"] == [snapshot["id"]]
+    release, = (n for n in nodes if n["kind"] == "Unref" and n["operands"] == [box["id"]])
+    order, = (n["children"] for n in nodes if n["kind"] == "Region" and call["id"] in n["children"])
+    assert order.index(snapshot["id"]) < order.index(call["id"]) < order.index(release["id"])
+
+    for method in (show, keep):
+        assert method["borrowedReceiver"] is True
+        nodes = method["nodes"]
+        receiver, = (n for n in nodes if n["kind"] == "Local" and n["symbol"] == "self")
+        # Both fixture methods are straight-line. Arena order is not execution order.
+        region, = (n for n in nodes if n["kind"] == "Region")
+        order = region["children"]
+        ownership = [n for n in nodes if n["kind"] in ("Ref", "Move", "Unref")]
+        if method is show:
+            assert not ownership
+            continue
+
+        # Only the new holder may be moved. Its cleanup sees an empty slot.
+        retain, = (n for n in ownership if n["kind"] == "Ref")
+        move, = (n for n in ownership if n["kind"] == "Move")
+        result, = (n for n in nodes if n["kind"] == "Return")
+        assert retain["operands"] == [receiver["id"]]
+        assert move["operands"] == [retain["id"]]
+        assert result["operands"] == [move["id"]]
+        assert (order.index(receiver["id"]) < order.index(retain["id"]) <
+                order.index(move["id"]) < order.index(result["id"]))
+        for cleanup in ownership:
+            if cleanup["kind"] == "Unref":
+                assert cleanup["operands"] == [retain["id"]]
+                assert order.index(move["id"]) < order.index(cleanup["id"]) < order.index(result["id"])
+
+
+def main(*, columns=False):
     compiler = sys.argv[1:]
     if not compiler:
         raise SystemExit("supply compiler command")
@@ -49,20 +93,12 @@ def main():
         source.write_text(SOURCE)
         null_source = root / "null.ly"
         null_source.write_text(NULL_SOURCE)
-        # Ownership convention must be explicit in the published IR, not inferred
-        # again by C emission. Returning self is deliberately not observation-only.
+        # Check the input convention separately from ownership of the result.
         inspected = run(compiler + ["--inspect-ir", str(source)])
         assert inspected.returncode == 0 and not inspected.stderr, inspected.stderr
         functions = json.loads(inspected.stdout)["functions"]
-        show = next(function for function in functions if function["name"] == "show")
-        keep = next(function for function in functions if function["name"] == "keep")
-        assert show["borrowedReceiver"] is True
-        assert keep["borrowedReceiver"] is False
-        receiver = next(node for node in show["nodes"]
-                        if node["kind"] == "Local" and node["symbol"] == "self")
-        assert not any(node["kind"] in ("Ref", "Unref", "Move")
-                       and receiver["id"] in node["operands"] for node in show["nodes"])
-        print("PASS observing-versus-escaping receiver IR")
+        check_receivers(functions)
+        print("PASS borrowed receivers and owned self result")
         for layout in ([], ["--soa"]):
             for debug in (False, True):
                 options = layout + (["--debug"] if debug else [])
@@ -71,15 +107,18 @@ def main():
                     emitted = run(compiler + ["--emit-c", *options, str(source)])
                     assert emitted.returncode == 0 and not emitted.stderr, emitted.stderr
                     text = emitted.stdout.decode()
-                    for marker in ("unsigned char state;", "_destroying_state", "invalid object retain",
+                    state = ("unsigned char state;", "state = 2;")
+                    if layout and columns:
+                        state = ("_states;", "_states.data)[position] = 2;")
+                    for marker in (*state, "invalid object retain",
                                    "invalid object release", "invalid object destruction",
                                    "empty object reference count", "unbalanced destruction references",
-                                   "_identities;", "_identity_next;", "_resolve(uint64_t handle"):
+                                   "_identities;", "invalid object reclamation", "_resolve(uint64_t handle"):
                         assert (marker in text) == debug, (label, marker)
                     # Null unwrap remains a required checked operation in either mode.
                     null = run(compiler + ["--emit-c", *options, str(null_source)])
                     assert null.returncode == 0 and not null.stderr, null.stderr
-                    assert b"LYR013: null handle unwrap" in null.stdout
+                    assert b'ly_fail("LYR013",' in null.stdout and b"null handle unwrap" in null.stdout
                     c_source = root / "case.c"
                     c_source.write_bytes(emitted.stdout)
                     for optimization in ("-O0", "-O2"):
@@ -92,21 +131,30 @@ def main():
                     # Exercise the real generated helpers independently of source
                     # effect restrictions and mandatory IR ownership simplification.
                     # This is runtime instrumentation, not a source-language pass.
-                    pattern = r"static ly_unit (\w+)_destroy_body\(uint64_t index\)\n\{"
+                    # Library classes can also have destruction bodies. Select
+                    # the type allocated by the fixture, not by declaration order.
+                    sites = re.findall(r'= (ly_c\d+)_new\(.*case\.ly', text)
+                    assert len(sites) == 1, sites
+                    pattern = rf"static ly_unit f\d+\(({sites[0]}) (t\d+), ly_site site\) \{{"
                     matches = list(re.finditer(pattern, text))
                     assert len(matches) == 1, "expected one Box destruction body"
                     match = matches[0]
-                    name = match.group(1)
-                    # Runtime debug handles are allocation identities, not slots.
-                    # Resolve freshly after calls rather than retain a metadata pointer.
-                    metadata_index = (f'{name}_resolve(index, __FILE__, __LINE__, 1, "probe")'
-                                      if debug else 'index')
+                    name, handle = match.groups()
+                    position = (f'{name}_resolve({handle}, site, "probe")' if debug else handle)
+                    if layout and columns:
+                        count = f'((uint64_t *){name}_references.data)[{position}]'
+                    elif layout:
+                        count = f'(({name}_meta *){name}_slots.data)[{position}].refs'
+                    elif debug:
+                        count = f'{name}_at({position})->refs'
+                    else:
+                        count = f'{handle}->refs'
                     probe = f"""
-    if ((({name}_slot *){name}_slots.data)[{metadata_index}].references != 1) exit(91);
-    uint64_t probe_holder = {name}_retain(index, __FILE__, __LINE__, 1);
-    {name}_release(&probe_holder, __FILE__, __LINE__, 1);
-    if (probe_holder != UINT64_MAX) exit(92);
-    if ((({name}_slot *){name}_slots.data)[{metadata_index}].references != 1) exit(93);
+    if ({count} != 1) exit(91);
+    {name} probe_holder = {name}_retain({handle}, site);
+    {name}_release(&probe_holder, site);
+    if (probe_holder != 0) exit(92);
+    if ({count} != 1) exit(93);
 """
                     instrumented = text[:match.end()] + probe + text[match.end():]
                     for broken in (False, True):
@@ -114,8 +162,13 @@ def main():
                         if broken:
                             # A deliberate defect must be detected before retain;
                             # never execute an uncontrolled recursive destruction.
-                            assert checked.count("slot->references = 1;") == 1
-                            checked = checked.replace("slot->references = 1;", "/* missing hold */")
+                            start = checked.index(f'static void {name}_release({name} *holder, ly_site site) {{')
+                            end = checked.index('\n}', start)
+                            release, removed = re.subn(
+                                r'(?m)^(    if \(--(.+)\) return;)\n    \2 = 1;$',
+                                r'\1', checked[start:end])
+                            assert removed == 1
+                            checked = checked[:start] + release + checked[end:]
                         c_source.write_text(checked)
                         for optimization in ("-O0", "-O2"):
                             built = run(shlex.split(os.environ.get("CC", "clang")) +

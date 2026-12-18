@@ -46,7 +46,7 @@
   },
   {
     "id": "ch23-const-ref-preserved",
-    "source": "func inspect(bytes: const ref [u8]) {}",
+    "source": "extern \"C\" func inspect(bytes: const ref [u8])",
     "accept": true
   }
 ]

@@ -1,416 +1,208 @@
-# Chapter 22 — Typed byte-string formatting
+# Chapter 22 — Real floating-point values
 
-![A call fact selects a library formatter through a semantic dependency.](figures/ch22-formatter.svg)
+## The vocabulary we extend
 
-This view shows one relationship in both reading directions, not two independent
-links. A call fact optionally selects one formatter symbol; that symbol tracks
-all facts selecting it. The link is non-owning during normal use, but retiring
-the symbol invalidates those dependent facts.
+There are no new ownership relationships in this chapter. We extend existing scalar types, the existing relationship-bearing semantic fact, and value-like IR literal data rather than build a second numeric pipeline.
 
-## The shared vocabulary
+- **SemanticType** remains the canonical identity of a type. `f32` and `f64` already have distinct scalar kinds. These are the two floating-point type spellings; there is no built-in `float` alias.
+- **SemanticFact** is an existing relationship-bearing object attached to its analysis, syntax, symbol, and type. It records what checking knows about an expression; only the new floating payload is value-like data. `floating_known` says whether the `f64` field `floating` holds a diagnostic fact. Absence means unknown, not zero. A known value does not imply permission to replace an expression with a literal.
+- **IrLiteral** is value-like data attached to an existing IR constant. Add an explicit floating tag and an `f64` payload. Every binary32 value is exactly representable in that payload; the constant's canonical result type still determines its width. These scalar fields do not own objects or require holder back-pointers.
 
-**`FormattingOptions`** is immutable, value-like checked metadata: alignment,
-sign policy, zero padding, optional width and precision, and presentation. Omitted
-options remain distinct from explicit zero precision. It has no object lifetime
-or holder back-pointers.
-
-**`SemanticFact`** remains relationship-bearing analysis state. Its existing type,
-syntax, symbol, and analysis relationships still apply. An interpolation field
-uses its ordinary symbol link for its selected library function. A `to_string`
-call instead retains its builtin identity in that link and records its selected
-function in the new optional `Formatter` link.
-
-**`SemanticSymbol`** gains the reciprocal formatter-use collection and complete
-add/remove operations. This is a dependency, not ownership of a library function
-by each call. Destroying a fact detaches its use; destroying the function destroys
-its dependent facts before the symbol leaves the analysis.
-
-The result remains an ordinary **byte array**. There is no new runtime string
-object, interpolation frame, writer interface, or formatting IR instruction.
-`File`, `Directory`, and the I/O result records retain Chapter 20's lifetimes.
-Moving them into `std.io` changes packaging and visibility, not resource ownership.
+The existing semantic, IR, and type relationships remain as drawn in their construction chapters. We do not draw duplicate arrows for them or turn primitive numeric facts into owned objects.
 
 ## Introduction
 
-Formatting should not make output errors disappear. Nor should a file destination
-change the meaning of an expression. We therefore separate two operations:
-construct an independent byte string, then pass it to an output operation.
+Having a type named `f32` is not the same as having working floating-point arithmetic. At the start of this increment, Lyric recognized float widths and the C backend knew their spellings. Checking and lowering still refused the values, and several aggregate checks deliberately excluded them.
 
-That choice costs a temporary array. It also gives us one evaluation rule, normal
-value semantics, and ordinary cleanup. A later measured need for streaming would
-justify an explicit streaming API, not a hidden change when an f-string happens
-to appear inside a write call.
-
-This chapter implements bytes, bool, and all integer widths. Floating-point
-formatting is deliberately unavailable: valid float fields and `to_string` calls
-receive a capability diagnostic. Chapter 21's floating-point arithmetic remains
-available. Correct decimal conversion needs further foundations; plausible host
-formatting is not a substitute for the specified numerical contract.
+We will connect the existing pieces, then remove those temporary exclusions only after tests exercise the real paths. The integer implementation remains intact. A floating divide by zero produces an IEEE result; an integer divide by zero keeps its existing diagnostic.
 
 ## TL;DR
 
-- Promote the demonstrated I/O wrappers and adapters into installed `std.io`.
-  Chapter 20's examples become clients, not duplicate libraries.
-- Parse literal options separately from the field expression, then validate
-  options against its actual type. Keep checked options in semantic metadata.
-- Bind canonical library functions during checking and validate the signatures
-  that lowering will call. Never search for functions by name in the emitter.
-- Evaluate and capture every field once, left to right, before any outer
-  conversion or assembly. Array captures are independent values.
-- Convert captures using ordinary Lyric functions; join owned pieces into a
-  fresh byte array. Reuse the existing call, array, transfer, and cleanup IR.
-- `to_string` selects those same conversion functions with default options.
-- Writing remains separate and fallible. Inspect both fields of `WriteProgress`.
+- `f32` is binary32; `f64` is binary64. An unsuffixed decimal floating literal defaults to f64. Suffixes select a fixed width, including spellings such as `123f32`.
+- Floats support ordinary `+`, `-`, `*`, `/`, unary minus, comparisons, and the corresponding ordinary arithmetic assignments. Remainder, bit operations, and wrapping operators remain integer-only.
+- Combining f32 and f64 uses the wider floating type. Integer and float categories do not mix implicitly, even for an exactly representable integer literal. Conditions still require bool.
+- Conversions between numeric categories use explicit `as`. f64-to-f32 narrowing rounds; f32-to-f64 widening is implicit. Safe float-to-integer conversion truncates toward zero, then checks the destination range. NaN and infinity fail that check.
+- Ordinary floats can live in arrays, tuples, records, enum payloads, counted objects, globals, and supported generic/generator paths. Their existing copy and lifetime rules do not change.
+- Generated C rejects incompatible advertised floating formats and advertised fast-math modes. Tests establish behavior on the tested toolchain, not every C target or a floating environment changed by trusted native code.
 
-## Install the I/O library before formatting
+## Start with the contract, not the backend accident
 
-Begin from Chapter 21, including its Chapter 20 example implementations. Move the
-reusable descriptor, file, and directory wrappers into library sources in package
-`std.io`. Keep native result records and raw handles private. Expose the resource
-classes, factories, result variants, and fields callers actually need. In
-particular, a public `WriteProgress` whose fields remain private is not usable
-across the package boundary.
+Read Section 14 of the language specification before editing. It defines binary32/binary64 values, signed zero, infinities, NaNs, gradual underflow, comparisons, and explicit conversions. It permits ordinary C contraction in this first backend; it does not promise bit-identical fused-versus-unfused evaluation on every target.
 
-Use `stdlib/io-files.ly`, `stdlib/io-write.ly`, and
-`stdlib/io-directories.ly` for the promoted declarations, with adapters under
-`stdlib/native/` named `files.c`, `write.c`, and
-`directories.c`. Consolidate the identical native-write result declaration
-rather than admitting two declarations with one native identity. Adapt generated
-record names in the C sources from the former `main` package to `std.io`
-(`ly_native_std_2eio__...`). They still include `lyric_native.h`; do not cast
-between independently declared look-alike records.
+Do not add exponent notation, formatted floating output, a rounding-environment API, or a general math library as prerequisites. This chapter implements ordinary language values and the approved floating-scalar extension to Chapter 21’s native boundary described below; the existing pointer, trust, and lifetime rules remain unchanged.
 
-Extend the project's existing `Content` copy rule to include both `.ly` files and
-`stdlib/native/**/*.c`, retaining relative installed paths and `PreserveNewest`.
-Inside `BuildExecutable`'s existing filesystem/link-error boundary, resolve the
-compiler-adjacent library and enumerate its `native/*.c` files. Sort them ordinally
-and supply them before explicit user C inputs and ordered libraries. Preserve the
-generated-header include path, argument-list invocation, error reporting, and
-publish-after-success behavior. A missing native directory contributes no adapters
-and remains valid for a minimal alternate library.
+The public tests print byte-string markers after numerical assertions. That lets us verify arithmetic without making float formatting a hidden dependency.
 
-Do not add a manifest, global registry, working-directory fallback, or semantic
-adapter state. The driver owns executable construction. Plain `--emit-c` remains
-C emission; external harnesses explicitly choose their native sources. This also
-lets tests replace one boundary operation without linking a second real adapter.
+## Give literals one interpretation
 
-Convert the four practical examples to `std.io` clients and delete their duplicate
-wrappers and adapters. Preserve recursive walking as application policy. Preserve
-all existing close, partial-write, error-versus-EOF, and symlink behavior. Test a
-copied compiler installation from an unrelated working directory: a normal build
-in the source checkout cannot prove relocation or candidate isolation.
+Keep the existing predefined names `f32` and `f64`, each bound to its canonical scalar type. Do not add a `float` alias: one spelling per width avoids an unnecessary synonym and the conflicting width conventions of other languages. Unsuffixed floating literals still default to f64; literal inference does not require a second type name. `float` remains an ordinary identifier.
 
-## Parse options without breaking expressions
+In the float syntax branch, remove underscore separators and identify the optional f32/f64 suffix. Parse an f32 literal directly with the host's binary32 parser; parse f64 with its binary64 parser. Use invariant culture. Parsing first as f64 and then narrowing adds a double-rounding step that is not needed.
 
-An interpolation field retains its original expression child. Store the suffix
-as a source region, not another owned options string. Literal segments remain
-`StringText`, with the lexer's decoded byte payload.
+For example, `1.00000005960464477539062500001f32` lies just above a midpoint. Direct binary32 parsing rounds up. Binary64 first rounds to the midpoint, then binary32 ties to even and gives exactly one. Share suffix recognition with hint discovery, but parse only during checking. Reserve a temporary byte array once, omit separators and the suffix, and terminate it without editing the source. Lend that span to `host_decimal`. The compiler owns one invariant numeric locale across `lyric_entry`; libc uses `strtof_l` or `strtod_l` with a per-call end pointer. Check full consumption. Do not reject `ERANGE` alone: subnormals can set it too.
 
-The lexer tracks nested delimiters. A colon at the field's outer level starts the
-literal options; a colon inside a nested record expression does not. Publish one
-options token and retain the existing field-end token. Extend both the handwritten
-parser and PEG adapter rather than replacing the interpolation expression grammar.
+A finite decimal spelling that overflows its selected width is a compile-time error. A sufficiently small spelling may round to a subnormal value or zero. Record the rounded value and canonical type in the expression's semantic fact. The preliminary expression-hint pass must identify the same width: nested expressions still need operand type hints even when their enclosing result type is already known.
 
-Lexical shape and semantic meaning are different checks. An empty suffix is not
-an option. Precision permits `0` or a nonzero-leading decimal, not `.00` or `.03`.
-Bounds and applicability are semantic: a syntactically valid width may exceed
-`u32`, and a valid presentation letter may be wrong for the field's type.
+Add `Floating(value: f64)` to the shared `IrLiteral` enum. The variant supplies its own constructor. Keep integer and floating construction unambiguous: the payload tag and canonical type must identify the intended numeric category. C# overload selection was an implementation detail, not a required Lyric interface.
 
-Read an optional source region only when it is present. An omitted suffix has a
-sentinel offset; treating that as an ordinary empty readable span caused a real
-checker failure during development.
+Lower a float syntax node to the existing Constant operation carrying that payload. Validate that the tag and result type agree. Preserve the old boolean and integer validation rather than replacing it with a permissive fallback.
 
-## Check types, then select a real function
+Emit invariant scientific notation with enough significant digits to round-trip the selected width. An f32 constant needs the C `f` suffix. Scientific notation ensures that a whole-valued float is still a C floating literal rather than an integer literal. Update textual IR inspection too; inspection must reveal the new value without changing its ownership model.
 
-Check field expressions in source order. Reject explicit `ref` and `const ref`
-acquisition as formatted values, including grouped acquisitions. Reading through
-an existing alias is different: it reads a value and is permitted.
+Use the same `append_scientific` for inspection and C, adding the C suffix only in emission. Let libc write into a bounded extension of the output array and publish only the written bytes. Precision for `%e` counts digits **after** the point: 8 and 16 give 9 and 17 significant digits. This is compiler output, not shortest user-facing formatting. The later Ryu port deliberately exercises Lyric so we can find and fix performance gaps against C. Calling C instead would defeat that experiment.
 
-Direct fields are exact byte arrays, bool, or integers. Test the complete bool
-type, not only its leaf scalar kind; an array of bools is not a bool. Unsupported
-aggregates require an explicit application conversion returning bytes.
+## Keep arithmetic categories separate
 
-Width is a minimum number of bytes. Text and bool default left; numbers default
-right. Text may align but cannot truncate. Integers support decimal, hexadecimal
-in either letter case, octal, and binary; no integer precision. A requested sign
-is inserted only when no minus sign already exists. Zero padding requires a width,
-cannot combine with explicit alignment, and goes after the numeric sign.
+Reuse the existing canonical arithmetic-type selector. It already knows that f32 can widen to f64. Checking must admit float operands only for the supported operators; do not let adding a broad numeric predicate admit float remainder or wrapping arithmetic.
 
-Preserve specific option diagnostics before reporting unavailable float conversion.
-Do not admit a float and silently supply placeholder text.
+Make the corresponding changes in IR validation. A checker acceptance and a validator rejection are not a working feature. Unary minus, binary operations, comparisons, and conversions each have their own validation path.
 
-Select the appropriate private function in `std.format`: bytes, bool, signed
-integer, or unsigned integer. Bind `join_fields` on the enclosing interpolation.
-For `to_string`, retain a canonical builtin with one specially checked argument;
-its selected formatter is the separate tracked dependency described above.
+The C emitter must branch on the actual numeric category before entering the integer helpers. Emit floating arithmetic directly using floating operands and the declared result type. Keep integer overflow checks, signedness conversions, division guards, and wrapping helpers unchanged.
 
-Lookup is not enough. Resolve each selected signature and check its exact canonical
-result and ordered parameter types, argument modes, and byte-borrow permission.
-The result is bytes. Bytes take a read-only reference; bool and integer inputs are
-values. Integers use signed or unsigned 64-bit input plus radix and presentation
-options. Reject foreign substitutions and incompatible helpers with a controlled
-semantic diagnostic before lowering. Parameter names are not part of this internal
-calling contract. A well-typed helper body still needs behavioral tests.
+Comparisons deserve a separate check. The integer comparison machinery may convert values to signed or unsigned 64-bit integers; floats must not pass through it. Ordinary C floating comparisons provide the intended unordered-NaN behavior: equality with NaN is false, inequality is true, and ordered comparisons are false. Mixed f32/f64 comparisons must preserve the wider operand rather than narrow both to f32.
 
-The formatter-use parent methods validate same-analysis membership and absence of
-an existing link before mutation. Add updates the collection and fact pointer;
-remove clears both. Analysis removal must refuse a still-linked fact. Teardown
-uses those operations rather than clearing one endpoint independently.
+Compound assignment checks the operation and the store back into the destination. Widening the arithmetic result does not authorize an implicit narrowing store into an f32 destination. Preserve the existing destination-selection and once-only evaluation rules.
 
-## Build formatting in ordinary Lyric
+## Convert only after the range is safe
 
-Unsigned digit generation needs no native conversion routine. Repeatedly take
-remainder and quotient by the selected radix, append the corresponding ASCII byte,
-then reverse the collected bytes. Zero must execute one iteration. Validate the
-supported radices; uppercase changes only hexadecimal letter selection.
+Extend the existing Convert node and its existing operation tags. Do not add a parallel cast registry or a second lowering pipeline. `!as` retains its integer wrapping meaning; it is not a floating conversion operator.
 
-For negative signed input, do not negate the minimum signed integer. Compute
-`-(value + 1)` in signed arithmetic, convert that representable value to `u64`,
-then add one. Prefix the resulting magnitude with a minus. The same unsigned
-routine therefore covers every signed endpoint without unsafe arithmetic.
+Integer-to-float casts and float-width conversions use ordinary numeric conversion to the destination C type. Narrowing f64 to f32 can lose precision or produce infinity. Widening f32 to f64 preserves the value, including signed zero.
 
-Keep sign policy separate from digit production. Preserve a minus already present;
-otherwise add the requested plus or space. Padding receives bytes, a minimum width,
-an alignment choice, and a zero-padding choice. Allocate the final length once.
-For numeric zeros, copy a leading sign first, fill zeros next, then copy the digits.
-For ordinary padding, fill spaces and place bytes at the selected edge. Even when
-no padding is needed, the result is independent storage.
+The difficult direction is float to integer. A comparison against an integer maximum converted to float is unsafe: for example, i64's maximum rounds upward when represented as binary64. That can admit a value outside the integer range.
 
-Bool conversion chooses the literal bytes `true` or `false`, then uses the same
-text padding routine. These are byte operations, not Unicode column calculations
-or NUL-terminated C string operations.
+Use this order instead:
 
-`join_fields` takes an owned array of byte-array pieces. First count all lengths
-with checked arithmetic; then resize one result and copy each piece into it.
-Borrow pieces and elements explicitly in these loops. Ordinary indexing can capture
-an array value before evaluating its index, preserving a snapshot; it is not a
-promise of copy-free table access. Explicit element borrows give these loops the
-needed scalar loads without changing ordinary indexing semantics globally.
+1. Evaluate the source through the normal IR temporary path, once.
+2. Truncate its floating value toward zero.
+3. Check the truncated value against exact bounds.
+4. Only after a successful check, perform the C integer cast.
 
-Use an ordinary index-controlled loop and acquire each selected piece with
-`let piece = const ref parts[index]`. Acquire selected bytes with the same
-local `const ref` form when copying them. This is the existing Chapter 20
-read-only acquisition syntax, not a new loop construct. `for ref` requests
-writable access and therefore cannot iterate by reference over this immutable
-parameter. Do not copy the whole parameter into a mutable local merely to use
-that loop. The owned parameter keeps its storage alive; these local aliases
-remain nonowning and subject to the existing last-use lifetime rules.
+For a signed width `w`, use the interval `[-2^(w-1), 2^(w-1))`. For an unsigned width, use `[0, 2^w)`. These powers of two are exactly representable; hexadecimal C floating constants express them without rounded integer maxima. Negate the conjunction of the lower and upper comparisons for failure: NaN makes the conjunction false, and infinities also fail.
 
-### Grader-facing private helper contracts
+Truncation must precede the check. `(-0.75) as u8` produces zero, and `(-128.75) as i8` produces -128. Rejecting the original fractional value would violate the specified rule.
 
-The public library-core grader calls the following private helpers through a
-disposable standard-library forwarding adapter. Keep these signatures so it can
-test the actual digit and padding algorithms independently of compiler lowering:
+Use the existing located conversion failure path in safe mode. Unsafe mode assumes valid user code and emits a direct C cast, without the truncation helper or range guard. Valid C casts already truncate toward zero; invalid inputs may inherit C undefined behavior. Execute valid unsafe cases, but inspect invalid unsafe cases only for admission and emitted code—never demand a particular runtime result. Compile-time target-format and fast-math checks remain in both modes.
 
-```lyric
-func integer_digits(value: u64, radix: u64, upper: bool) -> [u8]
-func signed_digits(value: i64, radix: u64, upper: bool) -> [u8]
-func pad_field(value: const ref [u8], width: u32,
-    left: bool, zero: bool) -> [u8]
-```
+## Known facts are not permission to fold
 
-These are body-required interface sketches, not additional public APIs or
-compiler-selected symbols. Parameter names are descriptive rather than a matching
-requirement. All three return fresh owned bytes. The digit helpers and padding
-policy are the algorithms described above; the adapter must not implement an
-alternative formatter.
+For a known constant, report an invalid safe cast during compilation. Propagate floating facts through grouping, unary minus, explicit numeric conversions, and constant arithmetic. Round each f32 operation or conversion at its own width; do not retain extra binary64 precision until the end of a binary32 expression.
 
-### The compiler-selected library contract
+For a finite known float-to-integer cast, compare the exact truncated integer value with the destination bounds. Do not compare against floating representations of integer maxima that round out of range. The original C# implementation used BigInteger; the Lyric implementation must preserve exactness without being required or forbidden to use that representation. Reject NaN or infinity without trying to construct an integer from them. Unknown operands retain the runtime check in safe mode.
 
-Keep the following functions private in `std.format`. Their signatures are an
-internal contract between semantic checking, lowering, and the shipped library;
-they are not new public application APIs. All return a fresh owned `[u8]`:
+In Lyric take the absolute magnitude and require it to be strictly below exactly 2⁶⁴. This single test also excludes NaN and infinity. Only then truncate to `u64`, restore a negative sign for a nonzero magnitude, and reuse the integer range predicate. The temporary integer needs its presence bit set. This avoids both an out-of-range cast inside the compiler and an arbitrary-precision dependency.
 
-```lyric
-func format_bytes(value: const ref [u8], width: u32,
-    left: bool) -> [u8]
-func format_bool(value: bool, width: u32, left: bool) -> [u8]
-func format_signed(value: i64, radix: u64, uppercase: bool,
-    sign: u8, width: u32, left: bool, zero: bool) -> [u8]
-func format_unsigned(value: u64, radix: u64, uppercase: bool,
-    sign: u8, width: u32, left: bool, zero: bool) -> [u8]
-func join_fields(parts: [[u8]]) -> [u8]
-```
+The following rejection behavior describes safe mode; unsafe mode admits these casts without conversion diagnostics. Constant facts propagate through direct expression syntax: floating literals, grouping, unary minus, supported constant arithmetic, and numeric casts. They are not a general constant evaluator and do not propagate a local initializer through later name reads. Preserve this boundary so the published tests fail in the intended phase. For example, `let x = (127.0 + 1.0) as i8` is rejected during checking with LYC318. In contrast, `let value = 128.0; let x = value as i8` reaches the runtime guard and fails with LYR005. Both prevent an invalid C conversion; the second is deliberately not folded or diagnosed by tracing the local's initializer.
 
-These are interface sketches; implement their bodies rather than add separate
-bodyless declarations. `width == 0` means no minimum width. `left` selects left
-alignment; text and bool default left, numbers default right. Integer presentation
-selects radix 2, 8, 10, or 16, and only `X` selects uppercase digits. `sign` is zero
-when omitted, otherwise the byte for `+` or space. `zero` requests numeric zero
-padding after the sign. The checker has already rejected incompatible options.
-`to_string` supplies these same defaults; it does not own another conversion
-algorithm. Narrow signed and unsigned integers widen to `i64` and `u64`
-respectively without changing their values.
+There is an important separation here: a computed fact supports diagnostics, but is not automatically an IR literal. Our first propagation attempt let the existing constant shortcut consume every known float fact. It folded exceptional expressions, then emitted invalid C identifiers for NaN and infinity. The correction was not to hide the failing tests. Restrict floating Constant lowering to actual Float syntax; computed arithmetic and conversions continue through their ordinary operations.
 
-Resolve the admitted library function and check its signature before storing its
-selection on a fact. Require the exact parameter count and canonical types, an
-owned byte-array result, and an ordinary nonforeign function. Only the first
-parameter of `format_bytes` is a reference, and it must be read-only. Missing
-helpers and incompatible signatures are located semantic errors, not deferred C
-compiler failures. A function with the correct name alone is insufficient.
+This preserves evaluation behavior and keeps the diagnostic improvement separate from an optimizer project. It also makes the constant-rounding tests useful: they exercise the facts used by diagnostics without silently replacing all runtime expressions.
 
-## Capture first, assemble second
+## Reuse storage rather than invent float containers
 
-Use the existing expression work stack. Lower a field, save its resulting IR
-value, and schedule the next field. Do not call a formatter as soon as its field
-finishes. After every field succeeds, walk the original segment order and produce
-literal or formatted pieces.
+Audit admission checks across declared arrays, array literals, enum payloads, record construction, tuple types/expressions, and generator values. Some contain explicit historical exclusions rather than real safety constraints.
 
-Normal value reads provide owned array snapshots. A later field may mutate the
-original storage without changing an earlier captured value. A later `?` takes
-the ordinary return path before assembly; already registered temporary owners
-participate in that path's cleanup. Do not invent an interpolation cleanup stack.
+Add floats alongside the existing permitted scalar categories. Preserve contained-borrow, field, visibility, constructor, and generator restrictions. For example, allowing a float yield is not permission to admit every previously unsupported generator type.
 
-A shared `FormatCaptured` lowering helper supplies the selected function's typed
-arguments. Widen signed and unsigned inputs through normal conversion operations.
-For bytes, create an anonymous local address and store the captured snapshot into
-it using the existing ownership transfer. Borrow that stable holder for the
-synchronous call. Scalar options come from checked metadata, not reparsed text.
-Each formatter call returns an ordinarily tracked owned byte array.
+Remove a temporary graph walk if its only job was to find and reject floats. Leaving an empty traversal is not useful validation. Conversely, do not remove a shared check that also protects ownership or reference-storage rules.
 
-Transfer all pieces before constructing the nested array that consumes them.
-Then transfer that array before emitting the join call. IR insertion order is
-execution order: creating a consumer first and adding its `Move` operands afterward
-is invalid even if the ownership intent is correct. Validation caught this exact
-mistake before C execution during development.
+Then verify actual behavior:
 
-No new emitter formatting algorithm is necessary. Calls retain canonical targets,
-literal segments reuse byte-payload array construction, and normal ownership
-operations release or transfer values. `to_string` invokes the same lowering helper
-with omitted/default options after evaluating its one argument.
+- Copy arrays and nested arrays, mutate the copy, and check the original.
+- Truncate and regrow a float array; removed values must not reappear.
+- Pass float and float-array payloads through enum construction and matching.
+- Copy records and tuples containing floats and arrays.
+- Yield float tuples and arrays through the real generator expansion path.
+- Specialize an ordinary generic function for both widths and an array.
+- Read and mutate counted-object float fields through ordinary methods.
+- Check inert zero defaults for scalar and record globals.
+
+A generic `return copy value` is an important control. After specialization, a scalar read already makes an independent snapshot. Do not ask the unary arithmetic operator table for an operator named `copy`. Schedule the explicit deep copy only when the aggregate needs one.
+
+No new ownership mechanism is required for these scalars. Passing these tests is evidence that the existing machinery handles them, not proof that every aggregate combination has been exhausted.
+
+## Extend the native boundary
+
+The approved Edition 2 floating-point extension maps f32 to C float and f64 to C double in fixed parameters and returns, plain-data fields, and typed pointees. Apply Chapter 21’s completed-layout admission, trusted pointer access, lifetime checks, and storage leases to these types. Floating admission changes the allowed scalar vocabulary, not who owns native storage. Variadics, callbacks, and long double remain outside the extension.
+
+The fixed-prototype ABI is part of the native matrix below. Test it with a real adapter, not only through type admission.
+
+## Enforce the advertised C target
+
+Place generated-program checks in its runtime preamble, not a new hand-maintained native header. Include `float.h` and retain the eight-bit-byte requirement. Assert binary radix, storage sizes, significand precision, exponent ranges, and advertised subnormal support for C float and double.
+
+Reject `__FAST_MATH__` and nonzero `__FINITE_MATH_ONLY__` with an explicit diagnostic. These modes can invalidate NaN, infinity, signed-zero, and subnormal behavior even if a simple arithmetic example still prints the expected answer.
+
+These checks establish only what they test. They do not detect every individually unsafe compiler option, prove an incompatible physical target was exercised, or prevent foreign code from changing the process floating environment. Record the C compiler/version and options with verification results. Keep contraction policy distinct from fast-math policy.
+
+The target grader must first compile and execute an ordinary generated program at both C optimization levels. Its forbidden-mode cases pass only when compilation fails with the intended target diagnostic, not because of a missing compiler, unrelated syntax error, or signal.
 
 ## Exercises
 
-Start from the accepted Chapter 21 implementation. Build the standard-library
-promotion as part of this chapter: the prerequisite still contains the Chapter 20
-example implementations. Implement the packaging, syntax, semantic binding,
-formatter relationships, Lyric algorithms, and capture-before-assembly lowering
-taught above. Do not copy a completed Chapter 22 library or compiler into the
-candidate. Keep public graders outside the candidate, readable but not editable.
+The retained [`foreign_float.py`](../graders/ch21/foreign_float.py) check covers the floating native extension through real generated headers and C calls; its invocation and exact output contract are in the [grader guide](../graders/ch21/README.md). It exercises both widths, mixed arguments, nested records, signed zero, subnormals, typed native pointer loads/stores, and cleanup of discarded results at O0 and O2.
 
-Run commands from the public book/grader checkout root. `CANDIDATE_ROOT` is the
-absolute candidate implementation root, not that public checkout. Supply an
-installed .NET 10 SDK through `DOTNET`; Python 3 and the existing C11 toolchain
-are required. PEG checks additionally require the already-provisioned local
-Node/Peggy dependencies. These commands do not authorize downloads.
+Start from the accepted Chapter 21 implementation. Run from the Edition 2 root with Python 3, the configured offline bootstrap and C11 toolchain from Chapter 21. Use the current independent graders, read-only during reconstruction. Compiler optimization, generated C optimization, runtime layout and debugging are independent choices.
 
 ```sh
 set -eu
-DOTNET=${DOTNET:-dotnet}
-: "${CANDIDATE_ROOT:?set the absolute implementation root}"
-export CANDIDATE_ROOT
-for configuration in Debug Release; do
-    "$DOTNET" build "$CANDIDATE_ROOT/compiler/Lyric.csproj" \
-        -c "$configuration" --no-restore --nologo --tl:off
-    output="$CANDIDATE_ROOT/compiler/bin/$configuration/net10.0"
-    compiler="$output/Lyric.dll"
-    for test in stdlib_io syntax semantics \
-        library_boundary formatted_file; do
-        python3 "graders/ch22/$test.py" "$DOTNET" "$compiler"
+for opt in 0 2; do
+    OPT=$opt bash build.sh
+    compiler="$PWD/build/O$opt/lyric"
+    python3 graders/ch21/floats.py "$compiler"
+    python3 graders/ch21/floats.py --soa "$compiler"
+    python3 graders/ch21/floats.py --debug "$compiler"
+    python3 graders/ch21/floats.py --soa --debug "$compiler"
+    for test in target unsafe foreign_float; do
+        python3 "graders/ch21/$test.py" "$compiler"
     done
-    for test in integer_digits formatting; do
-        python3 "graders/ch22/$test.py" "$DOTNET" "$compiler"
-        python3 "graders/ch22/$test.py" --soa \
-            "$DOTNET" "$compiler"
-        python3 "graders/ch22/$test.py" --debug \
-            "$DOTNET" "$compiler"
-        python3 "graders/ch22/$test.py" --soa --debug \
-            "$DOTNET" "$compiler"
-    done
-    python3 graders/ch22/formatter_model.py \
-        "$DOTNET" "$CANDIDATE_ROOT" "$configuration"
 done
 ```
 
-The model observer builds candidate source; run these commands sequentially,
-not concurrently with another build campaign. The relocation and file graders
-cover all four layouts internally. The execution graders check exact bytes at
-both C optimization levels. A negative case passes only with its specified exit,
-location, and diagnostic—not a crash or unrelated failure. See the
-[public comparison contracts and test inventory](../graders/ch22/README.md).
+The float runner separates layout switches from the compiler executable command and supplies them to emission in the CLI's supported position. It compiles native fixtures at `-O0` and `-O2`; exact marker bytes, expected compile-time diagnostics, and located runtime failures are part of the contract. The target runner accepts `CC` to select its C compiler. Read both graders and their shared runner before diagnosing a failure.
 
-Completion also requires the retained suite, not just these focused checks:
+### Cumulative completion
 
-1. Run `make test` in the candidate root, supplying `DOTNET` and an absolute
-   `GRADERS` path to the public grader directory. This covers Chapters 1–15 in
-   both configurations, not later chapters or PEG.
-2. Run both complete shell blocks in [Chapter 20's exercises](chapter-20.md#2011-exercises):
-   its focused native/I/O matrix and its retained Chapters 16–19 block. Export
-   `CANDIDATE_ROOT` as above so I/O checks use candidate-owned library/adapters.
-   Source observers choose their documented configurations; do not run them
-   concurrently against the same build tree.
-3. Run the focused shell block in [Chapter 21's exercises](chapter-21.md#exercises),
-   including its four float layouts, target checks, and unsafe-conversion checks
-   in each build. Do not execute undefined unsafe inputs.
-4. Run the four inherited PEG fixture sets listed in Chapter 20's exercise block, then
-   the Chapter 22 syntax suite below. The PEG harness locates the Release
-   compiler relative to its own module, not through `CANDIDATE_ROOT`. For a
-   separate candidate, use an authorized staging tree containing the unchanged
-   public harness and frozen candidate Release artifacts at those relative
-   paths; record that accommodation rather than testing the reference binary.
+All Chapter 22 checks are retained; see the [grader guide](../graders/ch21/README.md)
+for the inventory and comparison contracts. Passing the focused block alone is not
+chapter completion.
 
-```sh
-DOTNET="$DOTNET" node tools/peg/test.mjs \
-  graders/ch22/syntax.json
-```
+Retain [Chapter 21](chapter-21.md) and its cumulative checks for both native builds, including the pointer observer, real native adapters and candidate I/O examples. Use the current PEG inputs and the candidate lexer, never a reference executable. Preserve native lifetime refusals as compile-only tests. Retry checking the compiler sources and record the actual stopping point separately from successful parses. Missing prerequisites are not passes or permission to download tools.
 
-All applicable checks must pass. The four valid-float capability rejections in
-this chapter are explicitly chapter-only; the later float-formatting integration
-chapter replaces them with real conversion successes. Chapter 23 supplies static
-data and bit extraction, not float formatting. Invalid-option, capture, ownership, packaging, binary
-output, and I/O checks remain retained. Automated checks do not establish
-exhaustive allocation reclamation, all platforms, or human acceptance. Complete
-the practical walkthrough below and report any human-only check still pending.
+The shared Chapter 5 C runner used by `floats.py` currently compiles C without an explicit `-lm`. Its execution evidence here is on arm64 macOS, where those math functions link through the system library. This is not a verified Linux grader command: on a host requiring a separate math library, ask the orchestrator to align the public harness and rerun it rather than change candidate semantics or treat a linker failure as a numerical rejection. The native CLI and `target.py` already link with `-lm`.
+
+Completion requires all applicable retained checks, structural review under the
+coding rules, and independent reconstruction under the book workflow. The practical
+walkthrough below is separate from grader execution; automated use does not establish
+human acceptance.
 
 ## Take it for a Spin
 
-Run from the candidate project root after an offline Release build. Set `DOTNET`
-to your .NET 10 host. Python 3 and a native C compiler must be available. This
-creates a temporary directory and one binary file, then removes both, including
-on failure. It uses no network or credentials. Compilation does not run the client.
+With the native builds above, run from the Edition 2 root:
 
 ```sh
-(
-  set -eu
-  compiler="$PWD/compiler/bin/Release/net10.0/Lyric.dll"
-  work=$(mktemp -d)
-  trap 'rm -rf "$work"' EXIT
-  cat > "$work/main.ly" <<'LYRIC'
-func write_report() -> Status {
-    let path = "report.bin"
-    let file = std.io.create_file(ref path)?
-    let b = [65u8, 0u8, 255u8]
-    let n = 42
-    let report = f"bytes={b}; count={n:05d}; ready={true}\n"
-    let progress = file.write_all(ref report)
-    progress.status?
-    assert(progress.written == len(report))
-    file.close()?
-    println("report written")
-}
-func main() {
-    let status = write_report()
-    assert((const ref status).is_ok())
-}
-LYRIC
-  "$DOTNET" "$compiler" "$work/main.ly" -o "$work/report"
-  test ! -e "$work/report.bin"
-  (cd "$work" && ./report)
-  python3 - "$work/report.bin" <<'PYTHON'
-import pathlib
-import sys
-actual = pathlib.Path(sys.argv[1]).read_bytes()
-expected = b"bytes=A\x00\xff; count=00042; ready=true\n"
-assert actual == expected, (actual, expected)
-print("exact binary report verified")
-PYTHON
-)
+python3 tools/spin21.py "$PWD/build/O0/lyric"
+python3 tools/spin21.py "$PWD/build/O2/lyric"
 ```
 
-Expect `report written` followed by `exact binary report verified`. The bytes after
-`bytes=` include NUL and `0xFF`: this is neither a C string nor validated UTF-8.
-Formatting constructs an independent byte array first. The subsequent write can
-fail or make partial progress; checking its status is essential.
+For each run expect:
 
-This block passed verbatim against the Release compiler, including the exact binary
-comparison and normal shell cleanup. Human walkthrough acceptance remains separate.
+```text
+binary32 rounds at its own width
+negative zero keeps its sign
+truncate before checking the range
+out-of-range conversion rejected before the C integer cast
+Temporary sources and executables removed.
+```
+
+The target runs `tools/spin21.py`. Its first small program demonstrates binary32
+rounding, the sign of negative zero, and valid fractional truncation. Its second
+passes 128 through a function to an i8 conversion: the value is checked at runtime
+rather than rejected as a direct constant expression. The helper requires the
+located LYR005 diagnostic and both stack frames; an arbitrary crash is not a pass.
+Both programs use default **safe mode**. No invalid unsafe conversion is executed.
+
+The helper creates disposable source files and executables in a temporary
+directory and removes them on success or failure. It uses no network, credentials,
+or paid services. Read the two short programs in `tools/spin21.py` to change the
+examples deliberately. This is a practical walkthrough, not a replacement for the
+retained grader suite or evidence of exhaustive floating-point conformance.

@@ -1,6 +1,48 @@
 # Chapter 15 public contracts — construction in progress
 
-## Integrated behavioral checks
+## Edition 2 retirement contract
+
+Retire the analysis, not a canonical type. Observe the nominal declaration link
+before and after retirement from the surviving type. Check that component
+occurrences, their reverse links and unrelated identities survive, and that a
+subsequent analysis cannot use the old declaration. Distinguish rechecking the
+same syntax from parsing a fresh declaration with the same name.
+
+These observations replace Edition 1’s `retire.*`, `cascade.*`,
+`recreated.destroyed`, `identity.recreated` and retired-alternative refusal.
+An identity from another canonical table must still be refused without mutation.
+The old count of 37 and the C# adapter commands below are historical only.
+
+## Edition 2 model and IR checks
+
+Set `LYRIC_BOOTSTRAP` to the approved DLL and `DOTNET` to the approved fast
+launcher (absolute paths). The launcher inserts `--fast` after the bootstrap
+operation. It does not disable lifetime checking of the probe's inputs.
+From the Edition 2 root run:
+
+```sh
+OPT=0 python3 graders/ch15/union_model.py "$PWD"
+OPT=2 python3 graders/ch15/union_model.py "$PWD"
+```
+
+The grader copies the working bytes of Git-tracked `src` and `build.sh` into
+an empty temporary directory, substituting `union_probe.ly` for `src/main.ly`.
+The candidate must have its compiler sources in the Git index. The grader uses
+no prebuilt candidate binary and does not modify the candidate checkout.
+
+Of 59 named observations, 33 concern types and retirement. The other 26 cover
+two real checked and lowered fixtures, including status category and message
+for each of seven corruptions. Insert a bad instruction after the constructor
+or redirect the constructor input around its `Move`. Validate without emitting,
+undo the change, and require validation to succeed before proceeding. Python
+checks exact names, JSON types and values; a crash or an unrelated refusal fails.
+
+Chapter 10 prohibits stored references. The match lifetime controls use a
+live local alias into an outer array alongside an independent match copy.
+Replacing the outer array invalidates the alias, not the copy. Seven stale-use
+controls retain LYC326; four explicit stored-field controls require LYC343.
+
+## Historical Edition 1 integrated behavioral checks
 
 From the candidate repository root, with restored compiler dependencies and .NET
 10/C# 14, Python 3, and Clang installed:
@@ -46,24 +88,22 @@ seconds. Expected values, source fixtures, and comparisons are visible here.
 The 37 observations split the earlier 35 combined C# development assertions;
 the historical receipts below retain their original counts.
 
-## Direct mode-specific invocation
+## Edition 2 behavior and initialization
 
-From the project root, build the candidate compiler using the installed .NET 10
-SDK (no package downloads). Then run:
+From the Edition 2 root, after building the native compiler:
 
 ```sh
-python3 graders/ch15/enums.py /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch15/enums.py --soa /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch15/enums.py --runtime-debug /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch15/enums.py --soa --runtime-debug /path/to/dotnet compiler/bin/Debug/net10.0/Lyric.dll
+python3 -B graders/ch15/enums.py build/O0/lyric
+python3 -B graders/ch15/union_defaults.py build/O0/lyric
 ```
 
-Repeat with Release at the verified chapter endpoint. Leading mode options affect
-C emission only; the remaining arguments are the compiler command. The shared
-Chapter10 tuple harness emits C, uses installed clang at O0/O2, requires exact
-stdout, empty stderr and exit0, and checks intended diagnostics/nonzero exits for
-compile-only negatives. Temporary source/C/executables are removed automatically.
-These tests do not install anything or access external services.
+Repeat with `build/O2/lyric`. To change layout or runtime checks, put `--soa`,
+`--runtime-debug` or both before the compiler path. Generated C is independently
+tested at O0 and O2. The behavior harness requires exact output, success and
+empty stderr for executions, and the intended diagnostic for refusals.
+`union_defaults.py` runs legal nested empty arrays in safe and unsafe modes;
+only safe mode runs invalid growth and regrowth, requiring located LYR011.
+Do not infer unsafe failure behavior from an unexecuted case.
 
 ## Current storage boundary
 
@@ -76,6 +116,8 @@ incomplete forward structs; a final audit of the authoritative canonical types
 rejects forbidden fields after all declarations and body-discovered generic
 instances are resolved. Inline cycles are rejected separately from this policy. Copies own their active payload; no
 borrowed-payload pattern syntax is introduced.
+
+## Edition 1 milestone history (not current commands or scope)
 
 The struct-union increment passed campaign 2008: clean Debug/Release full defaults
 197 executions and 168 rejections each, retained regressions and development
@@ -351,10 +393,11 @@ matrix or chapter acceptance.
 
 ### Let-else loop-exit cleanup — verified
 
-Two public execution controls exercise cleanup of failed owning subjects on
-helper return, and successful counted copies through source replacement and
-iteration exit. Finalizer markers prove cleanup before the next iteration or
-post-loop statement. No compiler changes were required.
+Two execution controls distinguish returning from a match arm before the
+result binding initializes from successfully copying a counted payload and
+replacing its source. In the first case only the subject owns the payload.
+Check the finalizer markers before the next visit and before the caller prints
+after the loop.
 
 `/tmp/ch15-let-else-loop-verification.log` records both controls passing in all
 eight Debug/Release, AoS/SoA, production/runtime-debug combinations, with emitted

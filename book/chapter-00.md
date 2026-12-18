@@ -1,6 +1,6 @@
 # Chapter 0 — The Compiler We Will Build
 
-This chapter explains your construction assignment and how to use the book and its graders.
+This edition asks you to construct the compiler in Lyric using the existing C# compiler as the bootstrap. Its chapters draw on the first edition’s construction and later corrections; the Lyric reconstruction has not yet been executed.
 
 ## TL;DR
 
@@ -22,7 +22,7 @@ Block comments illustrate this choice. Lyric keeps line comments and omits block
 
 **Lyric is designed to be memory-safe without a tracing garbage collector.** Its design combines explicit object lifetimes, counted value-class holders, checked storage borrows, maintained relationships, and compiler-generated cleanup. The intended benefit is direct control over representation and lifetime without leaving ordinary application code to balance reference counts or discover dangling accesses at runtime.
 
-The safety claim has an explicit boundary: **safe Lyric programs should not access invalid memory, assuming a correct compiler and runtime, correct trusted relationship implementations, and no violations introduced through unsafe or foreign code.** This is the completed language's design goal. Individual construction chapters establish their supported subsets. Chapter 13 is implementing the relationship machinery described below; its full safety and debug-detection requirements are not yet verified.
+The safety claim has an explicit boundary: **safe Lyric programs should not access invalid memory, assuming a correct compiler and runtime, correct trusted relationship implementations, and no violations introduced through unsafe or foreign code.** Individual construction chapters establish their supported subsets. The earlier edition's execution evidence does not by itself verify this Lyric reconstruction.
 
 #### Ownership accounting is not list correctness
 
@@ -34,7 +34,7 @@ Here, a membership means one child attached to one parent through one particular
 
 For `refs` with counted children, the compiler therefore controls ownership at declared attachment and removal boundaries, rather than exposing source-level count-manipulation operations. Attachment checks that the child is detached, establishes the membership's owning reference before publishing the child, and completes the link updates. Removal checks membership, reconnects neighbors and parent endpoints, clears the child's membership links, and only then releases the membership's owning reference. That release can immediately finalize the child; subsequent access requires another independently valid holder. Invariant violations panic before mutation rather than leave half a relationship.
 
-These boundaries give the compiler concrete control-flow obligations: a successful attachment contributes one owner, a successful removal releases it, refusal changes neither links nor counts, and no path releases the same contribution twice. Internal retain/release operations remain explicit in IR. Within the trusted relationship implementation, parent/child references used by the structural algorithm are borrowed, rather than automatically acquiring temporary owners. The algorithm must not use one after removal or a cascade ends its lifetime. Other counted types retain ordinary accounting, and an interface boundary that supplies an owning value to application code must establish that ownership. This is not a blanket exemption from typing, initialization, or effect analysis. The Chapter 13 implementation must complete this agreed distinction; its current partial support is not proof of the whole contract.
+These boundaries give the compiler concrete control-flow obligations: a successful attachment contributes one owner, a successful removal releases it, refusal changes neither links nor counts, and no path releases the same contribution twice. Internal retain/release operations remain explicit in IR. Within the trusted relationship implementation, parent/child references used by the structural algorithm are borrowed, rather than automatically acquiring temporary owners. The algorithm must not use one after removal or a cascade ends its lifetime. Other counted types retain ordinary accounting, and an interface boundary that supplies an owning value to application code must establish that ownership. This is not a blanket exemption from typing, initialization, or effect analysis.
 
 But those checks do **not** prove an arbitrary list implementation correct. Suppose removal forgets to clear the child's parent link. The compiler might generate exactly one release for that call, yet a second removal could pass a stale parent-membership check and release again. Or append could set the child's parent without connecting it into the parent's list: the count increases, but parent teardown cannot find the child. Balanced generated instructions are not proof of correct membership.
 
@@ -74,7 +74,7 @@ For this edition, human readability remains required. The future direction does 
 
 ### Two specifications, two jobs
 
-The [language specification](../lyric-language-spec.md) defines accepted programs, their meaning, lifetime obligations, and failures. The [PEG grammar](../lyric-grammar.peg) and [grammar review](../grammar-review.md) record syntax and its remaining decisions. An example in a draft is not proof that a parser accepts it.
+The [language specification](../../lyric-language-spec.md) defines accepted programs, their meaning, lifetime obligations, and failures. The [PEG grammar](../../lyric-grammar.peg) and [grammar review](../../grammar-review.md) record syntax and its remaining decisions. An example in a draft is not proof that a parser accepts it.
 
 This book defines how to construct the compiler: its authoritative data, relationships, algorithms, implementation steps, and verification. If implementing a chapter reveals an ambiguity in the language, resolve the requirement with the human and update its authoritative home. Do not let a convenient parser or backend accident silently become language semantics.
 
@@ -82,7 +82,7 @@ Historical designs under background and reviews explain where choices came from.
 
 ### Proposed starting target
 
-The bootstrap implementation uses **C# 14 and .NET 10**, with **C as the output language**. The implementation initially runs single-threaded and supports a documented single-threaded Lyric subset. Later language features remain in the language design; they are not silently supported by the first executable.
+Edition 2 builds the compiler in **Lyric**, using the existing **C# 14 / .NET 10 compiler as the bootstrap**, with **C as the output language**. The implementation initially runs single-threaded and supports the subset introduced by each chapter. The bootstrap may provide language facilities that the candidate has not implemented yet; using those facilities to write the candidate does not claim that the candidate supports them.
 
 Whole-program compilation, one supported development platform at first, and a small compiler-oriented library keep the initial boundary manageable. The exact platform/toolchain versions and launch commands must be established in the first executable chapter. This draft does not authorize dependency installation or claim those prerequisites have been verified.
 
@@ -96,7 +96,7 @@ Common owns the shared vocabulary: types, persistent state, parent/child relatio
 
 Functional modules supply implementations using that Common vocabulary. The top-level driver constructs and connects the system and sequences its work. A functional module must not depend on another module's implementation-only helpers or create copied state merely to make data easier to reach.
 
-In the C# bootstrap, matching partial declarations and implementations compile together in **one assembly**. Common declares explicitly accessible partial methods and constructors; the responsible functional source supplies their bodies. Directories are source modules, not separate DLLs that can extend one another's partial types. Compiler diagnostics for missing implementations help, but C# does not automatically enforce our entire dependency discipline.
+The C# bootstrap uses partial declarations and implementations in one assembly to express this organization. In this edition, use Lyric's declarations and supplied bodies to preserve the same shared vocabulary and dependency discipline; the C# assembly mechanism is not a requirement on the Lyric implementation.
 
 The compiler's object graph must demonstrate the rules it implements. Constructors establish required parent relationships through complete two-ended operations. Refused mutations leave both ends unchanged. Logical destruction detaches every parent, handles strong and weak children correctly, and completes any owned work before its lifetime ends. Garbage collection is not a substitute for these operations. Value-like types are identified explicitly rather than supplied with unnecessary holder backlinks.
 
@@ -138,7 +138,23 @@ The **execution skill** guides your chapter scope, implementation work, question
 
 The **chapter-writing skill** guides the author in developing and teaching a working increment, building independent graders, and helping a fresh student reproduce it. You do not run that authoring process or recruit your own reviewer campaign during a chapter trial. Its result is the chapter and test contract you receive.
 
-Ask the orchestrator when a requirement, test, or diagnostic is unclear. You may inspect your own code and authorized prerequisites, but not an existing target solution or private solution history. The orchestrator may consult an old solution for clarification and explain the requirement and reason; it must not supply that implementation. During your trial you own implementation edits. The orchestrator edits teaching and graders, not your solution.
+Ask the orchestrator when a requirement, test, or diagnostic is unclear. This run
+builds the self-hosted compiler with reference assistance; it is not a blind test of
+the book. You may read the supplied C# implementation. Prefer forming and trying a
+bounded Lyric design first, then consult the reference for useful algorithms, missed
+cases and simpler choices. Consult earlier when that resolves ambiguity or avoids
+wasted work. No waiting period or second implementation is required. Aim for
+idiomatic Lyric, not mechanical translation, and explain consequential choices.
+
+Keep one builder and candidate across the assigned chapters. Bill chose no agent
+sandboxes: a separate candidate directory organizes ownership but does not enforce
+access isolation. You own candidate edits; do not modify the C# reference, bootstrap,
+graders or expected outputs. The orchestrator owns teaching, grader migration and
+authorized bootstrap fixes, not your candidate. Unrelated private data remains
+outside the assignment. Neither role may impose new requirements or acceptance gates
+without Bill's prior agreement. Follow the project-local
+[builder](../../skills/lyric-spec-execution/SKILL.md) and
+[orchestration](../../skills/lyric-orchestration/SKILL.md) agreements.
 
 ### Read the tests; build the real behavior
 
@@ -220,7 +236,7 @@ Explain why each of these is or is not sufficient:
 - The current chapter's checks pass, but an earlier retained case fails.
 - Your own diagnostic test passes, but a required grader has not run.
 - You inspect a fixture and its expected output to clarify a requirement.
-- You inspect an earlier target solution to discover how to implement the requirement.
+- You consult the supplied C# reference to improve your own Lyric design, and record the assistance rather than claiming blind reconstruction.
 
 State who may correct a defective grader and who edits your implementation during a trial. Distinguish a retained regression from a chapter-only milestone check.
 

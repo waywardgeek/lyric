@@ -99,7 +99,7 @@ func main() {
     let table=Table()
     let name=Name(table,7)
     table.destroy()
-    assert(name.table.get_parent()==null)
+    assert(name.table.parent==null)
     assert(name.code==7)
     print("ok")
 }
@@ -116,7 +116,7 @@ func main() {
     let table=Table()
     let item=Item(table)
     item.destroy()
-    assert(table.item.get_child()==null)
+    assert(table.item.child==null)
     print("done")
 }
 """, b'dropdone'),
@@ -137,12 +137,13 @@ func main() { let name=Name<i32>(7); name.destroy() }
 """, 'LYC304'),
     # Permanent identity does not stabilize movable SoA field backing.
     ('create-only-interior-borrow-growth', """
-create_only class Name { code:i32; func Name(self,code:i32) { self.code=code } }
+struct Code { number:i32 }
+create_only class Name { code:Code; func Name(self,code:i32) { self.code=Code { number:code } } }
 func main() {
     let name=Name(7)
-    let code=ref name.code
+    let code=name.code
     let next=Name(8)
-    print(f"{code}")
+    print(f"{code.number}")
 }
 """, 'LYC326'),
 ])

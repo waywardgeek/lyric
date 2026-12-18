@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check generated allocation guards, not allocator implementation details.
 
-Usage: python3 graders/ch27/allocation_guards.py DOTNET ABSOLUTE_LYRIC_DLL
+Usage: python3 graders/ch27/allocation_guards.py COMPILER [ARG ...]
 Requires a local C11 compiler (CC, default cc). Uses disposable temporary files.
 The fake allocator returns null at the real allocation boundary. Both safe and
 unsafe modes must reject allocation failure and size overflow before dereferencing
@@ -50,6 +50,9 @@ def main():
                 ]:
                     allocation_guard = message.startswith((b"LYR007:", b"LYR008:"))
                     required = allocation_guard or not unsafe
+                    if allocation_guard:
+                        code, text = message.split(b": ")
+                        message = b'ly_fail("' + code + b'", site, "' + text + b'")'
                     assert (message in preprocessed.stdout) == required, (unsafe, message)
                 checks += 1
                 for operation in ["new", "reserve", "new-overflow", "reserve-overflow", "empty"]:
@@ -75,6 +78,7 @@ static void *failed_realloc(void *old, size_t size) {
 #undef main
 #undef malloc
 #undef realloc
+static const ly_site site = {"probe", 1, 1};
 static ly_array value;
 static void *old_data;
 static int expected_calls;
@@ -99,16 +103,16 @@ int main(void) {
                         body += f"    expected_calls = {0 if overflow else 1};\n"
                         count = "UINT64_MAX" if overflow else "2"
                         size = "2" if overflow else "1"
-                        body += f'    ly_array_reserve(&value, {count}, {size}, "probe", 1, 1);\n'
+                        body += f'    ly_array_reserve(&value, {count}, {size}, site);\n'
                     elif operation == "empty":
-                        body = '''    value = ly_array_new(0, 1, "probe", 1, 1);
-    ly_array_reserve(&value, 0, 1, "probe", 1, 1);
+                        body = '''    value = ly_array_new(0, 1, site);
+    ly_array_reserve(&value, 0, 1, site);
     return value.data == NULL && value.length == 0 && value.capacity == 0 && allocation_calls == 0 ? 0 : 5;
 '''
                     else:
                         count = "UINT64_MAX" if operation.endswith("overflow") else "1"
                         size = "2" if operation.endswith("overflow") else "1"
-                        body = f'    value = ly_array_new({count}, {size}, "probe", 1, 1);\n'
+                        body = f'    value = ly_array_new({count}, {size}, site);\n'
                     harness.write_text(setup + body + "    return 2;\n}\n")
                     for optimization in ["-O0", "-O2"]:
                         build = run(cc + ["-std=c11", optimization, str(harness), "-o", str(executable)])

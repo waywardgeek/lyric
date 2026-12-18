@@ -1,11 +1,13 @@
 # Chapter 3 syntax-tree shapes
 
 This is the shared parser/semantic-pass boundary, not a semantic type model.
-`SyntaxKind` and the relationship declarations belong in Common. Nodes are regular
-identity objects, not value-like objects. A source strongly owns all nodes; each
-node points back to that source. Ordered parent/child edges are weak and maintained
-at both ends. Destruction removes both ends of every relationship. Semantic passes
-may traverse this tree but must model backlinks for any new persistent relations.
+`SyntaxKind` and the relationship declarations belong in Common. Nodes are counted
+value-class objects. Local holders retain speculative drafts, each maintained
+child membership retains its child once, and structural parent/sibling links add
+no counts. The source retains the accepted root. Nodes store source coordinates,
+not retaining source backlinks; inspection keeps source bytes alive while resolving
+those coordinates. Checkpoints restore grammar state; abandoned drafts release
+normally. Later semantic relationships need their own explicit lifetime design.
 
 Every inspection node has `kind`, `text`, and ordered `children`. The names below
 are the kebab-case spellings of the closed enum. Unless stated otherwise, text is
@@ -22,8 +24,11 @@ not additional grammar syntax. Optional wrappers are omitted, not null children.
 - `name`: name or `self` anchor; no children.
 - `member`: member name or decimal tuple-selector anchor; receiver/path child.
   Qualified names are nested `member` nodes rooted in `name`.
-- `integer`, `float`, `string`, `byte`, `symbol`: complete literal spelling anchor;
+- `integer`, `float`, `string`, `byte`: complete literal spelling anchor;
   no children. Suffixes remain in numeric spelling; numeric conversion is later.
+- `symbol`: complete literal spelling anchor and one `string` child with the same
+  anchor. The child supports later constant construction; inspection preserves
+  source spelling rather than serializing decoded bytes.
 - `literal`: `true`, `false`, or `null` anchor; no children.
 - `unit`: no anchor or children. This differs from a call with no arguments.
 - `string-text`: original f-string segment anchor; no children.
@@ -96,7 +101,7 @@ not additional grammar syntax. Optional wrappers are omitted, not null children.
 - `assignment`: assignment-operator anchor, target expression, value expression.
 - `return`: zero or one expression; `yield`: one expression.
 - `break` and `continue` are reserved words, not statements.
-- `while`: condition expression, block. With `do`, put the prefix block before the condition; the bootstrap supplies an empty trailing block when omitted.
+- `while`: condition expression, block. With `do`, put the prefix block before the condition; include the trailing block only if written.
 - `for`: pattern, optional `iteration-index`, `iterable`, block.
   `iteration-index` anchors a name and has no children; `iterable` wraps one
   expression. Whether control flow is semantically legal is checked later.
@@ -130,19 +135,15 @@ source keyword (`final` or `value`), but occupies the position below.
   visibility.
 - `interface-field`: field-name anchor, owning-type name, field type.
 - `cleanup-template`: template-name anchor, relation-kind, block.
-- `relation`: qualified relation name, first endpoint, relation-kind, second
-  endpoint or many-endpoint wrapper.
-- `abstract-relation`: the same shape, but relation-kind may be absent.
-- `endpoint`: named type and optional role leaf. `role` anchors the role name.
-- `many-endpoint`: one endpoint. `relation-kind` anchors `owns` or `refs`.
 - `impl`: optional type-parameters, qualified interface name, type-arguments,
-  optional relation-kind, binding members*.
-- `relation-binding`: left relation-roles, right relation-roles.
-- `relation-roles`: two endpoint children, in source order. Neither endpoint role
-  may be collapsed into just its type name.
-- `field-binding`: left member path, right member path (`<->`).
-- `method-binding`: left member path, right member path or adapter (`=`).
-- `adapter`: parameters, result-type, block.
+  optional relation-kind. This stable inspection name represents the bodyless
+  `relation Interface<...>` declaration; `impl` is not accepted source syntax.
+- `relation-kind`: `owns` or `refs` anchor.
+- `role-binding`: role-name anchor and one type child, preserving `Type:role`.
+
+The retired endpoint-form relationship declarations and binding bodies (including
+field/method adapters) are rejected, not alternate construction forms. Interface
+parameter roles and cleanup templates retain their shapes described above.
 
 The parser does not infer implicit types, default bodies, storage injection,
 ownership meaning, or resolved symbols. Syntax shapes preserve the written facts;

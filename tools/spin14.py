@@ -1,16 +1,17 @@
 """Chapter 14 walkthrough: owning containers and the checked safety boundary.
 
-Run from the repository root with an installed SDK and C compiler. All generated
+Run from edition-2 with a native Lyric compiler and C compiler. All generated
 files are disposable. No network, installation, or persistent application state.
 """
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
 import sys
 import tempfile
 
-compiler = [sys.argv[1], 'compiler/bin/Release/net10.0/Lyric.dll']
+compiler = [sys.argv[1]]
 cc = shlex.split(os.environ.get('CC', 'cc'))
 source_text = r'''interface List<parent P, child C> {
     class P {
@@ -49,7 +50,7 @@ source_text = r'''interface List<parent P, child C> {
             child.next = null
         }
         pub func save_and_remove(self) {
-            let saved=[self.first!]
+            let saved = [self.first!]
             self.remove(saved[0])
             assert(self.first == null)
             println("container keeps detached child alive")
@@ -87,7 +88,7 @@ value class Node {
         println("container cleanup finalizes detached child")
     }
 }
-impl List<Graph:nodes, Node:graph> refs {}
+relation List<Graph:nodes, Node:graph> refs
 func main() {
     let graph = Graph()
     if true {
@@ -96,7 +97,7 @@ func main() {
     }
     graph.nodes.save_and_remove()
     println("owning container scope complete")
-    var items=[7,8]
+    var items = [7, 8]
     items.reserve(32u64)
     items.truncate(1u64)
     items.resize(2u64)
@@ -117,16 +118,16 @@ expected = (
 
 # This candidate is checked only. Never emit or run a stale-borrow experiment.
 rejected_source = """class Owner {
-    value:i32
-    func Owner(self) { self.value=0 }
+    value: i32
+    func Owner(self) { self.value = 0 }
 }
-func update(value:ref i32, owner:Owner) {
+func update(var value: i32, owner: Owner) {
     owner.destroy()
-    value=7
+    value = 7
 }
 func main() {
-    let owner=Owner()
-    update(ref owner.value,owner)
+    let owner = Owner()
+    update(owner.value, owner)
 }
 """
 
@@ -136,7 +137,7 @@ def run(command):
 
 
 # Read the source once, then observe the same behavior in both actual layouts.
-# Runtime debug checks are independent of the compiler's Release configuration.
+# Runtime debug checks are independent of the compiler's optimization level.
 print('=== Source ===', flush=True)
 print(source_text, flush=True)
 with tempfile.TemporaryDirectory(prefix='lyric-spin14-') as directory:
@@ -168,8 +169,12 @@ with tempfile.TemporaryDirectory(prefix='lyric-spin14-') as directory:
     print('=== Compile-only rejected source ===', flush=True)
     print(rejected_source, flush=True)
     checked = run(compiler + ['--check', str(invalid)])
-    diagnostic = b'LYC326: Borrowed storage may have been invalidated.'
-    if checked.returncode != 1 or checked.stdout or diagnostic not in checked.stderr:
+    diagnostic = (
+        re.escape(f'"{invalid}"'.encode())
+        + rb':[1-9][0-9]*:[1-9][0-9]*: error LYC326: Borrowed storage may have been invalidated\.'
+        + rb' \(byte [0-9]+\)\n'
+    )
+    if checked.returncode != 1 or checked.stdout or not re.fullmatch(diagnostic, checked.stderr):
         raise SystemExit(f'Expected lifetime rejection: {checked}')
     print(checked.stderr.decode(), end='', flush=True)
     print('Invalid borrow rejected; program was not executed.', flush=True)

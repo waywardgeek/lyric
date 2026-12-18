@@ -67,17 +67,21 @@ The existing graph already supplies everything persistent:
 
 - A syntax declaration points to its declared function or local symbol.
 - An expression fact gives its checked type and optional exact integer constant.
-- A call fact points to its resolved function symbol.
-- A function symbol reaches its ordered parameter symbols through its function scope.
-- Syntax nodes reach their owning source and byte anchors.
+- An identifier occurrence reaches its resolved symbol through its maintained binding; facts hold canonical types and value-only constants, not symbol handles.
+- A function symbol reaches its parameters in declaration order through its ordered parameter relationship. Its parameter scope owns those same symbols through the name index.
+- Traverse compilation-owned sources and pass the current source while walking its tree. Nodes retain byte coordinates, not a source owner, avoiding a source/root retaining cycle.
 
-Keep generated C names in a temporary symbol-to-name dictionary for this emission. Repeated references to one symbol receive one generated name; distinct symbols receive distinct names even when their source names match in independent scopes. Do not store a second signature table or copy semantic types into a backend model. Names such as `ly_s0` also avoid C keywords and Unicode-identifier differences. Their exact spelling is not a public output contract.
+Keep one generated C name or ordinal as value metadata on its authoritative semantic symbol, with an explicit unassigned state. Reset this metadata through the existing analysis scopes and symbols at the start of each emission pass, including a retry after failed emission. Assign it once before first use with a pass-local counter, then reuse it. Repeated references to one symbol receive one generated name; distinct symbols receive distinct names even when their source names match in independent scopes. Store the name or the ordinal, not two independently authoritative representations. No separate name dictionary, emission-session graph, second signature table, or copied backend type model is needed. Names such as `ly_s0` also avoid C keywords and Unicode-identifier differences. Their exact spelling is not a public output contract.
 
 Add an explicit builtin identity to the symbol vocabulary: none, print, println, or assert. The semantic pass sets it when constructing the standard declarations. The emitter dispatches on the resolved symbol's identity, not the text of a call. This preserves ordinary name resolution and keeps implementation behavior attached to its authoritative declaration.
 
-String syntax retains a source span rather than a token reference. Expose a declared source operation that returns read-only decoded literal bytes for that exact span. In this implementation it binary-searches the source's ordered token collection and verifies the complete span and decoded-value presence. Do not parse escapes again or add a second persistent decoded-string store. The returned span is temporary and must not survive token/source mutation. Emission neither mutates the compilation nor retains the span after producing its bytes.
+The compilation owns `EmissionConstant` objects through a `HashIndex` keyed by permanent `Sym`. Intern the exact decoded bytes, look up before construction, and allocate one constant object only on a miss. The object's ordinal names its generated C array, not a lookup registry. Equal bytes, including embedded zeros, reuse one constant. Compilation destruction reclaims the constant objects; `Sym` identities remain permanent by design. A custom hash/equality policy could later generalize this pool to other constant arrays, but Chapter 5 does not implement that extension.
 
-These dictionaries, stacks, and spans are local algorithmic work, not new persistent model relationships. Existing compilation destruction and analysis invalidation continue to own the graph's lifetime.
+String syntax retains source coordinates rather than a token handle. Binary-search the source's ordered token collection for the exact text offset and verify that it has a decoded payload. Pass the existing decoded payload to the constant factory; do not decode escapes again or duplicate payloads on syntax nodes. Emit each unique constant's bytes once. A literal use obtains its length from `sizeof` the generated backing array minus the C terminator, without copying the `Sym` spelling again.
+
+Generated names, scalar traversal state, and the expression-result stack contain value data, not saved syntax or symbol handles. Preparation replaces the constant pool and resets symbol ordinals before assigning new names. Emission does not destroy syntax or semantic objects or change accepted facts. Existing maintained relationships supply navigation, and the driver keeps the compilation and its analysis alive until output is complete.
+
+The driver owns the output state. Emission fills it by reference and returns `Result<unit>`; expression emission returns `Result<u64>` naming the resulting temporary. Unsupported lowering records `LYC401` through the existing analysis diagnostic. Only a successful complete pass publishes the buffered C, so failures cannot leave partial output on stdout.
 
 ## Assemble a translation unit
 
@@ -85,7 +89,7 @@ Emit runtime includes and types, runtime helpers, user-function prototypes, user
 
 Map integers to C's exact-width `int8_t` through `int64_t` and unsigned counterparts, and booleans to `bool`. The target must provide the exact-width types. Map `f32` to C `float` and `f64` to C `double` on the verified target. These types already occur in checked function signatures, parameters, returns, and widening paths, even though floating literals and arithmetic are not supported. Emit such functions even when main does not call them; for example, `func identity(x: f32) -> f32 { return x }` still needs its signature and body. Unit needs a small real value representation, such as a struct containing one unused byte. Using C `void` everywhere would lose the distinction between no arguments and an ordinary unit argument, and would break unit-valued bindings and calls. A zero-parameter function uses C's `(void)` parameter list; a parameter of Lyric type unit uses the unit struct.
 
-A checked integer constant must be printed without overflowing the host formatter or producing an invalid C token. Use its arbitrary-precision semantic value. Positive magnitudes can use `UINT64_C`; negative values can negate a representable `INT64_C` magnitude. Spell the signed 64-bit minimum as negative maximum minus one, because its positive magnitude does not fit signed 64-bit C. The destination is the checked exact-width type; literal spelling does not choose the Lyric type anew.
+A checked integer constant must be printed without overflowing the host formatter or producing an invalid C token. Use its exact checked semantic value without narrowing through a host integer type. Arbitrary-precision storage is one choice, not a requirement or a prohibition. Positive magnitudes can use `UINT64_C`; negative values can negate a representable `INT64_C` magnitude. Spell the signed 64-bit minimum as negative maximum minus one, because its positive magnitude does not fit signed 64-bit C. The destination is the checked exact-width type; literal spelling does not choose the Lyric type anew.
 
 Choose each arithmetic helper from the binary expression fact, not its receiving destination or an individual child type. The helper's typed parameters convert operands to that operation type. Bindings, assignments, function arguments, and returns use their declared destination types. Ordinary C conversions preserve the accepted integer values because the checker permits only whole-range widening, not value-dependent narrowing. A wider destination never rescues overflow in a narrower operation.
 
@@ -95,11 +99,11 @@ Generate the wrapper to invoke the resolved Lyric entry function and return zero
 
 The supported language can bind, return, pass, and print strings but cannot mutate their byte arrays yet. Emit each literal as static constant unsigned-byte storage and represent its value with a pointer and a length. Static storage remains valid when a function returns a literal value.
 
-Write bytes as numeric initializer elements. A sentinel byte can make an empty C array legal, but it is not part of the Lyric length. Do not use `strlen`, `%s`, or a terminating zero to decide output length. `"A\0B\xFF"` must preserve all four bytes; neither embedded NUL nor invalid standalone UTF-8 is a truncation condition.
+Write bytes using the fixed-width C literal encoding described below. C supplies a final zero even for an empty literal; that extra byte is not part of the Lyric length. Do not use `strlen`, `%s`, or a terminating zero to decide output length. `"A\0B\xFF"` must preserve all four bytes; neither embedded NUL nor invalid standalone UTF-8 is a truncation condition.
 
-This shared immutable storage implements the currently observable operations. It is **not** an implementation of general mutable array value semantics. When later chapters add array mutation, assignments and parameter passing must preserve independent value storage as the language requires. Do not quietly keep shared backing merely because this chapter's programs cannot expose it.
+This shared immutable storage implements the currently observable operations. Chapter 7 introduces fresh owned arrays for ordinary byte-string literal evaluation, initialized from static C bytes. Ordinary exact-type aggregate bindings and parameters borrow storage; explicit `copy` creates independent array storage. Chapter 24 separately introduces permanent read-only backing for named static constants.
 
-For diagnostic paths and function names, JSON-quote the logical text so control characters are displayed safely, then encode those UTF-8 bytes as readable C literals. On the supported ASCII-compatible C target, preserve printable ASCII, escape quotes and backslashes, and use familiar newline, carriage-return, and tab escapes. Escape question marks to prevent C11 trigraph conversion. Encode other bytes with two-digit hex escapes, ending each escape with an adjacent string-literal boundary so following hexadecimal characters cannot extend it. Use the same byte spelling for program literals in explicit `uint8_t` arrays, so ordinary text remains recognizable as `"Hello, World!"`. A C initializer’s trailing zero is not part of the Lyric length. Literal program data and JSON-quoted diagnostic display strings still have different contracts; repeated source filenames at diagnostic sites are not duplicate program literals.
+For diagnostic paths and function names, JSON-quote the logical text so control characters are displayed safely, then encode those UTF-8 bytes as readable C literals. On the supported ASCII-compatible C target, preserve printable ASCII except quote, backslash, and question mark. Encode quote and backslash with their ordinary C escapes; encode question mark and all other non-printable or non-ASCII bytes with exactly three octal digits. C consumes at most three octal digits, so following digits cannot extend an escape; escaping question marks prevents C11 trigraph conversion. This preserves the same bytes as split hex literals without lookahead or fragment splitting. Use the same byte spelling for program literals in explicit `uint8_t` arrays, so ordinary text remains recognizable as `"Hello, World!"`. A C initializer’s trailing zero is not part of the Lyric length; embedded zeros remain part of it. Literal program data and JSON-quoted diagnostic display strings have different contracts; repeated source filenames at diagnostic sites are not duplicate program literals.
 
 ## Evaluation order must be emitted
 
@@ -115,7 +119,9 @@ ly_unit result = consume(first_value, second_value);
 
 Their observable effects are sequenced before the final call, regardless of how C passes the resulting values. Apply the same rule to binary operands and nested expressions, not just top-level call arguments. Read a variable into a temporary at its evaluation point, before evaluating its later sibling.
 
-Use an explicit postorder work stack so a long left-associated expression does not become deep emitter recursion. Each item contains a node and whether its children are ready. On first visit, push a completion item, then push relevant children in reverse order. Popping now evaluates them left-to-right. A call's callee is a resolved symbol, not a value expression in this subset, so schedule its arguments only. On completion, obtain child temporaries from a local node-to-value map, emit one typed temporary for the parent, and record its name. Groups forward their child value; binary expressions invoke the typed checked helper; calls invoke the resolved function or builtin.
+Walk expressions in iterative postorder through their existing parent, child, and sibling relationships, stopping at the expression root rather than walking into its containing statement. Use scalar phase or child-position state to distinguish entering a node from returning after a child. Descend into the first evaluated child, then each following evaluated sibling, and complete the parent only after those children. A call's callee is a resolved symbol, not a value expression in this subset, so visit its arguments only. This bounded navigation avoids both deep emitter recursion and a work stack of destructible node handles.
+
+Keep a separate result stack containing generated C temporary names or ordinals only. Completing a leaf emits its typed temporary and pushes its value name. Completing a parent consumes its children's result segment in source order, emits its own typed temporary, and replaces that segment with the result name. A binary operation consumes left then right; a call consumes its argument results in declaration order, not reverse stack-pop order. A group forwards its child's value. Obtain checked types through semantic facts and resolved symbols through identifier bindings or declaration backlinks, not a node-to-value lookup map. Each completed subtree leaves one result, so enclosing expressions can preserve earlier operand results while later children are evaluated. Use ordinary value storage for this stack; it does not need a new object relationship.
 
 An exact integer constant fact may be emitted directly without visiting its arithmetic children. That is valid because the current checker assigns these constants only to effect-free expressions, not calls or a local's remembered value. Preserve that precondition when extending constant folding.
 
@@ -151,7 +157,7 @@ Only after the guard succeeds compute and return the operation. A wider caller r
 
 Give each generated function an automatic activation record containing its display name and parent activation. A single-threaded runtime pointer identifies the current record. Link the record on entry, and restore its parent on every normal explicit return and implicit unit fallthrough. Nested conditional returns use the same function record; blocks do not manufacture activations.
 
-Evaluate the return expression before unlinking. A later failure must not traverse a record belonging to a function that already returned. These are runtime stack relationships, not C# semantic objects or an excuse for a permanent call-history list. The stack chain needs no heap allocation, and this chapter makes no concurrency claim.
+Evaluate the return expression before unlinking. A later failure must not traverse a record belonging to a function that already returned. These are runtime stack relationships, not compiler semantic objects or an excuse for a permanent call-history list. The stack chain needs no heap allocation, and this chapter makes no concurrency claim.
 
 Overflow reports `LYR001`, its source operator location, and the active function names from innermost to outermost, then exits 1. Fatal failure does not promise language cleanup or unwinding. The public grader contract gives the exact diagnostic format. Do not dump locals or raw control characters.
 
@@ -163,71 +169,88 @@ There is an operating-system boundary too: on POSIX, a broken output pipe can de
 
 ## Assertions make executable expectations explicit
 
-Implement the Chapter 4 standard declaration `assert(condition: bool) -> unit`. This is a regular call resolved through its builtin symbol identity, not a parser keyword or a name-based backend shortcut. Evaluate the condition exactly once using the ordinary left-to-right expression temporaries. Pass that saved boolean and the assertion call's source location to a runtime helper.
+Implement the Chapter 4 standard declaration `assert(condition: bool) -> unit`. This is a regular call resolved through its builtin symbol identity, not a parser keyword or a name-based backend shortcut. In safe mode, evaluate the condition exactly once using the ordinary left-to-right expression temporaries. Pass that saved boolean and the assertion call's source location to a runtime helper.
 
 On true, the helper returns the ordinary unit value without output. On false, report `LYR010: assertion failed` at the call site, print the active Lyric call trace in the same format as overflow, then exit 1. Constant false is still a runtime failure. Diagnostic delivery is best-effort; fatal failure does not unwind or promise cleanup. There is no custom-message parameter in this increment.
 
-Do not use C's `assert` macro: `NDEBUG` can erase it. Lyric assertions remain active in optimized builds and under the later `--unsafe` mode. Unsafe removes specified arithmetic and index checks, not explicit assertions or the effects of evaluating their conditions.
+Do not use C's `assert` macro: `NDEBUG` can erase it. Lyric assertions remain active in optimized safe builds. In unsafe mode, evaluate the condition exactly once and produce unit even on false. A call that prints while computing the condition must still print once. Still type-check the condition: unsafe changes runtime checking, not semantic validity. This is the established Chapter 28 rule, taught here at its first emission point. Output-failure checks remain in both modes.
 
-For example, `assert(true); print("ok")` must succeed. `assert(false); print("unreachable")` must fail without printing the later text. A helper that prints once and returns true lets a grader establish exactly-once evaluation. Later chapters can express richer expectations directly, such as `assert(capacity(a) == 0u64)`. Graders must still check exit status, streams, and the intended diagnostic: a crash is not an assertion failure.
+For example, `assert(true); print("ok")` must succeed. In safe mode, `assert(false); print("unreachable")` must fail without printing the later text. A helper that prints once and returns true lets a grader establish exactly-once evaluation. Later chapters can express richer expectations directly, such as `assert(capacity(a) == 0u64)`. Graders must still check exit status, streams, and the intended diagnostic: a crash is not an assertion failure.
 
 ## Exercises and completion
 
-Start from your Chapter 4 compiler, not this chapter's reference implementation. Extend Common declarations and the responsible modules following the existing architecture. Implement the emission boundary, builtin identity, read-only literal access, C runtime, expression sequencing, statement lowering, checked arithmetic, and trace lifetime described above. Preserve every earlier inspection mode and diagnostic contract.
+Start from your Chapter 4 compiler. You may consult the supplied C# reference for requirements and algorithms; reference-assisted construction does not require reproducing its storage or lifetime mechanics. Implement the compiler in Lyric, extending Common declarations and the responsible modules following the existing architecture. C# partial-file packaging is historical, not a target-language requirement. Implement the emission boundary, builtin identity, read-only literal access, C runtime, expression sequencing, statement lowering, checked arithmetic, and trace lifetime described above. Preserve every earlier inspection mode and diagnostic contract.
 
 Read the [Chapter 5 grader contract](../graders/ch05/README.md) and its public `run.py`. Its 80 named cases are retained; there are no chapter-only checks. The 78 executable cases compile and run emitted C at both `-O0` and `-O2`, comparing exact status and output bytes. The two rejection cases instead require the existing semantic diagnostic and no C output; they never invoke the C compiler. The graders do not require particular C formatting or generated identifiers. Source rejection must emit no C. Crashes, signals, timeouts, and unrelated nonzero exits do not count as intended runtime failure.
 
-Prerequisites are Python 3, Make, .NET 10/C# 14 for this edition, a C11 compiler with exact-width integer types, and the existing Node/Peggy setup for the retained syntax comparison. No new package installation is performed by these commands. Run from the repository root:
+Run from the repository root with Python 3, a C11 compiler supporting exact-width integer types, and the existing offline Node/Peggy setup. Supply an absolute candidate executable path. Repeat this block for candidate builds at `-O0` and `-O2`; no package installation is performed:
 
 ```sh
-make test
-DOTNET=dotnet node tools/peg/test.mjs graders/ch03/cases.json
+CANDIDATE=/absolute/path/to/candidate-executable
+python3 edition-2/graders/ch01/check_comparisons.py || exit 1
+for grader in ch01/grade.py ch02/tokens.py ch02/unicode.py \
+              ch03/recognition.py ch03/trees.py ch03/boundaries.py; do
+  python3 "edition-2/graders/$grader" -- "$CANDIDATE" || exit 1
+done
+python3 edition-2/graders/ch04/check.py --chapter=5 "$CANDIDATE" || exit 1
+python3 edition-2/graders/ch05/run.py "$CANDIDATE" || exit 1
 ```
 
-If `dotnet` is not on PATH, supply its executable path to both commands:
-
-```sh
-make test DOTNET=/absolute/path/to/dotnet
-DOTNET=/absolute/path/to/dotnet node tools/peg/test.mjs graders/ch03/cases.json
-```
-
-`make test` builds Debug and Release and runs all retained graders through this chapter, including the grader comparison self-check. The separate PEG command remains required and must use your compiler, not a reference assembly. `CC` defaults to `cc`; set it to the selected C compiler and any required flags. The external grader entry point also accepts an independently supplied compiler command:
-
-```sh
-python3 graders/ch05/run.py dotnet compiler/bin/Debug/net10.0/Lyric.dll
-```
+The six earlier compiler runners use `--`; the semantic and emission runners accept the compiler command directly, without that separator. The Chapter 5 runner compiles emitted programs at both `-O0` and `-O2` independently of the candidate build configuration. `CC` defaults to `cc` and may include required flags. Retain the independent PEG comparison using [Chapter 3's explicit candidate lexer command](chapter-03.md#exercises); never substitute the reference compiler. These migrated instructions are not a reported Chapter 5 candidate pass.
 
 Completion requires every applicable retained check, clean builds, and adherence to the model and architecture—not just the newest execution cases. The tests cover real generated behavior but are not exhaustive arithmetic proof. Review the sign-dependent guards and both sides of each activation link/unlink yourself. On a toolchain supporting it, the supplementary sanitizer command is:
 
 ```sh
 CC='clang -fsanitize=undefined -fno-sanitize-recover=undefined' \
-  python3 graders/ch05/run.py dotnet compiler/bin/Debug/net10.0/Lyric.dll
+  python3 edition-2/graders/ch05/run.py "$CANDIDATE"
 ```
 
 That is additional evidence, not a hidden requirement for every C toolchain. It must not replace ordinary configurations or be described as universal portability verification.
 
 ## Take it for a Spin
 
-From the repository root, run:
+Use the candidate executable and a host C compiler (`cc`) already installed on your machine. No downloads, credentials, or installation are needed. This walkthrough creates disposable files and executes the generated programs. The former `make spin05` command builds the historical C# compiler; it is not the candidate launcher. The native commands below remain pending Chapter 5 candidate execution and human walkthrough acceptance.
+
+Set `CANDIDATE` to an absolute path, then run this shell block:
 
 ```sh
-make spin05
+CANDIDATE=/absolute/path/to/candidate-executable
+(
+  set -eu
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  cat > "$work/example.ly" <<'LYRIC'
+func main() { println("Hello, Ken and Tom!") }
+LYRIC
+  "$CANDIDATE" --emit-c "$work/example.ly" > "$work/example.c"
+  cc -std=c11 -O2 "$work/example.c" -o "$work/example"
+  "$work/example"
+
+  cat > "$work/example.ly" <<'LYRIC'
+func first() -> string { print("A"); return "one" }
+func second() -> string { print("B"); return "two" }
+func consume(a: string, b: string) { print(a); println(b) }
+func main() { consume(first(), second()) }
+LYRIC
+  "$CANDIDATE" --emit-c "$work/example.ly" > "$work/example.c"
+  cc -std=c11 -O2 "$work/example.c" -o "$work/example"
+  "$work/example"
+
+  cat > "$work/example.ly" <<'LYRIC'
+func calc(a: i8, b: i8) -> i8 { return a + b }
+func main() { calc(127i8, 1i8) }
+LYRIC
+  "$CANDIDATE" --emit-c "$work/example.ly" > "$work/example.c"
+  cc -std=c11 -O2 "$work/example.c" -o "$work/example"
+  status=0
+  "$work/example" || status=$?
+  test "$status" -eq 1
+)
 ```
 
-Or preserve your explicit SDK choice:
+The first program prints `Hello, Ken and Tom!`. The second prints `ABonetwo`: both argument effects happen left to right before the function consumes their values. The last program exits with status 1 and reports located `LYR001` integer overflow in i8 addition, followed by `calc` and `main` frames; it must not execute an overflowing signed C addition. Inspect that diagnostic, not merely the nonzero status. The subshell removes its temporary directory on exit. The public grader supplies the exact automated comparison; this walkthrough is practical use, not an additional acceptance gate.
 
-```sh
-make spin05 DOTNET=/absolute/path/to/dotnet
-```
-
-This builds Release first, then uses Python and your `CC` C compiler to create and run disposable local executables. There are no credentials, network requests, or external service costs. It writes temporary source and C files and removes them and their executables afterward. It does execute the three supplied programs locally.
-
-First you will see `Hello, Ken and Tom!` from a real executable. Next, argument-producing functions print `A` and `B`, and their receiver prints `onetwo`, producing `ABonetwo` in that order. Finally, a function adds runtime `i8` operands 127 and 1. You should see a located `LYR001` overflow diagnostic with `calc` and `main` in its trace. The walkthrough recognizes this intentional exit 1 and finishes successfully; an unrelated failure is not accepted.
-
-For a manual view of generated code, use a disposable directory of your own, write a hello-world `.ly` source there, invoke `--emit-c` with stdout redirected to a `.c` file, and compile it with `cc -std=c11 -O2`. Only compile when emission succeeded. The automated walkthrough performs those same separate steps and checks each status before proceeding.
-
-The human walkthrough remains a practical acceptance step distinct from a student's or author's successful execution. Completing this chapter does not add classes, prove the entire runtime memory-safe, or authorize installation or publication. It establishes an executable foundation to which later chapters can add features and their checks together.
-
+The human walkthrough remains distinct from automated verification. This chapter does not authorize installation or publication.
 
 ## Sources for the opening
 

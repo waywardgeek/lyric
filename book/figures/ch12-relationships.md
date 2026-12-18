@@ -1,63 +1,35 @@
-# Chapter 12 — participant and nullable relationships
+# Chapter 12 relationship guide
 
-Prerequisite source: `5947bed06e8327b0e3c0c079c14508847be0f84f`. Current declarations are freshly extracted; lifecycle fingerprints cover the reviewed operations.
+Read each arrow from the collection or slot to its member. Solid lines mean `owns`, dashed lines mean nonowning navigation, and the dotted line retains one counted syntax root. These are relationships **in the compiler**. Their generated teardown does not maintain links in the Chapter 12 programs it compiles.
 
-Heavy solid arrows: strong ownership; deleting the parent destroys its children. Thin dashed arrows: non-owning links; deleting the holder does not destroy the target. Gray dotted arrows: stored value data. Purple dashed arrows: dependencies retired when their declaration is destroyed. Open arrowhead: one slot, possibly absent; filled arrowhead: potentially many. Back-references are maintained but not drawn twice.
+## One application, two ways to reach it
 
-Each new relationship appears once. Existing source, analysis, scope and canonical ownership remains in force:
-[source-owned syntax](ch03-common.svg), [scopes and symbols](ch04-common.svg), and [canonical dependencies](ch10-type-users.svg).
+[Application ownership](ch12-instances.svg) · [Participants](ch12-endpoints.svg)
 
-SemanticSymbol serves distinct interface-template, concrete-class and contributed-member roles in these views.
-A lookup namespace is a symbol with a member scope, not a runtime wrapper. ParticipantBinding position and label are value data.
+- `SemanticAnalysis.applications` owns applications in registration order (`TailLinked`, reverse `analysis`). The interface symbol's `applications` also owns them, indexed by `ApplicationKey` (`HashIndex`, reverse `template`).
+- `MultiClassInstantiation.endpoints` owns a `TailLinked` sequence of `ParticipantBinding` objects (reverse `application`). Position **is** list order. Each occurrence has an optional label. `SemanticSymbol.roles` links the concrete class to its occurrences (`LinkedList`, reverse `concrete`); it does not own them.
+- The application caches a hash. For equality, compare the proposed class identity and label with each corresponding endpoint and require both sequences to end together. The lookup key is temporary. There is no second permanent argument array.
 
-## Application ownership
+## Where a contributed field lives
 
-- **analysis-multiclass**: `SemanticAnalysis.MultiClassInstantiations` → `MultiClassInstantiation`; strong.
-  Reverse: `MultiClassInstantiation.Analysis`. Analysis and template co-own each application; retirement removes both memberships.
-- **template-multiclass**: `SemanticSymbol.MultiClassInstantiations` → `MultiClassInstantiation`; strong.
-  Reverse: `MultiClassInstantiation.Template`. The interface declaration owns applications of its body; retiring it retires them.
+[Material](ch12-material.svg) · [Contributor and alias](ch12-contributor.svg) · [Views](ch12-views.svg)
 
-## Generated material
+The application’s `syntax` retains the copied root (`OneToOne`, reverse `application`). Its children retain their own children. Original byte spans still identify the source. The application’s `aliases` owns the private annotation scope (`OneToOne`, reverse `application`). An endpoint’s `alias_symbol` navigates to its private name (reverse `bound_role`).
 
-- **multiclass-syntax**: `MultiClassInstantiation.Nodes` → `SyntaxNode`; strong.
-  Reverse: `SyntaxNode.MultiClass`. Copied syntax is also source-owned under the earlier source relationship; teardown clears facts before endpoint identities.
-- **multiclass-contributions**: `MultiClassInstantiation.Contributions` → `SemanticSymbol`; strong.
-  Reverse: `SemanticSymbol.MultiClass`. Physical members and lookup namespaces are also scope-owned; destroying a live contribution retires the entire application.
-- **multiclass-scopes**: `MultiClassInstantiation.Scopes` → `SemanticScope`; strong.
-  Reverse: `SemanticScope.MultiClass`. Analysis remains a strong co-owner. Template lexical ancestry is the existing non-owning scope relationship.
+The application's `contributions` owns introduced symbols (`DoublyLinkedList`, reverse `application`). Each lookup scope also owns its symbols by name. A namespace symbol owns its member scope. The physical class scope lists its actual fields in `fields` (`ArrayList`, reverse `field_scope`), even when lookup goes through a label. This list does not own the symbols.
 
-## Participant occurrences and class dependencies
+Three nonowning `LinkedList` relationships answer different questions:
 
-- **multiclass-participants**: `MultiClassInstantiation.Participants` → `ParticipantBinding`; strong.
-  Reverse: `ParticipantBinding.Instantiation`. Each endpoint occurrence has its own identity even when concrete classes repeat.
-- **participant-classes**: `SemanticSymbol.ParticipantBindings` → `ParticipantBinding`; dependency.
-  Reverse: `ParticipantBinding.ConcreteClass`. Retiring a concrete class retires dependent applications; retiring an application never destroys shared concrete classes.
+- `contributed / contributor`: which role introduced this declaration?
+- `declarations / participant_view`: which role describes the value or return type?
+- `observations / participant_view`: which role does this checked expression carry?
 
-## Declared and expression value views
+For `P.first:C?`, the first answer is P. The stored value and the expression `self.first!` have view C, even if both names denote Graph.
 
-- **participant-symbol-views**: `ParticipantBinding.ViewSymbols` → `SemanticSymbol`; weak.
-  Reverse: `SemanticSymbol.ParticipantView`. A symbol view can name this endpoint nominal type or its nullable wrapper; retirement clears the view without destroying the symbol.
-- **participant-fact-views**: `ParticipantBinding.ViewFacts` → `SemanticFact`; weak.
-  Reverse: `SemanticFact.ParticipantView`. Expression lookup identity is separate from canonical type and does not authorize nullable dereference.
+## Retirement
 
-## Member contribution role
+[Type wrappers](ch12-nullable.svg) · [Earlier chapter](../chapter-11.md)
 
-- **participant-members**: `ParticipantBinding.Members` → `SemanticSymbol`; weak.
-  Reverse: `SemanticSymbol.ContributingParticipant`. The contributor identifies where a member was declared, not the participant view of its result. Strong contribution ownership is drawn separately.
+The permanent type's `wrappers / element` link serves arrays and nullable handles. Check the kind before following it. A permanent type identity is not a live class declaration.
 
-## Nullable type dependencies
-
-- **nullable-dependents**: `SemanticType.NullableUses` → `SemanticType`; dependency.
-  Reverse: `SemanticType.Element`. A class nominal type retains reverse wrapper dependencies. Base retirement cascades to wrappers; wrapper retirement only detaches from its base. Element is shared with the earlier array-key representation, not an extra base-type owner.
-
-## Retirement order
-
-Clear derived IR, mark the application retired, then destroy contributions, private scopes, copied syntax and participant occurrences.
-Finally detach the application from its template and analysis. Destroying a live owned part redirects to the application first;
-the retired flag prevents recursive re-entry. Endpoint retirement clears contributor and value-view links without destroying their users.
-Concrete classes are dependencies, not owned children. Removing the application preserves them.
-
-Nullable wrappers depend on their canonical class type. Base retirement retires wrappers and their users;
-wrapper retirement removes its Element/NullableUses pair without destroying the base.
-
-These are compiler-model lifetimes. They do not supply runtime relationship-aware teardown to Chapter 12 programs.
+During registration, destroy a failed candidate and inspect the surviving class, not the destroyed application. Its earlier namespace and physical fields must still be reachable; the failed candidate's entries must be gone. Once published, keep the analysis frozen. Retire the entire analysis after its last reader. Generated detachment removes the reciprocal links; no class finalizer needs to walk applications.

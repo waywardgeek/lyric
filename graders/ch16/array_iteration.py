@@ -87,7 +87,7 @@ CASES += [
     if sum == 13 { print("OK") }
 }
 """, b'OK'),
-    ('array-for-grow-then-break', """func grow_once(numbers: ref [i32]) {
+    ('array-for-grow-then-break', """func grow_once(var numbers:[i32]) {
     for item in numbers {
         numbers.push(3)
         return
@@ -95,7 +95,7 @@ CASES += [
 }
 func main() {
     var numbers = [1, 2]
-    grow_once(ref numbers)
+    grow_once(numbers)
     if numbers[2] == 3 { print("OK") }
 }
 """, b'OK'),
@@ -112,7 +112,7 @@ func main() {
 # Never execute this source: another iteration needs the original backing storage.
 NEGATIVE_CASES = [
     ('array-for-indexed-binding-unsupported', 'func main() { var numbers=[1i32]; for index, item in numbers {} }', 'LYC306'),
-    ('array-for-ref-immutable', 'func main() { let owner=[1i32]; let values=const ref owner; for ref item in values { item=2i32 } }', 'LYC308'),
+    ('array-for-ref-immutable', 'func change(const values:[i32]) { for ref item in values { item=2i32 } }; func main() { var owner=[1i32]; change(owner) }', 'LYC308'),
     ('array-for-ref-temporary', 'func main() { for ref item in [1i32] { item=2i32 } }', 'LYC306'),
     ('array-for-copy-immutable', 'func main() { var values=[1i32]; for item in values { item=2i32 } }', 'LYC308'),
     ('array-for-zero-iteration-assignment', 'func main() { var values:[i32]=[]; var result:i32; for item in values { result=item }; let snapshot=result }', 'LYC307'),
@@ -149,12 +149,12 @@ NEGATIVE_CASES += [
 }
 func main() {}
 """, 'LYC326'),
-    ('array-for-helper-backedge-invalidation', """func grow(numbers: ref [i32]) {
+    ('array-for-helper-backedge-invalidation', """func grow(var numbers:[i32]) {
     numbers.push(3)
 }
 func inspect() {
     var numbers = [1, 2]
-    for number in numbers { grow(ref numbers) }
+    for number in numbers { grow(numbers) }
 }
 func main() {}
 """, 'LYC326'),
@@ -264,7 +264,7 @@ func main() {}
 
 # Indexed iterables start below the outer descriptor, not at depth zero.
 CASES += [
-    ('array-for-indexed-source-break', """func grow_once(rows: ref [[i32]]) {
+    ('array-for-indexed-source-break', """func grow_once(var rows:[[i32]]) {
     for item in rows[0] {
         rows[0].push(5)
         return
@@ -272,7 +272,7 @@ CASES += [
 }
 func main() {
     var rows = [[1, 2], [3, 4]]
-    grow_once(ref rows)
+    grow_once(rows)
     if rows[0][2] == 5 { print("OK") }
 }
 """, b'OK'),

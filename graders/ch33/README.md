@@ -1,24 +1,22 @@
-# Chapter 33 public graders
+# Chapter 34 public graders (retained directory ch33)
 
-All cases are retained. Python owns behavior and emission verdicts; Node owns PEG
-comparisons. No grader is part of the implementation under test. Run from the
-repository root with an already-built candidate and its adjacent runtime/stdlib:
+Run from `edition-2` with each native build and its adjacent standard library, Python 3, a C11 compiler and Node with the existing offline PEG dependency. All cases are retained. Python judges behavior and emission; Node compares PEG recognition with the candidate lexer.
 
 ```sh
-DOTNET=${DOTNET:-dotnet}
-DLL="$PWD/compiler/bin/Release/net10.0/Lyric.dll"
-python3 graders/ch33/create_only.py "$DOTNET" "$DLL"
-python3 graders/ch33/interning.py "$DOTNET" "$DLL"
-python3 graders/ch33/create_only_emission.py "$DOTNET" "$DLL"
-python3 graders/ch33/symbol_layouts.py "$DOTNET" "$DLL"
-LYRIC_COMMAND="$DOTNET $DLL" node tools/peg/test.mjs graders/ch33/syntax.json
+set -eu
+: "${COMPILER:?Set COMPILER to the absolute path of the native lyric executable}"
+export LYRIC_CANDIDATE_ROOT="$(cd .. && pwd)"
+export NODE_PATH="$LYRIC_CANDIDATE_ROOT/tools/peg/node_modules"
+LYRIC_LEXER_COMMAND=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:]))' "$COMPILER")
+export LYRIC_LEXER_COMMAND
+python3 graders/ch33/create_only.py /usr/bin/env "$COMPILER"
+python3 graders/ch33/interning.py /usr/bin/env "$COMPILER"
+python3 graders/ch33/create_only_emission.py /usr/bin/env "$COMPILER"
+python3 graders/ch33/symbol_layouts.py /usr/bin/env "$COMPILER"
+node tools/peg/test.mjs graders/ch33/syntax.json
 ```
 
-Use an installed .NET 10 SDK, Python 3, Node with the repository's existing offline
-PEG dependency, and a C11 compiler (`CC`, default `clang`). Build the supplied
-implementation with `dotnet build compiler/Lyric.csproj -c Release --no-restore`;
-do not silently install dependencies. `symbols.py DOTNET DLL` is a shorter default
-layout run, already included in `symbol_layouts.py`.
+The older harness takes two launcher arguments. `/usr/bin/env` runs the supplied executable. `symbols.py /usr/bin/env "$COMPILER"` is the default-layout subset.
 
 ## Inventory and comparison contract
 
@@ -42,9 +40,7 @@ layout run, already included in `symbol_layouts.py`.
   failures, crashes, and timeouts do not count as intended refusals.
 - `create_only_emission.py`: eight policy/layout combinations (create_only/value
   times four representations), each with O0/O2 execution. Requires empty compiler
-  stderr and a unique fixture allocator stem. Destroy, destroy-body, retain and
-  release helpers must be absent for permanent classes and present for the counted
-  control. Executables require exit 0, exact stdout `7`, empty stderr. Subprocess
+  stderr and a unique fixture allocator stem. The destruction body, retain and release helpers must be absent for permanent classes and present for counted controls. Only counted debug builds use a separate destroy wrapper. Executables require exit 0, exact stdout `7`, empty stderr. Subprocess
   bound is 30 seconds. This is generated-code evidence, not an OS reclamation test.
 - `syntax.json`: five named PEG cases. The shared public runner checks agreement
   with the supplied compiler lexer and retains its grammar negative controls.
@@ -52,13 +48,5 @@ layout run, already included in `symbol_layouts.py`.
   policy rejection. This does not establish semantic support by itself.
 
 All commands must exit zero and every case must pass. These new checks do not
-replace the applicable earlier retained suite. No cumulative Chapter 33 pass,
+replace the applicable earlier retained suite. No cumulative Chapter 34 pass,
 student reconstruction, concurrency proof, or performance claim is implied.
-
-## Chapter 34 spelling migration
-
-Current fixtures use `relation` for bodyless participant bindings. Historical
-case IDs and internal syntax-tree labels may retain `impl`; neither admits the
-old source spelling. The retired endpoint and abstract-relation forms are
-negative fixtures in `graders/ch03/cases.json`. Earlier chapter prose and old
-receipts remain historical; apply the Chapter 34 migration for the current compiler.

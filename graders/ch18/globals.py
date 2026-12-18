@@ -60,14 +60,14 @@ func main() {
 }
 """, b"C"),
     ("global-borrow-ends-before-replacement", """
-var values:[i32]
-func replace() { values = [9i32] }
+var values:[[i32]]
+func replace() { values = [[9i32]] }
 func main() {
-    values = [1i32]
-    let element = ref values[0u64]
-    assert(element == 1i32)
+    values = [[1i32]]
+    let element = values[0u64]
+    assert(element[0] == 1i32)
     replace()
-    assert(values[0u64] == 9i32)
+    assert(values[0u64][0] == 9i32)
     print("L")
 }
 """, b"L"),
@@ -89,13 +89,13 @@ func main() {
 """, b"FRE"),
     ("global-mutation-unrelated-reference", """
 var values:[i32]
-func inspect(element:ref i32) {
+func inspect(var element:i32) {
     values = [9i32]
     assert(element == 4i32)
 }
 func main() {
     var local = 4i32
-    inspect(ref local)
+    inspect(local)
     print("U")
 }
 """, b"U"),
@@ -105,47 +105,47 @@ func main() {
 # Compile-only: never execute a potentially stale address, even if admitted.
 NEGATIVE_CASES = [
     ("global-array-direct-stale-borrow", """
-var values:[i32]
+var values:[[i32]]
 func inspect() {
-    values = [1i32]
-    let element = ref values[0u64]
-    values = [9i32]
-    let saved = element
+    values = [[1i32]]
+    let element = values[0u64]
+    values = [[9i32]]
+    let saved = element[0]
 }
 func main() {}
 """, "LYC326"),
     ("global-array-helper-stale-borrow", """
-var values:[i32]
-func replace() { values = [9i32] }
+var values:[[i32]]
+func replace() { values = [[9i32]] }
 func inspect() {
-    values = [1i32]
-    let element = ref values[0u64]
+    values = [[1i32]]
+    let element = values[0u64]
     replace()
-    let saved = element
+    let saved = element[0]
 }
 func main() {}
 """, "LYC326"),
     ("global-array-transitive-stale-borrow", """
-var values:[i32]
-func replace() { values = [9i32] }
+var values:[[i32]]
+func replace() { values = [[9i32]] }
 func forward() { replace() }
 func inspect() {
-    values = [1i32]
-    let element = ref values[0u64]
+    values = [[1i32]]
+    let element = values[0u64]
     forward()
-    let saved = element
+    let saved = element[0]
 }
 func main() {}
 """, "LYC326"),
     ("global-mutation-aliases-reference-parameter", """
 var values:[i32]
-func inspect(element:ref i32) {
+func inspect(var element:i32) {
     values = [9i32]
     let saved = element
 }
 func main() {
     values = [1i32]
-    inspect(ref values[0u64])
+    inspect(values[0u64])
 }
 """, "LYC326"),
 ]

@@ -1,29 +1,16 @@
 package std.io
 
-// Native state owns one DIR stream and captures errors before any Lyric work.
 extern "C" opaque NativeDirectory
-struct NativeDirectoryStep {
-    tag: i32
-    category: i32
+struct NativeEntry {
     length: u64
     kind: i32
 }
-extern "C" func lyric_directory_open(path: [u8]) -> ptr<NativeDirectory>
-extern "C" func lyric_directory_error(state: ptr<NativeDirectory>) -> i32
-extern "C" func lyric_directory_next(state: ptr<NativeDirectory>) -> NativeDirectoryStep
-extern "C" func lyric_directory_copy(state: ptr<NativeDirectory>, bytes: ref [u8]) -> i32
-extern "C" func lyric_directory_close(state: ptr<NativeDirectory>) -> i32
+extern "C" func directory_open(path: [u8]) -> ptr<NativeDirectory>
+extern "C" func directory_error(state: ptr<NativeDirectory>) -> i32
+extern "C" func directory_next(state: ptr<NativeDirectory>) -> NativeEntry
+extern "C" func directory_copy(state: ptr<NativeDirectory>, bytes: ref [u8]) -> i32
+extern "C" func directory_close(state: ptr<NativeDirectory>) -> i32
 
-func directory_error(category: i32) -> Status {
-    if category == 1 { return Status.error(StatusCode.InvalidArgument, "Invalid directory path or request") }
-    if category == 2 { return Status.error(StatusCode.NotFound, "Directory entry not found") }
-    if category == 3 { return Status.error(StatusCode.PermissionDenied, "Directory permission denied") }
-    if category == 4 { return Status.error(StatusCode.ResourceExhausted, "Directory resources exhausted") }
-    return Status.error(StatusCode.Unknown, "Native directory operation failed")
-}
-
-// Value-like snapshot: name bytes are independent of the stream's next read.
-// Symlinks are never classified by following their target.
 pub struct DirectoryEntry {
     pub name: [u8]
     pub is_directory: bool
@@ -34,67 +21,91 @@ pub enum DirectoryStep {
     End
 }
 
-ffi func close_directory_state(state: ptr<NativeDirectory>) -> Status {
-    let category = lyric_directory_close(state)
-    if category != 0 { return directory_error(category) }
-    return Status.ok()
+func directory_failure(reason: i32) -> Status {
+    if reason == 1 {
+        return Status.error(StatusCode.InvalidArgument, "Invalid directory path")
+    }
+    if reason == 2 {
+        return Status.error(StatusCode.NotFound, "Directory or entry not found")
+    }
+    if reason == 3 {
+        return Status.error(StatusCode.PermissionDenied, "Directory access denied")
+    }
+    if reason == 4 {
+        return Status.error(StatusCode.ResourceExhausted, "Directory resources exhausted")
+    }
+    return Status.error(StatusCode.Unknown, "Directory operation failed")
 }
 
-// Copies share one stream cursor and closed state, not independent cursors.
-pub value class Directory {
-    state: ptr<NativeDirectory>
+// Consumes the state even if closing its stream fails.
+ffi func release_directory(state: ptr<NativeDirectory>) -> Status {
+    let reason = directory_close(state)
+    if reason != 0 {
+        return directory_failure(reason)
+    }
+}
 
+pub value class Directory {
+    private state: ptr<NativeDirectory>
+
+    // Take the single close obligation. Aliases share this slot.
     func Directory(self, state: ptr<NativeDirectory>) {
         self.state = state
     }
 
-    // Skips dot entries. Copies the native name before any subsequent read.
-    // Ordering is unspecified. End is distinct from an error and from closed.
     pub ffi func next(self) -> Result<DirectoryStep> {
-        if self.state == null {
+        let state = self.state
+        if state == null {
             return Status.error(StatusCode.FailedPrecondition, "Directory is closed")
         }
-        let native = lyric_directory_next(self.state)
-        if native.category != 0 { return directory_error(native.category) }
-        if native.tag == 0 { return DirectoryStep.End }
-        var bytes: [u8] = []
-        bytes.resize(native.length)
-        let copied = lyric_directory_copy(self.state, ref bytes)
-        if copied != 0 { return directory_error(copied) }
-        return DirectoryStep.Entry(DirectoryEntry {
-            name: bytes,
-            is_directory: native.kind == 1,
-            is_symlink: native.kind == 2
-        })
+        let data = directory_next(state)
+        if data.kind == 0 {
+            let reason = directory_error(state)
+            if reason != 0 {
+                return directory_failure(reason)
+            }
+            return Result<DirectoryStep>.Ok(DirectoryStep.End)
+        }
+        // No further read may intervene before copying libc's temporary name.
+        var name: [u8] = []
+        name.resize(data.length)
+        if directory_copy(state, ref name) == 0 {
+            return Status.error(StatusCode.Internal, "Directory name changed")
+        }
+        let entry = DirectoryEntry {
+            name: name,
+            is_directory: data.kind == 2,
+            is_symlink: data.kind == 3
+        }
+        return Result<DirectoryStep>.Ok(DirectoryStep.Entry(entry))
     }
 
-    // Clears ownership before closing; no retry or second close after errors.
     pub func close(self) -> Status {
-        if self.state == null { return Status.ok() }
-        let resource = self.state
-        self.state = null
-        return close_directory_state(resource)
+        let state = self.state
+        if state != null {
+            self.state = null
+            return release_directory(state)
+        }
     }
 
     final func finish(self) {
-        if self.state != null {
-            let resource = self.state
+        let state = self.state
+        if state != null {
             self.state = null
-            let _ = close_directory_state(resource)
+            let _ = release_directory(state)
         }
     }
 }
 
-// Embedded NUL is rejected. A failed native open is freed, never published.
-pub ffi func open_directory(path: const ref [u8]) -> Result<Directory> {
-    let resource = lyric_directory_open(path)
-    if resource == null {
-        return Status.error(StatusCode.ResourceExhausted, "Directory state allocation failed")
+pub ffi func open_directory(const path: [u8]) -> Result<Directory> {
+    let state = directory_open(path)
+    if state == null {
+        return directory_failure(4)
     }
-    let category = lyric_directory_error(resource)
-    if category != 0 {
-        let _ = lyric_directory_close(resource)
-        return directory_error(category)
+    let reason = directory_error(state)
+    if reason != 0 {
+        let _ = release_directory(state)
+        return directory_failure(reason)
     }
-    return Directory(resource)
+    return Result<Directory>.Ok(Directory(state))
 }

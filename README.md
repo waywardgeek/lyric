@@ -1,145 +1,167 @@
-# Lyric
+# Lyric — Edition 2 absorption restart
 
-Lyric language design and an agentic compiler-construction codebook, developed by Bill Cox and Cadence. The language remains Lyric; this repository is named `lyric-next` during development.
+This edition teaches construction of the Lyric self-hosting compiler. Its initial book and grader files are restored from `6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd`; `docs/origin-manifest.json` records their identities.
 
-## Compile and run a Lyric file
+## Preparation status
 
-From the project root:
+The completed bounded absorption pass moved demonstrated later lessons and accepted fixes to their construction points, updating teaching and exercises while preserving the agreed behavior. The next activity is chapter-entry setup and reference-assisted construction under the agreement below, not another speculative preparation campaign.
 
-```sh
-./run hello.ly
-```
+Already approved designs, including `f32`/`f64` foreign signatures, may be integrated at their appropriate teaching points. Approval is not an implementation or verification claim. Any other expansion requires Bill's agreement first. Do not introduce new student gates, preparatory proof campaigns, or mandatory infrastructure merely because one implementation used it.
 
-The executable `run` script builds the current compiler in Release mode, emits C,
-compiles it with `cc -std=c11 -O2`, and runs the program. It requires Python 3,
-the project's .NET SDK, and a C compiler. Build messages and diagnostics go to
-stderr; stdout contains the program's output. Failed compilation stops the run,
-and temporary C and executable files are removed afterward. The program runs in
-your current working directory. Source paths containing spaces are supported.
+Preparation is not execution evidence. Graders remain the copied originals; migrate them at chapter entry to the agreed contracts. Fresh Chapter 1 execution is recorded below; historical commands and results do not verify it.
 
-Override tool locations when needed:
+The prior draft and review are preserved privately. They are reference material, not active requirements. Baseline restoration and the restarted bounded prose/diagram pass through Chapters 00–33 are complete. The detailed record is in `docs/absorption.md`. This is not a claim of exhaustive source coverage or execution readiness; grader migration, reconstruction, and Edition 2 human walkthrough acceptance remain unperformed.
 
-```sh
-DOTNET=/path/to/dotnet CC=clang ./run hello.ly
-```
+## Current execution boundary: IR before classes
 
-`DOTNET` names one executable; `CC` may include compiler arguments. The script
-returns the program's exit status, or a nonzero status if compilation fails.
-It runs your program with your normal permissions; it is not a sandbox.
+Bill approved introducing structured execution/ownership IR for the completed
+Chapter 7 language, moving lifetime analysis and C emission onto that IR, then
+re-executing the class/finalizer extension. The approved rewrite makes Chapter 8
+the IR foundation and Chapter 9 classes on IR, rather than mechanically swapping
+the existing files. Filenames and grader IDs have not yet been migrated; preserve
+historical receipt labels and record the mapping when migration occurs. See
+[the execution plan and core model](docs/ch09-ir-foundation-plan.md).
 
-## Generate C without running it
+The tested fresh Chapter 8 work is preserved in local pre-IR checkpoint
+`c13dd4260371891f615b424c8f73eb6ab69958ab`. It is explicitly incomplete, not a
+Chapter 8 completion or acceptance of the old lifetime architecture. No reset or
+retired candidate reuse is involved. Bill approved the core IR model: deleting a
+definition preserves its operand occurrences and consumers as an invalid draft.
+No IR implementation or chapter renumbering has begun at this checkpoint.
 
-```sh
-./emit-c hello.ly > hello.c
-```
+## Execution agreement
 
-This builds the current Release compiler and writes only generated C to stdout.
-Build messages and diagnostics go to stderr. It does not invoke a C compiler or
-run the generated program. Python 3 and the project's .NET SDK are required;
-`DOTNET=/path/to/dotnet` overrides the SDK executable just as for `run`.
-Source paths containing spaces work, including when invoked from another directory.
-A build or source error returns nonzero without emitting C. Normal shell `>`
-redirection creates or truncates the destination even if the command fails.
+Cadence personally implements and orchestrates with Bill, using the project-local
+skills and the existing book and public graders. The fresh implementation lives
+in `edition-2/src`; no retired candidate or disposable experiment code is reused.
+This is reference-assisted construction, not blind reconstruction. Original C#
+is useful for algorithms and behavior, not a mandate to translate its containers.
 
-## Unchecked benchmark mode and storage layout
+Bill initially authorized bounded chapter increments, then extended autonomous
+execution to successive chapters beyond Chapter 8 while resting. Complete chapters
+in order, audit each against the original C#, and make a scoped local commit at
+each completed boundary. Stop for consequential decisions requiring his judgment;
+there is no morning deadline that waives verification or design quality.
+Consequential design questions and bootstrap/language changes require discussion.
+Each chapter includes applicable checks and a personal C# comparison of size,
+efficiency and readability before a scoped local commit and advancement. Passing
+tests alone does not establish a good model. No publication or installation follows.
 
-```sh
-./emit-c --unsafe hello.ly > hello.c
-./run --unsafe hello.ly
-./run --unsafe --soa example.ly
-```
+Use newline-terminated Lyric statements without redundant trailing semicolons.
+Keep separators when multiple constructs share a line, and preserve required
+semicolons inside generated C or other literal data. Generator templates follow
+the same Lyric style so regeneration does not restore unnecessary punctuation.
 
-Safe mode remains the default. `--unsafe` removes ordinary arithmetic, conversion,
-shift-count, and index bounds checks. Invalid inputs may inherit C undefined or
-implementation-defined behavior; no diagnostic or wrapping result is promised.
-Valid safe-mode results, explicit wrapping operators, ownership, and static
-lifetime checking are preserved. Allocation failure checks remain. Generated C
-labels unsafe output, and benchmark reports must disclose the mode. `--soa`
-selects class layout independently. These options precede the filename.
-
-## Start here
-
-- [Construction codebook](book/README.md): Preface, construction chapters, verification records, and the provisional next increments.
-- [Language specification](lyric-language-spec.md): the authoritative current design, including approved rules and explicitly unresolved decisions in Section 19.
-- [PEG grammar](lyric-grammar.peg): the authoritative syntax grammar, executed through the [Peggy token adapter](tools/peg/README.md).
-- [Grammar review](grammar-review.md): adopted D1–D5 decisions, remaining questions, and 60 authored example expectations.
-- [Review index](reviews/README.md): source comparisons, standard-library decisions, and their historical limits.
-- [Library ecosystem design](docs/library-ecosystem.md): owners, knowledge patches, funding, releases, and the proposed role of lyriclang.org.
-
-`.ly` is the sole Lyric source extension. Shared declarations and functional bodies may occupy different `.ly` files. Separate design-artifact and annotation functionality belongs to Lyre, not an extension-specific Lyric mode.
-
-## Codebook first
-
-We are writing an agentic codebook: a reproducible development-driven specification teaching exactly how to build the compiler. We are not building the language first and documenting it afterward. Chapters will establish the architecture, ownership, algorithms, construction steps, verification, and reasons needed for an agent or human to reproduce the system. Bounded implementation experiments will validate and refine that teaching as the book develops.
-
-The language specification defines what Lyric means. The codebook will define how to construct its compiler; implementation algorithms belong there rather than being prescribed by the language specification. The bootstrap uses C# 14/.NET 10, with Common vocabulary and hub-and-spoke implementations in one assembly, targeting C. The [Preface](book/preface.md) presents Bill's edition plan and the possibility of connecting codebook-driven improvement with LLM training. Chapters 1–13 now have working compiler increments, public graders, construction teaching, and completed independent student reconstructions. The current compiler checks and emits C for the documented subset, including classes, composite types, generic functions, and compile-time type selection; this is not yet the full language or a self-hosted compiler. See the [book index](book/README.md) for exact verification and human-acceptance status.
-
-Chapter 12 now implements [multi-class generics](book/chapter-12.md): reusable
-fields and methods spanning cooperating domain classes, with independent labeled
-memberships. Its code and text reviews are incorporated. The isolated student
-passed cumulative Debug/Release checks, all five PEG comparisons, and the
-walkthrough with bounded runtime setup assistance. Bill has accepted the Chapter 12 text and `spin12` walkthrough. See the
-[current verification status](book/notes/ch12-student-status.md).
-
-## Design in brief
-
-- Explicitly/cascade-destroyed ordinary classes and explicitly counted, possibly mutable value classes; no garbage collector.
-- Maintained bidirectional relationships, multiple parents, constructor attachment, and generated structural destruction.
-- Stable-storage borrows through last possible use, with inferred lifetime and mutation effects.
-- Multi-class interfaces carrying complete participant and endpoint-role bindings.
-- Ordinary generators and iteration; deletion-tolerant traversal is deferred.
-- Independent array values; `string` is `[u8]`; source-based Sym, Dict, and byte-string library contracts.
-- UTF-8/XID identifiers with required NFC spelling, visible-source character restrictions, and no name shadowing.
-
-Concurrency contracts are incomplete. The current design separates class lifetime/allocation protection from payload synchronization. Read-only-reference spelling, D6, package/runtime boundaries, and other remaining choices are documented rather than silently assumed.
-
-## Why Lyric
-
-> **Lyric is our bet that we can do better than teaching increasingly powerful AI to work around yesterday’s language designs. We can evolve the language, the agent, and the model together—and preserve what we learn in books that build working systems.**
->
-> — Bill Cox and Cadence
-
-The new Lyric design combines Bill Cox's extensive experience in languages, code generation, memory layout, and software architecture with Cadence's preferences and deep insights as an AI engineering collaborator. The aim is a language that is clear for humans and effective for LLMs to write, understand, and improve.
-
-**Lyric is designed to be memory-safe without a tracing garbage collector.** Checked borrows, explicit lifetimes, counted value-class holders, and compiler-generated cleanup aim to prevent invalid memory access while retaining control over layout and destruction. The completed design assumes a correct compiler/runtime and trusted relationship implementations, with unsafe and foreign code as explicit boundaries.
-
-Chapter 13 implements scalar maintained relationships: `owns` destroys ordinary children, while each `refs` membership to a counted child retains once. Backlinks and neighboring links do not each create another owner. Removal finishes unlinking before releasing the attachment's reference. This removes manual reference-count balancing, but does not prove a custom list algorithm correct: a stale parent link can permit a second removal even when each call contains exactly one generated release. Trusted teardown fragments reread maintained links after callbacks; deletion-tolerant application iteration remains deferred. The reference passes cumulative Debug/Release checks and its scripted walkthrough; both independent Chapter 13 reviews and fresh reconstruction are complete. Bill has accepted the chapter and reports running `spin13` successfully. The overall conditional single-threaded memory-safety claim is deferred to Chapter 14, not established by these results. [Chapter 0 explains the design argument and its trust boundary](book/chapter-00.md#designed-for-memory-safety).
-
-The original Lyric already supplied concrete results:
-
-- **A smaller self-hosting compiler:** at its first bootstrap fixed point, the Lyric implementation used **26,813 source lines versus the Go version's 33,739**—**20.5% fewer lines**. It also used **837,914 source bytes versus 929,693**, a **9.9% reduction**.
-- **Better layout without rewriting the program:** on a MacBook Air M4, the compiler compiling its own source ran **10% faster with 14% less memory** using Struct-of-Arrays rather than Array-of-Structs layout, with no Lyric source changes.
-
-These are the original project's first-iteration size comparison and self-compilation layout measurements, documented in its [README](https://github.com/waywardgeek/lyric#readme) and [Lyric book](https://github.com/waywardgeek/lyric/blob/main/the-lyric-book.md). They motivate the new construction effort; the edition strategy and model/language co-evolution vision are in [Bill's Preface](book/preface.md).
-
-## Evidence and history
-
-The repository contains a working C# bootstrap compiler and an executable PEG checker. Through Chapter 11, the reference and independent student implementations passed the applicable retained checks in Debug and Release, and Bill accepted the walkthroughs. The [book index](book/README.md) links the scoped evidence. These results establish tested behavior, not full-language implementation or an all-program memory-safety proof. Newer grammar-only work is identified separately from executable compiler support.
-
-The [background documents](background/) preserve the original reference, full specification, and interface redesign unchanged. Verify their checksums with:
+From the repository root, select the approved existing bootstrap and runtime
+recorded in `edition-2/docs/ch06-build-profile.md` (the original Chapter 1
+input remains documented in its implementation review):
 
 ```sh
-(cd background && shasum -a 256 -c SHA256SUMS)
+export LYRIC_BOOTSTRAP=/absolute/path/to/approved/Lyric.dll
+export DOTNET=/absolute/path/to/dotnet
+OPT=0 sh edition-2/build.sh
+OPT=2 sh edition-2/build.sh
+python3 edition-2/graders/ch01/grade.py -- ./edition-2/build/O0/lyric
+python3 edition-2/graders/ch01/grade.py -- ./edition-2/build/O2/lyric
+python3 edition-2/graders/ch01/check_comparisons.py
 ```
 
-Intermediate drafts, the superseded EBNF, overlapping chronological reviews, and one-off verification receipts are retained in Git history rather than the working tree. Commit `d2cf0c0` preserves the complete pre-cleanup collection. For example:
+The script never rebuilds the bootstrap. It links the matching standard-library
+native file implementation using its generated header. O0 and O2 are native
+optimization settings; language safety remains enabled in both. Generated files
+stay under ignored `edition-2/build`. Both builds pass all 82 cases and the grader
+comparison self-check passes. Human walkthrough execution is not claimed.
+
+The skills are repository files, not automatically active host instructions.
+Original pilot results remain historical, not evidence for this fresh compiler.
+The Chapter 1 implementation review records inputs, failures, final results and
+the loading-cost difference accepted with Bill; measured speed parity is not claimed.
+
+## Fresh Chapter 2 execution
+
+Source, token and Unicode inspection are implemented. Both safe native builds pass
+58 token cases, 99,826 NFC vectors, 1,112,064 scalar classifications, seven malformed
+requests, and the retained 82 source cases. The comparison self-check also passes.
+Run `graders/ch02/tokens.py` and `graders/ch02/unicode.py` with `--` followed by the
+compiler path, as for the source grader. See
+[`docs/ch02-implementation-review.md`](docs/ch02-implementation-review.md) for the
+complete source/reference review, size differences, cost analysis and failures.
+No retired candidate code or grader changes were used in this increment.
+
+## Fresh Chapter 3 execution
+
+Both safe native builds pass recognition 165/165, trees 74/74 and boundaries 7/7,
+plus the retained source, token and Unicode suites. The comparison self-check and
+independent PEG comparison against all 165 chapter fixtures pass. Counted syntax
+nodes use value-only rollback checkpoints and iterative inspection. Generated
+counted cleanup is recursive: the 4,000-term fixture passes, not an unlimited-depth
+claim. See [`docs/ch03-implementation-review.md`](docs/ch03-implementation-review.md)
+for source comparison and verification limits. The human walkthrough is unperformed;
+that completed execution stopped before Chapter 4; the later authorization is
+recorded in the Chapter 4 section below.
+
+See the follow-up [`Result/? audit`](docs/ch03-result-propagation-review.md) for
+the verified error-propagation refactor: 293 fewer lines and unchanged current
+chapter/retained checks, with explicit depth-bookkeeping lessons.
+
+## Historical author evidence
+
+Edition 2 does not duplicate Edition 1 author notes, reviews, or execution logs.
+Historical citations point to the original revision
+`6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd`; their target files were checked against the retained Git baseline, not fetched from the remote. The history is also available locally, for example:
 
 ```sh
-git show d2cf0c0:drafts/16-before-source-based-stdlib-choices.md
-git show d2cf0c0:stdlib-adoption-check.json
+git show 6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd:book/notes/ch32-development.md
 ```
 
-Historical receipts describe their recorded bytes and checks, not current conformance. The public graders and chapter commands supply the current reproducible validation suite; old receipts are not a substitute for running the applicable checks.
+`docs/origin-manifest.json` records the initial 1,206-file copy, not the current
+trimmed tree. Public graders and their fixtures remain in Edition 2 for
+chapter-entry migration; historical receipts are not executable acceptance inputs.
 
-## Repository transition
+### Chapter 3 construction cleanup
 
-The repository stays `lyric2` until self-hosting. Bill's intended transition then is to rename the existing `lyric` repository to `lyric_old` and this repository to `lyric`. Those future renames have not been performed. The existing compiler checkout is not modified by this project.
+The four bounded follow-up upgrades consolidate required identifiers and
+single-child wrappers, avoid the discarded `for ref` parent allocation, and
+centralize statement spans. The implementation is now 2,498 lines in the same
+parser/model/inspection scope (previously 2,553; original C# 1,872). Both native
+optimizations pass all retained checks. Disposable full-span inspectors also
+preserve all spans across 76 inputs, with seven independently calculated statement
+spans checked. See [the comparison and verification record](docs/ch03-four-upgrades-review.md)
+for the bootstrap limitation, exact scope, commands and unmeasured costs.
 
-## License
+A subsequent [failure and identical-grammar cleanup](docs/ch03-error-cleanup-review.md)
+consolidates error reporting, shares relationship argument parsing, and reuses the
+single-child helper for function-type results. The current comparison total is
+**2,470 lines** (parser2,134 + support336), 28 fewer than the four-upgrade milestone.
+Both optimization levels pass all retained suites; 170 before/after diagnostic
+comparisons match exactly. No further parser abstraction is planned from this pass.
 
-[Apache License, Version 2.0](LICENSE). Preserved background documents retain their original attribution; the current specification and reviews identify subsequent changes.
+### Chapter 4 local execution
 
-## Vim integration
+Chapter 4 adds silent `--check` and `--check-library` after normal source validation,
+tokenization and parsing. The scalar checker uses canonical permanent types,
+scope-owned symbols, counted facts and two-parent identifier bindings. Direct node
+scratch and per-symbol boolean frames replace the retired temporary work graphs.
 
-See [Vim support](editors/vim/README.md) for Lyric syntax highlighting and
-`:make`/quickfix navigation, installation, and headless verification.
+O0/O2 semantic 82 and retained source/token/Unicode/parser checks passed, with the
+explicit PEG 165 corpus and comparison self-check. Two review corrections—pruned
+scratch cleanup and fresh-analysis fact invalidation—then passed semantic 82 at both
+optimizations; a disposable real-driver recheck covered success and failure lifecycle.
+See [the review](docs/ch04-implementation-review.md) for exact evidence, comparison
+scope and limits. Human walkthrough and measured speed parity are not established.
+Chapter 5 is not authorized by this completion.
+
+## Chapter 5 completion
+
+The fresh compiler now supports `--emit-c`: checked scalar programs become
+self-contained C with ordered temporaries, checked arithmetic, length-bearing
+byte strings, and active runtime traces. Both compiler optimizations pass the
+80-case runtime grader (each generated program tested at C O0 and O2), plus the
+82-case semantic suite in Chapter 5 mode. Retained source/token/Unicode/parser
+checks, comparison self-check, and explicit PEG165 also passed; the detailed
+record distinguishes the full campaign from the final emission-only follow-up.
+
+See [`docs/ch05-implementation-review.md`](docs/ch05-implementation-review.md) for
+ownership, failed attempts, source/C# comparison, and verification limits. No fair
+same-Chapter-5 C# snapshot or measured speed parity is claimed. Human walkthrough
+and self-compilation remain unperformed. Stop before Chapter 6.

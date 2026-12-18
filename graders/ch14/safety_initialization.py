@@ -56,7 +56,7 @@ CASES.append((
 # a required physical field uninitialized. Neither program is executed.
 for name, body, expected in [
     ("mandatory-parent-direct-write", "self.owner.parent=parent",
-     "LYC308: Managed links are writable only inside their relationship implementation."),
+     "LYC308: Cannot modify a protected relationship link."),
     ("mandatory-parent-omitted", "",
      "LYC328: Field 'parent' is not definitely initialized."),
 ]:

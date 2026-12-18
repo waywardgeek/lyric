@@ -18,5 +18,5 @@ Policy queries are derived from existing declarations, not new model objects.
 The Symbol syntax node's string argument uses the already-taught source/node/tree
 relationships rather than introducing another expansion graph.
 
-Regenerate with `dot -Tsvg book/figures/ch33-symbols.dot -o book/figures/ch33-symbols.svg`.
+Regenerate with `dot -Tsvg edition-2/book/figures/ch33-symbols.dot -o edition-2/book/figures/ch33-symbols.svg`.
 This inventory does not certify full-book relationship coverage.

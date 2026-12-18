@@ -8,7 +8,7 @@ import tempfile
 
 # Each case is an independent library, so admission does not need a main function.
 POSITIVE = {
-    "to-string-alias": 'func render()->[u8] { var bytes:[u8]=[65]; let view=ref bytes; return to_string(view); }',
+    "to-string-alias": 'func render()->[u8] { var bytes:[u8]=[65]; let view=bytes; return to_string(view); }',
     "bytes-default": 'func render(value:[u8])->[u8] { return f"{value}"; }',
     "bytes-alignment": 'func render(value:[u8])->[u8] { return f"{value:<12s}"; }',
     "bool-alignment": 'func render(value:bool)->[u8] { return f"{value:>8}"; }',
@@ -17,21 +17,21 @@ POSITIVE = {
     "all-widths": 'func render(a:i8,b:u8,c:i16,d:u16,e:i32,f:u32,g:i64,h:u64,i:f32,j:f64)->[u8] { return f"{a}{b}{c}{d}{e}{f}{g}{h}{i}{j}"; }',
     "maximum-width": 'func render(value:i32)->[u8] { return f"{value:4294967295}"; }',
     "maximum-precision": 'func render(value:f64)->[u8] { return f"{value:.4294967295f}"; }',
-    "reference-alias-value": 'func render()->[u8] { var bytes:[u8] = [65]; let view = ref bytes; return f"{view}"; }',
+    "reference-alias-value": 'func render()->[u8] { var bytes:[u8] = [65]; let view = bytes; return f"{view}"; }',
     "explicit-conversion": 'struct Item { value:i32; }; func describe(value:Item)->[u8] { return "item"; }; func render(value:Item)->[u8] { return f"{describe(value)}"; }',
+    "to-string-record": 'struct Item { value:i32; }; func render(value:Item)->[u8] { return to_string(value); }',
+    "to-string-bool-array": 'func render(value:[bool])->[u8] { return to_string(value); }',
+    "record-field": 'struct Item { value:i32; }; func render(value:Item)->[u8] { return f"{value}"; }',
+    "array-field": 'func render(value:[i32])->[u8] { return f"{value}"; }',
 }
 NEGATIVE = {
     "to-string-reference": ('func render()->[u8] { var bytes:[u8]=[65]; return to_string((ref bytes)); }', "Formatting requires a value, not a reference acquisition."),
     "to-string-const-acquisition": (
         'func inspect()->[u8] { let bytes:[u8]=[65]; return to_string((const ref bytes)); }',
         "Formatting requires a value, not a reference acquisition."),
-    "to-string-record": ('struct Item { value:i32; }; func render(value:Item)->[u8] { return to_string(value); }', "Formatting requires bytes, bool, or a numeric value."),
-    "to-string-bool-array": ('func render(value:[bool])->[u8] { return to_string(value); }', "Formatting requires bytes, bool, or a numeric value."),
     "grouped-reference-acquisition": ('func render()->[u8] { var bytes:[u8] = [65]; return f"{(ref bytes)}"; }', "Interpolation cannot format a reference acquisition expression."),
     "reference-acquisition": ('func render()->[u8] { var bytes:[u8] = [65]; return f"{ref bytes}"; }', "Interpolation cannot format a reference acquisition expression."),
     "const-reference-acquisition": ('func render()->[u8] { let bytes:[u8] = [65]; return f"{const ref bytes}"; }', "Interpolation cannot format a reference acquisition expression."),
-    "record-field": ('struct Item { value:i32; }; func render(value:Item)->[u8] { return f"{value}"; }', "Interpolation requires bytes, bool, an integer, or a floating-point value."),
-    "array-field": ('func render(value:[i32])->[u8] { return f"{value}"; }', "Interpolation requires bytes, bool, an integer, or a floating-point value."),
     "width-overflow": ('i32', '4294967296', "Format width exceeds u32."),
     "precision-overflow": ('f64', '.4294967296f', "Format precision exceeds u32."),
     "zero-without-width": ('i32', '0', "Zero padding requires a width and no explicit alignment."),
@@ -48,7 +48,7 @@ NEGATIVE = {
 }
 
 
-# Chapter 28 supplies real float conversion; these formerly temporary
+# Chapter 29 supplies real float conversion; these formerly temporary
 # capability refusals now require successful typed admission.
 POSITIVE["to-string-float"] = 'func render(value:f64)->[u8] { return to_string(value); }'
 POSITIVE["integer-widths"] = (
@@ -69,6 +69,10 @@ ARITY = {
 
 def main():
     compiler = sys.argv[1:]
+    if compiler[:1] == ["--chapter=23"]:
+        compiler = compiler[1:]
+        for name in ("float-options", "maximum-precision", "all-widths", "to-string-float"):
+            NEGATIVE[name] = (POSITIVE.pop(name), "Floating-point formatting is not implemented.")
     if not compiler:
         raise SystemExit("usage: semantics.py COMPILER [ARG ...]")
     failures = []

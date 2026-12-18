@@ -26,11 +26,16 @@ def verify(document):
         assert all(type(value) is int for value in components), 'component IDs must be integers'
     types = {record['id']: record for record in records}
     assert len(types) == len(records), 'duplicate type ID'
-    # Class destruction owners distinguish handles from other nominal values.
+    # Permanent classes have source methods but no destruction function.
     # Library promotion must not require a whitelist of record/enum names.
     class_ids = {function['ownerClass'] for function in document['functions']
                  if function.get('kind') == 'Destruction'}
     assert None not in class_ids
+    for function in document['functions']:
+        owner = function.get('ownerClass')
+        if owner is not None:
+            assert type(owner) is int
+            class_ids.add(owner)
     keys = set()
     for record in records:
         kind = record['kind']

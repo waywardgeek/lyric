@@ -12,7 +12,7 @@ Clang gives us wonderful controls for expressing what we want. Its checked-arith
 
 But choosing C also forces uncomfortable decisions. Why should shifting an integer by its width or more be undefined behavior? I would rather have an obvious, defined answer than leave a hole in the language. C does not give us that answer, and making one portable can require extra work around the shift. We want fast shifts. Lyric therefore rejects invalid counts in safe mode, but does not repair or normalize them in unsafe mode. There, an invalid count inherits unchecked C behavior. It is not a clever way to obtain zero or a masked count.
 
-The same discipline applies to other checks. Safe mode checks ordinary integer overflow, conversion ranges, division by zero, and shift counts; when arrays arrive, it checks their bounds too. Unsafe mode removes those checks. It does not remove the type system, ownership rules, or static lifetime analysis. It does not remove explicit assertions or the allocation-size and allocation-failure checks needed to manage storage. “Unsafe” is a specific contract, not an instruction to throw away everything we know about the program.
+The same discipline applies to other checks. Safe mode checks ordinary integer overflow, conversion ranges, division by zero, and shift counts; when arrays arrive, it checks their bounds too. Unsafe mode removes those checks. It does not remove the type system, ownership rules, or static lifetime analysis. It suppresses assertion failure, not evaluation of the condition or its side effects. The allocation-size and allocation-failure checks needed to manage storage remain mandatory. “Unsafe” is a specific contract, not an instruction to throw away everything we know about the program.
 
 Here is the future I want: an LLM examines every place in a Lyric codebase where one of those removable checks could fail, follows the relevant control flow and inputs, and establishes why it cannot. Not just for the benchmark input. For the program's supported inputs and operating conditions. If a sufficiently capable system can establish that for the whole program, we should be able to ship unsafe mode to production without giving up safety. The justification has to hold; a model's confidence alone is not enough. We do not have that capability established today.
 
@@ -22,9 +22,7 @@ AI changes everything.
 
 ## TL;DR
 
-Retain Chapter 5 assertions in every mode: `assert(bool) -> unit` evaluates once and fails with located `LYR010` and the active trace on false. Optimization and `--unsafe` must not remove assertions.
-
-**Later contract revision:** Chapter 27 changes unsafe assertions to return unit without evaluating their conditions, while retaining static checking. Safe assertions remain active independently of C `NDEBUG`. The statement above describes this chapter's original construction milestone, not the final unsafe contract.
+Retain Chapter 5's assertion contract: in safe mode, `assert(bool) -> unit` evaluates its condition once and fails with located `LYR010` and the active trace on false. Optimization and C `NDEBUG` must not remove safe assertions. In unsafe mode, evaluate the condition once and return unit regardless of its Boolean value. Keep the ordinary argument traversal, lifetime effects and cleanup in both modes. Guard only the failure in `ly_assert`: skipping the call subtree would also skip mutations that invalidate earlier borrows.
 
 
 Extend the existing checker and C emitter together. Add integer division, remainder, computed negation, explicit wrapping, bitwise operations, shifts, and integer casts; boolean comparisons and short-circuit operators; compound assignment; value-producing conditionals; and while loops with break and continue. Preserve left-to-right effects, checked integer widths, definite assignment, and located failures.
@@ -41,9 +39,9 @@ For example, `if ready { return 1 } else { 2 }` can supply an integer value from
 
 Keep the existing division of responsibility. Common declares persistent semantic facts and relationships. Semantics checks syntax and owns the authoritative result. Emission consumes those facts without repeating name resolution. The driver still validates the whole input before publishing buffered C. No new compiler pipeline or runtime interpreter is needed.
 
-Extend the expression fact with a boolean indicating whether a checked block or conditional can continue. Its type records the continuing value, including unit; a unit value is not a substitute for noncontinuation. Keep the fact's existing analysis ownership, syntax backlink, optional symbol relationship, and exact integer constant. Declare the additional field and constructor parameter in Common, and initialize it through the matching implementation. Existing constructors can default continuation to true. Destruction and failed-constructor unwind remain unchanged.
+Record checked continuation directly on the block or conditional syntax node as a temporary semantic extension. Its counted `SemanticFact` holds the permanent type, value category and optional sign/magnitude integer constant; it does not own symbols or belong to a fact registry. The type records the continuing value, including unit. Unit is not a substitute for noncontinuation. Initialize the continuation flag in syntax construction and overwrite it during each check. Identifier bindings continue to connect occurrences and ordinary symbols through the maintained two-parent relationship.
 
-Stacks, type-hint maps, branch snapshots, loop records, and generated temporary names remain local algorithmic work. Do not turn them into a second persistent symbol table. Reach the enclosing function through the existing lexical scope and function backlinks.
+Extend the actual model rather than creating a second symbol table or flow graph. Syntax-local phase and hint fields support iterative expression traversal; real prepared scopes own symbols through HashIndex; plain per-symbol assignment frames preserve branch state. Reach the enclosing function through lexical scopes and function backlinks. Use syntax parent links to identify enclosing loops. Do not store ordinary syntax, scope or symbol handles in local arrays or maps merely because the algorithm is temporary. Value-only flags, frames, diagnostic order numbers and generated text need no fabricated ownership graph.
 
 ## Extend integer meaning before C syntax
 
@@ -53,15 +51,15 @@ Use that rule for division, remainder, wrapping arithmetic, and `&`, `|`, `^` as
 
 Shifts are different: the left operand alone determines the result width. The count must be an integer, but even a u64 count does not widen an i8 left operand. Comparisons are different again: any supported signed/unsigned integer pair can be compared mathematically without a common arithmetic type. Their result is bool, which must not become numeric context for their operands.
 
-Continue exact constant evaluation with arbitrary-precision integers. Constants must obey the same operation widths and failure rules as runtime values. Do not fold a variable's remembered initializer or an effectful conditional into an apparent effect-free constant. The emitter's shortcut for a constant fact depends on that guarantee.
+Continue exact constant evaluation with the existing bounded sign/magnitude representation. Check mathematical overflow before host operations; use defined u64 low-bit arithmetic and a selected-width mask for wrapping and bitwise folding. Reconstruct signed results without an oversized unsigned-to-signed cast, and never shift by 64 while constructing a mask. Constants must obey the same operation widths and failure rules as runtime values. Do not fold a variable's remembered initializer or an effectful conditional into an apparent effect-free constant. The emitter's shortcut for a constant fact depends on that guarantee.
 
 ### Safe defaults and the unchecked mode
 
-Add `--unsafe` to `--emit-c`, `--check`, and `--check-library`, before the filename. Reject unknown or duplicate options. Default checking and emission remain safe. Store this policy once on the analysis created for a compilation; emission reads it there rather than accepting a potentially different choice. Later class layout options remain independent.
+Add `--unsafe` to `--emit-c`, `--check`, and `--check-library`, before the filename. Reject unknown or duplicate options. Default checking and emission remain safe. Store this policy once on Compilation at construction; checking and emission reach it through their existing parent relationships rather than accepting potentially different choices. Later class layout options remain independent.
 
-Unsafe mode removes ordinary arithmetic overflow, integer-conversion range, shift-count, and zero-divisor checks. When arrays arrive in Chapter 7, it also removes index bounds checks. Type, initialization, ownership, and static lifetime rules remain. Every operation accepted without a diagnostic in safe mode must retain its result. Only exceptional inputs that safe mode rejects may inherit unchecked C behavior. Emit a conspicuous unsafe comment in the generated translation unit and disclose the mode in benchmarks.
+Unsafe mode removes ordinary arithmetic overflow, integer-conversion range, shift-count, and zero-divisor checks. When arrays arrive in Chapter 7, it also removes index bounds checks. Type, initialization, ownership, and static lifetime rules remain. For these arithmetic operations, inputs accepted without a diagnostic in safe mode retain their results. Only exceptional inputs that safe mode rejects may inherit unchecked C behavior. An assertion condition runs under the same arithmetic policy as any other expression. Emit a conspicuous unsafe comment in the generated translation unit and disclose the mode in benchmarks.
 
-Keep valid constant folding. In unsafe mode, leave an overflowing ordinary operation, out-of-range ordinary cast, invalid shift count, or zero division unfolded instead of assigning it a guaranteed result. In particular, do not invoke the host arbitrary-precision divide operation on zero while checking. Explicit wrapping operations still fold modulo the selected width. Literal representability and type compatibility are not disabled.
+Keep valid constant folding. In unsafe mode, leave an overflowing ordinary operation, out-of-range ordinary cast, invalid shift count, or zero division unfolded instead of assigning it a guaranteed result. In particular, do not perform division by zero in the compiler while checking. Explicit wrapping operations still fold modulo the selected width. Literal representability and type compatibility are not disabled.
 
 Use direct C `+`, `-`, `*`, `/`, unary minus, and ordinary casts for unchecked operations, converting operands to the selected Lyric operation type as needed. Preserve the existing left-to-right snapshots. For `%`, retain the signed-minimum/-1 zero case before C remainder. Left shift retains unsigned bit lowering and width reconstruction; it is valid for negative signed operands and may discard high bits. On the supported arithmetic-right-shift C target, valid `>>` can use the native operator. Do not normalize invalid unsafe shift counts. Mixed comparisons and explicit wrapping operators retain their established semantics in both modes.
 
@@ -124,7 +122,7 @@ For same-signedness integer comparisons, widen both operands to int64_t or uint6
 
 Bool supports `==` and `!=`, evaluating both operands once, left-to-right. Ordered bool comparisons and mixed bool/integer comparisons reject. Prefix `!` requires bool. These operations neither introduce boolean arithmetic nor implicit conversions.
 
-The existing ready/not-ready expression stack is insufficient for `&&` and `||`, because emission must act between children. Use explicit stages:
+Chapter 5's iterative syntax navigation and value-only result stack must now distinguish actions between children, not merely entry and completion. Keep the traversal bounded by the expression root and preserve generated results in source order; do not reintroduce a work stack of ordinary syntax handles. Use explicit stages:
 
 1. Schedule the left operand.
 2. Declare a bool result temporary outside the conditional and initialize it from the left value. Open `if (result)` for `&&`, or `if (!result)` for `||`. Schedule the right operand inside that region.
@@ -148,7 +146,7 @@ Only local names are supported destinations here. Later array slots, fields, and
 
 ## Branch values and flow joins
 
-Extend the existing block checker rather than create a second expression-only scope system. A block still constructs a lexical scope, checks statements in order, and removes its locals from temporary flow sets when leaving scope. The semantic symbols and facts remain owned by the existing analysis graph.
+Extend the existing block checker rather than create a second expression-only scope system. A block prepares and reuses its real lexical scope, checks statements in order, and keeps its locals in that scope's owning HashIndex. Symbols carry definite/possible assignment flags and plain-value snapshot stacks; sibling arms restore and merge those values rather than copying sets. Counted facts live directly on syntax and refer only to permanent types.
 
 In value mode, a final expression supplies the block result. A trailing newline preserves it; a discard-result marker from a semicolon leaves unit. An empty continuing block also yields unit. Record both the result type and whether the block continues. Return, break, and continue retain their existing control transfer behavior and do not fabricate a value.
 
@@ -162,13 +160,13 @@ This increment explicitly rejects a value-position conditional with no continuin
 
 A conditional can be the typed neighbor of an unsuffixed arithmetic literal. For example, if both continuing arms yield u8, adding unsuffixed 1 must use u8 even when the surrounding destination is wider. Our initial implementation missed this hint: three programs incorrectly completed instead of reporting u8 overflow.
 
-Extend the nonmutating hint pass to inspect branch tails. It must understand typed literals, names, calls, casts, and nested conditional results. Within a branch, track provisional local types in source order: inspect an initializer before registering its name; use an explicit annotation where present; default an otherwise uncontextualized numeric initializer as usual. Clone temporary local-hint environments for sibling branches so one branch's names cannot leak into another. An unknown local hint must not fall through to an unrelated outer name.
+Extend type discovery to inspect branch tails, including typed literals, names, calls, casts, and nested conditional results. Prepare each block's immediate simple-name declarations once in its real scope before assignment snapshots begin. A maintained scope-to-block link reuses that scope for discovery and checking. Allocation is not visibility: position-aware lookup exposes a local only after its complete declaration, including initializer, and stops at a visible local even when its type is unknown. Sibling scopes remain distinct; no preview dictionary or copied environment is needed. Fill provisional types in source order, using annotations when present. After normal hint discovery, default otherwise uncontextualized integer initializers and branch tails to i32. This includes arithmetic initializers, not just literal nodes. Later use must not context an already-inferred local backward. Leave duplicate declarations unattached during preparation so ordinary checking reports the conflict at its original source-order point.
 
 Keep an operand's own intrinsic hint ahead of a neighboring hint or receiving destination. The latter provide context only where a type is still unknown. Thus an annotated `u16` binding cannot turn `(if b { 255u8 } else { 0u8 }) + 1` into u16 addition; the u8 operation must overflow first. Conversely, a typed u16 conditional plus `1u8` must select u16 rather than demand that the conditional narrow to u8. Directly assigning a conditional to annotated storage still allows the adopted safe branch conversions. Preserve this distinction through groups, shifts, and computed unary operations.
 
 Preview continuation is separate from preview type. An unknown/contextual type is not unit, and a noncontinuing arm supplies no value. Inspect statement-level conditionals as well as direct return, break, and continue: `if c { return } else { return };` ends its branch even though a semicolon discards its value. The same applies to both-branch break and continue inside a loop. Missing these transfers can invent a unit arm and incorrectly default a neighboring literal to i32. Preview must agree with supported control-flow semantics without creating facts or replaying effects.
 
-This preview creates no actual symbols, facts, assignments, or side effects. The real checker remains responsible for name validity, initialization, and safe conversion. Continue visiting a cast's operand subtree even though the cast itself supplies a result hint, or nested arithmetic can lack its own hint entries. Preserve iterative traversal for long arithmetic chains; bounded nested branch structure does not justify recursively walking every binary node.
+Discovery may prepare actual declaration identities and type hints, but creates no identifier-use bindings, checked facts, assignment effects, or diagnostics. The real checker remains responsible for name validity, initialization, and safe conversion. It reuses each prepared declaration symbol rather than constructing another. Preparing immediate locals before checking also keeps branch snapshot membership stable; future invisible locals participate with false assignment flags. Continue visiting a cast's operand subtree even though the cast itself supplies a result hint, or nested arithmetic can lack its own hint entries. Preserve iterative traversal for long arithmetic chains; bounded nested branch structure does not justify recursively walking every binary node.
 
 ### Emit the selected value, not both candidates
 
@@ -178,61 +176,57 @@ Else-if conditions must remain inside the preceding else. Calls surrounding the 
 
 ## Loops and initialization across iterations
 
-A while condition is checked as bool and runs before every iteration. Maintain a stack of temporary loop records so break and continue target the innermost loop. Each record needs its entry scope, possible assignments reaching a back edge, possible assignments reaching an exit, definite-assignment snapshots for break exits, and relevant writes to outer immutable storage. Register the loop before checking its condition: the condition is repeated too, and can contain assignments or transfers inside value-producing branches.
+A `while` test must produce `bool`. It runs at least once, but the body may never run. Only normal body fallthrough returns to the test. A `return` leaves the function. These facts let us check the body once without manufacturing a second copy of its symbols or guessing how many times it runs.
 
-Check the body once, with its own scope; do not construct duplicate symbols and facts to simulate iterations. Body fallthrough and continue contribute possible assignments to the back edge. Break contributes to the exit. Return contributes to neither. Existing branch joins exclude paths that transferred.
+For example, suppose the test assigns `x` before producing a boolean. Even a failed first test assigns `x`. If instead the body assigns `x`, we cannot count on that assignment after the loop. We must still remember that it *may* have happened: a later initialization of an immutable `x` could be a second write.
 
-For each immutable write, record it for every enclosing loop whose entry scope can already see that storage. A declaration inside a loop body denotes fresh storage on each iteration, so it is not an outer write for that loop. However, storage local to an outer loop can still be outer storage for an inner loop.
+Implement `loop_step` in `Semantics` using a stack of plain `LoopFrame` values on each local symbol. Walk the prepared scopes from the enclosing block up to, but not including, global scope. Source-position lookup still hides later declarations. Parameters are already initialized. When constructors arrive, include fields under initialization in this walk without making them lexical names.
 
-After checking the body, reject an outer immutable write if its binding can also be possibly initialized on a back edge reaching another iteration. An assignment followed by an unconditional break or return can be valid; an assignment followed by continue cannot silently become repeatable initialization. Keep ordinary same-iteration possible-assignment checking too.
+1. `Begin` saves incoming definite and possible assignment flags before checking the test. Record the first immutable write in every active frame on the written symbol. Save its source position and checking order so the first diagnostic does not depend on hash table order.
+2. `Condition` saves both flags on paths continuing after the test. Check the body in its own scope. A local declared there gets fresh storage on every visit, so it has no frame for this loop. It does get one for a nested loop that can write it again.
+3. Use `Repeat` only if control can reach the next test. Branch joins already exclude returning paths, so the live flags describe the single back edge. Reject a recorded immutable initialization if the binding can be assigned on that edge and thus written again. Keep ordinary same-iteration write checks too. Validate **all** frames before popping any: a diagnostic must leave rollback possible.
+4. On `Repeat`, restore the condition's definite flag and combine its possible flag with the live possible flag using OR. On `Finish`, no path repeats, so restore just the condition flags. Pop each frame. On error, use `Abort` instead to restore both incoming flags and pop.
 
-Snapshot the continuing assignment state after the first condition evaluation, which is mandatory. After checking the body, intersect that condition-false path's definite assignments with every break-exit snapshot. A break inside the condition can bypass assignments in its other arm. Add back-edge and break-exit possible assignments, filtered to bindings visible before the loop. Checking only body writes would miss repeated immutable initialization in the condition; joining only the condition's continuing arm would accept an uninitialized read after a condition break. This increment conservatively keeps a zero-iteration path even for literal true. Consequently, a function whose only return is in a while loop may still need a later return. That is a documented checker limitation, not altered runtime behavior.
+The checker conservatively allows a false test even for literal `true`. A return in the body alone therefore does not establish that a function returns. Conversely, if evaluating the test itself always returns from the function, there is no normal exit to propagate.
 
-For example, suppose `x` is uninitialized before a loop whose condition is `if stop { break } else { x = 1; false }`. The continuing condition arm leaves the definite set containing `x`; the break arm leaves a snapshot without `x`. Intersecting those exits removes `x`, so a read after the loop must be rejected. The fact that the other arm assigns it cannot initialize storage on the break path.
-
-Lower while to an explicit C loop containing the condition's temporary statements followed by a false-condition break and the body. Native continue now repeats those condition computations, rather than jumping to a stale cached bool. Native break exits the nearest loop. Return continues to unlink the current Lyric activation frame normally.
+Emit a C loop with the test's temporary computations inside it. A false result can use a C `break`; this is how the backend implements the test, not a Lyric statement. Fallthrough recomputes the test. Return unlinks the activation frame as usual.
 
 ## Diagnostics are part of the increment
 
-Preserve existing errors and add the published located diagnostics for bad comparison operands, repeatable immutable initialization, transfer outside a loop, zero division, invalid shift counts, out-of-range conversion, missing else, and incompatible branch values. The [grader contract](../graders/ch06/README.md) gives exact codes, messages, and comparison rules.
+Preserve existing errors and add the published located diagnostics for bad comparison operands, repeatable immutable initialization, zero division, invalid shift counts, out-of-range conversion, missing else, and incompatible branch values. The [grader contract](../graders/ch06/README.md) gives exact codes, messages, and comparison rules.
 
 Dynamic zero division, invalid shifts, and conversions use LYR003, LYR004, and LYR005 respectively, with the existing active call trace and exit 1. Fatal failures promise no cleanup. Overflow remains LYR001, output failure LYR002. A signal, crash, unrelated exception, or arbitrary nonzero exit is not an accepted rejection.
 
-Structural if nodes do not carry a keyword anchor; their located diagnostics use the condition's first anchored token. Bare break and continue retain the existing containing-function location when used outside loops. Do not invent new syntax spans merely to match a guessed fixture column.
+Structural if nodes do not carry a keyword anchor; their located diagnostics use the condition's first anchored token. The reserved words `break` and `continue` fail in the parser with LYC201 at the keyword, even inside a loop. Do not invent new syntax spans merely to match a guessed fixture column.
 
 ## Exercises and completion
 
 Starting from your Chapter 5 solution, implement the shared continuation fact, integer and boolean rules, staged short-circuit checking/emission, compound assignment, branch values and hints, loop-flow records, checked builtins, and runtime diagnostics described here. Preserve all earlier inspection modes and real component boundaries. Keep comments beside non-obvious signed reconstruction, branch joins, and lifetime rules. Review ownership and cleanup separately from output tests.
 
-Use your own Chapter 5 implementation and the public chapters, contracts, graders, and fixtures. Do not consult the Chapter 6 reference implementation or private author notes and repair history. The graders are readable evidence, not editable solution inputs.
+Use your own Chapter 5 implementation and the public chapters, contracts, graders, and fixtures. You may consult the supplied C# reference for requirements and useful algorithms, adapting its mechanisms to Lyric ownership and module rules rather than mechanically translating it. Private author notes and repair history are not construction inputs. The graders are readable evidence, not editable solution inputs.
 
-Prerequisites: Python 3, Make, .NET 10/C# 14, the existing Node/Peggy setup, and a C compiler with exact-width types, `__has_builtin`, and all three checked-arithmetic builtins. Apple Clang 21 is verified. `CC` selects the compiler and optional flags; no command below installs tools or downloads packages. Work from the repository root.
+Implement this increment in Lyric, retaining Common declarations and the existing functional-module responsibilities. Run from the repository root with Python 3, the existing offline Node/Peggy setup, and a C compiler with exact-width types, `__has_builtin`, and all three checked-arithmetic builtins. Apple Clang 21 was verified in the historical C# execution; that is not a cross-platform guarantee. `CC` selects the compiler and optional flags. No command below installs tools or downloads packages.
 
-Required cumulative commands:
-
-```sh
-make test
-DOTNET=dotnet node tools/peg/test.mjs graders/ch03/cases.json
-```
-
-If the SDK is not on PATH, preserve the explicit choice:
+Supply an absolute candidate executable path and repeat this block for candidate builds at `-O0` and `-O2`:
 
 ```sh
-make test DOTNET=/absolute/path/to/dotnet
-DOTNET=/absolute/path/to/dotnet node tools/peg/test.mjs graders/ch03/cases.json
+CANDIDATE=/absolute/path/to/candidate-executable
+python3 edition-2/graders/ch01/check_comparisons.py || exit 1
+for grader in ch01/grade.py ch02/tokens.py ch02/unicode.py \
+              ch03/recognition.py ch03/trees.py ch03/boundaries.py; do
+  python3 "edition-2/graders/$grader" -- "$CANDIDATE" || exit 1
+done
+python3 edition-2/graders/ch04/check.py --chapter=6 "$CANDIDATE" || exit 1
+python3 edition-2/graders/ch05/run.py "$CANDIDATE" || exit 1
+python3 edition-2/graders/ch06/run.py "$CANDIDATE" || exit 1
+python3 edition-2/graders/ch06/unsafe.py --chapter=6 "$CANDIDATE" || exit 1
 ```
 
-The current Make target builds Debug and Release and runs every retained suite through Chapter 6, including comparison self-checks. The separate PEG comparison is required and must use your compiler. Supply an independently built implementation directly when diagnosing a suite:
-
-```sh
-python3 graders/ch04/check.py --chapter=6 dotnet compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch05/run.py dotnet compiler/bin/Debug/net10.0/Lyric.dll
-python3 graders/ch06/run.py dotnet compiler/bin/Debug/net10.0/Lyric.dll
-```
+The six earlier compiler runners use `--`; the semantic, emission, control-flow and unsafe runners accept the compiler command directly, without that separator. Emission runners independently compile generated programs at both `-O0` and `-O2`. Retain the separate required PEG comparison using [Chapter 3's explicit candidate lexer command](chapter-03.md#exercises); never substitute the reference compiler. These migrated commands are not a reported Chapter 6 candidate pass.
 
 The Chapter 4 value-if rejection is explicitly milestone-only for Chapters 4–5. `--chapter=6` requires that same source to succeed; the other semantic checks are unchanged. The selector defaults to Chapter 4, so do not omit it when grading this increment. This approved feature transition is not permission to remove other regressions.
 
-Run the additional retained mode checks with `python3 graders/ch06/unsafe.py --chapter=6 DOTNET ASSEMBLY`, substituting the same compiler executable and assembly as above. Run this for both Debug and Release. The grader checks valid unchecked execution and emission-only exceptional cases; it never treats an arbitrary undefined-behavior outcome as an expected result. Later chapters use `--chapter=7` for bounds/borrow checks and `--chapter=8` for both layouts.
+The retained mode checks are included above for both candidate build configurations. The grader checks valid unchecked execution and emission-only exceptional cases; it never treats an arbitrary undefined-behavior outcome as an expected result. Later chapters use `--chapter=7` for bounds/borrow checks and `--chapter=8` for both layouts.
 
 All 250 named Chapter 6 cases are retained. Read their public source and the shared Chapter 5 harness. Successful emission requires exit 0, nonempty C, and empty stderr. Executable cases compile at both `-O0` and `-O2`, then require exact output bytes and status. Rejection and runtime-failure fixtures prescribe exact diagnostics, locations, and traces. Each subprocess has a 20-second bound. C formatting and generated identifier spelling are not requirements. Graders and expected results are readable but not student-editable.
 
@@ -240,29 +234,75 @@ Completion requires all current and retained checks in both configurations, the 
 
 ```sh
 CC='clang -fsanitize=undefined -fno-sanitize-recover=undefined' \
-  python3 graders/ch06/run.py dotnet compiler/bin/Release/net10.0/Lyric.dll
+  python3 edition-2/graders/ch06/run.py "$CANDIDATE"
 ```
 
 A sanitizer pass does not replace the required runs or establish untested host portability. You may add diagnostic tests to understand your implementation, but only designated graders carry forward as retained requirements.
 
 ## Take it for a Spin
 
-Run from the repository root:
+Use your Chapter 6 native candidate and the same host C toolchain as the graders. This walkthrough creates and runs only disposable local examples; it needs no credentials or network access. The migrated recipe has not yet been executed against a Chapter 6 candidate, and human acceptance remains pending. Set an absolute candidate path, then run from the repository root:
 
 ```sh
-make spin06
+CANDIDATE=/absolute/path/to/candidate-executable
+WORK=$(mktemp -d) || exit 1
+trap 'rm -rf "$WORK"' EXIT
+cat > "$WORK/example.ly" <<'LYRIC'
+func mark() -> bool { print("called "); return true }
+func sum_to(n: i32) -> i32 {
+    var total = 0
+    var i = 1
+    while i <= n { total += i; i += 1 }
+    return total
+}
+func main() {
+    if sum_to(10) == 55 { println("Sum is 55") }
+    if false && mark() { print("bad") }
+    if true || mark() { print("skipped ") }
+    if true && mark() { println("done") }
+    var i = 0
+    while i < 3 {
+        i += 1
+        if i == 3 { println("reached three") }
+    }
+    let label = if i == 3 { "three" } else { "other" }
+    println(label)
+    var bits: u8 = 255u8
+    bits !+= 2u8
+    let shifted = (bits | 2u8) << 2
+    let low: u8 = (-1i16) !as u8
+    if shifted == 12u8 && low == 255u8 { println("Bits checked") }
+}
+LYRIC
+"$CANDIDATE" --emit-c "$WORK/example.ly" > "$WORK/example.c" || exit 1
+cc -std=c11 -O2 "$WORK/example.c" -o "$WORK/example" || exit 1
+"$WORK/example" || exit 1
 ```
 
-Or retain your SDK selection:
+Substitute your C compiler for `cc` if needed. Expect exactly:
+
+```text
+Sum is 55
+skipped called done
+reached three
+three
+Bits checked
+```
+
+The two skipped calls must not print anything. The third visit prints once. The next test fails with `i` still three, so only the `"three"` branch supplies the label. Wrapping arithmetic is explicit rather than ordinary signed overflow.
+
+Before leaving the same shell, check the existing immutable-loop rejection:
 
 ```sh
-make spin06 DOTNET=/absolute/path/to/dotnet
+printf '%s\n' 'func main() { let once: i32; while true { once = 1 } }' > "$WORK/rejected.ly"
+"$CANDIDATE" --check "$WORK/rejected.ly"
 ```
 
-This builds Release, emits C, invokes your `CC`, and executes disposable local programs. It requires the same compiler facilities as the exercises. There are no credentials, network requests, or service costs. Temporary Lyric sources, C files, and executables are removed automatically.
+Expect exit 1 and `LYC314` explaining that the loop may assign immutable binding `once` again, at the assignment. A crash or unrelated diagnostic is not this expected rejection. The exit trap removes the temporary sources, C and executable. Automated grader completion and actually trying this walkthrough remain distinct.
 
-You will see a loop sum reported as `Sum is 55`; short-circuit effects produce `skipped called done`; and a loop using continue and break prints `reached three`. A value-producing conditional prints `even` then `odd`. The fixed-width example combines a wrapping compound update, bitwise OR, a shift, and a modular cast, reporting `Bits checked`.
+## Implementation and review record
 
-Finally, an outer immutable binding assigned in a repeatable loop produces the intended LYC314 diagnostic. The walkthrough checks this specific rejection and finishes successfully. It must not accept a crash as the expected failure.
-
-Read the printed examples and try changing them in your own disposable source file. For example, replacing an explicit wrapping addition with ordinary addition should restore overflow checking, not silently retain modular behavior. The human walkthrough and acceptance remain separate from an author's or student's automated run. Completing this chapter does not authorize publication, install a new running system, or begin the next chapter.
+The fresh Edition 2 implementation, reference comparison, observed failures,
+verification receipts, and evidence limits are recorded in
+[the Chapter 6 implementation review](../docs/ch06-implementation-review.md).
+Automated recipe verification is distinct from human walkthrough acceptance.

@@ -28,7 +28,7 @@ deferred until morning. Bill authorized a scoped local Chapter 32 commit and the
 full long regression campaign with diagnosed repairs. That campaign has completed:
 all five core and 75 supplemental stages, both 53-check Ryu numerical suites, and
 the fixed nine-sample performance gate passed. See the
-[closeout evidence](notes/ch32-development.md#full-retained-campaign-completed-2026-12-07).
+[closeout evidence](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch32-development.md#full-retained-campaign-completed-2026-12-07).
 Human Chapter 32 walkthrough acceptance remains pending. The compiler rewrite itself
 is not yet authorized.
 
@@ -106,7 +106,7 @@ operations before C emission. Semantic resolution selects complete interface
 bindings; specialization/IR construction lowers abstract operations to concrete
 calls and storage, and generated bodies participate in effect/lifetime checks.
 The C emitter does not resolve interfaces. See the [IR and interface design
-record](notes/ir-interface-design.md) for decisions, reasons and open details.
+record](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ir-interface-design.md) for decisions, reasons and open details.
 
 Chapter 9's structured execution/ownership IR and IR-only C backend are complete
 and human-accepted, including `spin09`. Keep Chapter 5's early C backend in place:
@@ -119,7 +119,7 @@ specialization and multi-class interfaces. Introduce tuples and nominal structs,
 including their construction, methods, recursive finite layouts, copying, cleanup,
 and nonescaping contained borrows, together with canonical type interning.
 The accepted language decisions are integrated into Section 4 of the specification.
-The bounded development plan is [Chapter 10 construction notes](notes/ch10-development.md).
+The bounded development plan is [Chapter 10 construction notes](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch10-development.md).
 
 Use one semantic owner and a collision-safe canonical type table. Composite keys
 use canonical component identities; nominal keys use declaration identities.
@@ -142,8 +142,8 @@ field ownership are implemented. Callers explicitly detach before destroying
 ordinary endpoints; this intermediate chapter is not fully ordinary-link safe.
 Relation statements, managed owns/refs policy, and relationship-aware teardown
 remain later work. Generated membership is not already an owning relationship.
-See the [development record](notes/ch12-development.md) and
-[current reconstruction status](notes/ch12-student-status.md).
+See the [development record](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch12-development.md) and
+[current reconstruction status](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch12-student-status.md).
 Interface conformance requires behavior, not implicit storage injection or runtime
 wrappers. Preserve every participant and endpoint-role mapping in binding and
 specialization identity. Type interning does not merge specializations that differ
@@ -151,7 +151,7 @@ in declaration, concrete arguments, selected implementation or participant roles
 
 ## Chapter 13 — Maintained relationships and generated teardown
 
-[Chapter 13](chapter-13.md) implements the bounded scalar relationship increment. The reference passes the cumulative Debug/Release target, five independent PEG suites, and `spin13` in both layouts. The single code and text reviews are incorporated. Fresh isolated reconstruction passed the cumulative Debug/Release checks, five PEG suites and walkthrough; public hashes verified and student stopped. Bill has accepted Chapter 13 and the `spin13` walkthrough. See [author verification](notes/ch13-author-verification.md) and [development decisions](notes/ch13-development.md). These results do not establish completed single-threaded memory safety.
+[Chapter 13](chapter-13.md) implements the bounded scalar relationship increment. The reference passes the cumulative Debug/Release target, five independent PEG suites, and `spin13` in both layouts. The single code and text reviews are incorporated. Fresh isolated reconstruction passed the cumulative Debug/Release checks, five PEG suites and walkthrough; public hashes verified and student stopped. Bill has accepted Chapter 13 and the `spin13` walkthrough. See [author verification](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch13-author-verification.md) and [development decisions](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch13-development.md). These results do not establish completed single-threaded memory safety.
 
 Use explicit parent/child participants, managed contributed object links, owns/refs on the implementation, designated add/remove operations with prepare blocks, and partial owns destroy(self) / partial refs destroy(self) fragments. owns accepts ordinary children only; each refs membership to a counted value retains once. Scalar participant values inside the matching maintained relationship borrow; unrelated counted values and owning application boundaries retain ordinary accounting. All code in the relationship interface is privileged to maintain its own managed links, without disabling ordinary lifetime/type checks. Finalization comes first; detach from all parents before cleaning up children; ordinary field cleanup follows, and free is last. Trusted teardown fragments supersede the former safe-iterator prerequisite for generated destruction. The safe-generator modifier is removed; deletion-tolerant application iteration is deferred.
 
@@ -189,7 +189,7 @@ supersedes the older broad sketch in the book index.
    Demonstrate Common, two functional modules and a driver, including private
    contributions and rejected cross-package access. This organization is an explicit
    prerequisite for the self-hosted compiler. See the [Chapter 17 development
-   decisions](notes/ch17-development.md). Completed and committed as `554b6ca`,
+   decisions](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch17-development.md). Completed and committed as `554b6ca`,
    including reviews, assisted reconstruction, and human walkthrough acceptance.
 5. **Chapter 18: Globals, Default Values, and Program Lifetime.** Typed globals
    without initializer expressions; all-zero defaults, named-enum default admission,
@@ -197,7 +197,7 @@ supersedes the older broad sketch in the book index.
    distinction between array capacity and initialized elements. Demonstrate global
    ownership and cross-call lifetime safety, explicit application initialization and
    root destruction, and backing-storage startup/shutdown without implicit object
-   finalization. See the [Chapter 18 development notes](notes/ch18-development.md).
+   finalization. See the [Chapter 18 development notes](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch18-development.md).
    This is a separate increment, not a Chapter 17 prerequisite; implementation is
    pending.
 6. **Standard-library foundations and errors.** Establish `Result<T>`, `Status`,
@@ -261,7 +261,7 @@ supersedes the older broad sketch in the book index.
     lifecycle motivation. Demonstrate AoS/SoA behavior and measure memory/runtime
     effects; replace unsafe manual Start/Stop ordering with an earned safety
     contract. Not a self-hosting prerequisite; accept static-field overhead until
-    then. See the [dynamic-extension development notes](notes/dynamic-class-extensions-development.md).
+    then. See the [dynamic-extension development notes](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/dynamic-class-extensions-development.md).
 
 This is a construction plan, not an implemented-feature list. In particular,
 audit numeric-library coverage beyond the floating-point chapter, byte parsing,
@@ -275,9 +275,9 @@ compacting allocator are not automatic prerequisites.
 
 ## Chapter 14 — Bounded patch chapter and safety closure
 
-The [Chapter 14 draft](chapter-14.md) starts from the accepted Chapter 13 endpoint and the [starting plan](notes/ch14-starting-plan.md). Ordinary containers own their counted elements; scalar participant borrowing does not propagate into containers. Production AoS uses C pointers with NULL; production SoA uses u32 indices with null zero, slot zero unused, and indices 1 through 2^32 - 1. Nonnullable value fields must be initialized before the constructor returns; cleanup-safe empty bits do not satisfy that rule. Mandatory relationship construction remains unsupported and is deferred beyond this book.
+The [Chapter 14 draft](chapter-14.md) starts from the accepted Chapter 13 endpoint and the [starting plan](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch14-starting-plan.md). Ordinary containers own their counted elements; scalar participant borrowing does not propagate into containers. Production AoS uses C pointers with NULL; production SoA uses u32 indices with null zero, slot zero unused, and indices 1 through 2^32 - 1. Nonnullable value fields must be initialized before the constructor returns; cleanup-safe empty bits do not satisfy that rule. Mandatory relationship construction remains unsupported and is deferred beyond this book.
 
-Close or explicitly reject remaining unsafe paths, and verify lifetime effects across calls, ownership boundaries, cleanup and cascades before claiming conditional single-threaded memory safety. The claim assumes a correct compiler/runtime and correct trusted relationship implementations, excludes unsafe/foreign contract violations, and promises neither leak freedom nor concurrency safety. The accepted gap in raw borrowed-address debug detection is not a substitute for ordinary safe-language protection. The author audit, post-migration cumulative Debug/Release checks, and scripted walkthrough have passed. Both independent reviews and fresh isolated reconstruction are complete. Bill has approved the prose and `spin14`; commit permission remains separate. See the [reconstruction receipt](notes/ch14-student-acceptance.md).
+Close or explicitly reject remaining unsafe paths, and verify lifetime effects across calls, ownership boundaries, cleanup and cascades before claiming conditional single-threaded memory safety. The claim assumes a correct compiler/runtime and correct trusted relationship implementations, excludes unsafe/foreign contract violations, and promises neither leak freedom nor concurrency safety. The accepted gap in raw borrowed-address debug detection is not a substitute for ordinary safe-language protection. The author audit, post-migration cumulative Debug/Release checks, and scripted walkthrough have passed. Both independent reviews and fresh isolated reconstruction are complete. Bill has approved the prose and `spin14`; commit permission remains separate. See the [reconstruction receipt](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch14-student-acceptance.md).
 
 ## Completed traversal foundation and upcoming I/O/formatting
 
@@ -422,11 +422,3 @@ protected-write and definite-initialization rejection for unsupported constructi
 Bill's motivation includes speed: a genuine mandatory-parent guarantee can avoid
 null checks when accessing that parent. This is a design opportunity, not a
 measured performance result; the lifetime guarantee must justify removing checks.
-
-## Late relationship spelling correction
-
-Chapter 34 renames the supported bodyless participant-binding declaration to
-`relation` and retires the original endpoint-style relation proposal. Semantics
-are unchanged. This is Edition 1 maintenance for self-hosting preparation;
-Edition 2 will absorb the spelling at first use. No reconstruction or full
-regression campaign is implied; human crossover acceptance remains pending.

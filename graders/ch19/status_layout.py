@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Retained production-SoA Status size check against actual emitted C.
 
-Usage: status_layout.py DOTNET Lyric.dll. Requires cc. The probe locates the
+Usage: status_layout.py COMPILER [Lyric.dll]. Requires cc. The probe locates the
 ordinary ok function via emitted source-frame metadata, then adds a C11
 static assertion about its actual return type. It does not replace any body.
 """
@@ -20,13 +20,13 @@ def checked(command):
 
 
 def main():
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: status_layout.py DOTNET Lyric.dll")
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("usage: status_layout.py COMPILER [Lyric.dll]")
     compiler = [str(Path(arg).resolve()) for arg in sys.argv[1:]]
     with tempfile.TemporaryDirectory(prefix="lyric-status-layout-") as directory:
         root = Path(directory)
         source = root / "main.ly"
-        source.write_text("func main() { let status = Status.ok(); assert((const ref status).is_ok()) }\n")
+        source.write_text("func main() { let status = Status.ok(); assert(status.is_ok()) }\n")
         code = checked(compiler + ["--emit-c", "--soa", str(source)]).decode()
         # The emitter's frame metadata is an existing source identity, not a
         # guessed generated symbol number. Refuse ambiguity or missing metadata.
@@ -34,6 +34,9 @@ def main():
             r'static (ly_struct\d+) ly_s\d+\(void\)\n\{\n'
             r'    /\* Body emitted from validated structured IR\. \*/\n'
             r'    ly_frame ly_activation = \{"\\"ok\\""', code)
+        functions += re.findall(
+            r'static (ly_t\d+) f\d+\(void\) \{\n(?:#if LY_TRACE\n)?'
+            r'    ly_frame frame = \{"\\"ok\\""', code)
         if len(functions) != 1:
             raise AssertionError(("expected one ok definition", functions))
         code += '\n_Static_assert(sizeof(' + functions[0] + ') == 4, "Status must be four bytes in production SoA");\n'

@@ -1,9 +1,16 @@
-# Chapter 17 graders — in development
+# Chapter 18 graders — modules and packages
 
-Implementation language: C#. Grading logic: Python, not C# or Lyric. The temporary
-C# observation adapter calls real compiler operations and reports raw observations;
-Python owns expected results. This suite is incomplete and does not certify
-Chapter 17 completion.
+The directory retains its original number. For Edition 2 use the
+[Lyric commands](../../book/chapter-18.md#exercises-and-verification).
+Python owns the comparisons. The five `*_native.py` runners build Lyric
+observers against the candidate. The .NET commands and counts of destroyed
+object inspections below describe the historical C# adapters only.
+
+Observe retirement through surviving endpoints. Repeating cleanup through a
+live owner is valid; destroying an ordinary handle twice is not. The native
+module probe checks 36 endpoint observations and six refusals, and the package
+model probe checks 41 and six. Neither establishes name resolution. The two
+CLI runners take the built executable, not an observer or a .NET host.
 
 ## Retained inventory
 
@@ -113,8 +120,17 @@ source-language package resolution, visibility, aliases, or class contributions.
 
 `python3 graders/ch17/package_check.py --candidate-root /absolute/candidate --dotnet /absolute/dotnet`
 
-The independent Python grader builds fresh candidate sources offline with warnings
-as errors and runs 127 semantic scenarios through real discovery and checking.
+For Edition 2, run `OPT=0 python3 graders/ch17/package_check_native.py .`
+from the candidate root with the configured bootstrap; repeat with `OPT=2`.
+The native observer keeps counted syntax roots alive across compilation teardown
+and checks their declaration, implementation and source backlinks without reading
+destroyed ordinary objects. A rejected concrete signature need not publish an
+implementation. Check reciprocity whenever published and require an implementation
+for successful separate specializations. Both adapters share fixtures and runtime
+comparisons.
+
+The historical C# adapter builds fresh candidate sources offline with warnings
+as errors. The shared Python grader runs 128 semantic scenarios through real discovery and checking.
 Python compares exact diagnostic codes and, where specified, source/package scope
 membership. The observer also reports diagnostic messages and offsets for failure
 investigation. It also emits a program using full qualification, an alias, and a

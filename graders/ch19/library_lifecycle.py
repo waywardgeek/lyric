@@ -80,6 +80,33 @@ internal static class LibraryLifecycleProbe
 '''
 
 
+def fixtures(work):
+    def put(relative, text):
+        path = work / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    put('program/main.ly', 'func main() {}\n')
+    put('good/core.ly', 'package std\nimport "support"\n')
+    put('good/support/extra.ly', 'package std.detail\n')
+    put('bad-parse/a.ly', 'package std\n')
+    put('bad-parse/b.ly', 'not a valid declaration !!!')
+    put('bad-io/core.ly', 'package std\nimport "missing"\n')
+    expected_retry = dict(sources=[
+        dict(path='good/core.ly', module='good'),
+        dict(path='good/support/extra.ly', module='good/support'),
+        dict(path='program/main.ly', module='program')], modules=[
+        dict(path='good', library=True),
+        dict(path='good/support', library=True),
+        dict(path='program', library=False)])
+    cases = [
+        ('bad-parse', dict(path='bad-parse/b.ly', code='LYC201'), None),
+        ('bad-io', None, 'DirectoryNotFoundException'),
+        # One lexical directory cannot simultaneously be user and library source.
+        ('program', None, 'IOException')]
+    return expected_retry, cases
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--candidate-root', type=Path, required=True)
@@ -112,29 +139,7 @@ def main():
         run([args.dotnet, 'build', 'Probe.csproj', '--nologo', '--tl:off', '-v:q'])
         assembly = work / 'bin/Debug/net10.0/Probe.dll'
 
-        def put(relative, text):
-            path = work / relative
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
-
-        put('program/main.ly', 'func main() {}\n')
-        put('good/core.ly', 'package std\nimport "support"\n')
-        put('good/support/extra.ly', 'package std.detail\n')
-        put('bad-parse/a.ly', 'package std\n')
-        put('bad-parse/b.ly', 'not a valid declaration !!!')
-        put('bad-io/core.ly', 'package std\nimport "missing"\n')
-        expected_retry = dict(sources=[
-            dict(path='good/core.ly', module='good'),
-            dict(path='good/support/extra.ly', module='good/support'),
-            dict(path='program/main.ly', module='program')], modules=[
-            dict(path='good', library=True),
-            dict(path='good/support', library=True),
-            dict(path='program', library=False)])
-        cases = [
-            ('bad-parse', dict(path='bad-parse/b.ly', code='LYC201'), None),
-            ('bad-io', None, 'DirectoryNotFoundException'),
-            # One lexical directory cannot simultaneously be user and library source.
-            ('program', None, 'IOException')]
+        expected_retry, cases = fixtures(work)
         for library, diagnostic, error in cases:
             result = run([args.dotnet, str(assembly), str(work),
                           str(work / 'program'), str(work / library), str(work / 'good')])

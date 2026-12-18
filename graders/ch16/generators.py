@@ -268,12 +268,14 @@ NEGATIVE_CASES = [
 # helpers test rejection without executing a potentially invalid lifetime case.
 OBJECT = 'class Node { count:i32; func Node(self) { self.count=0 } }\n'
 for before in (True, False):
-    use = 'borrowed=7'
+    use = 'borrowed=[7]'
     operations = ('yield 1u32; ' + use + '; node.destroy()' if before
                   else use + '; node.destroy(); yield 1u32')
-    source = OBJECT + '''func values() -> gen u32 {
+    # Borrow the field descriptor itself, not an element in separate backing.
+    source = '''class Node { counts:[i32]; func Node(self) { self.counts=[0] } }
+func values() -> gen u32 {
     let node=Node()
-    let borrowed=ref node.count
+    let borrowed=node.counts
     OPERATIONS
 }
 func remove(node:Node) { node.destroy() }
@@ -582,7 +584,7 @@ func main() {
     yield items
     print("X")
 }
-func save_first(saved: ref [i32]) {
+func save_first(var saved:[i32]) {
     for items in once([4]) {
         saved = items
         return
@@ -590,7 +592,7 @@ func save_first(saved: ref [i32]) {
 }
 func main() {
     var saved = [0]
-    save_first(ref saved)
+    save_first(saved)
     if saved[0] == 4 { print("S") }
 }
 ''', b'S'),

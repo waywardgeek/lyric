@@ -1,9 +1,10 @@
-"""Disposable Chapter 15 walkthrough; run from the repository root.
+"""Disposable Chapter 15 walkthrough; run from the Edition 2 root.
 
-Requires an already-built Release compiler, the installed .NET SDK, and CC.
+Requires a native Lyric compiler and CC.
 No network, installation, or persistent application state is used.
 """
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -11,19 +12,19 @@ import sys
 import tempfile
 
 if len(sys.argv) != 2:
-    raise SystemExit('usage: python3 tools/spin15.py DOTNET')
+    raise SystemExit('usage: python3 tools/spin15.py COMPILER')
 
-compiler = [sys.argv[1], 'compiler/bin/Release/net10.0/Lyric.dll']
+compiler = [sys.argv[1]]
 cc = shlex.split(os.environ.get('CC', 'cc'))
-source_text = '''enum Result<T> { Ok(value: T); Error }
+source_text = '''enum TaggedCopy<T> { Ok(value: T); Error }
 func demonstrate() {
-    var original: Result<([u8], bool)> = Ok(("abc", true))
+    var original: TaggedCopy<([u8], bool)> = Ok(("abc", true))
     let saved = original
     original = Error
     match saved {
         Ok((bytes, true)) if false => { println("wrong guard") };
         Ok((bytes, _)) => {
-            var changed = bytes
+            var changed = copy bytes
             changed[0] = 120u8
             println(changed)
             println(bytes)
@@ -95,10 +96,12 @@ with tempfile.TemporaryDirectory(prefix='lyric-spin15-') as directory:
     print(rejected_source, flush=True)
     checked = run(compiler + ['--check', str(invalid)])
     diagnostic = (
-        b'Match must cover every possible value; guarded arms do not establish coverage.'
+        re.escape(f'"{invalid}"'.encode())
+        + rb':[1-9][0-9]*:[1-9][0-9]*: error LYC304: Match must cover every possible value; '
+        + rb'guarded arms do not establish coverage\. \(byte [0-9]+\)\n'
     )
     if (checked.returncode != 1 or checked.stdout
-            or b'LYC304' not in checked.stderr or diagnostic not in checked.stderr):
+            or not re.fullmatch(diagnostic, checked.stderr)):
         raise SystemExit(f'Expected nonexhaustive-match rejection: {checked}')
     print(checked.stderr.decode(), end='', flush=True)
     print('Nonexhaustive match rejected; program was not executed.', flush=True)

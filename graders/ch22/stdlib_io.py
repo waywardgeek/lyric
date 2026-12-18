@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Retained std.io packaging and automatic-link checks.
 
-Usage: python3 graders/ch22/stdlib_io.py DOTNET CANDIDATE_LYRIC_DLL
+Usage: python3 graders/ch22/stdlib_io.py [DOTNET] COMPILER
 Copies only the supplied candidate output tree. No reference source fallback.
 Requires the host C compiler and the candidate's supported POSIX platform.
 """
@@ -29,26 +29,31 @@ def require(condition, message):
 
 
 def main():
-    if len(sys.argv) != 3:
-        raise SystemExit("usage: stdlib_io.py DOTNET CANDIDATE_LYRIC_DLL")
-    dotnet = sys.argv[1]
-    assembly = pathlib.Path(sys.argv[2]).resolve(strict=True)
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit("usage: stdlib_io.py [DOTNET] COMPILER")
+    prefix = sys.argv[1:-1]
+    assembly = pathlib.Path(sys.argv[-1]).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="lyric std io ") as temporary:
         root = pathlib.Path(temporary)
         installed = root / "relocated compiler"
-        shutil.copytree(assembly.parent, installed)
+        if prefix:
+            shutil.copytree(assembly.parent, installed)
+        else:
+            installed.mkdir()
+            shutil.copy2(assembly, installed)
+            shutil.copytree(assembly.parent / "stdlib", installed / "stdlib")
         work = root / "unrelated working directory"
         work.mkdir()
         # This must never replace the compiler-adjacent library.
         (work / "stdlib").mkdir()
         (work / "stdlib" / "broken.ly").write_text("not valid Lyric\n")
-        compiler = [dotnet, str(installed / assembly.name)]
+        compiler = prefix + [str(installed / assembly.name)]
         source = work / "main.ly"
         source.write_text('''func exercise() -> Status {
     let path = "result.bin"
-    let file = std.io.create_file(ref path)?
+    let file = std.io.create_file(path)?
     let bytes = [65u8, 0u8, 255u8]
-    let progress = file.write_all(ref bytes)
+    let progress = file.write_all(bytes)
     assert(progress.written == 3u64)
     progress.status?
     file.close()?
@@ -57,7 +62,7 @@ def main():
 
 func main() {
     let status = exercise()
-    assert((const ref status).is_ok())
+    assert(status.is_ok())
     println("file written")
 }
 ''')

@@ -5,7 +5,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import peggy from 'peggy';
+import { createRequire } from 'node:module';
+
+// CommonJS resolution honors NODE_PATH for the already installed offline package.
+const require = createRequire(import.meta.url);
+const peggy = require('peggy');
 
 // Public graders can be separate from the implementation being reconstructed.
 // Select its grammar and lexer together; an explicit choice never falls back.
@@ -141,9 +145,15 @@ export function compileGrammar(source = fs.readFileSync(grammarPath, 'utf8')) {
     return { parser, ruleCount: rules.size };
 }
 
-export function lexFile(filename, dotnet = process.env.DOTNET || 'dotnet') {
-    const assembly = path.join(root, 'compiler/bin/Release/net10.0/Lyric.dll');
-    const result = spawnSync(dotnet, [assembly, '--inspect-tokens', filename], {
+export function lexFile(filename) {
+    // A command array selects the implementation explicitly, without a shell or
+    // an implicit fallback to the reference compiler.
+    const command = JSON.parse(process.env.LYRIC_LEXER_COMMAND || 'null');
+    if (!Array.isArray(command) || command.length === 0 ||
+        command.some(argument => typeof argument !== 'string') || !command[0]) {
+        throw new Error('Set LYRIC_LEXER_COMMAND to a nonempty JSON command array.');
+    }
+    const result = spawnSync(command[0], [...command.slice(1), '--inspect-tokens', filename], {
         encoding: 'utf8', timeout: 30000, maxBuffer: 32 * 1024 * 1024,
     });
     if (result.error) {

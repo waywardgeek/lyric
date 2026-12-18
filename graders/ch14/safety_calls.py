@@ -14,53 +14,60 @@ OBJECT = "class Node { count:i32; func Node(self) { self.count=0 } }; "
 INVALID = "LYC326: Borrowed storage may have been invalidated."
 CASES = [
     ("direct-destroy-before-use", OBJECT + """
-        func update(value:ref i32, node:Node) { node.destroy(); value=7 }
-        func use() { let node=Node(); update(ref node.count,node) }
+        func update(var value:i32, node:Node) { node.destroy(); value=7 }
+        func use() { let node=Node(); update(node.count,node) }
     """, INVALID),
     ("direct-use-before-destroy", OBJECT + """
-        func update(value:ref i32, node:Node) { value=7; node.destroy() }
-        func use() { let node=Node(); update(ref node.count,node) }
+        func update(var value:i32, node:Node) { value=7; node.destroy() }
+        func use() { let node=Node(); update(node.count,node) }
     """, None),
     ("forwarded-destroy-before-use", OBJECT + """
         func remove(node:Node) { node.destroy() }
-        func update(value:ref i32, node:Node) { remove(node); value=7 }
-        func forward(value:ref i32,node:Node) { update(ref value,node) }
-        func use() { let node=Node(); forward(ref node.count,node) }
+        func update(var value:i32, node:Node) { remove(node); value=7 }
+        func forward(var value:i32,node:Node) { update(value,node) }
+        func use() { let node=Node(); forward(node.count,node) }
     """, INVALID),
     ("forwarded-use-before-destroy", OBJECT + """
         func remove(node:Node) { node.destroy() }
-        func update(value:ref i32, node:Node) { value=7; remove(node) }
-        func forward(value:ref i32,node:Node) { update(ref value,node) }
-        func use() { let node=Node(); forward(ref node.count,node) }
+        func update(var value:i32, node:Node) { value=7; remove(node) }
+        func forward(var value:i32,node:Node) { update(value,node) }
+        func use() { let node=Node(); forward(node.count,node) }
     """, None),
     ("nested-replacement-before-use", """
-        func update(value:ref i32, arrays:ref [[i32]]) {
+        func update(var value:i32, var arrays:[[i32]]) {
             arrays[0]=[2]; value=7
         }
-        func use() { var arrays=[[1]]; update(ref arrays[0][0],ref arrays) }
+        func use() { var arrays=[[1]]; update(arrays[0][0],arrays) }
     """, INVALID),
     ("nested-use-before-replacement", """
-        func update(value:ref i32, arrays:ref [[i32]]) {
+        func update(var value:i32, var arrays:[[i32]]) {
             value=7; arrays[0]=[2]
         }
-        func use() { var arrays=[[1]]; update(ref arrays[0][0],ref arrays) }
+        func use() { var arrays=[[1]]; update(arrays[0][0],arrays) }
     """, None),
 ]
 
 
-# A nested value copy must preserve the lifetime of the address it contains.
-BORROWED = "struct Borrowed { target:ref i32 }; "
+# Edition 2 forbids stored references. Borrow a nested field through two
+# aggregate bindings instead; neither binding copies the owner's storage.
+NESTED = """
+    struct Cell { target:i32 }
+    class Node {
+        data:(Cell,)
+        func Node(self) { self.data=(Cell { target:0 },) }
+    }
+"""
 for before in (True, False):
     operations = "node.destroy(); holder.0.target=7" if before else "holder.0.target=7; node.destroy()"
     CASES.append((
         "nested-alias-" + ("destroy-before-use" if before else "use-before-destroy"),
-        OBJECT + BORROWED + """
-            func update(holder:(Borrowed,),node:Node) { OPERATIONS }
+        NESTED + """
+            func update(holder:(Cell,),node:Node) { OPERATIONS }
             func use() {
                 let node=Node()
-                let holder=(Borrowed { target:ref node.count },)
-                let copied=holder
-                update(copied,node)
+                let holder=node.data
+                let alias_slot=holder
+                update(alias_slot,node)
             }
         """.replace("OPERATIONS", operations),
         INVALID if before else None,
@@ -80,8 +87,8 @@ for before in (True, False):
     CASES.append((
         "cleanup-" + ("before-borrow-use" if before else "after-last-borrow-use"),
         OBJECT + FINALIZER + """
-            func update(value:ref i32) { OPERATIONS }
-            func use() { let node=Node(); update(ref node.count) }
+            func update(var value:i32) { OPERATIONS }
+            func use() { let node=Node(); update(node.count) }
         """.replace("OPERATIONS", operations),
         INVALID if before else None,
     ))
@@ -92,8 +99,8 @@ for before in (True, False):
     CASES.append((
         "generic-" + ("destroy-before-use" if before else "use-before-destroy"),
         OBJECT + """
-            func update<T>(value:ref i32,node:T) { OPERATIONS }
-            func use() { let node=Node(); update(ref node.count,node) }
+            func update<T>(var value:i32,node:T) { OPERATIONS }
+            func use() { let node=Node(); update(node.count,node) }
         """.replace("OPERATIONS", operations),
         INVALID if before else None,
     ))
@@ -101,15 +108,15 @@ for before in (True, False):
 CASES.extend([
     ("loop-backedge-expired-alias", """
         func use(again:bool) {
-            var items=[1]
-            let value=ref items[0]
-            while again { value=7; items.resize(2u64) }
+            var items=[[1]]
+            let value=items[0]
+            while again { value[0]=7; items.resize(2u64) }
         }
     """, INVALID),
     ("loop-fresh-acquisition", """
         func use(again:bool) {
-            var items=[1]
-            while again { let value=ref items[0]; value=7; items.resize(2u64) }
+            var items=[[1]]
+            while again { let value=items[0]; value[0]=7; items.resize(2u64) }
         }
     """, None),
 ])
@@ -121,23 +128,23 @@ CASES.extend([
 for mutual in (False, True):
     for after in (False, True):
         target = "forward" if mutual else "visit"
-        call = target + "(ref value,node,depth-1)"
+        call = target + "(value,node,depth-1)"
         operations = call + "; value=7" if after else "value=7; " + call
         forwarding = """
-            func forward(value:ref i32,node:Node,depth:i32) {
-                visit(ref value,node,depth)
+            func forward(var value:i32,node:Node,depth:i32) {
+                visit(value,node,depth)
             }
         """ if mutual else ""
         CASES.append((
             ("mutual" if mutual else "direct") + "-recursion-"
             + ("use-after-base-destruction" if after else "use-before-descent"),
             OBJECT + """
-                func visit(value:ref i32,node:Node,depth:i32) {
+                func visit(var value:i32,node:Node,depth:i32) {
                     if depth==0 { node.destroy(); return }
                     OPERATIONS
                 }
                 FORWARDING
-                func use() { let node=Node(); visit(ref node.count,node,2) }
+                func use() { let node=Node(); visit(node.count,node,2) }
             """.replace("OPERATIONS", operations).replace("FORWARDING", forwarding),
             INVALID if after else None,
         ))

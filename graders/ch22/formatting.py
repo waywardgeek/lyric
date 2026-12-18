@@ -10,7 +10,7 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 CASES = [
-    # Exact stdout remains observable when unsafe execution erases assertions.
+    # Exact stdout remains observable when unsafe execution suppresses assertion failure.
     ('float-original-width', '''
 func main() {
     println(to_string(0.1f32));
@@ -70,13 +70,13 @@ func main() { current=1.25; println(f"{current:.1f}|{next():.1f}|{current:.1f}")
     ("integer-presentations", 'func main() { let n:i32 = -42; let bits:u32=255; print(f"{n:+06d}|{bits:x}|{bits:X}|{bits:o}|{bits:b}"); }', b"-00042|ff|FF|377|11111111"),
     # The first field is an independent array value, not a borrowed view that
     # observes mutations performed by evaluation of the second field.
-    ("capture-before-later-mutation", '''func change(bytes:ref [u8])->i32 {
+    ("capture-before-later-mutation", '''func change(var bytes:[u8])->i32 {
     bytes[0]=90;
     return 7;
 }
 func main() {
     var bytes:[u8]=[65];
-    let result=f"{bytes}/{change(ref bytes)}/{bytes}";
+    let result=f"{bytes}/{change(bytes)}/{bytes}";
     print(result);
 }
 ''', b"A/7/Z"),
@@ -98,17 +98,22 @@ func render()->Status {
 }
 func main() {
     let status=render();
-    if !(const ref status).is_ok() { print("failed"); }
+    if !status.is_ok() { print("failed"); }
 }
 ''', b"failed"),
 ]
 
 if __name__ == "__main__":
+    cases = CASES
+    if "--chapter=23" in sys.argv:
+        sys.argv.remove("--chapter=23")
+        cases = [case for case in CASES if not case[0].startswith("float-")]
+        assert len(cases) == 9
     emission_options = []
     for option in ("--soa", "--debug", "--unsafe"):
         if option in sys.argv:
             sys.argv.remove(option)
             emission_options.append(option)
     raise SystemExit(runner.main(
-        cases=CASES, overflows=(), rejections=(),
+        cases=cases, overflows=(), rejections=(),
         emission_options=emission_options))

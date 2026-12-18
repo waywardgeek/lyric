@@ -81,6 +81,8 @@ CASES = []
 NEGATIVE_CASES = []
 seen = set()
 for name, source, expected in previous.CASES:
+    # Use the original unmanaged fixtures, with the current binding keyword.
+    source = source.replace("impl ", "relation ")
     if name not in REPLACEMENTS:
         CASES.append((name, source, expected))
         continue
@@ -101,9 +103,9 @@ for name, source, expected in previous.CASES:
             "LYC329"))
 assert seen == set(REPLACEMENTS), "Every migration must match an existing fixture"
 
-for case in previous.NEGATIVE_CASES:
-    if case[0] != "multi-class-nullable-concrete-view":
-        NEGATIVE_CASES.append(case)
+for name, source, expected in previous.NEGATIVE_CASES:
+    if name != "multi-class-nullable-concrete-view":
+        NEGATIVE_CASES.append((name, source.replace("impl ", "relation "), expected))
 
 if __name__ == "__main__":
     raise SystemExit(main(CASES, NEGATIVE_CASES, "multi-class-migration"))

@@ -1,21 +1,13 @@
-# Chapter 30 — structural relationship library
+# Chapter 31 — structural relationship library
 
-Run from the repository root with Python 3, a C11 compiler (`CC`, default `cc`),
-and the offline .NET 10 SDK used to build the candidate. The candidate is the
-managed compiler DLL, with its assembled adjacent `stdlib`, not just copied source.
-The compiler command is positional and has separate arguments:
+From `edition-2`, use Python 3, a C11 compiler (`CC`, default `cc`) and a
+native candidate with its assembled adjacent `stdlib`. Repeat with each
+compiler build. Keep the candidate unchanged throughout the run.
 
 ```sh
-DOTNET=/absolute/path/to/dotnet
-DOTNET_GENERATE_ASPNET_CERTIFICATE=false "$DOTNET" build compiler/Lyric.csproj \
-  -c Release --no-restore --nologo --tl:off
-python3 graders/ch30/relationships.py "$DOTNET" \
-  "$PWD/compiler/bin/Release/net10.0/Lyric.dll"
+COMPILER=/absolute/path/to/lyric
+python3 graders/ch30/relationships.py /usr/bin/env "$COMPILER"
 ```
-
-Substitute the SDK path; no download or restore is performed by these commands.
-For Debug, build with `-c Debug` and select the Debug DLL. Builds copy library
-sources into the compiler's adjacent library. Do not edit a candidate during a run.
 
 ## Contract and inventory
 
@@ -58,9 +50,9 @@ These commands run the relevant existing suites (not a substitute for the full
 book's retained suite):
 
 ```sh
-python3 graders/ch13/relationships.py "$DOTNET" "$PWD/compiler/bin/Release/net10.0/Lyric.dll"
-python3 graders/ch14/aggregate_participants.py "$DOTNET" "$PWD/compiler/bin/Release/net10.0/Lyric.dll"
+python3 graders/ch13/relationships.py /usr/bin/env "$COMPILER"
+python3 graders/ch14/aggregate_participants.py --managed-buffers /usr/bin/env "$COMPILER"
 ```
 
 A development receipt is evidence only for the exact tests/configurations run.
-See `book/notes/ch30-development.md` for performed checks and their limits.
+See [book/notes/ch30-development.md](https://github.com/waywardgeek/lyric-next/blob/6205fa92d7bf4ff41c538a6b7290fdb8afd81ccd/book/notes/ch30-development.md) for performed checks and their limits.

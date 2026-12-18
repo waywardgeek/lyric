@@ -472,22 +472,28 @@ assert _helper_parent != _counted_parent
 CASES.append(("refs-counted-parent-helper-teardown", _helper_parent, b"GheldNdone"))
 
 # Compile-only failures: a crash or unrelated diagnostic is not a pass.
-# A local writable alias must preserve managed-link storage semantics. It
-# neither acquires a second membership nor releases the previous structural link.
-_alias_source = next(source for name, source, expected in CASES
-                     if name == "refs-counted-membership-lifetime")
-_alias_source = _alias_source.replace(
-    "self.first = child\n", "let first_slot = ref self.first; first_slot = child\n")
-CASES.append(("refs-counted-local-managed-alias", _alias_source, b"liveNdone"))
+# Keep insertion and removal asymmetric so ownership mistakes cannot cancel.
+# A scalar local would copy the handle, not select the structural slot.
 _direct_source = next(source for name, source, expected in CASES
                       if name == "refs-counted-membership-lifetime")
-_remove_alias = _direct_source.replace(
-    "self.first = child.next",
-    "let first_slot = ref self.first; first_slot = child.next")
+_append = "        pub add func append(self, child: C) {"
+_write = """        private func replace_link(self, var slot: C?, replacement: C?) {
+            slot = replacement
+        }
+"""
+_forward = """        private func forward_link(self, var slot: C?, replacement: C?) {
+            self.replace_link(slot, replacement)
+        }
+"""
+_with_slot = _direct_source.replace(_append, _write + _append)
+_alias_source = _with_slot.replace("self.first = child\n", "self.replace_link(self.first, child)\n")
+_remove_alias = _with_slot.replace("self.first = child.next", "self.replace_link(self.first, child.next)")
+_chain_alias = _alias_source.replace(_append, _forward + _append).replace(
+    "self.replace_link(self.first, child)", "self.forward_link(self.first, child)")
+assert _with_slot != _direct_source and _alias_source != _with_slot and _remove_alias != _with_slot
+assert "self.forward_link(self.first, child)" in _chain_alias
+CASES.append(("refs-counted-local-managed-alias", _alias_source, b"liveNdone"))
 CASES.append(("refs-counted-managed-removal-alias", _remove_alias, b"liveNdone"))
-_chain_alias = _alias_source.replace(
-    "first_slot = child\n",
-    "let second_slot = ref first_slot; second_slot = child\n")
 CASES.append(("refs-counted-chained-managed-alias", _chain_alias, b"liveNdone"))
 
 
@@ -495,10 +501,10 @@ CASES.append(("refs-counted-chained-managed-alias", _chain_alias, b"liveNdone"))
 # this parameter and direct removal must not accidentally acquire a second owner.
 _helper_link = _direct_source.replace(
     "        pub add func append(self, child: C) {",
-    "        func write_link(self, slot: ref C?, child: C) { slot = child }\n"
+    "        private func write_link(self, var slot: C?, child: C) { slot = child }\n"
     "        pub add func append(self, child: C) {")
 _helper_link = _helper_link.replace(
-    "self.first = child\n", "self.write_link(ref self.first, child)\n")
+    "self.first = child\n", "self.write_link(self.first, child)\n")
 assert _helper_link != _direct_source
 CASES.append(("refs-counted-helper-managed-link", _helper_link, b"liveNdone"))
 
@@ -507,12 +513,12 @@ CASES.append(("refs-counted-helper-managed-link", _helper_link, b"liveNdone"))
 # its reference parameter must establish an owner that survives the inner scope.
 CASES.append(("relationship-helper-unrelated-counted-slot", """interface Link<parent P, child C> {
     class P {
-        func put(self, slot: ref Held?, value: Held) { slot = value }
+        func put(self, var slot: Held?, value: Held) { slot = value }
         pub func exercise(self) {
             var slot: Held? = null
             if true {
                 let value = Held()
-                self.put(ref slot, value)
+                self.put(slot, value)
             }
             slot!.show()
             print("body")
@@ -538,12 +544,12 @@ func main() {
 
 # Participant views survive inference, explicit annotations, nested assignment,
 # and writable aliases. These locals observe the child; attachment owns it.
-_participant_locals = _direct_source.replace(
+_participant_locals = _with_slot.replace(
     "self.first = child\n",
     "let observed = child; var selected: C?; if true { selected = observed } "
-    "else { selected = child }; let slot = ref selected; slot = child; "
-    "self.first = slot\n")
-assert _participant_locals != _direct_source
+    "else { selected = child }; self.replace_link(selected, child); "
+    "self.first = selected\n")
+assert _participant_locals != _with_slot
 CASES.append(("refs-counted-participant-locals", _participant_locals, b"liveNdone"))
 
 
@@ -622,17 +628,17 @@ func main() {}
             first:C?
             partial owns destroy(self) {
                 if self.first != null {
-                    let saved=ref self.first!.id
+                    let saved=self.first!.id
                     self.first!.destroy()
-                    assert(saved == 7u32)
+                    assert(saved[0] == 7u32)
                 }
             }
         }
         class C {}
     }
     class Node {
-        id:u32
-        func Node(self) { self.id=7u32 }
+        id:[u32]
+        func Node(self) { self.id=[7u32] }
     }
     relation Link<Node:children, Node:owner> owns
     func main() {}
@@ -788,9 +794,10 @@ func main() {}
     class Graph { func Graph(self) {} }
     class Node { func Node(self) {} }
     relation Link<Graph:nodes, Node:graph> owns
+    func borrow(var slot: Node?) {}
     func main() {
         let graph=Graph()
-        let alias=ref graph.nodes.first
+        borrow(graph.nodes.first)
     }
     """, "LYC308"),
     ("relationship-operation-without-roles", """interface Link<P, C> {

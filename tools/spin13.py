@@ -1,6 +1,6 @@
 """Chapter 13 walkthrough: an attachment owns a counted child's lifetime.
 
-Run from the repository root with an installed SDK and C compiler. All generated
+Run from edition-2 with a built Lyric compiler and C compiler. All generated
 files are disposable. No network, installation, or persistent application state.
 """
 import os
@@ -10,7 +10,7 @@ import subprocess
 import sys
 import tempfile
 
-compiler = [sys.argv[1], 'compiler/bin/Release/net10.0/Lyric.dll']
+compiler = [sys.argv[1]]
 cc = shlex.split(os.environ.get('CC', 'cc'))
 source_text = r'''interface List<parent P, child C> {
     class P {
@@ -81,7 +81,7 @@ value class Node {
         println("child final sees cleared links")
     }
 }
-impl List<Graph:nodes, Node:graph> refs {}
+relation List<Graph:nodes, Node:graph> refs
 func main() {
     let graph = Graph()
     if true {
@@ -106,7 +106,7 @@ def run(command):
 
 
 # Read the source once, then observe the same behavior in both actual layouts.
-# Runtime debug checks are independent of the compiler's Release configuration.
+# Runtime debug checks are independent of the optimization level of the compiler.
 print('=== Source ===', flush=True)
 print(source_text, flush=True)
 with tempfile.TemporaryDirectory(prefix='lyric-spin13-') as directory:

@@ -32,19 +32,19 @@ func main() {
 # LYC303 is the generic-admission diagnostic. A crash or unrelated parser
 # rejection does not satisfy these cases.
 REFERENCE_CONTRACT = """pub interface HasCode<Self> {
-    class Self { pub func code(self, value: ref u64) -> u64; }
+    class Self { pub func code(self, var value: u64) -> u64; }
 }
-func read_code<T>(value: T, number: ref u64) -> u64 where T: HasCode {
-    return value.code(ref number)
+func read_code<T>(value: T, var number: u64) -> u64 where T: HasCode {
+    return value.code(number)
 }
 """
 
 CASES.append(("structural-reference-mode", REFERENCE_CONTRACT + """
 value class Key {
     func Key(self) {}
-    func code(self, value: ref u64) -> u64 { value = value + 1u64; return value }
+    func code(self, var value: u64) -> u64 { value = value + 1u64; return value }
 }
-func main() { var number:u64 = 6u64; println(f"{read_code<Key>(Key(), ref number)}"); println(f"{number}") }
+func main() { var number:u64 = 6u64; println(f"{read_code<Key>(Key(), number)}"); println(f"{number}") }
 """, b"7\n7\n"))
 
 NEGATIVE_CASES = [
@@ -70,19 +70,19 @@ value class Key {
     func Key(self) {}
     func code(self, value: u64) -> u64 { return value }
 }
-func main() { var number:u64 = 6u64; println(f"{read_code<Key>(Key(), ref number)}") }
+func main() { var number:u64 = 6u64; println(f"{read_code<Key>(Key(), number)}") }
 """, "LYC303"))
 
 # Borrow modes are part of the contract, not merely equal underlying types.
-CONST_CONTRACT = REFERENCE_CONTRACT.replace("ref u64", "const ref u64")
+CONST_CONTRACT = REFERENCE_CONTRACT.replace("var ", "const ")
 CASES.append(("structural-const-reference", CONST_CONTRACT + """
 value class Key {
     func Key(self) {}
-    func code(self, value: const ref u64) -> u64 { return value }
+    func code(self, const value: u64) -> u64 { return value }
 }
 func main() {
     var number:u64 = 6u64
-    println(f"{read_code<Key>(Key(), ref number)}")
+    println(f"{read_code<Key>(Key(), number)}")
 }
 """, b"6\n"))
 
@@ -112,14 +112,14 @@ NEGATIVE_CASES.extend([
     ("structural-const-requires-const", CONST_CONTRACT + """
 value class Key {
     func Key(self) {}
-    func code(self, value: ref u64) -> u64 { return value }
+    func code(self, var value: u64) -> u64 { return value }
 }
-func main() { var number:u64 = 6u64; let result = read_code<Key>(Key(), ref number) }
+func main() { var number:u64 = 6u64; let result = read_code<Key>(Key(), number) }
 """, "LYC303"),
     ("structural-aggregate-mode-mismatch", AGGREGATE_CONTRACT + """
 value class Key {
     func Key(self) {}
-    func code(self, values:const ref [u64]) -> u64 { return values[0] }
+    func code(self, const values:[u64]) -> u64 { return values[0] }
 }
 func main() { var numbers = [6u64]; let result = read_code<Key>(Key(), numbers) }
 """, "LYC303"),
@@ -171,7 +171,8 @@ NEGATIVE_CASES.extend([
     x: i32
     func get(self) -> i32 { return self.x }
 }
-func main() { let owner = P { x: 1 }; let view = const ref owner; view.get() }
+func inspect(const view: P) { view.get() }
+func main() { let owner = P { x: 1 }; inspect(owner) }
 """, "LYC308"),
     ("struct-default-receiver-invalidated", """struct P {
     x: i32
@@ -701,7 +702,7 @@ func main() { let result = less(1.0, 2.0) }
 ])
 
 # Receiver acquisition syntax is part of structural satisfaction, even when
-# plain struct self and explicit ref self have identical canonical modes.
+# plain struct self and explicit var self both allow writing the receiver.
 def receiver_contract_source(required, supplied, call):
     return f"""interface HasCode<T> {{ class T {{ func code({required}) -> u64; }} }}
 struct Key {{ value:u64
@@ -712,12 +713,12 @@ func main() {{ var key=Key {{ value:7 }}; println(f"{{read<Key>(key)}}") }}
 """
 
 CASES.append(("capability-explicit-receiver-match",
-    receiver_contract_source("self: ref T", "self: ref Key", "(ref value).code()"), b"7\n"))
+    receiver_contract_source("var self: T", "var self: Key", "value.code()"), b"7\n"))
 NEGATIVE_CASES.extend([
     ("capability-implicit-requires-explicit-refusal",
-     receiver_contract_source("self", "self: ref Key", "value.code()"), "LYC303"),
+     receiver_contract_source("self", "var self: Key", "value.code()"), "LYC303"),
     ("capability-explicit-requires-implicit-refusal",
-     receiver_contract_source("self: ref T", "self", "(ref value).code()"), "LYC303"),
+     receiver_contract_source("var self: T", "self", "value.code()"), "LYC303"),
 ])
 
 if __name__ == "__main__":
