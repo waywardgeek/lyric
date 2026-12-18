@@ -1167,18 +1167,19 @@ func semantic_called_variant(analysis: SemanticAnalysis, source: SourceFile,
         if owner == null || !(owner!.kind is SymbolKind.Enum || owner!.kind is SymbolKind.EnumTemplate) {
             return Result<unit>.Ok(())
         }
-    } else if callee.kind is SyntaxKind.Name {
-        let name = semantic_name(source, callee)
+    } else if !(callee.kind is SyntaxKind.Name) {
+        return Result<unit>.Ok(())
+    }
+    let name = semantic_name(source, callee)
+    if owner == null {
+        // Only a bare name can reach this point without an enum qualifier.
         if scope_lookup_at(source, scope, name, callee.span.start.offset) != null {
             return Result<unit>.Ok(())
         }
         if expected != null && expected!.kind is ScalarKind.Enum {
             owner = expected!.class_symbol.child
         }
-    } else {
-        return Result<unit>.Ok(())
     }
-    let name = semantic_name(source, callee)
     if owner != null {
         let variant = owner!.member_scope.child!.symbols.get(name)
         if variant == null || !(variant!.kind is SymbolKind.Variant) {

@@ -1547,6 +1547,15 @@ base rules out an enum. Three native generations agreed on C and headers.
 The O2 rebuild passed the preceding checks, including 365 enum cases.
 We did not measure speed.
 
+Now compare `Choice.Number(7)` and `Number(7)` in `semantic_called_variant`.
+For a member, establish the enum owner first. Leave other members to ordinary
+call resolution. For either surviving form read the spelling once. Only a
+bare name reaches this point without an owner. Check lexical declarations
+before consulting the expected enum, then reuse the spelling for variant
+lookup. This saves a second spelling lookup on a lexical miss, not a second
+check of the payload. Three native generations agreed on C and headers and
+the O2 rebuild passed the same drivers, including 365 enum cases.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
