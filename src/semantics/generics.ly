@@ -533,12 +533,10 @@ struct TypeComparison {
 
 func semantic_match_shape(source: SourceFile, scope: SemanticScope,
     pattern: SyntaxNode, actual: SemanticType, exact: bool) -> bool {
-    var work = [TypeComparison { pattern: pattern, actual: actual }]
-    while len(work) != 0u64 {
-        let top = len(work) - 1u64
-        let node: SyntaxNode = work[top].pattern
-        let value = work[top].actual
-        work.truncate(top)
+    var node: SyntaxNode = pattern
+    var value = actual
+    var work: [TypeComparison] = []
+    do {
         if exact && node.fact != null {
             if node.fact!.semantic_type != value {
                 return false
@@ -595,6 +593,11 @@ func semantic_match_shape(source: SourceFile, scope: SemanticScope,
                 }
             }
         }
+    } while len(work) != 0u64 {
+        let top = len(work) - 1u64
+        node = work[top].pattern
+        value = work[top].actual
+        work.truncate(top)
     }
     return true
 }

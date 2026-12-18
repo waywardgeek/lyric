@@ -798,6 +798,26 @@ respective callee and argument, emitting no C. Their compiler C and headers
 matched. The O2 rebuild passed 27 generic, 365 enum and 31 nominal generic
 cases. Cleanup of the later symbol was checked by inspection.
 
+## Keep the current comparison off the stack
+
+Match `T` against `i32`. At `9a80850`, `semantic_match_shape` in
+`src/semantics/generics.ly` put that pair into a one-element array and
+immediately popped it. Start `node` and `value` with the two inputs instead.
+Use an empty array of `TypeComparison` for work that has to wait.
+
+The first block of `do` compares the current pair. A mismatch returns
+false. A leaf adds no work. For a tuple, check arity before pushing the
+component pairs in written order. The `while` test asks whether any work
+remains. Only then does the second block read the last pair into `node`
+and `value`. Save both before truncating: the slot disappears and releases
+its counted syntax handle. The next comparison still visits the last
+component first. An empty stack after a successful comparison means done.
+
+Native C and headers matched across generations. The O2 rebuild passed
+27 generic, 31 `matchtype`, 365 enum and 31 nominal generic cases, plus
+the IR selection check and three corruption controls. Skipping the root
+push and pop is not a timing measurement.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
