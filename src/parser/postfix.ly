@@ -9,7 +9,11 @@ const PARSE_DOT: [u8] = "."
 // production finishes its full span once its closing syntax has been consumed.
 func parse_wrapper(source: SourceFile, var state: ParseState,
     kind: SyntaxKind) -> SyntaxNode {
-    let position = parse_position(source, state)
+    return parse_wrapper_at(parse_position(source, state), kind)
+}
+
+// Reuse the opening position when the cursor has advanced into the production.
+func parse_wrapper_at(position: Position, kind: SyntaxKind) -> SyntaxNode {
     let span = Span { start: position, byte_length: 0u64 }
     return SyntaxNode(kind, span, 0u64, 0u64, false)
 }
@@ -34,7 +38,7 @@ func parse_identifier(source: SourceFile, var state: ParseState) -> bool {
 func parse_type_arguments(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
     let start = parse_position(source, state)
     parse_expect(source, state, PARSE_LESS)?
-    let arguments = parse_wrapper(source, state, SyntaxKind.TypeArguments)
+    let arguments = parse_wrapper_at(start, SyntaxKind.TypeArguments)
     do {
         let argument = parse_binding_argument(source, state)?
         arguments.children.append(argument)
@@ -77,7 +81,7 @@ func parse_named_type(source: SourceFile, var state: ParseState) -> Result<Synta
         var saved_arguments = state.checkpoint()
         match parse_type_arguments(source, state) {
             Ok(arguments) => {
-                let application = parse_wrapper(source, state, SyntaxKind.TypeApplication)
+                let application = parse_wrapper_at(start, SyntaxKind.TypeApplication)
                 parse_finish_span(source, state, application, start)
                 application.children.append(result)
                 application.children.append(arguments)
@@ -124,7 +128,7 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
         if parse_at(source, state, PARSE_LESS) {
             let arguments = parse_expression_generics(source, state)?
             if arguments != null {
-                let generic = parse_wrapper(source, state, SyntaxKind.Generic)
+                let generic = parse_wrapper_at(start, SyntaxKind.Generic)
                 parse_finish_span(source, state, generic, start)
                 generic.children.append(expression)
                 generic.children.append(arguments!)
@@ -135,7 +139,7 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
             return Result<SyntaxNode>.Err(state.error_status())
         }
         if parse_take(source, state, PARSE_OPEN_PAREN) {
-            let call = parse_wrapper(source, state, SyntaxKind.Call)
+            let call = parse_wrapper_at(start, SyntaxKind.Call)
             call.children.append(expression)
             if !parse_at(source, state, PARSE_CLOSE_PAREN) {
                 do {
@@ -188,7 +192,7 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
                 lower = parse_expression(source, state, 1u64)?
             }
             if parse_take(source, state, PARSE_COLON) {
-                let slice = parse_wrapper(source, state, SyntaxKind.Slice)
+                let slice = parse_wrapper_at(start, SyntaxKind.Slice)
                 slice.children.append(expression)
                 let low = parse_wrapper(source, state, SyntaxKind.LowerBound)
                 if lower != null {
@@ -205,7 +209,7 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
                 slice.children.append(high)
                 expression = slice
             } else {
-                let index = parse_wrapper(source, state, SyntaxKind.Index)
+                let index = parse_wrapper_at(start, SyntaxKind.Index)
                 index.children.append(expression)
                 index.children.append(lower!)
                 expression = index
@@ -213,7 +217,7 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
             parse_expect(source, state, PARSE_CLOSE_BRACKET)?
         } else if parse_take(source, state, PARSE_IS) {
             let name = parse_qualified_name(source, state)?
-            let test = parse_wrapper(source, state, SyntaxKind.VariantTest)
+            let test = parse_wrapper_at(start, SyntaxKind.VariantTest)
             test.children.append(expression)
             test.children.append(name)
             expression = test
@@ -248,7 +252,7 @@ func parse_qualified_name(source: SourceFile, var state: ParseState) -> Result<S
             var before = state.checkpoint()
             let arguments = parse_expression_generics(source, state)?
             if arguments != null && parse_at(source, state, PARSE_DOT) {
-                let generic = parse_wrapper(source, state, SyntaxKind.Generic)
+                let generic = parse_wrapper_at(start, SyntaxKind.Generic)
                 parse_finish_span(source, state, generic, start)
                 generic.children.append(result)
                 generic.children.append(arguments!)

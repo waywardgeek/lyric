@@ -143,6 +143,21 @@ The O2 rebuild passed 165 recognition, 74 tree and seven boundary cases.
 Native C and headers matched across generations. The checkpoint no longer
 copies a message; this is not a timing measurement.
 
+## Keep the opening position
+
+In `src/parser/postfix.ly`, `parse_type_arguments` saves the position of
+`<` before consuming it. Pass that position to `parse_wrapper_at` instead
+of fetching the next token for a temporary start. `parse_finish_span` still
+computes the end, including the first byte of a split `>>`. Eight sites
+already know the start that will be used on success.
+
+Why not every site? Trace `a[:]`. Like the archived C# parser at `21fc59a`,
+we create both bound nodes. A present bound takes its child's span. An
+absent one keeps the zero-length span at the cursor, not the start of `a`.
+Use `parse_wrapper` there. The O2 rebuild passed the 246 Chapter 3 cases
+and the native generations agreed on C and headers. Tree JSON omits spans;
+the distinction above comes from reviewing the assignments.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
