@@ -23,6 +23,10 @@ worked. Treat these as one problem: which input supplies each destination?
 - Evaluate explicit inputs once, left to right as written. Preserve each value
   through later effects. Then evaluate omitted defaults afresh in declaration
   order. Never default a writable `var` argument to a temporary.
+  Check parameter defaults as constant initializers, also allowing `null` for
+  a nullable class handle. Require all fields even in nested struct literals:
+  a missing field could otherwise hide a call. Use field defaults, not
+  parameter defaults, for the side-effect trace below.
 - Share binding rules across functions, methods, constructors and struct
   construction without confusing a call's borrowed arguments with a record's
   owned fields. Keep the old compiler able to build its successor before

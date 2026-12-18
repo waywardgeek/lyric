@@ -752,6 +752,8 @@ Bind positional arguments to successive declarations, excluding the receiver. Af
 
 Parameter defaults belong to the declaration. A separate implementation must match parameter names, modes and types, but must not add or repeat a default, even an identical one. Without a separate declaration, the definition itself declares the defaults.
 
+A parameter default must satisfy the constant initializer and value eligibility rules below. The sole exception is `null` as the entire default for a nullable class handle. Omitting an argument must not implicitly call user code. In particular, a struct literal in a parameter default must supply every field, even one with an initializer. This restriction does not apply to field initializers themselves.
+
 Evaluate the receiver first, then supplied expressions once in written order. Preserve scalar snapshots and selected borrow targets. Evaluate only the omitted defaults, once each in declaration order, in declaration scope without caller locals, sibling inputs or partial `self`. Check every default even when all calls override it. Arrange the saved inputs in declaration order only after evaluation. A struct stores owned values; a call follows each parameter's access and ownership rules. A field default does not authorize default array growth.
 
 Class construction requires an explicit constructor, even for `ClassName()`. In `ClassName(arguments)` and `ClassName<T>(arguments)`, arguments bind to the constructor’s parameters, not to the class’s fields. Only structs derive a construction signature from their fields. A class field initializer does not create a constructor parameter or permit a field literal to bypass initialization or parent attachment.
