@@ -1578,11 +1578,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             sink_type = function!.parameters.first!.semantic_type
         }
         semantic_display_value(analysis, source, scope, node, argument, sink_type)?
-        let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
-        return Result<SemanticFact>.Ok(SemanticFact(
-            result_type!, ValueCategory.Value, absent))
-    }
-    if function!.builtin is BuiltinKind.Length || function!.builtin is BuiltinKind.Capacity {
+    } else if function!.builtin is BuiltinKind.Length || function!.builtin is BuiltinKind.Capacity {
         let argument: SyntaxNode = callee.parent.next!
         let fact = semantic_expression(analysis, source, scope, argument, null)?
         if !(fact.semantic_type.kind is ScalarKind.Array) {
@@ -1590,12 +1586,12 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_position(source, argument), 323u32,
                 "Expected an array argument."))
         }
-        let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
-        return Result<SemanticFact>.Ok(SemanticFact(
-            result_type!, ValueCategory.Value, absent))
+    } else {
+        return semantic_call_arguments(analysis, source, scope, callee.parent.next,
+            function!, result_type!, inferred)
     }
-    return semantic_call_arguments(analysis, source, scope, callee.parent.next,
-        function!, result_type!, inferred)
+    let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+    return Result<SemanticFact>.Ok(SemanticFact(result_type!, ValueCategory.Value, absent))
 }
 
 func semantic_call_arguments(analysis: SemanticAnalysis, source: SourceFile,

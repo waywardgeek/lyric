@@ -818,6 +818,24 @@ Native C and headers matched across generations. The O2 rebuild passed
 the IR selection check and three corruption controls. Skipping the root
 push and pop is not a timing measurement.
 
+## Share the result category, not the argument rule
+
+Compare `println(7)` with `len(7)`. Check arity before either branch
+reads its argument. Display accepts the integer. The archived checker at
+`cb7b2d4` tests `AcceptsArray` on a parameter. In `semantic_call` in
+`src/semantics/expressions.ly`, check `len` and `capacity` by builtin kind.
+Require an array and report `LYC323` at the offending argument.
+
+After either successful check, construct one value fact with the selected
+function's result type and no integer constant. The category is shared,
+not the type: `len` returns `u64`, `println` returns unit. Keep ordinary
+calls on the `semantic_call_arguments` path. They may also need to record
+a participant view on the result.
+
+Native C and headers matched across generations. The O2 rebuild passed
+112 array, 37 formatting admission, 13 formatting execution and 27 generic
+cases. This removes duplicate code, not a second allocation per call.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
