@@ -542,6 +542,16 @@ Native C and headers matched across generations. The O2 rebuild passed 65
 generator cases, 34 array iteration cases and both array code generation
 fixtures. These clients did not inject malformed trees or measure speed.
 
+Compare two parameter checks. In `src/semantics/bodies.ly`, an executable's
+`main` must have no parameters and return unit. Test `entry.parameters.first`
+for a nonnull link. One parameter is enough to report `LYC305` at the
+declaration. Counting the rest would only do extra work on invalid input.
+In `semantic_call`, keep the counts: the arity diagnostic tells the caller
+both how many arguments were expected and how many were supplied.
+
+Native C and headers matched. The O2 rebuild passed 82 semantic cases and
+the Chapter 17 CLI driver (nine checks, six emitted-C executions).
+
 ## What stays fixed during a call check?
 
 In `src/ir/operations.ly`, `ir_valid_call` checks the target before walking

@@ -1423,7 +1423,7 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
                 "Executable requires a main function."))
         }
         let entry = main_symbol!
-        if entry.parameters.get_count() != 0u64 || entry.semantic_type == null || !(entry.semantic_type!.kind is ScalarKind.Unit) {
+        if entry.parameters.first != null || entry.semantic_type == null || !(entry.semantic_type!.kind is ScalarKind.Unit) {
             let file = entry.declaring_source.parent!
             return Result<unit>.Err(semantic_error(analysis, file,
                 semantic_position(file, entry.declaration.first!), 305u32,
