@@ -689,9 +689,12 @@ func semantic_finish_inference(analysis: SemanticAnalysis, source: SourceFile,
     variant_name: Sym?, argument: SyntaxNode?) -> Result<unit> {
     // Collect in declaration order and clear even a partially matched shape.
     var key = TypeKey { tag: 0u64, element: null, nominal: null, parts: [] }
+    var missing = false
     for node in template.binder_list().children() {
         let binder = node.declared_symbol.parent!
-        if binder.semantic_type != null {
+        if binder.semantic_type == null {
+            missing = true
+        } else {
             key.parts.push(binder.semantic_type!)
             binder.semantic_type = null
         }
@@ -700,7 +703,7 @@ func semantic_finish_inference(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_error(analysis, source, argument!.span.start,
             304u32, "Argument conflicts with generic parameter shape."))
     }
-    if variant_name != null && len(key.parts) != template.binder_list().children.get_count() {
+    if variant_name != null && missing {
         return Result<unit>.Err(semantic_error(analysis, source, callee.span.start,
             304u32, "Cannot infer all enum type arguments."))
     }

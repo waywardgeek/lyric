@@ -776,6 +776,28 @@ Native C and headers matched. The O2 rebuild passed five global module,
 31 nominal generic, 79 static capability and 13 formatting checks plus the
 nested foreign record round trip in four layouts.
 
+## Finish cleanup before choosing the inference error
+
+Try `enum Duo<T,U> { Pair(first:U, second:U); Other(value:T) }`.
+Without an expected type, `Duo.Pair(1, 2)` binds `U` but leaves `T`
+unknown. The archived checker at `afd00d8` can fail as soon as it reads
+an absent type from its local bindings. Lyric borrows the template's own
+symbols. Finish checking nested arguments before writing those symbols,
+and never return at the first empty binder: `U` still needs clearing.
+
+In `src/semantics/generics.ly`, let `semantic_finish_inference` remember
+any missing type while collecting the key in declaration order. Clear each
+bound symbol as you go. Report a shape conflict first: in `Duo.Pair(1, true)`
+point to `true`, even though `T` is also missing. Otherwise report incomplete
+enum inference at the callee. This saves one linked-list count for enums.
+Keep the shared specialization arity check for explicit applications and
+inferred functions.
+
+Both native generations rejected the two examples with `LYC304` at the
+respective callee and argument, emitting no C. Their compiler C and headers
+matched. The O2 rebuild passed 27 generic, 365 enum and 31 nominal generic
+cases. Cleanup of the later symbol was checked by inspection.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
