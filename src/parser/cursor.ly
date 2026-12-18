@@ -135,12 +135,16 @@ class SourceFile {
     }
 }
 
-func parse_fail(source: SourceFile, var state: ParseState) {
+func parse_fail_message(source: SourceFile, var state: ParseState, const message: [u8]) {
     if state.code == 0u32 {
         state.error_position = parse_position(source, state)
         state.code = 201u32
-        state.message = copy PARSE_UNEXPECTED_MESSAGE
+        state.message = copy message
     }
+}
+
+func parse_fail(source: SourceFile, var state: ParseState) {
+    parse_fail_message(source, state, PARSE_UNEXPECTED_MESSAGE)
 }
 
 func parse_take(source: SourceFile, var state: ParseState,
@@ -208,13 +212,6 @@ func parse_is_end(source: SourceFile, var state: ParseState) -> bool {
 const EXPECT_EXPRESSION: [u8] = "Expected an expression."
 const EXPECT_IDENTIFIER: [u8] = "Expected an identifier."
 const EXPECT_BLOCK_CLOSE: [u8] = "Expected '}'."
-
-func parse_fail_message(source: SourceFile, var state: ParseState, const message: [u8]) {
-    if state.code == 0u32 {
-        parse_fail(source, state)
-        state.message = copy message
-    }
-}
 
 // Finish a production from its captured start, independently of its text anchor.
 // The cursor points at the next token, whose leading whitespace is not part of

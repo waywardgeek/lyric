@@ -98,6 +98,21 @@ take the literal alternative. Neither needs a new token kind or a change in
 Common. Both native generations emitted identical C and headers for this
 source; the O2 compiler passed the same 246 Chapter 3 cases.
 
+## Choose the diagnostic before copying it
+
+A failed alternative can cost work even in a successful parse. In
+`src/parser/cursor.ly`, asking for “Expected an expression.” used to copy
+“Unexpected syntax.” into the state first, then replace it. Reverse the
+calls. Let `parse_fail` supply the default to `parse_fail_message`. Like
+`Failure` in the archived parser at `0b0900c`, the latter receives the
+chosen wording and accounts for a split `>>` when locating the error.
+
+Lyric records the error instead of throwing. Check for a clear state before
+looking up the position or copying the borrowed message. Keep the first
+error until rollback; the nesting limit still survives rollback. The O2
+rebuild passed the 246 Chapter 3 cases, including diagnostic and depth
+checks. Native C and headers matched across generations.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
