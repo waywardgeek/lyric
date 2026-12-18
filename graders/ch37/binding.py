@@ -26,6 +26,9 @@ value class Number {
         return self.digits + pair(tens, ones)
     }
 }
+func first<X, Y>(x: X, y: Y) -> X {
+    return x
+}
 func digits(x: i32, y: i32) -> gen i32 {
     let values = [x, y]
     for digit in values {
@@ -44,6 +47,7 @@ func main() {
     let number = Number(low: 3, high: 4)
     println(number.add(ones: 1, tens: 2))
     println(pair(6, y: 7))
+    println(first(y: true, x: 7))
     for digit in digits(y: mark(2), x: mark(1)) {
         println(digit)
     }
@@ -52,7 +56,7 @@ func main() {
     }
 }
 '''
-expected = b'2\n1\n12\n84\n1\n9\n[7, 9]\n64\n67\n2\n1\n1\n2\n3\n4\n'
+expected = b'2\n1\n12\n84\n1\n9\n[7, 9]\n64\n67\n7\n2\n1\n1\n2\n3\n4\n'
 
 # Mark the offending label, or the selection invalidated by a later argument.
 def pair_call(call):

@@ -616,26 +616,45 @@ func semantic_infer(analysis: SemanticAnalysis, source: SourceFile, scope: Seman
     var argument = callee.parent.next
     var parameter = template.parameters.first
     while argument != null {
-        let value: SyntaxNode = argument!
-        let formal = parameter!
-        preserve formal
+        let input: SyntaxNode = argument!
+        var value = input
+        let cursor = parameter!
+        var formal = cursor
+        // Only the concrete function will own the label's binding.
+        if input.kind is NamedArgument {
+            let inputs = template.function_scope.child!
+            let target = inputs.symbols.get(semantic_name(source, input))
+            if target == null || target!.parameter_function.parent != template {
+                return Result<unit>.Err(semantic_error(analysis, source,
+                    input.span.start, 303u32, "Unknown argument name."))
+            }
+            formal = target!
+            value = input.children.first!
+        }
+        preserve cursor
         let acquired = semantic_acquire_input(analysis, source, scope, value, formal, null)?
-        argument = value.parent.next
-        parameter = formal.parameter_function.next
+        argument = input.parent.next
+        parameter = cursor.parameter_function.next
     }
     let origin = template.declaring_source.parent!
     let variables = template.function_scope.child!
     argument = callee.parent.next
     parameter = template.parameters.first
     while argument != null {
-        let value: SyntaxNode = argument!
-        let annotation = parameter!.declaration.first!.children.first!
+        let input: SyntaxNode = argument!
+        var value = input
+        var formal = parameter!
+        if input.kind is NamedArgument {
+            formal = variables.symbols.get(semantic_name(source, input))!
+            value = input.children.first!
+        }
+        let annotation = formal.declaration.first!.children.first!
         let pattern = semantic_parameter_type(origin, annotation)
         let actual = semantic_unwrap(value).fact!.semantic_type
         if !semantic_match_shape(origin, variables, pattern, actual, false) {
             return semantic_finish_inference(analysis, source, scope, callee, template, null, argument)
         }
-        argument = value.parent.next
+        argument = input.parent.next
         parameter = parameter!.parameter_function.next
     }
     return semantic_finish_inference(analysis, source, scope, callee, template, null, argument)
