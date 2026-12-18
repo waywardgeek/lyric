@@ -2,7 +2,7 @@
 
 The first useful result of asking a compiler to compile itself may be a very good bug report. Ours asked why copying a syntax tree might destroy a symbol.
 
-**Status: crossover in progress.** The native compiler builds and runs programs. Its own sources still fail full lifetime checking. This chapter records the construction so far, not a successful fixed point.
+**Yes.** With native lifetime checks enabled, successive native compilers emitted byte-identical C and headers for the compiler itself. The failures below describe how we got there. See [the fixed point](#the-native-fixed-point) for the build and its limits.
 
 ## What would count as a crossover?
 
@@ -870,3 +870,98 @@ cleanup refusals. Chapter 9 passed 152 of 154. The two expected LYC334 refusals
 for copying or passing counted final-hook `self` were accepted. The previous
 `exprbuild` produced identical driver output (`finalbase.HfGYfQBa`). This
 contract question remains open. No cumulative pass or fixed point yet.
+
+### Remember the object, not its position
+
+Move the first piece lookup past the variant count. In `latepiece.Imybrbre`
+this still refused at 1226:39. The explanation now started at 1173:25:
+advancing the syntax cursor itself can release a node. Removing one witness
+is not a proof of survival. In particular, protecting a piece only after
+entering a payload loop misses all the preceding empty variants.
+
+An owning ArrayList and a running payload index passed that use
+(`densepiece.E3EqFHfo`). Bill asked why we were changing the collection to
+remember a position when we wanted to remember an object. Keep the existing
+list. Give its root a temporary nonowning bookmark as taught in Chapter 23.
+`bookmarkpiece.glbvllkx` got just as far without an extra backing allocation.
+This costs two resident link slots per fact and constant work per advance.
+It replaces neither the owning relationship nor its order.
+
+The nullable path needs the root again after emitting `null`. Follow the
+site link. `optionalroot.R54PWi0e` then reported **an active visit** at
+1340:13. The record walk was suspending an ordinary piece iterator across
+`ir_record_text`. Use the same bookmark for records, nullable records and
+tagged values; they are mutually exclusive. End it in their common caller,
+even on failure. Never nest two walks on the same root.
+
+`sharedpiece.Vsp0sggv` exposed the next distinction. The link formatter
+needed only width and alignment after preparing its label. Save those scalars
+before `ir_complete`. `linkoptions.bZWnV7rs` reached the general formatter:
+`ir_value_input` may release syntax too. Use `copy selection.options` before
+that call. An ordinary aggregate binding would only borrow the field.
+The C# seed (`b26dde8`, `IR/FunctionLowering.cs`, `FormatCaptured`) already
+receives options by value and accumulates arguments in a list. Here operands
+attach directly to the call. The extra bookmark logic handles composite
+walks not present in that C# routine. No lifetime rule changed.
+
+## The native fixed point
+
+Use the compatible Release seed (`b26dde8`, `ownunwrap.BD8JFAHj`), not the
+earlier navigation-only seed. In `piecebuild.PXsacspD`, `--fast` was used
+only for seed construction. The C O2 compiler emitted its own C with no
+lifetime bypass, exit zero and empty stderr. After relocation, replacing just
+the old directory prefix in that first output accounted for all differences
+(4,295 occurrences). **Do not normalize the fixed-point comparison.** Keep
+all generations beside the very same Edition 2 `stdlib`.
+
+From `edition-2`, let `D` be a fresh absolute directory containing that
+installed library and the seed-built native executable `gen1`. In Bash:
+
+```sh
+set -euo pipefail
+for i in 1 2; do
+    g="$D/g$i"
+    mkdir "$g"
+    "$D/gen$i" --emit-c "$PWD/src/main.ly" > "$g/emit.c"
+    "$D/gen$i" --emit-c-header "$PWD/src/main.ly" > "$g/lyric_native.h"
+    cc -std=c11 -O2 -Dmain=lyric_entry -c "$g/emit.c" -o "$g/compiler.o"
+    cc -std=c11 -O2 -Wall -Wextra -Werror -c src/native.c -o "$g/native.o"
+    cc -std=c11 -O2 -I "$g" "$g/compiler.o" "$g/native.o" \
+        "$D/stdlib/native/"{directories,files,write}.c -lm -o "$D/gen$((i+1))"
+done
+cmp "$D/g1/emit.c" "$D/g2/emit.c"
+cmp "$D/g1/lyric_native.h" "$D/g2/lyric_native.h"
+```
+
+Match the adapters to the declarations. In `crossover.oI1dNFG2` the first
+link command used the seed's adapter, which expected `NativeDirectoryStep`.
+The native header declares `directory_next` returning `NativeEntry` instead.
+Resume from the verified objects using the adjacent library's adapters.
+`nativeabi.D2BoshsN` kept the generation-two build files separately but
+placed the executables together. Both links passed. Its final inventory
+comparison exited 90: the script used the changing output variable `g` in
+its input check. Independent verification found exactly four changed path
+prefixes, no changed hashes. Verify each file at its original path and keep
+the input paths fixed in the exit trap.
+
+Apple clang 21.0.0, arm64, C O2, default safe native settings. Both native
+emissions matched byte for byte:
+
+| Output | Bytes | SHA-256 |
+| --- | ---: | --- |
+| C | 11,452,931 | `c6184bc4917004cd178067603b7ec6fec2570eabcb3c0b84cc07fd1d8f2d76a3` |
+| Header | 2,601 | `421c427de9d1c805be136cfa3e37f22f79bdcb0343a1bb5f05dc40c6c90c29b4` |
+
+Both pairs of object files also matched. The two 2,241,448-byte executables
+differed in the Mach-O UUID and signature region. The bytes between the load
+commands and signature were identical. An emission fixed point is not a claim
+of identical signed binaries, compiler correctness or speed parity.
+
+Generation two passed the six published suites listed above (547 cases).
+`piecechecks.rHxr2BrP` also ran a mixed enum, union and nullable example and
+a graph captured before destruction. The first runner exited 1 because six
+flagged builds put flags before the source (usage, exit 2). In
+`piecemodes.5ZSkApjy`, put `--soa` and `--debug` after `source -o output`.
+All eight client executions across the four layouts matched exact bytes.
+This is focused evidence, not a cumulative run. The separate Chapter 9
+finalizer question remains open.

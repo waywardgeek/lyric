@@ -1113,14 +1113,6 @@ func ir_format_captured(region: IrNode, site: SyntaxNode, captured: IrNode,
         let absent = captures[cursor]
         cursor += 1u64
         return ir_format_link(region, site, selection, linked, absent, owners, value)
-    } else if subject.kind is Nullable {
-        let snapshot = captures[cursor]
-        cursor += 1u64
-        ir_optional_parts(region, site, subject.element.parent!, selection, snapshot, owners, value)?
-    } else if subject.kind is Enum || subject.kind is Union {
-        ir_tagged_parts(region, site, captured, selection, owners, value)?
-    } else if subject.kind is Struct || subject.kind is Tuple || subject.kind is Class {
-        ir_record_parts(region, site, captured, subject, selection, captures, cursor, owners, value)?
     } else if subject.kind is Unit {
         // The original expression has already run, including any effects.
         let bytes = selection.formatter.parent!.semantic_type!
@@ -1129,10 +1121,44 @@ func ir_format_captured(region: IrNode, site: SyntaxNode, captured: IrNode,
         literal.literal = IrLiteral.Bytes(std.sym("()"))
         ir_complete(region, literal, owners)?
         return ir_format_call(region, site, site.formatting.child!, literal, owners, value)
-    } else {
+    }
+    let tagged = subject.kind is Enum || subject.kind is Union
+    let record = subject.kind is Struct || subject.kind is Tuple || subject.kind is Class
+    if !tagged && !record && !(subject.kind is Nullable) {
         return ir_format_call(region, site, selection, captured, owners, value)
     }
-    return ir_format_call(region, site, site.formatting.child!, value!, owners, value)
+
+    // Only one composite walk uses this selection. Restore its empty bookmark
+    // before propagating a failure, even if some pieces remain unconsumed.
+    if selection.pieces.first != null {
+        selection.pending_piece.insert(selection.pieces.first!)
+    }
+    var checked: Result<unit>
+    if subject.kind is Nullable {
+        let snapshot = captures[cursor]
+        cursor += 1u64
+        checked = ir_optional_parts(region, site, subject.element.parent!, selection, snapshot, owners, value)
+    } else if tagged {
+        checked = ir_tagged_parts(region, site, captured, selection, owners, value)
+    } else {
+        checked = ir_record_parts(region, site, captured, subject, selection, captures, cursor, owners, value)
+    }
+    let root = site.formatting.child!
+    if root.pending_piece.child != null {
+        root.pending_piece.remove(root.pending_piece.child!)
+    }
+    checked?
+    return ir_format_call(region, site, root, value!, owners, value)
+}
+
+// Removing the bookmark leaves the owning list and its successor link intact.
+func ir_take_piece(root: FormattingFact) -> FormattingFact {
+    let piece = root.pending_piece.child!
+    root.pending_piece.remove(piece)
+    if piece.container.next != null {
+        root.pending_piece.insert(piece.container.next!)
+    }
+    return piece
 }
 
 func ir_record_text(region: IrNode, parts: IrNode, text: [u8], var owners: [IrNode]) -> Result<unit> {
@@ -1145,7 +1171,7 @@ func ir_record_text(region: IrNode, parts: IrNode, text: [u8], var owners: [IrNo
 }
 
 // Generate every arm, but extract payloads only below their tag test.
-// The piece cursor advances at compile time in semantic selection order.
+// Only payloads advance the root bookmark. Empty variants leave it alone.
 func ir_tagged_parts(region: IrNode, site: SyntaxNode, captured: IrNode, selection: FormattingFact,
     var owners: [IrNode], var value: IrNode?) -> Result<unit> {
     let subject = captured.semantic_type.parent!
@@ -1154,7 +1180,6 @@ func ir_tagged_parts(region: IrNode, site: SyntaxNode, captured: IrNode, selecti
     let result = canonical_array(selection.formatter.parent!.semantic_type!)
     let depth = len(owners)
     var remaining = region
-    var piece = selection.pieces.first
     var count = subject.components.get_length()
     var next: SyntaxNode? = null
     if subject.kind is Enum {
@@ -1223,9 +1248,9 @@ func ir_tagged_parts(region: IrNode, site: SyntaxNode, captured: IrNode, selecti
                 ir_operand(payload, captured)?
                 ir_complete(arm, payload, owners)?
             }
-            ir_format_call(arm, site, piece!, arm.children.last!, owners, value)?
+            let piece = ir_take_piece(site.formatting.child!)
+            ir_format_call(arm, site, piece, arm.children.last!, owners, value)?
             ir_operand(parts, value!)?
-            piece = piece!.container.next
             position += 1u64
         }
         if variant != null && arity != 0u64 {
@@ -1293,7 +1318,7 @@ func ir_optional_parts(region: IrNode, site: SyntaxNode, concrete: SemanticType,
         }
     }
     var cursor = 0u64
-    ir_record_parts(present, site, snapshot, concrete, selection, fields, cursor, owners, value)?
+    ir_record_parts(present, site, snapshot, concrete, site.formatting.child!, fields, cursor, owners, value)?
     ir_yield(present, site, value, parts, owners, depth)?
     owners.push(choice)
     value = choice
@@ -1319,7 +1344,7 @@ func ir_record_parts(region: IrNode, site: SyntaxNode, captured: IrNode, subject
         prefix = f"{owner!.name.get_name()} {{ "
     }
     var index = 0u64
-    for piece in selection.pieces() {
+    while site.formatting.child!.pending_piece.child != null {
         var link: SemanticType? = null
         if named {
             let field = owner!.member_scope.child!.fields.get_at(index)
@@ -1349,6 +1374,7 @@ func ir_record_parts(region: IrNode, site: SyntaxNode, captured: IrNode, subject
             }
             value = region.children.last!
         }
+        let piece = ir_take_piece(site.formatting.child!)
         if link != null {
             ir_format_link(region, site, piece, link!, value!, owners, value)?
         } else {
@@ -1374,6 +1400,8 @@ func ir_record_parts(region: IrNode, site: SyntaxNode, captured: IrNode, subject
 
 func ir_format_link(region: IrNode, site: SyntaxNode, selection: FormattingFact,
     linked: SemanticType, absent: IrNode, var owners: [IrNode], var value: IrNode?) -> Result<unit> {
+    let display_width = selection.options.width
+    let align_left = selection.options.left
     let target = selection.formatter.parent!
     let bytes = target.semantic_type!
     let function = region.function.parent!
@@ -1395,8 +1423,8 @@ func ir_format_link(region: IrNode, site: SyntaxNode, selection: FormattingFact,
     let label_parameter = target.parameters.first!.parameter_function.next!
     let width = label_parameter.parameter_function.next!
     let left = width.parameter_function.next!
-    ir_format_option(region, call, width, IrLiteral.Integer(false, selection.options.width))?
-    ir_format_option(region, call, left, IrLiteral.Boolean(selection.options.left))?
+    ir_format_option(region, call, width, IrLiteral.Integer(false, display_width))?
+    ir_format_option(region, call, left, IrLiteral.Boolean(align_left))?
     ir_finish_operation(region, call, owners, value)?
 }
 
@@ -1407,6 +1435,7 @@ func ir_format_call(region: IrNode, site: SyntaxNode, selection: FormattingFact,
         IrResult.Value, target.semantic_type, site)
     ir_select(call, target)?
     let first = target.parameters.first!
+    let options = copy selection.options
     let input = first.semantic_type!
     if input.kind is ScalarKind.Array || input.kind is ScalarKind.Struct || input.kind is ScalarKind.Tuple {
         value = captured
@@ -1416,7 +1445,6 @@ func ir_format_call(region: IrNode, site: SyntaxNode, selection: FormattingFact,
         ir_value_input(region, call, captured, input)?
     }
     if first.parameter_function.next != null {
-        let options = selection.options
         var width = first.parameter_function.next!
         let floating = input.kind is ScalarKind.F32 || input.kind is ScalarKind.F64
         let numeric = floating || input.kind is ScalarKind.I64 || input.kind is ScalarKind.U64

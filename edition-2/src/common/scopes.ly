@@ -369,5 +369,7 @@ relation relations.DoublyLinkedList<SemanticAnalysis:formatting_facts, Formattin
 // A component has no separate source expression. Its containing choice owns
 // it in projection order, alongside the analysis and selected specialization.
 relation relations.DoublyLinkedList<FormattingFact:pieces, FormattingFact:container> owns
+// Temporary lowering extension: next unconsumed payload, one walk per root.
+relation relations.OneToOne<FormattingFact:pending_piece, FormattingFact:walking> refs
 relation relations.OneToOne<SyntaxNode:formatting, FormattingFact:site> owns
 relation relations.DoublyLinkedList<SemanticSymbol:formatter_uses, FormattingFact:formatter> owns

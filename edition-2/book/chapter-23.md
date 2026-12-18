@@ -305,6 +305,24 @@ use the last exhaustive arm directly and join back through the parents. One
 variant needs no conditional. A union displays its active value without a tag
 number. Apply alignment once to the whole result.
 
+The root `FormattingFact` already owns its ordered `pieces`. During assembly
+it also needs to know **which piece comes next**. In `src/common/scopes.ly`
+add `OneToOne<FormattingFact:pending_piece, FormattingFact:walking> refs` from
+root to piece. This temporary lowering extension remembers an object without
+owning it. Only one walk may use a root at a time. The checked selections
+must stay intact during lowering; automatic detachment cannot repair a lost
+selection.
+
+In `ir_format_captured`, start an empty bookmark at the first piece if any.
+In `ir_take_piece` remove just that bookmark, install the piece's `container.next`
+if present, and return the piece. Read the root anew through the site's
+`formatting.child!` just before taking each field or payload. An empty enum
+variant consumes nothing. Advance while generating the arms, not when the
+client runs. Save the assembly result, clear any remaining bookmark, **then**
+propagate errors. This works because a failure ends the walk rather than
+retrying a piece. See [the crossover](chapter-35.md#remember-the-object-not-its-position)
+for the lifetime problem this solves.
+
 For a class, capture its declared fields while live. Include logical fields
 such as `first`, `next` and backlinks even when private. Runtime allocator,
 debug and reference-count metadata aren't declared fields. Never filter by
