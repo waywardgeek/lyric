@@ -1710,6 +1710,24 @@ Three native generations agreed on C and headers. The O2 rebuild passed
 17 drivers, including borrowed buffers in four configurations. These runs
 did not inject malformed moves or measure speed.
 
+## Which slot can take the move?
+
+A store needs both a destination address and a replacement. Knowing that
+`Store` is the sole consumer of a `Move` doesn't tell us which one it got.
+In `src/ir/operations.ly`, keep the type, ownership and single-use checks
+in `ir_valid_operation`. Ask the sole operand for `matches_move_shape(source)`.
+Follow `consumer.parent` and, for `Store` or `ArrayPush`, require the slot
+itself to be the last operand. For nullable wrapping or unwrapping, check
+that the source type is counted.
+
+Why does `Call` pass this local check? Keep the existing validation order.
+The call must pass `ir_valid_call` too, and that check rejects a moved
+argument. The caller protects the argument rather than transferring it.
+
+Twelve extra lines separate the slot rule from the producer checks. Three
+native generations agreed on C and headers. The O2 rebuild passed 17 drivers,
+including 12 transfer executions. These clients didn't inject malformed IR.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

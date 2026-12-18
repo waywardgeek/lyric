@@ -732,11 +732,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return false
         }
         let use: IrOperand = node.uses.first!
-        let sink: IrNode = use.consumer.parent!
-        if sink.kind is WrapNullable || sink.kind is UnwrapNullable {
-            return ir_counted(source)
-        }
-        return sink.kind is Call || sink.kind is EnumValue || sink.kind is UnionValue || sink.kind is NewTuple || sink.kind is NewStruct || sink.kind is NewArray || sink.kind is Return || sink.kind is Yield || ((sink.kind is Store || sink.kind is ArrayPush) && sink.operands.last == use)
+        return use.matches_move_shape(source)
     }
     let record_source = source.kind is Tuple || source.kind is Struct
     let tagged_source = source.kind is Enum || source.kind is Union
@@ -936,6 +932,22 @@ func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: Semanti
         parent = parent!.parent.parent
     }
     return false
+}
+
+class IrOperand {
+    func matches_move_shape(self, source: SemanticType) -> bool {
+        let sink: IrNode = self.consumer.parent!
+        if sink.kind is WrapNullable || sink.kind is UnwrapNullable {
+            return ir_counted(source)
+        }
+        if sink.kind is Store || sink.kind is ArrayPush {
+            return sink.operands.last == self
+        }
+        // Keep call checking at the consumer: ir_valid_call rejects moved arguments.
+        return (sink.kind is Call || sink.kind is EnumValue || sink.kind is UnionValue ||
+            sink.kind is NewTuple || sink.kind is NewStruct || sink.kind is NewArray ||
+            sink.kind is Return || sink.kind is Yield)
+    }
 }
 
 class IrNode {
