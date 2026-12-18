@@ -900,6 +900,31 @@ func semantic_record(analysis: SemanticAnalysis, source: SourceFile,
     return Result<SemanticFact>.Ok(SemanticFact(record, ValueCategory.Value, absent))
 }
 
+func semantic_symbol_literal(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, node: SyntaxNode) -> Result<SemanticFact> {
+    // A local named sym cannot redirect a literal. Its only child is the raw spelling.
+    let root = analysis.packages.get(`std`)
+    if root != null {
+        let selected = root!.declarations.child!.symbols.get(`sym`)
+        if (selected != null && selected!.kind is SymbolKind.Function &&
+            semantic_library_binding(selected!, `sym`)) {
+            preserve scope
+            let origin = selected!.declaring_source.parent!
+            let declaration: SyntaxNode = selected!.declaration.first!
+            semantic_signature(analysis, declaration)?
+            let function = declaration.declared_symbol.parent!
+            if (function.parameters.get_count() == 1u32 && !semantic_foreign(function) &&
+                !semantic_generator(origin, declaration)) {
+                IdentifierBinding(analysis, node, function)
+                return semantic_call_arguments(analysis, source, scope, node.children.first,
+                    function, function.semantic_type!, false)
+            }
+        }
+    }
+    return Result<SemanticFact>.Err(semantic_error(analysis, source,
+        node.span.start, 306u32, "Symbol literals require the standard-library sym function."))
+}
+
 func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, table: CanonicalTypes, node: SyntaxNode,
     expected: SemanticType?) -> Result<SemanticFact> {
@@ -1049,27 +1074,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
         }
     }
     if node.kind is SyntaxKind.Symbol {
-        // A local named sym cannot redirect a literal. Its only child is the raw spelling.
-        let root = analysis.packages.get(`std`)
-        if root != null {
-            let selected = root!.declarations.child!.symbols.get(`sym`)
-            if (selected != null && selected!.kind is SymbolKind.Function &&
-                semantic_library_binding(selected!, `sym`)) {
-                preserve scope
-                let origin = selected!.declaring_source.parent!
-                let declaration: SyntaxNode = selected!.declaration.first!
-                semantic_signature(analysis, declaration)?
-                let function = declaration.declared_symbol.parent!
-                if (function.parameters.get_count() == 1u32 && !semantic_foreign(function) &&
-                    !semantic_generator(origin, declaration)) {
-                    IdentifierBinding(analysis, node, function)
-                    return semantic_call_arguments(analysis, source, scope, node.children.first,
-                        function, function.semantic_type!, false)
-                }
-            }
-        }
-        return Result<SemanticFact>.Err(semantic_error(analysis, source,
-            node.span.start, 306u32, "Symbol literals require the standard-library sym function."))
+        return semantic_symbol_literal(analysis, source, scope, node)
     }
     if node.kind is SyntaxKind.Call {
         return semantic_call(analysis, source, scope, node, expected)

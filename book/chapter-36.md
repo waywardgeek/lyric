@@ -1042,6 +1042,28 @@ predecessor and the O2 rebuild emitted identical compiler C and headers.
 The rebuild passed 48 tuple, 76 struct-value and 365 enum cases, four
 union-default runs and eight Chapter 17 CLI checks. No timing was measured.
 
+## A symbol literal still makes a call
+
+Compare `` `x` `` and `sym("x")` inside `prepare`. Both intern a spelling.
+Both must expose the call to effect checking. A local named `sym` must
+not redirect the literal. Like the archived `Check.cs` at `5fc2af6`, look
+in the root `std` package rather than the caller's scope.
+
+In `src/semantics/expressions.ly`, let `semantic_symbol_literal` also
+verify the library binding. Preserve the caller's scope through signature
+checking and propagate a signature error before testing the function's
+shape. Reacquire the function through its declaration. Require one
+parameter, no foreign import and no generator. Bind the literal to that
+function and check its sole child, the raw spelling, with the ordinary
+argument checker in the caller's scope. The function supplies the result
+type. The helper needs neither an expected type nor the type table.
+
+The five extra source lines separate a library contract from leaf dispatch.
+Native C and headers matched across generations. The O2 rebuild passed
+four Chapter 33 symbol executions and four rejections, including `LYC308`
+for both spellings in `prepare`, plus eight Chapter 17 CLI checks. The
+shared driver labels the symbol totals “tuple”. No timing was measured.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
