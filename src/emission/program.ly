@@ -53,17 +53,19 @@ func emission_escape_name(var output: [u8], bytes: [u8]) {
     }
 }
 
-func emission_native_type(t: SemanticType) -> [u8] {
-    if t.kind is ScalarKind.Unit { return "void" }
-    if !(t.kind is Struct || t.kind is Opaque) { return emission_c_type(t.kind) }
-    let owner: SemanticSymbol = t.class_symbol.child!
-    let scope = owner.scope.parent!
-    let group: SemanticPackage = scope.logical_package.parent!
-    var name = "ly_native_"
-    emission_escape_name(name, group.name.get_name())
-    append_text(name, "__")
-    emission_escape_name(name, owner.name.get_name())
-    return name
+create_only class SemanticType {
+    func c_native_type(self) -> [u8] {
+        if self.kind is ScalarKind.Unit { return "void" }
+        if !(self.kind is Struct || self.kind is Opaque) { return emission_c_type(self.kind) }
+        let owner: SemanticSymbol = self.class_symbol.child!
+        let scope = owner.scope.parent!
+        let group: SemanticPackage = scope.logical_package.parent!
+        var name = "ly_native_"
+        emission_escape_name(name, group.name.get_name())
+        append_text(name, "__")
+        emission_escape_name(name, owner.name.get_name())
+        return name
+    }
 }
 
 // Discover the public prefix before private storage enters output_types.
@@ -87,11 +89,11 @@ func emission_header(compilation: Compilation, var header: [u8]) {
     var order: [SemanticType] = []
     semantic_definition_order(program, order)
     for record in order {
-        let name = emission_native_type(record)
+        let name = record.c_native_type()
         append_text(header, f"typedef struct {name} {{\n")
         var field = 0u64
         while field < semantic_part_count(record) {
-            let part = emission_native_type(semantic_part(record, field))
+            let part = semantic_part(record, field).c_native_type()
             append_text(header, f"    {part} item{field};\n")
             field += 1u64
         }
@@ -104,10 +106,10 @@ func emission_header(compilation: Compilation, var header: [u8]) {
 // Signatures include unused imports; no Lyric IR body is created for them.
 func emission_external_type(var header: [u8], t: SemanticType) -> [u8] {
     if !(t.kind is NativePointer) {
-        return emission_native_type(t)
+        return t.c_native_type()
     }
     let element = t.element.parent!
-    let name = emission_native_type(element)
+    let name = element.c_native_type()
     if element.kind is Opaque {
         // Keep the tag at file scope. C11 permits identical typedefs.
         append_text(header, f"typedef struct {name} {name};\n")
@@ -301,7 +303,7 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
     // Program-lived slots start inert. Returning from entry does not drop them.
     for binding in emission_package_storage(program) {
         if binding.kind is SymbolKind.Global {
-            let initial = emission_default(binding.semantic_type!)
+            let initial = binding.semantic_type!.c_default()
             append_text(output, f"    g{binding.output_id} = {initial};\n")
         }
     }
@@ -340,7 +342,7 @@ func emission_function(var output: [u8], body_ir: IrFunction, entry: SemanticSym
             if parameter != function.parameters.first {
                 append_text(output, ", ")
             }
-            if emission_const_scalar(symbol) {
+            if symbol.needs_c_const_pointee() {
                 append_text(output, "const ")
             }
             append_text(output, parameter_type)
@@ -374,8 +376,10 @@ func emission_function(var output: [u8], body_ir: IrFunction, entry: SemanticSym
 
 // Preserve the pointee qualifier through local aliases as well as formals.
 // Aggregate permission follows IR projections, including separately stored payloads.
-func emission_const_scalar(symbol: SemanticSymbol) -> bool {
-    return (symbol.acquisition is Acquisition.ConstRef) && !semantic_aggregate(symbol.semantic_type!.kind)
+class SemanticSymbol {
+    func needs_c_const_pointee(self) -> bool {
+        return (self.acquisition is Acquisition.ConstRef) && !semantic_aggregate(self.semantic_type!.kind)
+    }
 }
 
 func emission_local(var output: [u8], node: IrNode) {
@@ -391,11 +395,11 @@ func emission_local(var output: [u8], node: IrNode) {
     if symbol != null && ir_external_parameter(symbol!) {
         return
     }
-    if node.kind is IrKind.Borrow && symbol != null && emission_const_scalar(symbol!) {
+    if node.kind is IrKind.Borrow && symbol != null && symbol!.needs_c_const_pointee() {
         append_text(output, "const ")
     }
     let c_type = emission_storage_type(node.semantic_type.parent!)
-    let pointer = if emission_pointer(node) { "*" } else { "" }
+    let pointer = if node.uses_c_pointer() { "*" } else { "" }
     append_text(output, f"{c_type} {pointer}t{node.output_id};\n")
 }
 
@@ -658,7 +662,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
             } else if target.builtin is Assert {
                 append_text(output, f"ly_assert(t{argument.output_id}, ")
             } else {
-                let address = if emission_pointer(argument) { "" } else { "&" }
+                let address = if argument.uses_c_pointer() { "" } else { "&" }
                 let newline = if target.builtin is Println { "true" } else { "false" }
                 append_text(output, f"ly_print({address}t{argument.output_id}, {newline}, ")
             }

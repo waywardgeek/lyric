@@ -3,8 +3,10 @@ package compiler
 import "common"
 
 // A Local is a slot. Every other Address already holds a C pointer.
-func emission_pointer(node: IrNode) -> bool {
-    return node.result is Address && !(node.kind is Local)
+class IrNode {
+    func uses_c_pointer(self) -> bool {
+        return self.result is Address && !(self.kind is Local)
+    }
 }
 
 func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Result<unit> {
@@ -136,7 +138,7 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
             let prefix = if managed { scalar } else { "ly" }
             let size = if managed { "" } else { f"sizeof({scalar}), " }
             if kind is Copy {
-                let argument = if managed { emission_copy_policy(leaf) } else { copy size }
+                let argument = if managed { leaf.c_copy_policy() } else { copy size }
                 append_text(output, f"t{id} = {prefix}_array_copy({place}, {depth}, {argument}")
             } else if kind is ArrayResize || kind is ArrayTruncate || kind is FreeArray {
                 // Safe growth needs a default even when capacity already suffices.
@@ -147,7 +149,7 @@ func emission_array(var output: [u8], source: SourceFile, node: IrNode) -> Resul
                 } else if kind is ArrayResize && (element.kind is Tuple || element.kind is Struct || element.kind is Enum || element.kind is NativePointer) {
                     // Reserve may relocate the backing. Fill the new suffix before
                     // publishing length, including dirty slots left by truncate.
-                    let initial = emission_default(element)
+                    let initial = element.c_default()
                     append_text(output, f"if (t{value} > {place}.length) {{\n")
                     append_text(output, f"    ly_array_reserve(&{place}, t{value}, sizeof({c_type}), ")
                     emission_site(output, source, node.origin!)

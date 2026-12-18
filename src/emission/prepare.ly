@@ -15,22 +15,26 @@ func emission_record(program: IrProgram, selected: SemanticType) {
 
 // Inline children already have their answer when we define a parent.
 // An array owns its descriptor backing regardless of its leaf policy.
-func emission_managed(t: SemanticType) -> bool {
-    if t.kind is Nullable {
-        return t.element.parent!.class_symbol.child!.counted_class
+create_only class SemanticType {
+    func needs_managed_copy(self) -> bool {
+        if self.kind is Nullable {
+            return self.element.parent!.class_symbol.child!.counted_class
+        }
+        if self.kind is Class {
+            let owner: SemanticSymbol = self.class_symbol.child!
+            return owner.counted_class
+        }
+        return self.kind is Array || self.output_managed
     }
-    if t.kind is Class {
-        let owner: SemanticSymbol = t.class_symbol.child!
-        return owner.counted_class
-    }
-    return t.kind is Array || t.output_managed
 }
 
 // One class helper serves both canonical leaf types, with strict non-null retention.
-func emission_copy_policy(leaf: SemanticType) -> [u8] {
-    if leaf.kind is Nullable { return "true, " }
-    if leaf.kind is Class { return "false, " }
-    return ""
+create_only class SemanticType {
+    func c_copy_policy(self) -> [u8] {
+        if self.kind is Nullable { return "true, " }
+        if self.kind is Class { return "false, " }
+        return ""
+    }
 }
 
 // Copy one already selected field. The input bits are borrowed; replacing
@@ -44,13 +48,13 @@ func emission_copy_part(var output: [u8], part: SemanticType, place: [u8], site:
             depth += 1u64
         }
         let scalar = emission_storage_type(leaf)
-        if emission_managed(leaf) {
-            let policy = emission_copy_policy(leaf)
+        if leaf.needs_managed_copy() {
+            let policy = leaf.c_copy_policy()
             append_text(output, f"    {place} = {scalar}_array_copy({place}, {depth}, {policy}{site});\n")
         } else {
             append_text(output, f"    {place} = ly_array_copy({place}, {depth}, sizeof({scalar}), {site});\n")
         }
-    } else if emission_managed(part) {
+    } else if part.needs_managed_copy() {
         let nested = emission_storage_type(part)
         let action = if part.kind is Class || part.kind is Nullable { "retain" } else { "copy" }
         if part.kind is Nullable {
@@ -70,13 +74,13 @@ func emission_drop_part(var output: [u8], part: SemanticType, place: [u8]) {
             leaf = leaf.element.parent!
             depth += 1u64
         }
-        if emission_managed(leaf) {
+        if leaf.needs_managed_copy() {
             let scalar = emission_storage_type(leaf)
             append_text(output, f"    {scalar}_array_resize(&{place}, 0, {depth}, false, site);\n")
         } else {
             append_text(output, f"    ly_array_drop(&{place}, {depth});\n")
         }
-    } else if emission_managed(part) {
+    } else if part.needs_managed_copy() {
         let nested = emission_storage_type(part)
         let action = if part.kind is Class || part.kind is Nullable { "release" } else { "drop" }
         append_text(output, f"    {nested}_{action}(&{place}, site);\n")
@@ -163,7 +167,7 @@ func emission_records(program: IrProgram, var output: [u8], shared: u64) {
     var index = 0u64
     // An alias, not a second C layout, for each header definition.
     while index < shared {
-        let name = emission_native_type(program.output_types.get_at(index))
+        let name = program.output_types.get_at(index).c_native_type()
         append_text(output, f"typedef {name} ly_t{index};\n")
         index += 1u64
     }
@@ -222,7 +226,7 @@ func emission_define_record(record: SemanticType, var output: [u8]) {
                 var field = 0u64
                 while field < fields.fields.get_length() {
                     let part = fields.fields.get_at(field).semantic_type!
-                    if emission_managed(part) {
+                    if part.needs_managed_copy() {
                         record.output_managed = true
                     }
                     let spelling = emission_storage_type(part)
@@ -238,7 +242,7 @@ func emission_define_record(record: SemanticType, var output: [u8]) {
         var position = 0u64
         while position < semantic_part_count(record) {
             let component = semantic_part(record, position)
-            if emission_managed(component) {
+            if component.needs_managed_copy() {
                 record.output_managed = true
             }
             let spelling = emission_storage_type(component)
@@ -255,7 +259,7 @@ func emission_define_record(record: SemanticType, var output: [u8]) {
         var field = 0u64
         while field < count {
             let part = semantic_part(record, field)
-            if emission_managed(part) {
+            if part.needs_managed_copy() {
                 record.output_managed = true
             }
             let spelling = emission_storage_type(part)
@@ -268,12 +272,14 @@ func emission_define_record(record: SemanticType, var output: [u8]) {
 
 // Inert construction never evaluates a user initializer. A cleared holder
 // is safe to drop, but a nested enum still needs its first live tag.
-func emission_default(part: SemanticType) -> [u8] {
-    let name = emission_storage_type(part)
-    if part.kind is Tuple || part.kind is Struct || part.kind is Enum {
-        return f"{name}_default()"
+create_only class SemanticType {
+    func c_default(self) -> [u8] {
+        let name = emission_storage_type(self)
+        if self.kind is Tuple || self.kind is Struct || self.kind is Enum {
+            return f"{name}_default()"
+        }
+        return f"({name}){{0}}"
     }
-    return f"({name}){{0}}"
 }
 
 func emission_record_default(var output: [u8], record: SemanticType) {
@@ -291,14 +297,14 @@ func emission_record_default(var output: [u8], record: SemanticType) {
         let symbol = first.declared_symbol.parent!
         let fields = symbol.member_scope.child!
         while field < fields.fields.get_length() {
-            let initial = emission_default(fields.fields.get_at(field).semantic_type!)
+            let initial = fields.fields.get_at(field).semantic_type!.c_default()
             append_text(output, f"    value.payload.v1.f{field} = {initial};\n")
             field += 1u64
         }
         append_text(output, "    value.tag = 1;\n")
     } else {
         while field < semantic_part_count(record) {
-            let initial = emission_default(semantic_part(record, field))
+            let initial = semantic_part(record, field).c_default()
             append_text(output, f"    value.item{field} = {initial};\n")
             field += 1u64
         }

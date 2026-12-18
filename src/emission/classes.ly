@@ -355,7 +355,7 @@ func emission_place(source: SourceFile, node: IrNode) -> [u8] {
         let c_type = emission_storage_type(node.semantic_type.parent!)
         return f"(({c_type} *)ly_f{field}.data)[{place}]"
     }
-    if emission_pointer(node) {
+    if node.uses_c_pointer() {
         return f"(*t{id})"
     }
     return f"t{id}"

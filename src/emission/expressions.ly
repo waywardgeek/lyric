@@ -24,12 +24,12 @@ func emission_primitive(var output: [u8], source: SourceFile, node: IrNode,
         let first: IrNode = node.operands.first!.definition.parent!
         let left = first.output_id
         if first.semantic_type.parent!.kind is ScalarKind.Array {
-            let address = if emission_pointer(first) { "" } else { "&" }
+            let address = if first.uses_c_pointer() { "" } else { "&" }
             if operation is GetHash {
                 append_text(output, f"ly_bytes_hash({address}t{left})")
             } else {
                 let last: IrNode = node.operands.last!.definition.parent!
-                let other = if emission_pointer(last) { "" } else { "&" }
+                let other = if last.uses_c_pointer() { "" } else { "&" }
                 let helper = if operation is Equals { "ly_bytes_equal" } else { "ly_bytes_less" }
                 append_text(output, f"{helper}({address}t{left}, {other}t{last.output_id})")
             }

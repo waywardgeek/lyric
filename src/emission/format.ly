@@ -46,7 +46,7 @@ func emission_storage_type(semantic_type: SemanticType) -> [u8] {
     if semantic_type.kind is NativePointer {
         let element = semantic_type.element.parent!
         if element.kind is Opaque {
-            let name = emission_native_type(element)
+            let name = element.c_native_type()
             return f"struct {name} *"
         }
         let base = emission_storage_type(element)
