@@ -411,26 +411,22 @@ remain. `--soa` selects layout independently.
 These examples teach the revised language. Edition 2 supports `var` and
 `const` parameters. The PEG also recognizes named arguments and default
 parameters; the handwritten compiler does not yet implement those calls.
-For the older bootstrap, `Point { x: 0, y: 0 }` is the spelling of `Point()`
-for this particular declaration.
 
 ```lyric
 package demo
 
 struct Point {
-    x: i32 = 0
-    y: i32 = 0
-}
+    x: i32
+    y: i32
 
-func squared_length(p: Point) -> i32 {
-    return p.x * p.x + p.y * p.y
+    func squared_length(self) -> i32 {
+        return self.x * self.x + self.y * self.y
+    }
 }
 
 func main() {
-    var point = Point()
-    point.x = 3
-    point.y = 4
-    assert(squared_length(point) == 25)
+    var point = Point { x: 3, y: 4 }
+    assert(point.squared_length() == 25)
     println("ready")
 }
 ```
@@ -732,6 +728,43 @@ Avoid calling `destroy()` in a `final` function. If you feel the need, revisit
 who owns the object. That’s an idiom, not a blanket ban. The compiler must
 prove that the function cannot destroy any object of its own class, even
 indirectly through a helper or the release of a counted reference.
+
+### Prefer methods when an object knows the answer
+
+**Choose the receiver by responsibility. Choose the file by functionality.**
+If an operation answers a question about an object or maintains its state,
+prefer `group.is_empty()` to `analysis_group_is_empty(group)`. Follow the
+object’s links rather than asking callers to supply facts it already knows.
+Keep a free function when no object has that responsibility. Being the first
+argument alone doesn’t make something a good receiver.
+
+Suppose the `Group` example above lives in `common/group.ly` in `package demo`.
+Only the analysis module needs the following method. Put it in
+`analysis/group.ly`, **without editing Common**:
+
+```lyric
+package demo
+
+import "common"
+
+class Group {
+    func is_empty(self) -> bool {
+        return self.items.first == null
+    }
+}
+```
+
+The two `class Group` declarations in the same package contribute to one
+class. No wrapper, subclass or `extend` keyword. The method checks one link;
+it doesn’t count the items. A caller in another module needs visibility of
+the contribution as well as the type. Imports are file-local.
+
+**Keep Common small.** When another spoke needs the method, put just
+`func is_empty(self) -> bool` inside `Group` in Common. Replace the analysis
+class block above with `func Group.is_empty(self) -> bool { ... }` using the
+same body. Match parameter names, modes, types and visibility exactly. Both
+spokes import Common, not each other. The driver loads the implementation.
+See [modules and packages](../book/chapter-18.md).
 
 ### How Lyric protects memory
 
