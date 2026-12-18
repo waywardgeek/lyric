@@ -190,7 +190,7 @@ func emission_static_value(var backing: [u8], var serial: u64,
         if node.kind is SyntaxKind.String {
             token = semantic_literal_token(semantic_static_source(node), node)
             count = len(token!.value)
-        } else {
+        } else if node.children.first != null {
             append_text(data, "{")
             for child in node.children() {
                 emission_static_value(backing, serial, data, child)?

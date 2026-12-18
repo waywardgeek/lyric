@@ -1481,6 +1481,15 @@ Three native generations agreed on C and headers. The O2 rebuild passed
 365 enum, 50 formatting, 11 Chapter 19 and 18 constant checks. The array
 above is a walkthrough, not a separate test or a timing measurement.
 
+Compare `[]` with `[[]]` in a static initializer. After handling strings,
+check `node.children.first` before writing braces into `data`. With no
+children, leave the count at zero and emit the empty descriptor directly.
+The outer array in `[[]]` has one child, so it still needs backing for one
+descriptor. Testing for children before handling strings would mistake
+`"A"` for an empty array. This saves building and discarding `{}` at the
+cost of a first-link check for nonstring arrays. The three native generations
+again agreed on C and headers and the same 444 checks passed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
