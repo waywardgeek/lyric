@@ -477,8 +477,7 @@ func ir_union_widen(region: IrNode, expected: SemanticType, subject: IrNode,
         let result = IrNode(function, IrKind.UnionValue, IrRole.None, IrResult.Value, expected, origin)
         result.literal = IrLiteral.Integer(false, destination)
         ir_operand(result, payload)?
-        ir_transfer_inputs(selected, result)?
-        ir_complete(selected, result, owners)?
+        ir_complete_aggregate(selected, result, owners)?
         ir_yield(selected, origin, result, expected, owners, depth)?
         index += 1u64
     }
@@ -1148,8 +1147,7 @@ func ir_capture_display(region: IrNode, site: SyntaxNode, receiver: IrNode,
         index += 1u64
     }
     captures.truncate(start)
-    ir_transfer_inputs(present, saved)?
-    ir_complete(present, saved, owners)?
+    ir_complete_aggregate(present, saved, owners)?
     result = saved
     ir_wrap(present, snapshot, result, owners)?
     ir_yield(present, site, result, snapshot, owners, depth)?
@@ -1353,8 +1351,7 @@ func ir_tagged_parts(region: IrNode, site: SyntaxNode, captured: IrNode, selecti
         if variant != null && arity != 0u64 {
             ir_record_text(arm, parts, ")", owners)?
         }
-        ir_transfer_inputs(arm, parts)?
-        ir_complete(arm, parts, owners)?
+        ir_complete_aggregate(arm, parts, owners)?
         if arm != region {
             ir_yield(arm, site, parts, result, owners, depth)?
         }
@@ -1391,8 +1388,7 @@ func ir_optional_parts(region: IrNode, site: SyntaxNode, concrete: SemanticType,
     let depth = len(owners)
     let text = IrNode(function, IrKind.NewArray, IrRole.None, IrResult.Value, parts, site)
     ir_record_text(missing, text, "null", owners)?
-    ir_transfer_inputs(missing, text)?
-    ir_complete(missing, text, owners)?
+    ir_complete_aggregate(missing, text, owners)?
     ir_yield(missing, site, text, parts, owners, depth)?
 
     var fields: [IrNode] = []
@@ -1644,8 +1640,7 @@ func ir_assemble(source: SourceFile, region: IrNode, site: SyntaxNode,
         ir_operand(parts, value!)?
     }
     captures.truncate(depth)
-    ir_transfer_inputs(region, parts)?
-    ir_complete(region, parts, owners)?
+    ir_complete_aggregate(region, parts, owners)?
     ir_format_call(region, site, site.formatting.child!, parts, owners, value)?
 }
 
@@ -2797,7 +2792,7 @@ func ir_fill_defaults(region: IrNode, record: IrNode, members: SemanticScope,
 }
 
 // Only aggregate construction consumes the saved inputs. Calls observe them.
-func ir_transfer_inputs(region: IrNode, consumer: IrNode) -> Result<unit> {
+func ir_complete_aggregate(region: IrNode, consumer: IrNode, var owners: [IrNode]) -> Result<unit> {
     for slot in consumer.operands() {
         let holder: IrNode = slot.definition.parent!
         if semantic_owned_contents(holder.semantic_type.parent!) {
@@ -2805,7 +2800,7 @@ func ir_transfer_inputs(region: IrNode, consumer: IrNode) -> Result<unit> {
             ir_redirect(slot, region.children.last!)?
         }
     }
-    return Result<unit>.Ok(())
+    return ir_complete(region, consumer, owners)
 }
 
 // Both empty and nonempty argument lists finish here. Only a
@@ -2814,13 +2809,6 @@ func ir_finish_operation(region: IrNode, operation: IrNode, var owners: [IrNode]
     var value: IrNode?) -> Result<unit> {
     if operation.kind is NewStruct {
         ir_arrange_fields(region, operation, owners)?
-    }
-    // Until every input and default succeeds, an early exit must still
-    // clean the evaluated holders in the caller. Calls only borrow them.
-    if (operation.kind is NewStruct || operation.kind is NewTuple || operation.kind is EnumValue ||
-        operation.kind is UnionValue || (operation.kind is NewArray &&
-        semantic_owned_contents(operation.semantic_type.parent!.element.parent!))) {
-        ir_transfer_inputs(region, operation)?
     }
     if operation.kind is Call && operation.operands.first != null {
         let first: IrNode = operation.operands.first!.definition.parent!
@@ -2831,7 +2819,15 @@ func ir_finish_operation(region: IrNode, operation: IrNode, var owners: [IrNode]
             return Result<unit>.Ok(())
         }
     }
-    ir_complete(region, operation, owners)?
+    // Until every input and default succeeds, an early exit must still
+    // clean the evaluated holders in the caller. Calls only borrow them.
+    if (operation.kind is NewStruct || operation.kind is NewTuple || operation.kind is EnumValue ||
+        operation.kind is UnionValue || (operation.kind is NewArray &&
+        semantic_owned_contents(operation.semantic_type.parent!.element.parent!))) {
+        ir_complete_aggregate(region, operation, owners)?
+    } else {
+        ir_complete(region, operation, owners)?
+    }
     value = operation
     return Result<unit>.Ok(())
 }
@@ -2888,9 +2884,8 @@ func ir_empty_success(region: IrNode, origin: SyntaxNode, expected: SemanticType
     // Even a null counted handle is an owning input to the record.
     let record = IrNode(function, IrKind.NewStruct, IrRole.None, IrResult.Value, expected, origin)
     ir_operand(record, handle)?
-    ir_transfer_inputs(region, record)?
     // Already in physical order: there is no source initializer to arrange.
-    ir_complete(region, record, owners)?
+    ir_complete_aggregate(region, record, owners)?
     value = record
     return Result<unit>.Ok(())
 }

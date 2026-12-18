@@ -1194,6 +1194,26 @@ Native C and headers matched. The O2 rebuild passed 37 semantic and 13
 formatting execution checks. The nested example is a trace, not a timing
 measurement or a separate execution test.
 
+## Finish an ordered aggregate once
+
+Compare a written record with the success record built by `ir_empty_success`.
+The first may need defaults and field reordering. The second already has
+its inputs in physical order. Even its null counted handle occupies an
+owning slot. Both need the same ownership transition.
+
+In `src/ir/lowering.ly`, call `ir_complete_aggregate` only after all inputs
+are ready and ordered. Walk the operand slots. For each definition with
+owned contents, emit a move and redirect that slot to the move. Then call
+`ir_complete` once to append the aggregate and register any cleanup. Six
+specialized paths now use that same sequence, including the array of pieces
+that `join_fields` borrows. An ordinary call must not consume its arguments.
+A constructor still returns the allocation rather than the call result.
+
+The change removes five source lines, not a traversal. The O2 rebuild and
+its predecessor emitted identical C and headers for the revised compiler.
+The rebuild passed 48 tuple, 76 struct, 365 enum and 50 formatting checks,
+plus four union-default runs over three fixtures. We did not measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
