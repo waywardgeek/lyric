@@ -478,6 +478,25 @@ The O2 rebuild passed the tuple, union-default and enum drivers. Compiler C
 and headers matched across native generations. These client runs did not
 inject a disconnected component into the IR; that check is by inspection.
 
+## Check the shape without counting the list
+
+Trace `x + x`. Even if both operands refer to one definition, the binary
+operation has two distinct slots. In `src/ir/operations.ly`, `ir_valid_operation`
+used to walk the whole doubly linked list with `get_count()` before asking
+what the operation needed. Use the maintained endpoints instead. No first
+slot means empty. A present first slot equal to the last means one. For a
+pair, reject both cases and require the first slot's successor to be the last.
+
+For a tuple, struct or enum payload, check the position **before** looking
+up each component. This rejects extra operands without indexing past the end.
+After the walk, compare the final position with the required length to catch
+missing operands. Calls already walk arguments and parameters together and
+require both to end. None of these checks needs a count field on every node.
+
+The O2 rebuild passed 48 tuple, 76 struct-value and 365 enum cases plus four
+union-default runs. Native C and headers matched across generations. These
+clients did not inject malformed IR. Removing a walk is not a timing result.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

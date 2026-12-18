@@ -395,7 +395,11 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         return false
     }
     let symbol = node.symbol.parent
-    let count = node.operands.get_count()
+    // Operand slots form a linked list. Check fixed shapes at the ends;
+    // check variable shapes as we visit their values.
+    let head = node.operands.first
+    let empty = head == null
+    let single = !empty && head == node.operands.last
     let indexed_union = kind is UnionValue || kind is UnionIs || kind is UnionPayload
     if !(kind is Constant || kind is NewArray || kind is BytesEqual || kind is SelectTuple || indexed_union) && !(node.literal is None) {
         return false
@@ -405,17 +409,17 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     }
     if kind is MembershipRetain || kind is MembershipRelease {
         let function = node.function.parent!
-        if (!(node.result is None) || symbol != null || count != 1u64 ||
+        if (!(node.result is None) || symbol != null || !single ||
             node.parent.parent != function.body.child || ir_membership(declaration) is None) {
             return false
         }
         let child = semantic_operation_child(declaration)!
-        return node.operands.first!.definition.parent == child.ir_users.first
+        return head!.definition.parent == child.ir_users.first
     }
     if kind is Global || kind is StaticConstant {
         let program = node.function.parent!.program.parent!
         let analysis = program.analysis.parent
-        return (count == 0u64 && node.result is Address && selected != null &&
+        return (empty && node.result is Address && selected != null &&
             symbol != null && symbol!.semantic_type == selected &&
             ((kind is Global && symbol!.kind is SymbolKind.Global) ||
              (kind is StaticConstant && symbol!.kind is SymbolKind.Constant && symbol!.read_only_storage)) &&
@@ -425,15 +429,15 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         // A traversal counter is private IR storage, not a source binding.
         if selected != null && selected!.kind is ScalarKind.U64 {
             let site = node.origin
-            return (count == 0u64 && node.result is Address && site != null &&
+            return (empty && node.result is Address && site != null &&
                 site!.kind is SyntaxKind.For && site!.expansion.child == null)
         }
-        return (declaration.kind is Class && count == 0u64 && node.result is Address &&
+        return (declaration.kind is Class && empty && node.result is Address &&
             selected == declaration.semantic_type &&
             node == node.function.parent!.body.child!.children.first)
     }
     if kind is NewObject {
-        if (count != 0u64 || !(node.result is Value) || symbol == null ||
+        if (!empty || !(node.result is Value) || symbol == null ||
             !(symbol!.kind is Class) || symbol!.nominal_type.parent != selected) {
             return false
         }
@@ -449,23 +453,23 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     }
     if kind is DestroyObject {
         if (symbol == null || !(symbol!.kind is Class) || symbol!.counted_class ||
-            count != 1u64 || !(node.result is Value && selected!.kind is Unit)) {
+            !single || !(node.result is Value && selected!.kind is Unit)) {
             return false
         }
-        let receiver: IrNode = node.operands.first!.definition.parent!
+        let receiver: IrNode = head!.definition.parent!
         return receiver.result is Value && receiver.semantic_type.parent == symbol!.nominal_type.parent
     }
     if kind is ReclaimObject {
         return (declaration.kind is Class && symbol == declaration && node.result is None &&
-            count == 1u64 && node.operands.first!.definition.parent ==
+            single && head!.definition.parent ==
                 node.function.parent!.body.child!.children.first)
     }
     if kind is SelectField || kind is SelectStruct {
         if (symbol == null || !(symbol!.kind is Field) || selected != symbol!.semantic_type ||
-            count != 1u64) {
+            !single) {
             return false
         }
-        let receiver: IrNode = node.operands.first!.definition.parent!
+        let receiver: IrNode = head!.definition.parent!
         let physical = symbol!.field_scope.parent
         if physical == null { return false }
         let owner = physical!.class_owner.parent
@@ -479,13 +483,13 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             receiver.semantic_type.parent == owner!.nominal_type.parent)
     }
     if kind is Borrow && symbol == null {
-        if count != 1u64 || !(node.result is Address) { return false }
-        let captured: IrNode = node.operands.first!.definition.parent!
+        if !single || !(node.result is Address) { return false }
+        let captured: IrNode = head!.definition.parent!
         return captured.result is Address && captured.semantic_type.parent == selected
     }
     if kind is CallInitializer {
         if (symbol == null || !(symbol!.kind is Field) || symbol!.semantic_type != selected ||
-            count != 0u64 || !(node.result is Value)) {
+            !empty || !(node.result is Value)) {
             return false
         }
         let body = symbol!.ir_body.child
@@ -510,8 +514,8 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             // Constructor effects assume self cannot alias an older object.
             if semantic_constructor(target) != null {
                 let previous = node.parent.previous
-                return (previous != null && previous!.kind is NewObject && count != 0u64 &&
-                    node.operands.first!.definition.parent == previous)
+                return (previous != null && previous!.kind is NewObject && !empty &&
+                    head!.definition.parent == previous)
             }
             return true
         }
@@ -520,7 +524,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     if kind is EnumPayload {
         if (symbol == null || !(symbol!.kind is SymbolKind.Field) ||
             selected == null || selected != symbol!.semantic_type ||
-            !(node.result is Value) || count != 1u64) {
+            !(node.result is Value) || !single) {
             return false
         }
         let fields = symbol!.field_scope.parent
@@ -528,7 +532,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return false
         }
         let variant = fields!.class_owner.parent
-        let subject: IrNode = node.operands.first!.definition.parent!
+        let subject: IrNode = head!.definition.parent!
         let nominal = subject.semantic_type.parent
         return (subject.result is Value && nominal != null && nominal!.kind is Enum &&
             variant != null && variant!.kind is SymbolKind.Variant && variant!.semantic_type == nominal &&
@@ -537,10 +541,10 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     if kind is EnumIs {
         if (symbol == null || !(symbol!.kind is SymbolKind.Variant) ||
             selected == null || !(selected!.kind is Bool) ||
-            !(node.result is Value) || count != 1u64) {
+            !(node.result is Value) || !single) {
             return false
         }
-        let subject: IrNode = node.operands.first!.definition.parent!
+        let subject: IrNode = head!.definition.parent!
         let nominal = subject.semantic_type.parent
         return (subject.result is Value && nominal != null && nominal!.kind is Enum &&
             symbol!.semantic_type == nominal &&
@@ -559,11 +563,12 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return false
         }
         let fields = symbol!.member_scope.child!
-        if count != fields.fields.get_length() {
-            return false
-        }
+        let field_count = fields.fields.get_length()
         var position = 0u64
         for slot in node.operands() {
+            if position >= field_count {
+                return false
+            }
             let item: IrNode = slot.definition.parent!
             let component = fields.fields.get_at(position).semantic_type!
             if (!(item.result is Value) || item.semantic_type.parent != component ||
@@ -572,28 +577,32 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             }
             position += 1u64
         }
-        return true
+        return position == field_count
     }
     if symbol != null {
         return false
     }
     if kind is Leave {
-        return count == 0u64 && node.result is None
+        return empty && node.result is None
     }
     if kind is Region || kind is While || kind is Scope {
-        return count == 0u64 && node.result is None
+        return empty && node.result is None
     }
     if kind is Constant {
-        return count == 0u64 && node.result is Value && ir_valid_constant(node.literal, selected!.kind)
+        return empty && node.result is Value && ir_valid_constant(node.literal, selected!.kind)
     }
     if kind is NewStruct || kind is NewTuple {
         let record: SemanticType = selected!
         if (!(node.result is Value) || (kind is NewTuple && !(record.kind is Tuple)) ||
-            (kind is NewStruct && !(record.kind is Struct)) || count != semantic_part_count(record)) {
+            (kind is NewStruct && !(record.kind is Struct))) {
             return false
         }
+        let part_count = semantic_part_count(record)
         var index = 0u64
         for slot in node.operands() {
+            if index >= part_count {
+                return false
+            }
             let item: IrNode = slot.definition.parent!
             let component = semantic_part(record, index)
             if (!(item.result is Value) || item.semantic_type.parent != component ||
@@ -602,13 +611,13 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             }
             index += 1u64
         }
-        return true
+        return index == part_count
     }
     if kind is BytesEqual {
-        if !(node.result is Value && selected!.kind is ScalarKind.Bool && node.literal is Bytes && count == 1u64) {
+        if !(node.result is Value && selected!.kind is ScalarKind.Bool && node.literal is Bytes && single) {
             return false
         }
-        let array = node.operands.first!.definition.parent!
+        let array = head!.definition.parent!
         let array_type = array.semantic_type.parent!
         return (array.result is Value && !(array.kind is Move) && array_type.kind is ScalarKind.Array &&
             array_type.element.parent!.kind is ScalarKind.U8)
@@ -619,7 +628,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         }
         let element = selected!.element.parent!
         if !(node.literal is None) {
-            return node.literal is Bytes && element.kind is ScalarKind.U8 && count == 0u64
+            return node.literal is Bytes && element.kind is ScalarKind.U8 && empty
         }
         for slot in node.operands() {
             let item: IrNode = slot.definition.parent!
@@ -631,17 +640,21 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         return true
     }
     if kind is NullPointer {
-        return count == 0u64 && node.result is Value && selected != null && selected!.kind is NativePointer
+        return empty && node.result is Value && selected != null && selected!.kind is NativePointer
     }
     if kind is NullHandle {
-        return count == 0u64 && node.result is Value && selected != null && selected!.kind is Nullable
+        return empty && node.result is Value && selected != null && selected!.kind is Nullable
     }
     let mutation = kind is ArrayPush || kind is ArrayReserve || kind is ArrayResize || kind is ArrayTruncate
     let pair = mutation || kind is Store || kind is Binary || kind is SelectNative || kind is SelectIndex
-    if count != (if pair { 2u64 } else { 1u64 }) {
+    if pair {
+        if empty || single || head!.consumer.next != node.operands.last {
+            return false
+        }
+    } else if !single {
         return false
     }
-    let first: IrOperand = node.operands.first!
+    let first: IrOperand = head!
     let input: IrNode = first.definition.parent!
     let source = input.semantic_type.parent!
     if indexed_union {
