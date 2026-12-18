@@ -1579,6 +1579,21 @@ func ir_format_call(region: IrNode, site: SyntaxNode, selection: FormattingFact,
     ir_finish_operation(region, call, owners, value)?
 }
 
+// Keep just one field's task pair pending. Its capture schedules the next
+// field; literal text needs no evaluation before assembly.
+func schedule_next_field(var work: [LowerTask], region: IrNode, start: SyntaxNode?) {
+    var cursor = start
+    while cursor != null {
+        let segment: SyntaxNode = cursor!
+        if segment.kind is SyntaxKind.Interpolation {
+            schedule(work, LowerStep.Capture, region, segment)
+            schedule(work, LowerStep.Expression, region, segment.children.first!)
+            return
+        }
+        cursor = segment.parent.next
+    }
+}
+
 // Only enter assembly after every field has succeeded. A nested interpolation
 // consumes its own suffix of the lowering scratch stack, not the outer captures.
 func ir_assemble(source: SourceFile, region: IrNode, site: SyntaxNode,
@@ -2625,15 +2640,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                         schedule(work, LowerStep.Expression, region, node.children.last!)
                     } else {
                         schedule_exit(work, LowerStep.Assemble, region, node, len(captures))
-                        var cursor: SyntaxNode? = node.children.last
-                        while cursor != null {
-                            let segment: SyntaxNode = cursor!
-                            if segment.kind is SyntaxKind.Interpolation {
-                                schedule(work, LowerStep.Capture, region, segment)
-                                schedule(work, LowerStep.Expression, region, segment.children.first!)
-                            }
-                            cursor = segment.parent.previous
-                        }
+                        schedule_next_field(work, region, node.children.first)
                     }
                 }
             }
@@ -2663,6 +2670,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     }
                     captures.push(value!)
                     ir_capture_display(region, node, value!, captures, owners)?
+                    schedule_next_field(work, region, node.parent.next)
                 }
             }
             Assemble => {

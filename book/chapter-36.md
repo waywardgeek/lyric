@@ -1126,6 +1126,30 @@ matching pair and rejected both mismatches at line 2, column 10 with
 matched. The O2 rebuild passed 76 struct cases, 65 generator cases and
 eight Chapter 17 CLI checks. No speedup was measured.
 
+## Schedule one field, keep every snapshot
+
+Trace `f"{x} then {change(x)}"`. The first field must capture the old
+value before the second can change it. Neither field should be formatted
+until both captures succeed. The archived `CaptureNext` in `FunctionLowering.cs`
+at `8b73934` schedules the continuation after saving a value. Lyric already
+has the continuation's starting point: the field's next sibling.
+
+In `src/ir/lowering.ly`, push `FinishResult`, then `Assemble` with the
+current capture depth. Start `schedule_next_field` at the first child.
+Skip literal text. At the first field push `Capture`, then `Expression`
+so evaluation runs first. Return immediately. In `Capture`, copy an address
+result into independent storage, save the value and capture its display
+inputs. Only after success resume at `node.parent.next`. An ordinary display
+call also uses `Capture` but must never schedule a sibling.
+
+When no field remains, assembly runs. A nested string consumes only the
+suffix above its own saved depth. The eight extra source lines reduce the
+pending field tasks for a hundred fields from 200 to at most two for that
+string. They save neither total pushes on success nor snapshot storage.
+Native C and headers matched. The O2 rebuild passed 37 formatting semantic
+checks and 13 execution cases, including mutation and later propagation.
+We did not measure time or peak memory.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
