@@ -1104,6 +1104,28 @@ C and headers matched across generations. The O2 rebuild passed 76 struct
 cases, 65 generator cases and eight Chapter 17 CLI checks. No speedup was
 measured.
 
+## Was the receiver type written?
+
+Declare `func f(self)` in `struct P` and implement `func P.f(self:P) {}`.
+Both receivers denote `P`. As in the archived `Check.cs` at `f36c8ff`,
+the two signatures must also agree on whether the receiver was annotated.
+In `semantic_bind_body`, compare the absence of a first child on the two
+`self` parameters before reading the implementation type. Report `LYC342`
+at the implementation parameter if the answers differ.
+
+In `semantic_complete_signature`, a bare receiver needs both the name
+`self` and an absent first child. Keep the first-member and required-instance
+rules. On the typed path require a present first child equal to the last:
+two null endpoints would otherwise pass. The syntax list already maintains
+these links. Neither check needs to count children.
+
+The Chapter 10 receiver fixture also changes the parameter mode. Holding
+that mode fixed, both native generations emitted identical C for each
+matching pair and rejected both mismatches at line 2, column 10 with
+`LYC342` and no C. These probes stopped at emission. Compiler C and headers
+matched. The O2 rebuild passed 76 struct cases, 65 generator cases and
+eight Chapter 17 CLI checks. No speedup was measured.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

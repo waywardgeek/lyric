@@ -536,19 +536,20 @@ func semantic_bind_body(analysis: SemanticAnalysis, source: SourceFile,
                 }
                 let parameter = formal!
                 preserve parameter
+                let bare = node.children.first == null
                 // Equal types do not make an implicit receiver an annotated one.
                 if parameter.name == `self` {
                     let contract: SyntaxNode = parameter.declaration.first!
-                    if (contract.children.get_count() == 0) != (node.children.get_count() == 0) {
+                    if (contract.children.first == null) != bare {
                         return Result<bool>.Err(semantic_error(analysis, source, node.span.start,
                             342u32, "Implementation parameter type, reference mode, or receiver status does not match its declaration."))
                     }
                 }
-                if node.children.get_count() == 0 {
+                if bare {
                     if parameter.name != `self` || parameter.read_only_storage || !(parameter.acquisition is Acquisition.Value) {
                         return Result<bool>.Ok(false)
                     }
-                } else if node.children.get_count() == 1 {
+                } else if node.children.first == node.children.last {
                     let annotation: SyntaxNode = node.children.first!
                     let mode = semantic_acquisition(source, annotation)
                     let actual = semantic_read_type(analysis, source, body_scope.lexical_parent.parent!,
@@ -837,9 +838,9 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                 let name = semantic_name(source, node)
                 semantic_unique(analysis, source, scope, node, name)?
                 let first_member_parameter = member && parameter_node == part.children.first
-                if (first_member_parameter && (instance_required ||
-                    (name == `self` && node.children.get_count() == 0))) {
-                    if name != `self` || node.children.get_count() != 0 {
+                let bare_self = name == `self` && node.children.first == null
+                if first_member_parameter && (instance_required || bare_self) {
+                    if !bare_self {
                         return Result<unit>.Err(semantic_error(analysis, source,
                             node.span.start, 306u32, "Unsupported semantic construct: Parameter."))
                     }
@@ -848,7 +849,7 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                     semantic_declare_view(receiver, function.contributor.parent)
                     function.parameters.append(receiver)
                 } else {
-                    if node.children.get_count() != 1 {
+                    if node.children.first == null || node.children.first != node.children.last {
                         return Result<unit>.Err(semantic_error(analysis, source,
                             node.span.start, 306u32, "Unsupported semantic construct: Parameter."))
                     }
