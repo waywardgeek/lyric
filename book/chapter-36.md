@@ -1883,6 +1883,26 @@ Three native generations agreed on C and headers. The O2 rebuild passed
 21 drivers, including 197 enum executions and 168 expected rejections.
 The uneven split is a walkthrough, not a separate test or a timing result.
 
+## Capture one component, transfer at the right time
+
+Compare `a.push(a[0])` for an array of byte arrays with `(a[0], read()?)`.
+Both need independent bytes. Growth can invalidate the selected slot, but
+if `read()` fails, there is no tuple to take responsibility for the copy.
+
+In `src/ir/lowering.ly`, give `ir_component_input` one evaluated input.
+Use the bound field for a record, the position within the selected variant
+for an enum, and the tuple position for a tuple. A new array supplies its
+own element type. A push gets it from the first operand's receiver.
+
+Call `ir_wrap`, then `ir_capture_input`. Only a push moves managed contents
+now, before growth. Attach with `ir_value_input` so scalar widening still
+works. Leave sibling scheduling in `Input`. New aggregates transfer only
+when all inputs and defaults succeed. Calls still borrow their arguments.
+
+The source line count stayed the same. Three native generations agreed on
+C and headers. The O2 rebuild passed 24 drivers, including 112 Chapter 7,
+48 tuple, 76 struct-value and 365 enum cases. We did not measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

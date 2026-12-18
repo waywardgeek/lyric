@@ -587,6 +587,33 @@ func ir_capture_input(region: IrNode, payload: SemanticType, origin: SyntaxNode,
     return Result<unit>.Ok(())
 }
 
+func ir_component_input(region: IrNode, consumer: IrNode, node: SyntaxNode,
+    position: u64, var value: IrNode?, var owners: [IrNode]) -> Result<unit> {
+    let pushing = consumer.kind is ArrayPush
+    let component = if consumer.kind is NewStruct {
+        let field = node.binding.child!.symbol.parent!
+        field.semantic_type!
+    } else if consumer.kind is EnumValue {
+        let members = consumer.symbol.parent!.member_scope.child!
+        members.fields.get_at(position).semantic_type!
+    } else if consumer.kind is NewTuple {
+        semantic_part(consumer.semantic_type.parent!, position)
+    } else if pushing {
+        let receiver: IrNode = consumer.operands.first!.definition.parent!
+        receiver.semantic_type.parent!.element.parent!
+    } else {
+        consumer.semantic_type.parent!.element.parent!
+    }
+    ir_wrap(region, component, value, owners)?
+    ir_capture_input(region, component, node, value, owners)?
+    if pushing && semantic_owned_contents(component) {
+        // Transfer before growth. New aggregates wait for every input to succeed.
+        ir_move(region, value!, node)?
+        value = region.children.last!
+    }
+    return ir_value_input(region, consumer, value!, component)
+}
+
 // Propagation knows the exact variant even when both payload types match.
 func ir_inject_variant(region: IrNode, expected: SemanticType, variant: SemanticSymbol,
         origin: SyntaxNode, var value: IrNode?, var owners: [IrNode]) -> Result<unit> {
@@ -2683,36 +2710,9 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     let parameter: SemanticSymbol = formal!
                     ir_call_input(region, consumer, node, parameter, value, owners)?
                     formal = parameter.parameter_function.next
-                } else if consumer.kind is NewStruct || consumer.kind is NewTuple || consumer.kind is EnumValue {
-                    let component = if consumer.kind is NewStruct {
-                        let field = node.binding.child!.symbol.parent!
-                        field.semantic_type!
-                    } else if consumer.kind is EnumValue {
-                        let members = consumer.symbol.parent!.member_scope.child!
-                        members.fields.get_at(task.depth).semantic_type!
-                    } else {
-                        semantic_part(consumer.semantic_type.parent!, task.depth)
-                    }
-                    ir_wrap(region, component, value, owners)?
-                    ir_capture_input(region, component, node, value, owners)?
-                    ir_value_input(region, consumer, value!, component)?
-                } else if consumer.kind is NewArray || consumer.kind is ArrayPush {
-                    let pushing = consumer.kind is ArrayPush
-                    let array = if pushing {
-                        let receiver: IrNode = consumer.operands.first!.definition.parent!
-                        receiver.semantic_type.parent!
-                    } else {
-                        consumer.semantic_type.parent!
-                    }
-                    let element = array.element.parent!
-                    ir_wrap(region, element, value, owners)?
-                    ir_capture_input(region, element, node, value, owners)?
-                    if pushing && semantic_owned_contents(element) {
-                        // Transfer the captured value before growing its containing array.
-                        ir_move(region, value!, node)?
-                        value = region.children.last!
-                    }
-                    ir_value_input(region, consumer, value!, element)?
+                } else if (consumer.kind is NewStruct || consumer.kind is NewTuple ||
+                    consumer.kind is EnumValue || consumer.kind is NewArray || consumer.kind is ArrayPush) {
+                    ir_component_input(region, consumer, node, task.depth, value, owners)?
                 } else {
                     ir_operand(consumer, value!)?
                 }
