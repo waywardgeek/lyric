@@ -14,8 +14,10 @@ Authoring collaboration follows the [recorded agreements](https://github.com/way
 
 Chapters 1–15 lead to [structured loops](chapter-16.md), then
 [generators and iteration](chapter-17.md) and [modules](chapter-18.md).
-[Permanent names](chapter-34.md) lead to [crossover](chapter-35.md),
+[Permanent names](chapter-34.md) lead to [Self-Hosting](chapter-35.md),
 where successive native compilers emit identical C and headers for themselves.
+[Upgrading Lyric](chapter-36.md) begins with the compiler we just built.
+
 From Chapter 17 onward, use the grader and figure identifiers printed in
 that chapter: they retain the original numbering. Historical results below
 refer to the original sequence, not completion of these chapters.

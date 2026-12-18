@@ -1,18 +1,18 @@
-# Chapter 35 — Crossover: can Lyric compile Lyric?
+# Chapter 35 — Self-Hosting
 
 The first useful result of asking a compiler to compile itself may be a very good bug report. Ours asked why copying a syntax tree might destroy a symbol.
 
-**Yes.** With native lifetime checks enabled, successive native compilers emitted byte-identical C and headers for the compiler itself. The failures below describe how we got there. See [the fixed point](#the-native-fixed-point) for the build and its limits.
+**Lyric compiles itself.** With native lifetime checks enabled, successive native compilers emitted byte-identical C and headers for the compiler itself. The failures below describe how we got there. See [the fixed point](#the-native-fixed-point) for the build and its limits.
 
 ## What would count as a crossover?
 
 Keep the source revision, source paths, adjacent standard library, settings and C toolchain fixed. Work in fresh directories. Keep the bootstrap intact.
 
-1. For the original Chapter 34 experiment use the pinned Release C# compiler (`9bcdfcf`). For migrated sources build a separate Release seed from `c6fb08f`, which admits direct link reads in both normal checking and type preview. Keep the original bundle intact. Use `--emit-c --fast --header-out` with the header path and absolute entry source. `--fast` skips the bootstrap's final lifetime-effects pass. It does not turn off the new compiler's own lifetime checker.
+1. For the original Chapter 34 experiment use the pinned Release C# compiler (`9bcdfcf`). The direct-link migration used `c6fb08f` for normal checking and type preview. To reproduce the completed crossover, build the separate Release seed from `b26dde8`. Keep the original bundle intact. Use `--emit-c --fast --header-out` with the header path and absolute entry source. `--fast` skips the bootstrap's final lifetime-effects pass. It does not turn off the new compiler's own lifetime checker.
 2. Ask this native compiler to compile `src/main.ly`. Native `--emit-c` and `--emit-c-header` are separate operations. Require success and matching inputs for both before using either artifact. Compile the generated C with `-Dmain=lyric_entry`. Compile `src/native.c` separately without that definition; it owns the entry point. Link with the matching native library adapters and deploy the same adjacent library. This gives the second native compiler.
 3. Repeat with the second native compiler. Compare successive **native** emissions of C and header byte for byte. The C# and Lyric emitters need not agree on spelling. Compare executables separately and investigate differences, including build metadata. Identical output establishes repeatability for these inputs, not correctness. Keep the retained behavioral checks.
 
-Do not time an early refusal against a complete compile. Compare repeated successful emissions, excluding the C compiler and linker, and identify the different checking modes. The final section reports that comparison.
+Do not time an early refusal against a complete compile. Compare repeated successful emissions, excluding the C compiler and linker, and identify the different checking modes. See [the timing comparison](#time-the-complete-emission).
 
 ## Read the first failure, not just the last line
 
@@ -992,3 +992,15 @@ Native always reproduced the fixed-point C (11,452,931 bytes); the seed wrote
 about 24 MB. Syntax checks do not establish equivalence. Different output
 volumes, libraries and checking modes make this a comparison of the two
 commands, not a measurement of any one pass or a general language speed ratio.
+
+## What we can build now
+
+The last obstacle to compiling Lyric was remembering which piece of a value
+to print next. The list already owned the pieces. A bookmark on the root
+let us name the next one without changing the list. Once we got that small
+relationship right, the compiler could finish checking its own source.
+
+Keep the working native compiler and its matching library together. We can
+now use that compiler to build its successor. In [Chapter 36](chapter-36.md)
+we turn to a different question: how do we teach Lyric something new using
+only the Lyric we have today?
