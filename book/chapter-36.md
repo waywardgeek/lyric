@@ -644,6 +644,25 @@ The O2 rebuild passed 48 tuple, 76 struct-value, 365 enum and 13 formatting
 cases plus four union-default runs. Native C and headers matched across
 generations. The source-site distinction was checked by inspection.
 
+## Capture before growing the parent
+
+Trace `var a = [[1]]; a.push(a[0]); a[0][0] = 9`. The appended child
+must still contain `1`. An address into the parent may not survive growth,
+and sharing the original child's storage would expose the later write.
+
+In `src/ir/lowering.ly`, share `ir_capture_input` after conversion. A
+selected payload needs `ir_wrap_nullable`; an aggregate component or array
+element can need the full `ir_wrap`. Protect the converted value. If it
+still denotes an address and the type owns contents, stage a copy and use
+that new node. Keep transfer separate: `ArrayPush` moves the captured owned
+element before growth, while a new aggregate waits for all its inputs.
+
+The O2 rebuild passed 112 Chapter 7 checks including `push-self-value`,
+48 tuple, 76 struct-value, 365 enum and 13 formatting cases plus four
+union-default runs. Native C and headers matched across generations. The
+push test shows independent contents, not whether the allocator moved the
+parent buffer.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

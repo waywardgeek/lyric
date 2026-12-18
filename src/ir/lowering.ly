@@ -504,6 +504,12 @@ func ir_wrap(region: IrNode, expected: SemanticType, var value: IrNode?,
 func ir_prepare_payload(region: IrNode, payload: SemanticType, origin: SyntaxNode,
     var value: IrNode?, var owners: [IrNode]) -> Result<unit> {
     ir_wrap_nullable(region, payload, value, owners)?
+    return ir_capture_input(region, payload, origin, value, owners)
+}
+
+// Capture after conversion, before a later input or array growth can change storage.
+func ir_capture_input(region: IrNode, payload: SemanticType, origin: SyntaxNode,
+    var value: IrNode?, var owners: [IrNode]) -> Result<unit> {
     ir_protect(region, value, owners)?
     if value!.result is Address && semantic_owned_contents(payload) {
         ir_stage_copy(region, value!, origin, owners)?
@@ -2676,11 +2682,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                         semantic_part(record, index)
                     }
                     ir_wrap(region, component, value, owners)?
-                    ir_protect(region, value, owners)?
-                    if value!.result is Address && semantic_owned_contents(component) {
-                        ir_stage_copy(region, value!, node, owners)?
-                        value = region.children.last!
-                    }
+                    ir_capture_input(region, component, node, value, owners)?
                     ir_value_input(region, consumer, value!, component)?
                 } else if consumer.kind is NewArray || consumer.kind is ArrayPush {
                     var array = consumer.semantic_type.parent!
@@ -2690,13 +2692,9 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     }
                     let element = array.element.parent!
                     ir_wrap(region, element, value, owners)?
-                    ir_protect(region, value, owners)?
-                    if value!.result is Address && semantic_owned_contents(element) {
-                        ir_stage_copy(region, value!, node, owners)?
-                        value = region.children.last!
-                    }
+                    ir_capture_input(region, element, node, value, owners)?
                     if consumer.kind is ArrayPush && semantic_owned_contents(element) {
-                        // Copy a selected child before growing its containing array.
+                        // Transfer the captured value before growing its containing array.
                         ir_move(region, value!, node)?
                         value = region.children.last!
                     }
