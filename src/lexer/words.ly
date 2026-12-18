@@ -50,35 +50,40 @@ func lex_word(source: SourceFile, var state: LexState,
         scalars.push(scalar)
         lex_advance(source, state)
     }
-    normalize_nfc(scalars, decomposed, normalized)
-    var same = len(scalars) == len(normalized)
-    var index = 0u64
-    while same && index < len(scalars) {
-        same = scalars[index] == normalized[index]
-        index = index + 1u64
-    }
-    if !same {
-        state.value.truncate(0u64)
-        index = 0u64
-        while index < len(normalized) {
-            lex_utf8(state.value, normalized[index])
+    // In validated UTF-8, one byte per scalar proves the entire word is ASCII.
+    // Otherwise normalize the whole word: a mark can compose with an ASCII base.
+    let length = state.offset - start.offset
+    if length != len(scalars) {
+        normalize_nfc(scalars, decomposed, normalized)
+        var same = len(scalars) == len(normalized)
+        var index = 0u64
+        while same && index < len(scalars) {
+            same = scalars[index] == normalized[index]
             index = index + 1u64
         }
-        state.message.truncate(0u64)
-        append_text(state.message, NFC_PREFIX)
-        append_json(state.message, state.value)
-        state.message.push(46u8)
-        state.code = 101u32
-        state.error_position = start
-        return
+        if !same {
+            state.value.truncate(0u64)
+            index = 0u64
+            while index < len(normalized) {
+                lex_utf8(state.value, normalized[index])
+                index = index + 1u64
+            }
+            state.message.truncate(0u64)
+            append_text(state.message, NFC_PREFIX)
+            append_json(state.message, state.value)
+            state.message.push(46u8)
+            state.code = 101u32
+            state.error_position = start
+            return
+        }
     }
     var kind = TokenKind.Identifier
     if state.offset == start.offset + 1u64 && source.bytes[start.offset] == 95u8 {
         kind = TokenKind.Discard
     }
-    index = 0u64
+    var index = 0u64
     while (index < len(KEYWORDS) &&
-        !lex_spells(source, start.offset, state.offset - start.offset, KEYWORDS[index])) {
+        !lex_spells(source, start.offset, length, KEYWORDS[index])) {
         index = index + 1u64
     }
     if index < len(KEYWORDS) {

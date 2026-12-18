@@ -177,6 +177,26 @@ Use `parse_wrapper` there. The O2 rebuild passed the 246 Chapter 3 cases
 and the native generations agreed on C and headers. Tree JSON omits spans;
 the distinction above comes from reviewing the assignments.
 
+## Prove a word is already normalized
+
+In `src/lexer/words.ly`, `lex_word` knows both the byte length and the
+number of decoded scalars. Every scalar in validated UTF-8 costs at least
+one byte. Equality proves every scalar costs exactly one byte: the whole
+identifier is ASCII, hence already NFC. Skip normalization and comparison,
+not identifier validation or keyword classification.
+
+The archived lexer at `718762a` requests normalization for every word.
+When the counts differ, keep checking the **whole** spelling: an ASCII `e`
+followed by U+0301 can compose into `é`. Report `LYC101` at the start with
+the normalized suggestion rather than changing the spelling. The reusable
+scalar buffer is still filled; this change saves work, not necessarily an
+allocation per word.
+
+Native C and headers matched across generations. The O2 rebuild passed 58
+token and 246 syntax cases. The separate Unicode driver passed 99,826 NFC
+vectors, classification of 1,112,064 scalars and seven malformed requests.
+These are correctness checks, not timings.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
