@@ -12,7 +12,7 @@ Keep the source revision, source paths, adjacent standard library, settings and 
 2. Ask this native compiler to compile `src/main.ly`. Native `--emit-c` and `--emit-c-header` are separate operations. Require success and matching inputs for both before using either artifact. Compile the generated C with `-Dmain=lyric_entry`. Compile `src/native.c` separately without that definition; it owns the entry point. Link with the matching native library adapters and deploy the same adjacent library. This gives the second native compiler.
 3. Repeat with the second native compiler. Compare successive **native** emissions of C and header byte for byte. The C# and Lyric emitters need not agree on spelling. Compare executables separately and investigate differences, including build metadata. Identical output establishes repeatability for these inputs, not correctness. Keep the retained behavioral checks.
 
-Do not time an early refusal against a complete compile. Compare repeated successful emissions, excluding the C compiler and linker, and identify the different checking modes. No such speed comparison is available yet.
+Do not time an early refusal against a complete compile. Compare repeated successful emissions, excluding the C compiler and linker, and identify the different checking modes. The final section reports that comparison.
 
 ## Read the first failure, not just the last line
 
@@ -965,3 +965,30 @@ flagged builds put flags before the source (usage, exit 2). In
 All eight client executions across the four layouts matched exact bytes.
 This is focused evidence, not a cumulative run. The separate Chapter 9
 finalizer question remains open.
+
+## Time the complete emission
+
+On an Apple M5 Pro running macOS 27.0, generation two took **6.897 seconds**
+at the median to emit C for the compiler at `f5cb589`, against **8.492 seconds**
+for the compatible Release C# seed (`b26dde8`, .NET 10.0.14). That is 18.8%
+less elapsed time for this job. Native took less time in all six pairs.
+
+Use the same absolute `src/main.ly` path for both commands, each with its
+own deployed library. Run `gen2 --emit-c "$source"` (compiler built at O2,
+lifetime checks on) and `dotnet Lyric.dll --emit-c --fast "$source"` (skips
+final lifetime effects). Open separate regular files for stdout and stderr.
+Time from launching each fresh process through its exit. Discard one warmup
+per compiler, then alternate which runs first in six pairs. Take the median
+for each compiler separately. This includes startup, JIT work and output;
+it excludes hashing, C compilation and linking. Warming filesystem caches
+does not keep a JIT session alive between processes.
+
+Our first guard compared the seed output with an earlier split-header build.
+It failed. Even two C-only invocations differed, so the header option alone
+cannot explain the variation. In `emitbench.FZBMyG5V` we recorded each hash
+and checked all fourteen outputs with `cc -fsyntax-only` after timing. All
+passed; all emitters exited zero with empty stderr and inputs stayed fixed.
+Native always reproduced the fixed-point C (11,452,931 bytes); the seed wrote
+about 24 MB. Syntax checks do not establish equivalence. Different output
+volumes, libraries and checking modes make this a comparison of the two
+commands, not a measurement of any one pass or a general language speed ratio.
