@@ -1567,6 +1567,23 @@ the concrete variant. Otherwise bind the variant directly. This removes a
 duplicate decision, not a second lookup. Three native generations agreed on
 C and headers and the O2 rebuild passed the same drivers.
 
+## What does the array loop yield?
+
+In `ArrayLoop` in `src/ir/lowering.ly`, the condition computes both the
+current index and `less`, the result of comparing that index with the saved
+length. End the condition with `ir_end(test, node, IrKind.Yield, less, boolean)?`.
+The loop needs the Boolean to decide whether to visit the next element. The
+visit still needs `current` for selection and the increment.
+
+The comparison already has the required type, so `ir_value_input` attaches
+it directly. Keep the loop node as the origin. There are no temporary owners
+to release in this test. Leave visit cleanup before the increment. Sharing
+terminator construction saves two source lines, not an IR operation.
+
+Three native generations agreed on C and headers. The O2 rebuild passed
+18 array iteration executions and 16 rejections. The copy and reference
+fixtures each passed both a structural check and execution.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

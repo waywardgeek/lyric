@@ -2085,9 +2085,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 ir_operand(less, current)?
                 ir_operand(less, limit)?
                 ir_append(test, less)?
-                let result = IrNode(function, IrKind.Yield, IrRole.None, IrResult.None, null, node)
-                ir_operand(result, less)?
-                ir_append(test, result)?
+                ir_end(test, node, IrKind.Yield, less, boolean)?
 
                 let visit = IrNode(function, IrKind.Region, IrRole.Body, IrResult.None, null, node)
                 ir_append(loop, visit)?
