@@ -129,13 +129,10 @@ func semantic_pattern(analysis: SemanticAnalysis, source: SourceFile, scope: Sem
                 304u32, "Tuple pattern must match the initializer shape."))
         }
         var index = 0u64
-        var cursor: SyntaxNode? = pattern.children.first
-        while cursor != null {
-            let part: SyntaxNode = cursor!
+        for part in pattern.children() {
             let position = component.components.get_at(index)
             semantic_pattern(analysis, source, scope, part, position.target.parent!, publish)?
             index += 1
-            cursor = part.parent.next
         }
     } else if publish {
         let symbol = pattern.declared_symbol.parent!
@@ -447,13 +444,10 @@ func semantic_match_pattern(analysis: SemanticAnalysis, source: SourceFile,
                 304u32, "Tuple pattern does not match the subject shape."))
         }
         var position = 0u64
-        var cursor: SyntaxNode? = pattern.children.first
-        while cursor != null {
-            let component: SyntaxNode = cursor!
+        for component in pattern.children() {
             let target = subject.components.get_at(position).target.parent!
             semantic_match_pattern(analysis, source, arm, root, component, target)?
             position += 1
-            cursor = component.parent.next
         }
         return Result<unit>.Ok(())
     }
@@ -524,13 +518,10 @@ func semantic_match_pattern(analysis: SemanticAnalysis, source: SourceFile,
     if count != 0u32 {
         let arguments: SyntaxNode = pattern.children.last!
         var index = 0u64
-        var cursor: SyntaxNode? = arguments.children.first
-        while cursor != null {
-            let part: SyntaxNode = cursor!
+        for part in arguments.children() {
             let field = variant.member_scope.child!.fields.get_at(index)
             semantic_match_pattern(analysis, source, arm, root, part, field.semantic_type!)?
             index = index + 1u64
-            cursor = part.parent.next
         }
     }
     IdentifierBinding(analysis, pattern, variant)
@@ -873,9 +864,7 @@ func semantic_match(analysis: SemanticAnalysis, source: SourceFile,
         let bindings = SemanticScope(analysis, scope, null, null)
         bindings.block.insert(arm)
         let patterns: SyntaxNode = arm.children.first!
-        var alternative: SyntaxNode? = patterns.children.first
-        while alternative != null {
-            let pattern: SyntaxNode = alternative!
+        for pattern in patterns.children() {
             semantic_match_pattern(analysis, source, arm, pattern, pattern, subject_type)?
             if arm.children.get_count() == 2u32 {
                 rows.push(semantic_constraint(pattern))
@@ -890,7 +879,6 @@ func semantic_match(analysis: SemanticAnalysis, source: SourceFile,
                     local = local!.scope.get_next()
                 }
             }
-            alternative = pattern.parent.next
         }
         current = arm.parent.next
     }
@@ -1364,9 +1352,7 @@ func semantic_finish_types(analysis: SemanticAnalysis, completed: bool) -> Resul
 
 // Late methods may not yet have been called. Complete their signatures too.
 func semantic_member_bodies(analysis: SemanticAnalysis, declaration: SyntaxNode) -> Result<unit> {
-    var cursor: SyntaxNode? = declaration.children.first
-    while cursor != null {
-        let member: SyntaxNode = cursor!
+    for member in declaration.children() {
         if member.kind is SyntaxKind.Function {
             let method = member.declared_symbol.parent!
             let source = method.declaring_source.parent!
@@ -1383,7 +1369,6 @@ func semantic_member_bodies(analysis: SemanticAnalysis, declaration: SyntaxNode)
                 semantic_require_type(analysis, source, expression, field_type, value.semantic_type)?
             }
         }
-        cursor = member.parent.next
     }
     return Result<unit>.Ok(())
 }
@@ -1447,9 +1432,7 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
         let source = current_source!
         // Checking bodies can add specializations, not reorder source declarations.
         let file_root: SyntaxNode = source.syntax_root.child!
-        var cursor: SyntaxNode? = file_root.children.first
-        while cursor != null {
-            let declaration: SyntaxNode = cursor!
+        for declaration in file_root.children() {
             if ((declaration.kind is SyntaxKind.Class || declaration.kind is SyntaxKind.Struct) &&
                 semantic_nominal_parameters(declaration) == null) {
                 semantic_member_bodies(analysis, declaration)?
@@ -1457,7 +1440,6 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
                 declaration.declared_symbol.parent!.kind is SymbolKind.Function) {
                 semantic_function_body(analysis, source, declaration)?
             }
-            cursor = declaration.parent.next
         }
         current_source = source.sources.next
     }

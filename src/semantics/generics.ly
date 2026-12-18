@@ -792,14 +792,11 @@ func semantic_match_type(analysis: SemanticAnalysis, source: SourceFile,
 
 // Classify even unused templates before resolving the yielded type.
 func semantic_generator(source: SourceFile, declaration: SyntaxNode) -> bool {
-    var cursor: SyntaxNode? = declaration.children.first
-    while cursor != null {
-        let part: SyntaxNode = cursor!
+    for part in declaration.children() {
         if part.kind is SyntaxKind.ResultType {
             let result: SyntaxNode = part.children.first!
             return result.kind is SyntaxKind.TypePrefix && semantic_text(source, result, "gen")
         }
-        cursor = part.parent.next
     }
     return false
 }

@@ -1012,9 +1012,7 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
     preserve members
     preserve global
     let table = analysis.compilation.parent!.types.parent!
-    var current: SyntaxNode? = declaration.children.first
-    while current != null {
-        let node: SyntaxNode = current!
+    for node in declaration.children() {
         if node.kind is SyntaxKind.Function {
             let name_node = node.children.first!
             let name = semantic_name(source, name_node)
@@ -1056,7 +1054,6 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
             return Result<unit>.Err(semantic_error(analysis, source,
                 node.span.start, 306u32, "Unsupported semantic construct: Class."))
         }
-        current = node.parent.next
     }
     return Result<unit>.Ok(())
 }

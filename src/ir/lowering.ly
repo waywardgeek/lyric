@@ -53,9 +53,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
     for source in compilation.source_files() {
         // Body construction keeps syntax linked but may release syntax temporaries.
         let file_root: SyntaxNode = source.syntax_root.child!
-        var cursor: SyntaxNode? = file_root.children.first
-        while cursor != null {
-            let node: SyntaxNode = cursor!
+        for node in file_root.children() {
             if (node.kind is SyntaxKind.Function && node.declared_symbol.parent != null &&
                 node.declared_symbol.parent!.kind is SymbolKind.Function) {
                 ir_declare_body(program, node)?
@@ -64,7 +62,6 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
                  node.declared_symbol.parent!.kind is SymbolKind.Struct)) {
                 ir_declare_members(program, node)?
             }
-            cursor = node.parent.next
         }
     }
     for application in program.analysis.parent!.applications() {

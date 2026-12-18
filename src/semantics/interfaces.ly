@@ -65,9 +65,7 @@ func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
     let parameters: SyntaxNode = first!
     var parents = 0u64
     var children = 0u64
-    var cursor = parameters.children.first
-    while cursor != null {
-        let node: SyntaxNode = cursor!
+    for node in parameters.children() {
         let marker = node.children.first
         if marker != null {
             if semantic_text(source, marker!, ROLE_PARENT) {
@@ -80,14 +78,13 @@ func semantic_interface(analysis: SemanticAnalysis, source: SourceFile,
         semantic_unique(analysis, source, roles, node, name)?
         let role = SemanticSymbol(roles, node, name, SymbolKind.Participant, null, false)
         template.parameters.append(role)
-        cursor = node.parent.next
     }
     let maintained = parents != 0u64 || children != 0u64
     if maintained && (parents != 1u64 || children != 1u64) {
         return Result<unit>.Err(semantic_error(analysis, source, parameters.span.start,
             303u32, "A relationship requires exactly one parent and one child."))
     }
-    cursor = parameters.parent.next
+    var cursor = parameters.parent.next
     let structural = !maintained && parameters.children.get_count() == 1u64
     var direct = false
     // Check blocks first: a scope created by a direct requirement must
@@ -750,9 +747,7 @@ func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
         preserve endpoint
         preserve layout
         preserve members
-        var item = block.children.first
-        while item != null {
-            let node: SyntaxNode = item!
+        for node in block.children() {
             if node.kind is SyntaxKind.Field {
                 // Annotations see the private aliases. Lookup follows the label,
                 // but layout and definite initialization belong to the class.
@@ -797,7 +792,6 @@ func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
             } else {
                 return Result<unit>.Err(semantic_unsupported(analysis, source, node))
             }
-            item = node.parent.next
         }
         cursor = block.parent.next
     }

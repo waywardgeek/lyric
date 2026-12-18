@@ -7,11 +7,8 @@ func semantic_prepare_pattern(source: SourceFile, scope: SemanticScope,
     pattern: SyntaxNode, declaration: SyntaxNode, mutable_binding: bool) {
     if pattern.kind is SyntaxKind.PatternTuple {
         // Recursive preparation adds symbol links without changing tuple order.
-        var cursor: SyntaxNode? = pattern.children.first
-        while cursor != null {
-            let part: SyntaxNode = cursor!
+        for part in pattern.children() {
             semantic_prepare_pattern(source, scope, part, part, mutable_binding)
-            cursor = part.parent.next
         }
     } else if pattern.kind is SyntaxKind.PatternName && pattern.children.get_count() == 1u64 {
         let leaf: SyntaxNode = pattern.children.first!
