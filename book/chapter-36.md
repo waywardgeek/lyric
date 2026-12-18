@@ -625,6 +625,25 @@ function. The O2 rebuild passed 48 tuple, 76 struct-value, 365 enum and 13
 formatting cases plus four union-default runs. Native C and headers matched
 across generations. This centralizes a rule, not a measured speedup.
 
+## Prepare a payload without choosing its tag
+
+Consider `Result<Status>`. Both variants carry a `Status`, but propagation
+already knows it needs `Err`. In `src/ir/lowering.ly`, keep the exact
+variant in `ir_inject_variant`. Ordinary implicit enum injection must first
+find a unique variant. Union injection instead selects a component by index.
+
+Share only what happens after selection. In `ir_prepare_payload`, apply
+nullable conversion, then protect the value. Either step can replace the
+input node. Only now ask whether the result is still an address and the
+payload type owns contents. If so, stage an independent copy before another
+argument can change the storage. Use the original site for that copy. Keep
+the existing origins for construction: the original site for the enum and
+the prepared value's origin for the union. Completion handles the transfer.
+
+The O2 rebuild passed 48 tuple, 76 struct-value, 365 enum and 13 formatting
+cases plus four union-default runs. Native C and headers matched across
+generations. The source-site distinction was checked by inspection.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

@@ -480,12 +480,7 @@ func ir_wrap(region: IrNode, expected: SemanticType, var value: IrNode?,
         }
         let selected = semantic_part(expected, index)
         let site: SyntaxNode = value!.origin!
-        ir_wrap_nullable(region, selected, value, owners)?
-        ir_protect(region, value, owners)?
-        if value!.result is Address && semantic_owned_contents(selected) {
-            ir_stage_copy(region, value!, site, owners)?
-            value = region.children.last!
-        }
+        ir_prepare_payload(region, selected, site, value, owners)?
         let injection = IrNode(region.function.parent!, IrKind.UnionValue,
             IrRole.None, IrResult.Value, expected, value!.origin!)
         injection.literal = IrLiteral.Integer(false, index)
@@ -505,17 +500,24 @@ func ir_wrap(region: IrNode, expected: SemanticType, var value: IrNode?,
     return ir_inject_variant(region, expected, variant!, value, owners)
 }
 
-// Propagation knows the exact variant even when both payload types match.
-func ir_inject_variant(region: IrNode, expected: SemanticType, variant: SemanticSymbol,
-        var value: IrNode?, var owners: [IrNode]) -> Result<unit> {
-    let payload = variant.member_scope.child!.fields.get_at(0u64).semantic_type!
-    let origin: SyntaxNode = value!.origin!
+// Prepare the selected payload before a later argument can change its storage.
+func ir_prepare_payload(region: IrNode, payload: SemanticType, origin: SyntaxNode,
+    var value: IrNode?, var owners: [IrNode]) -> Result<unit> {
     ir_wrap_nullable(region, payload, value, owners)?
     ir_protect(region, value, owners)?
     if value!.result is Address && semantic_owned_contents(payload) {
         ir_stage_copy(region, value!, origin, owners)?
         value = region.children.last!
     }
+    return Result<unit>.Ok(())
+}
+
+// Propagation knows the exact variant even when both payload types match.
+func ir_inject_variant(region: IrNode, expected: SemanticType, variant: SemanticSymbol,
+        var value: IrNode?, var owners: [IrNode]) -> Result<unit> {
+    let payload = variant.member_scope.child!.fields.get_at(0u64).semantic_type!
+    let origin: SyntaxNode = value!.origin!
+    ir_prepare_payload(region, payload, origin, value, owners)?
     // This constructor has just one input. Finish it before the caller
     // evaluates another argument that might change the source storage.
     let constructed = IrNode(region.function.parent!, IrKind.EnumValue,
