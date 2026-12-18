@@ -342,6 +342,27 @@ The O2 rebuild passed 37 semantic and 13 formatting execution cases. Native
 C and headers matched across generations. This shares a rule, not a claim
 of faster execution.
 
+## Schedule the exit before the statements
+
+In `src/ir/lowering.ly`, copy the top `LowerTask` before truncating the
+work stack. Borrow that independent copy in `schedule_block_exit`. A push
+can move the array, so a borrow into the old top slot would not do. Push
+the exit first and statements in reverse order: the exit runs last.
+
+Ask first whether the arm runs inline. Finish a result for a continuing
+value tail, otherwise finish a statement. Next compare the region with the
+function body itself. A continuing function body needs fallthrough; a loop
+body also has role `Body` but repeats instead. Other branch regions yield a
+value or fall through when execution continues, and restore bookkeeping
+when it doesn't.
+
+Pass the owner depth, not the mutable owner stack. If a guard already
+established slots for a branch, use the saved depth from before those slots
+instead. Restoring just to the depth at body entry would leave them behind.
+
+Native C and headers matched across generations. The O2 rebuild passed 53
+relationship and 65 generator cases. These checks do not cover every exit.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

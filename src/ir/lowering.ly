@@ -1805,6 +1805,33 @@ func ir_counter_store(region: IrNode, site: SyntaxNode, counter: IrNode,
     return ir_append(region, store)
 }
 
+// Push the exit first so it runs after the block's statements. The task
+// is independent of work: scheduling may move the array's storage.
+func schedule_block_exit(var work: [LowerTask], const task: LowerTask, body: IrNode,
+        entry_depth: u64, inline_arm: bool, tail: bool) {
+    let region = task.region
+    let node = task.syntax
+    if inline_arm {
+        var exit = LowerStep.FinishStatement
+        if tail && node.semantic_continues {
+            exit = LowerStep.FinishResult
+        }
+        schedule_exit(work, exit, region, node, entry_depth)
+    } else if region == body {
+        if node.semantic_continues {
+            schedule(work, LowerStep.Fallthrough, region, node)
+        }
+    } else if !(region.role is Body) {
+        var exit = LowerStep.Restore
+        if node.semantic_continues {
+            exit = if tail { LowerStep.YieldValue } else { LowerStep.Fallthrough }
+        }
+        // Guarded slots already exist on entry to the shared body.
+        let depth = if task.consumer != null { task.depth } else { entry_depth }
+        schedule_exit(work, exit, region, node, depth)
+    }
+}
+
 func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<unit> {
     let declaration = function.declaration.parent!
     var source = semantic_body_source(declaration)
@@ -1865,25 +1892,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 if parent != null && parent!.kind is SyntaxKind.MatchArm {
                     inline_arm = inline_arm || parent!.parent.parent!.kind is SyntaxKind.MatchType
                 }
-                if inline_arm {
-                    var exit = LowerStep.FinishStatement
-                    if tail && node.semantic_continues {
-                        exit = LowerStep.FinishResult
-                    }
-                    schedule_exit(work, exit, region, node, len(owners))
-                } else if region == body {
-                    if node.semantic_continues {
-                        schedule(work, LowerStep.Fallthrough, region, node)
-                    }
-                } else if !(region.role is Body) {
-                    var exit = LowerStep.Restore
-                    if node.semantic_continues {
-                        exit = if tail { LowerStep.YieldValue } else { LowerStep.Fallthrough }
-                    }
-                    // Guarded slots already exist on entry to the shared body.
-                    let depth = if task.consumer != null { task.depth } else { len(owners) }
-                    schedule_exit(work, exit, region, node, depth)
-                }
+                schedule_block_exit(work, task, body, len(owners), inline_arm, tail)
                 if task.consumer != null && (inline_arm || parent!.children.get_count() == 2u32) {
                     ir_match_slots(region, parent!, owners)?
                     ir_match_bind(region, parent!, task.consumer!, owners, boolean, unit_type)?
