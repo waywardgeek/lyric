@@ -34,9 +34,10 @@ class IrNode {
         // Spend one function node per step to bound cycles without a preliminary count.
         var budget = function.nodes.first
         while budget != null {
+            let base = current.operands.first
             let symbol = current.symbol.parent
             if (current.kind is SelectField || current.kind is Local ||
-                (current.kind is Borrow && current.operands.get_count() == 0u64)) {
+                (current.kind is Borrow && base == null)) {
                 if symbol == null {
                     return false
                 }
@@ -64,12 +65,19 @@ class IrNode {
             }
             // Follow the base through AddressOf without mistaking a nested
             // projection or the allocation itself for a borrowed child slot.
-            if current.kind is SelectIndex && !indexed && current.operands.get_count() == 2u64 {
-                indexed = true
-            } else if (!(current.kind is Borrow || current.kind is AddressOf) || current.operands.get_count() != 1u64) {
+            if base == null {
                 return false
             }
-            let input = current.operands.first!.definition.parent
+            let last = current.operands.last
+            if current.kind is SelectIndex {
+                if indexed || base == last || base!.consumer.next != last {
+                    return false
+                }
+                indexed = true
+            } else if (!(current.kind is Borrow || current.kind is AddressOf) || base != last) {
+                return false
+            }
+            let input = base!.definition.parent
             if input == null || input!.function.parent != function {
                 return false
             }

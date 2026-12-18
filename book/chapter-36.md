@@ -1928,6 +1928,23 @@ at most one operand. Three native generations agreed on C and headers. The
 O2 rebuild passed 24 drivers, including 45 generator executions and 20
 expected rejections. These clients did not inject malformed storage nodes.
 
+## Which operand leads back to the buffer?
+
+In `src/ir/operations.ly`, let `is_participant_slot` read the first slot
+once per step. A `Borrow` without an input can name a parameter, so check
+its symbol before rejecting an absent base. To continue through `Borrow`
+or `AddressOf`, require the first slot to be present and also the last.
+
+For `SelectIndex`, require two distinct slots: the first slot's successor
+must be the last. Reject a second index on the path. Follow the first
+slot's definition, not the index. Keep the same-function check and the
+walk budget: correct operand counts alone cannot rule out a cycle.
+
+Eight extra lines replace three count sites with endpoint checks. Three
+native generations agreed on C and headers. The O2 rebuild passed 25
+drivers, including 19 managed-buffer mode executions and two expected
+rejections. These runs did not inject malformed IR or measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
