@@ -35,6 +35,15 @@ agree; otherwise check length and compare bytes in place. Neither query
 allocates a spelling or writes the cursor. Save checkpoints for alternatives
 that actually consume input.
 
+Which part of `A.B.0` repeats in a qualified name? The archived C# parser
+at `24d9338` looks ahead for the whole pair: dot and identifier. In
+`src/parser/postfix.ly`, `parse_take_member` first rules out a pending
+error and requires a whole dot. Only then inspect its successor. Leave
+`.0` or a trailing dot untouched for the caller. On an identifier, advance
+by two and return that source-owned token. Both callers bind it in `do`
+and build the member from it without another lookup. No checkpoint is
+needed, and returning null never clears a diagnostic.
+
 In `src/parser/functions.ly`, `parse_function` asks whether the current
 word is `safe`. Use the same `safe_function` answer in the modifier test
 and later, after the parameters, to reject `-> gen` for that form. Before

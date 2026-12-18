@@ -50,18 +50,17 @@ func parse_type_arguments(source: SourceFile, var state: ParseState) -> Result<S
     return Result<SyntaxNode>.Ok(arguments)
 }
 
-// Leave a tuple selector's dot for the enclosing postfix expression.
-func parse_member_dot(source: SourceFile, var state: ParseState) -> bool {
-    if !parse_at(source, state, PARSE_DOT) {
-        return false
+// Consume the whole .identifier or leave the dot for the postfix parser.
+func parse_take_member(source: SourceFile, var state: ParseState) -> Token? {
+    if state.code != 0u32 || !parse_at(source, state, PARSE_DOT) {
+        return null
     }
-    var saved = state.checkpoint()
-    state.index = state.index + 1u64
-    if parse_identifier(source, state) {
-        return true
+    let member = source.tokens.get_at(state.index + 1u64)
+    if !(member.kind is TokenKind.Identifier) {
+        return null
     }
-    state.restore(saved)
-    return false
+    state.index = state.index + 2u64
+    return member
 }
 
 func parse_named_type(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
@@ -69,10 +68,10 @@ func parse_named_type(source: SourceFile, var state: ParseState) -> Result<Synta
     let token = parse_current(source, state)
     parse_require_identifier(source, state, EXPECT_IDENTIFIER)?
     var result = parse_leaf(token, SyntaxKind.TypeName)
-    while parse_member_dot(source, state) {
-        let member = parse_current(source, state)
-        state.index = state.index + 1u64
-        let qualified = parse_leaf(member, SyntaxKind.TypeMember)
+    do {
+        let member = parse_take_member(source, state)
+    } while member != null {
+        let qualified = parse_leaf(member!, SyntaxKind.TypeMember)
         parse_finish_span(source, state, qualified, start)
         qualified.children.append(result)
         result = qualified
@@ -261,10 +260,9 @@ func parse_qualified_name(source: SourceFile, var state: ParseState) -> Result<S
                 state.restore(before)
             }
         }
-    } while parse_member_dot(source, state) {
-        let member = parse_current(source, state)
-        state.index = state.index + 1u64
-        let access = parse_leaf(member, SyntaxKind.Member)
+        let member = parse_take_member(source, state)
+    } while member != null {
+        let access = parse_leaf(member!, SyntaxKind.Member)
         parse_finish_span(source, state, access, start)
         access.children.append(result)
         result = access
