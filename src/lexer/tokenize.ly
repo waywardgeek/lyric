@@ -75,8 +75,7 @@ func lex_punctuation_length(source: SourceFile, var state: LexState, scalar: u32
 }
 
 // Return whether the last published token was a dot. Trivia preserves it.
-func lex_next(source: SourceFile, var state: LexState, previous_dot: bool,
-    var scalars: [u32], var decomposed: [u32], var normalized: [u32]) -> bool {
+func lex_next(source: SourceFile, var state: LexState, previous_dot: bool) -> bool {
     state.value.truncate(0u64)
     let top = state.current_mode()
     if top == STRING_TEXT {
@@ -120,7 +119,7 @@ func lex_next(source: SourceFile, var state: LexState, previous_dot: bool,
     } else if scalar == 96u32 {
         lex_symbol(source, state)
     } else if lex_identifier_start(scalar) {
-        lex_word(source, state, scalars, decomposed, normalized)
+        lex_word(source, state)
     } else if scalar >= 48u32 && scalar <= 57u32 {
         lex_number(source, state, previous_dot)
     } else if scalar == 58u32 && top == INTERPOLATION {
@@ -161,18 +160,15 @@ func tokenize(source: SourceFile) -> LexResult {
     clear_tokens(source)
     var state = LexState {
         offset: 0u64, line: 1u64, column: 1u64,
-        modes: [], value: [], code: 0u32,
+        modes: [], value: [],
+        scalars: [], decomposed: [], normalized: [],
+        code: 0u32,
         error_position: Position {offset: 0u64, line: 1u64, column: 1u64},
         message: []
     }
-    // Separate storage roots allow normalize_nfc to borrow the input while
-    // mutating the other two buffers. All three are reused across identifiers.
-    var scalars: [u32] = []
-    var decomposed: [u32] = []
-    var normalized: [u32] = []
     var previous_dot = false
     while state.offset < len(source.bytes) && state.code == 0u32 {
-        previous_dot = lex_next(source, state, previous_dot, scalars, decomposed, normalized)
+        previous_dot = lex_next(source, state, previous_dot)
     }
     if state.code == 0u32 && len(state.modes) != 0u64 {
         var index = len(state.modes)

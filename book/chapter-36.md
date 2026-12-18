@@ -211,6 +211,24 @@ archived lexer at `cfc9341`, `!as` also needs an identifier boundary: in
 knows when to stop. The O2 rebuild passed the token, Unicode and syntax
 drivers, and successive native emissions matched in both C and headers.
 
+## Give scratch buffers the lifetime of one scan
+
+At `4c402de`, `tokenize` kept three arrays in separate locals so NFC could
+read one while growing the others. `lex_next` forwarded all three on every
+token. The arrays need independent storage, not independent local names.
+Initialize them once as fields of the local `LexState` in `tokenize.ly`.
+Now `lex_word` calls `normalize_nfc(state.scalars, state.decomposed,
+state.normalized)` directly. No scratch storage belongs to the source file.
+
+Trace `café plain été`. Each word starts by truncating `scalars`. The ASCII
+word never reads the previous outputs. Before processing `été`, the normalizer
+truncates both outputs, keeping capacity. Generated cleanup releases the
+arrays when the scan ends, including on failure.
+
+A small sibling-field probe emitted C. The real O2 rebuild passed 58 token
+cases, the Unicode driver and 246 syntax cases. Successive native C and
+headers matched. Fewer arguments do not establish a speedup.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

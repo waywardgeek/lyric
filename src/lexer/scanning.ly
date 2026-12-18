@@ -9,6 +9,10 @@ struct LexState {
     column: u64,
     modes: [u8],
     value: [u8],
+    // Independent buffers for one scan. NFC reads scalars while growing both outputs.
+    scalars: [u32],
+    decomposed: [u32],
+    normalized: [u32],
     code: u32,
     error_position: Position,
     message: [u8],

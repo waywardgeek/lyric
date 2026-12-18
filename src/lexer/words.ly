@@ -40,32 +40,31 @@ func lex_utf8(var output: [u8], scalar: u32) {
     }
 }
 
-func lex_word(source: SourceFile, var state: LexState,
-    var scalars: [u32], var decomposed: [u32], var normalized: [u32]) {
+func lex_word(source: SourceFile, var state: LexState) {
     let start = state.position()
-    scalars.truncate(0u64)
+    state.scalars.truncate(0u64)
     do {
         let scalar = lex_scalar(source, state)
     } while state.offset < len(source.bytes) && lex_identifier_continue(scalar) {
-        scalars.push(scalar)
+        state.scalars.push(scalar)
         lex_advance(source, state)
     }
     // In validated UTF-8, one byte per scalar proves the entire word is ASCII.
     // Otherwise normalize the whole word: a mark can compose with an ASCII base.
     let length = state.offset - start.offset
-    if length != len(scalars) {
-        normalize_nfc(scalars, decomposed, normalized)
-        var same = len(scalars) == len(normalized)
+    if length != len(state.scalars) {
+        normalize_nfc(state.scalars, state.decomposed, state.normalized)
+        var same = len(state.scalars) == len(state.normalized)
         var index = 0u64
-        while same && index < len(scalars) {
-            same = scalars[index] == normalized[index]
+        while same && index < len(state.scalars) {
+            same = state.scalars[index] == state.normalized[index]
             index = index + 1u64
         }
         if !same {
             state.value.truncate(0u64)
             index = 0u64
-            while index < len(normalized) {
-                lex_utf8(state.value, normalized[index])
+            while index < len(state.normalized) {
+                lex_utf8(state.value, state.normalized[index])
                 index = index + 1u64
             }
             state.message.truncate(0u64)
