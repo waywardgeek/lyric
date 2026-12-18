@@ -71,9 +71,9 @@ remain. Layout is independent of safety. Specify at most one layout flag.
 
 ## The 30-Second Version
 
-These examples teach the revised language. Edition 2 supports `var` and
-`const` parameters. The PEG also recognizes named arguments and default
-parameters; the handwritten compiler does not yet implement those calls.
+[Chapter 37](../book/chapter-37.md) adds named arguments, parameter defaults
+and struct calls. For older compilers, supply all arguments positionally and
+use brace literals for structs, as in this example.
 
 ```lyric
 package demo
@@ -317,10 +317,6 @@ loop body returns from the *calling* function.
 
 ## Structs, Methods, and Tuples
 
-**Planned call syntax.** For the current native compiler use `Point { x: 3, y: 4 }`
-and supply every method argument positionally. The example below shows the
-intended spelling once named arguments, defaults and struct calls land.
-
 Functions, class constructors and struct construction use the same argument
 syntax. Write positional arguments first, then named ones in any order.
 
@@ -347,6 +343,11 @@ omitted defaults run afresh in declaration order. Construction stores values;
 plain `self` borrows writable caller storage. `const self` allows a read-only
 receiver. Both use `point.method()` at the call site. To work on independent
 storage, first bind `var working = copy point`.
+
+Use constant data for parameter defaults, or `null` for a nullable class
+handle. No `var` defaults. Supply every field of a struct used as a parameter
+default: an omitted field could hide a call. Field initializers themselves may
+call functions. Only written inputs contribute to generic type inference.
 
 For a struct, argument names come from fields. For a class, they come from
 its explicit constructor’s parameters, never directly from its fields.
@@ -442,8 +443,7 @@ the contribution as well as the type. Imports are file-local.
 class block above with `func Group.is_empty(self) -> bool { ... }` using the
 same body. Match parameter names, modes, types and visibility exactly. Both
 spokes import Common, not each other. The driver loads the implementation.
-With planned parameter defaults, write them only on the Common declaration,
-not again on the implementation.
+Write defaults only on the Common declaration, never on a separate body.
 See [modules and packages](../book/chapter-18.md).
 
 ### How Lyric protects memory

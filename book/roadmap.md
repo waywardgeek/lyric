@@ -4,13 +4,13 @@ Lyric compiles itself. For the fixed point and how to reproduce it, see
 [Chapter 35](chapter-35.md). For changing the compiler using the language
 its predecessor understands, see [Chapter 36](chapter-36.md).
 
-## Chapter 37: Calls and construction
+## [Chapter 37: Calls and construction](chapter-37.md)
 
 Bind positional and named arguments, evaluate explicit inputs in written
 order, then fill omitted defaults. The [upgrade plan](../docs/lyric-upgrades.md)
 collects examples, implementation gaps and open decisions.
 
-## Multithreading
+## Chapter 38: Multithreading
 
 Tackle the biggest uncertainty next: can the programmer partition the work
 and leave memory placement to Lyric? Bring other features forward only when
