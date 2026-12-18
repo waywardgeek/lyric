@@ -1055,8 +1055,9 @@ func ir_required_link(region: IrNode, site: SyntaxNode, boolean: SemanticType) -
     return ir_append(region, absent)
 }
 
-// Compare a value, not the address of the slot containing it.
-func ir_display_absence(region: IrNode, site: SyntaxNode, value: IrNode,
+// Compare a value, not its address. The null is only read by equality;
+// it never holds a reference that cleanup must release.
+func ir_absence(region: IrNode, site: SyntaxNode, value: IrNode,
     boolean: SemanticType) -> Result<unit> {
     let function = region.function.parent!
     let subject = value.semantic_type.parent!
@@ -1095,7 +1096,7 @@ func ir_capture_display(region: IrNode, site: SyntaxNode, receiver: IrNode,
     let function = region.function.parent!
     let table = subject.table.parent!
     let boolean = canonical_type(table, ScalarKind.Bool)
-    ir_display_absence(region, site, receiver, boolean)?
+    ir_absence(region, site, receiver, boolean)?
     let absent = region.children.last!
     if site.formatting.child!.pieces.first == null {
         captures.push(absent)
@@ -1181,7 +1182,7 @@ func ir_capture_object(region: IrNode, site: SyntaxNode, receiver: IrNode,
                 // Snapshot absence before any later expression can release the target.
                 let boolean = current_piece.formatter.parent!.parameters.first!.semantic_type!
                 ir_load(region, site, address!)?
-                ir_display_absence(region, site, region.children.last!, boolean)?
+                ir_absence(region, site, region.children.last!, boolean)?
             } else if kind is Array || kind is Struct || kind is Tuple {
                 ir_stage_copy(region, address!, site, owners)?
             } else {
@@ -2943,14 +2944,7 @@ func ir_propagate(region: IrNode, node: SyntaxNode, declaration: SemanticSymbol,
         ir_append(region, address)?
         // No intervening operation can release the handle before comparison.
         ir_load(region, node, address)?
-        let handle = region.children.last!
-        let empty = IrNode(function, IrKind.NullHandle, IrRole.None, IrResult.Value, field.semantic_type, node)
-        ir_complete(region, empty, owners)?
-        let equal = IrNode(function, IrKind.Binary, IrRole.None, IrResult.Value, boolean, node)
-        equal.operation = IrOperator.Equal
-        ir_operand(equal, handle)?
-        ir_operand(equal, empty)?
-        ir_append(region, equal)?
+        ir_absence(region, node, region.children.last!, boolean)?
     } else {
         let test = IrNode(function, IrKind.EnumIs, IrRole.None, IrResult.Value, boolean, node)
         ir_select(test, ir_result_variant(actual, std.sym("Ok")))?

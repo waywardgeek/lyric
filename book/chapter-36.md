@@ -1159,7 +1159,7 @@ produce `Pair { required: Leaf, optional: null }`. The first argument of
 `ir_required_link` emits `false` without even selecting the field.
 
 For the optional field, load the value first. In `src/ir/lowering.ly`,
-`ir_display_absence` reads the value's type, appends a null of that type,
+`ir_absence` reads the value's type, appends a null of that type,
 then appends equality with the value as the first operand. As in the archived
 literal branch of `FunctionLowering.cs` at `de466cb`, use `NullPointer` for
 a native pointer and `NullHandle` for a nullable class. After success the
@@ -1267,6 +1267,23 @@ Both compilers emitted identical C for the focused example. The O2 client
 printed `continued` once and `missing` twice. Native compiler C and headers
 matched across generations. The rebuild passed 11 Chapter 19 executions,
 76 struct cases and 365 enum cases. We did not measure speed.
+
+## Does a comparison need cleanup?
+
+In `ir_propagate`, select the first field of a plain `Status` and load
+its handle. Pass the value to `ir_absence`, the same comparison used for
+display. Append the typed null and equality directly. The null has exactly
+one reader and can never acquire a reference. Calling `ir_complete` on it
+put an empty holder on the cleanup stack. Keep the actual status protected:
+its field may own the error details. A writable slot initialized to null
+could also acquire a reference later.
+
+Compare the C emitted by `bcde8b0` and the revised compiler on the same
+source. In one comparison both wrote `t792 = 0` and `t793 = t791 == t792`.
+Only the predecessor emitted two release sites for `t792`. These are sites,
+not two executions. Build again from the revised C. Both revised generations
+agreed on C and headers. The O2 rebuild passed 11 Chapter 19 executions and
+50 formatting checks. We did not measure speed.
 
 ## A question for multithreading
 
