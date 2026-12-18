@@ -583,6 +583,28 @@ across generations. The O2 rebuild passed 48 tuple, 76 struct-value and 365
 enum cases plus four union-default runs. Removing this quadratic walk does
 not establish the timing or complexity of the whole lowering pass.
 
+## Redirect in declaration order, clean up even on failure
+
+Declare `x` before `y`, then construct `Point { y: f(), x: g() }`.
+Evaluate `f()` first. Redirecting the first operand to the result of `g()`
+leaves both slots pointing at that result. Where can we still find `f()`?
+In `src/ir/lowering.ly`, `ir_arrange_fields` saved each definition on its
+field through the nonowning `supplied_fields` relationship before changing
+any slots. Follow `y.saved_input.parent` for the second redirect.
+
+Let `ir_fill_defaults` supply missing inputs in declaration order before
+any redirect. It can propagate failure with `?`. Its caller cannot: even
+if the first default fails, a later explicit field can have a saved input.
+Walk all declared fields. While the result is `Ok`, redirect the next slot
+from the field's saved definition. On failure keep that error and stop
+redirecting. In either case remove each existing temporary link. That
+clears both ends without destroying the definition or needing a separate
+cleanup pass. The field symbols must not serve overlapping constructions.
+
+Native C and headers matched. The O2 rebuild passed 76 struct-value, 48
+tuple and 365 enum cases plus four union-default runs. These clients did
+not inject an internal redirect failure. No speedup was measured.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

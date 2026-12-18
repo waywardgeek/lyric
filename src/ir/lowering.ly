@@ -2742,22 +2742,25 @@ func ir_arrange_fields(region: IrNode, record: IrNode, var owners: [IrNode]) -> 
     }
     let owner = record.semantic_type.parent!.class_symbol.child!
     let members = owner.member_scope.child!
-    let result = ir_order_fields(region, record, members, owners)
-    var index = 0u64
-    while index < members.fields.get_length() {
-        let field = members.fields.get_at(index)
+    var result = ir_fill_defaults(region, record, members, owners)
+    // A redirect can overwrite a later source. Use each saved definition
+    // once, and keep clearing links even after the first failure.
+    cursor = record.operands.first
+    for field in members.fields() {
         let saved: IrNode? = field.saved_input.parent
+        if result is Ok {
+            let slot: IrOperand = cursor!
+            result = ir_redirect(slot, saved!)
+            cursor = slot.consumer.next
+        }
         if saved != null {
             saved!.supplied_fields.remove(field)
         }
-        index += 1u64
     }
     return result
 }
 
-// Redirecting a slot can overwrite a later source. Read from the saved
-// definitions, never from an operand position that we already changed.
-func ir_order_fields(region: IrNode, record: IrNode, members: SemanticScope,
+func ir_fill_defaults(region: IrNode, record: IrNode, members: SemanticScope,
     var owners: [IrNode]) -> Result<unit> {
     // All explicit inputs are saved. Fill the holes in declaration order
     // before redirecting any slots or moving any earlier owners.
@@ -2770,12 +2773,6 @@ func ir_order_fields(region: IrNode, record: IrNode, members: SemanticScope,
             ir_operand(record, call)?
             call.supplied_fields.prepend(field)
         }
-    }
-    var index = 0u64
-    for slot in record.operands() {
-        let field = members.fields.get_at(index)
-        ir_redirect(slot, field.saved_input.parent!)?
-        index += 1u64
     }
     return Result<unit>.Ok(())
 }
