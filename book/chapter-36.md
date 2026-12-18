@@ -459,6 +459,25 @@ This keeps a linear search rather than maintaining another index. Native C
 and headers matched across generations. The O2 rebuild passed 45 generator
 executions, 20 rejections and the numeric inline fixture.
 
+## What does a valid selector prove?
+
+In `src/ir/operations.ly`, give `IrNode` one query for tuple and union
+selectors. Like the archived validator at `ffff066`, require an integer,
+reject a negative index and compare with the component count before indexing.
+The array position exists now. Does it lead to a type? `indexed_component`
+returns the nullable target link. A missing target means failure too.
+
+For `SelectTuple`, require a result type before comparing it with the
+lookup. Two absent types must never count as a match. For `UnionValue`,
+look in the result union and check the input against the alternative,
+including the move rule for owned contents. For `UnionPayload` and `UnionIs`,
+look in the input union. Even `UnionIs` needs a real alternative, although
+its result type is Boolean rather than the alternative itself.
+
+The O2 rebuild passed the tuple, union-default and enum drivers. Compiler C
+and headers matched across native generations. These client runs did not
+inject a disconnected component into the IR; that check is by inspection.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

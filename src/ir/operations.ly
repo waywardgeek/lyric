@@ -370,6 +370,21 @@ func ir_live_nominal(leaf: SemanticType, function: IrFunction) -> Result<unit> {
     return Result<unit>.Ok(())
 }
 
+class IrNode {
+    // Validation cannot assume a well-formed selector or a connected target.
+    func indexed_component(self, domain: SemanticType) -> SemanticType? {
+        match self.literal {
+            Integer(negative, index) => {
+                if negative || index >= domain.components.get_length() {
+                    return null
+                }
+                return domain.components.get_at(index).target.parent
+            }
+            default => { return null }
+        }
+    }
+}
+
 func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     let kind = node.kind
     let selected = node.semantic_type.parent
@@ -634,22 +649,20 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
             return false
         }
         let domain = if kind is UnionValue { selected! } else { source }
-        match node.literal {
-            Integer(negative, index) => {
-                if !(domain.kind is Union) || negative || index >= domain.components.get_length() {
-                    return false
-                }
-                let part = domain.components.get_at(index).target.parent
-                if kind is UnionValue {
-                    return source == part && (!semantic_owned_contents(source) || input.kind is Move)
-                }
-                if kind is UnionIs {
-                    return selected!.kind is Bool
-                }
-                return selected == part
-            }
-            default => { return false }
+        if !(domain.kind is Union) {
+            return false
         }
+        let part = node.indexed_component(domain)
+        if part == null {
+            return false
+        }
+        if kind is UnionValue {
+            return source == part && (!semantic_owned_contents(source) || input.kind is Move)
+        }
+        if kind is UnionIs {
+            return selected!.kind is Bool
+        }
+        return selected == part
     }
     if kind is WrapNullable || kind is UnwrapNullable {
         if (!(node.result is Value) || selected == null || !(input.result is Value) ||
@@ -665,16 +678,7 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         if !(node.result is Address && source.kind is Tuple && (input.result is Address || input.result is Value)) {
             return false
         }
-        match node.literal {
-            Integer(negative, index) => {
-                if negative || index >= source.components.get_length() {
-                    return false
-                }
-                let position = source.components.get_at(index)
-                return selected == position.target.parent
-            }
-            default => { return false }
-        }
+        return selected != null && selected == node.indexed_component(source)
     }
     if kind is AddressOf {
         return node.result is Address && selected == source && (input.result is Place || input.is_array_temporary() || ((source.kind is Tuple || source.kind is Struct) && input.result is Value))
