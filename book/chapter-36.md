@@ -1651,6 +1651,25 @@ in `arithmetic.ly` and seven fewer in `bodies.ly`. The comparison order
 has not changed. Three native generations agreed on C and headers, and the
 O2 rebuild passed the same 16 client drivers. We did not measure speed.
 
+## Which assignment fact stays fixed?
+
+Declare `var x: i32`. A plain `x = 1` can initialize it. `x += 1` must
+read the old value first. In `semantic_assignment` in `src/semantics/bodies.ly`,
+check for a qualified global before comparing the operator once against
+`ASSIGNMENT_EQUALS`. Borrow the constant bytes. Keep `compound` for the
+field and index restrictions and for checking whether a named destination
+must already be initialized.
+
+Do not save the answer to `possibly_assigned` across the right-hand side.
+A value-producing `if` can initialize the same immutable binding. Check
+again before publishing the outer assignment. Resolving the destination
+alone must not make `x` readable in `x = x`.
+
+Three native generations agreed on C and headers. The O2 rebuild passed
+the Chapter 6 driver, including `compound-uninitialized`, and the previous
+16 drivers. This removes a repeated spelling test on the named path, not
+a check of assignment state.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

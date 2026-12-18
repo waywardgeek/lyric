@@ -159,6 +159,8 @@ func semantic_pattern(analysis: SemanticAnalysis, source: SourceFile, scope: Sem
     return Result<unit>.Ok(())
 }
 
+const ASSIGNMENT_EQUALS: [u8] = "="
+
 func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<unit> {
     preserve scope
@@ -167,8 +169,9 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     if target.kind is SyntaxKind.Member {
         storage_node = semantic_global_member(analysis, source, scope, target)?
     }
+    let compound = !semantic_text(source, node, ASSIGNMENT_EQUALS)
     if target.kind is SyntaxKind.Member && storage_node == null {
-        if !semantic_text(source, node, "=") {
+        if compound {
             return Result<unit>.Err(semantic_unsupported(analysis, source, node))
         }
         let receiver: SyntaxNode = target.children.first!
@@ -189,7 +192,7 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     if target.kind is SyntaxKind.Index {
         // Element selection is a storage write, not assignment to the container
         // binding. Lifetime checking separately validates the selection across RHS effects.
-        if !semantic_text(source, node, "=") {
+        if compound {
             return Result<unit>.Err(semantic_unsupported(analysis, source, node))
         }
         let selected = semantic_expression(analysis, source, scope, target, null)?
@@ -204,7 +207,7 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_unsupported(analysis, source, node))
     }
     // Sharing numeric lowering must not enable later assignment operators.
-    if (!semantic_text(source, node, "=") &&
+    if (compound &&
         !semantic_operator(source, node, SCALAR_OP_ADD) &&
         !semantic_operator(source, node, SCALAR_OP_SUBTRACT) &&
         !semantic_operator(source, node, SCALAR_OP_MULTIPLY) &&
@@ -249,7 +252,6 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
             semantic_position(source, target), 323u32,
             "Cannot write through const ref binding."))
     }
-    let compound = !semantic_text(source, node, "=")
     if compound && !analysis.unevaluated && !symbol.definitely_assigned {
         let spelling = name.get_name()
         return Result<unit>.Err(semantic_error(analysis, source,
