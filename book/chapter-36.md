@@ -1826,6 +1826,26 @@ Three native generations agreed on C and headers. The O2 rebuild passed
 21 drivers, including 197 enum executions and 168 expected rejections.
 The `x()` comparison above is a walkthrough, not a separate test.
 
+## Is an empty row the same as no rows?
+
+Try covering a Boolean pair with `(true, true)` and `(false, false)`.
+Both columns contain both values, but neither crossed pair matches. After
+selecting `true` in the first column, keep only the matching row's tail.
+It still requires `true` in the second column.
+
+In `src/semantics/bodies.ly`, let `semantic_product_rows` compute the new
+width before scanning: payload fields plus columns to the right. Only after
+a row matches, return true immediately if that width is zero. Unlike the
+list of rows in the archived `Check.cs` at `04d7b75`, a flat array cannot
+record an empty row. For positive width, append each matching row's payload
+and tail together. Even a wildcard occupies a slot. Both callers start with
+an empty split, so if nothing matches, `semantic_covered` sees an empty
+array and returns false before inspecting any column. No match flag is needed.
+
+This can skip later rows on a terminal match. Three native generations agreed
+on C and headers. The O2 rebuild passed 21 drivers, including 197 enum
+executions and 168 expected rejections, including the incomplete diagonal.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

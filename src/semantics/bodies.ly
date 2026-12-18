@@ -662,11 +662,15 @@ func semantic_literal_rows(rows: [SyntaxNode?], width: u64, column: u64, bits: u
 func semantic_product_rows(rows: [SyntaxNode?], width: u64, column: u64,
     variant: SemanticSymbol?, arity: u64, var split: [SyntaxNode?]) -> bool {
     var start = 0u64
-    var matched = false
+    let remaining = width - column - 1u64 + arity
     while start < len(rows) {
         let cell: SyntaxNode? = rows[start + column]
         if (cell == null || variant == null ||
             cell!.binding.child!.symbol.parent == variant) {
+            // A matching row with no columns left cannot be stored in split.
+            if remaining == 0u64 {
+                return true
+            }
             if cell == null {
                 var index = 0u64
                 while index < arity {
@@ -683,7 +687,6 @@ func semantic_product_rows(rows: [SyntaxNode?], width: u64, column: u64,
                     split.push(part.find_constraint())
                 }
             }
-            matched = true
             var tail = column + 1u64
             while tail < width {
                 split.push(rows[start + tail])
@@ -692,8 +695,7 @@ func semantic_product_rows(rows: [SyntaxNode?], width: u64, column: u64,
         }
         start += width
     }
-    let remaining = width - column - 1u64 + arity
-    return matched && (remaining == 0u64 || semantic_covered(split, remaining))
+    return semantic_covered(split, remaining)
 }
 
 // Rows are contiguous in a single scratch buffer. Skip leading unconstrained
