@@ -1326,6 +1326,26 @@ The revised native generations agreed on C and headers. The O2 rebuild
 passed 365 enum cases, 50 formatting checks and 11 Chapter 19 executions.
 These clients did not inject a misordered owner stack.
 
+## Which match subject stays in the block?
+
+In `src/ir/lowering.ly`, `MatchStart` borrows the pending task when the
+subject owns its value and work remains. Give `LowerTask.keep_match_subject`
+the match node, subject and owner stack. Only a `FinishStatement` for an
+expression statement whose direct child is this match may advance its
+cleanup boundary. A nested match cannot claim the enclosing statement.
+
+Require a new owner above the saved depth and assert that the subject is
+on top. Rotate `[a, b, subject]` to `[subject, a, b]` by shifting backwards.
+Advance the depth by one. Statement cleanup now releases `b` before `a`
+and leaves the subject for the block. Swapping the endpoints would release
+`a` first. Change the pending task in place, not a copy. The method never
+needs the work array, and the borrow ends before pushing the first arm.
+
+Nine extra lines keep the rotation and boundary change together. The
+revised native generations agreed on C and headers. The O2 rebuild passed
+365 enum cases, 50 formatting checks and 11 Chapter 19 executions. The
+two-temporary example is a stack trace on paper, not a finalizer test.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

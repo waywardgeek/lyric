@@ -102,6 +102,25 @@ struct LowerTask {
     parameter: SemanticSymbol?,
     // Input uses this slot for position, never for cleanup depth.
     depth: u64,
+
+    // Keep a statement match's subject in the enclosing block. Rotate rather
+    // than swap so its evaluation temporaries still unwind in reverse order.
+    func keep_match_subject(self, node: SyntaxNode, subject: IrNode, var owners: [IrNode]) {
+        if !(self.step is LowerStep.FinishStatement) || !(self.syntax.kind is SyntaxKind.ExpressionStatement) {
+            return
+        }
+        if self.syntax.children.first != node || len(owners) <= self.depth {
+            return
+        }
+        var position = len(owners) - 1u64
+        assert(owners[position] == subject)
+        while position > self.depth {
+            owners[position] = owners[position - 1u64]
+            position -= 1
+        }
+        owners[position] = subject
+        self.depth = self.depth + 1u64
+    }
 }
 
 func schedule(var work: [LowerTask], step: LowerStep, region: IrNode, syntax: SyntaxNode) {
@@ -2490,17 +2509,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 // Leave other evaluation temporaries above the statement boundary.
                 if len(work) != 0u64 && value!.is_owner() {
                     var finish = work[len(work) - 1u64]
-                    if (finish.step is LowerStep.FinishStatement && finish.syntax.kind is SyntaxKind.ExpressionStatement &&
-                        finish.syntax.children.first == node && len(owners) > finish.depth) {
-                        var position = len(owners) - 1u64
-                        assert(owners[position] == value!)
-                        while position > finish.depth {
-                            owners[position] = owners[position - 1u64]
-                            position -= 1
-                        }
-                        owners[position] = value!
-                        finish.depth = finish.depth + 1u64
-                    }
+                    finish.keep_match_subject(node, value!, owners)
                 }
                 let first: SyntaxNode = subject_syntax.parent.next!
                 work.push(LowerTask { step: LowerStep.MatchArm, region: region,
