@@ -1947,9 +1947,11 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 let test = IrNode(function, IrKind.Region, IrRole.Condition, IrResult.None, null, node)
                 ir_append(loop, test)?
                 ir_load(test, node, counter)?
+                // Each visit uses the index that just passed the range test.
+                let current = test.children.last!
                 let less = IrNode(function, IrKind.Binary, IrRole.None, IrResult.Value, boolean, node)
                 less.operation = IrOperator.Less
-                ir_operand(less, test.children.last!)?
+                ir_operand(less, current)?
                 ir_operand(less, limit)?
                 ir_append(test, less)?
                 let result = IrNode(function, IrKind.Yield, IrRole.None, IrResult.None, null, node)
@@ -1960,11 +1962,10 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 ir_append(loop, visit)?
                 let pattern: SyntaxNode = node.children.first!
                 let binding = pattern.declared_symbol.parent!
-                ir_load(visit, node, counter)?
                 let slot = IrNode(function, IrKind.SelectIndex, IrRole.None, IrResult.Address,
                     binding.semantic_type, node)
                 ir_operand(slot, array)?
-                ir_operand(slot, visit.children.last!)?
+                ir_operand(slot, current)?
                 ir_append(visit, slot)?
                 let visit_body: SyntaxNode = node.children.last!
                 work.push(LowerTask { step: LowerStep.AdvanceArray, region: visit,

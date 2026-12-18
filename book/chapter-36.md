@@ -384,6 +384,29 @@ Successive native C and headers matched. The O2 rebuild passed 53 relationship,
 65 generator and 365 enum cases, including guard fallthrough. This remains
 one reverse walk, not a measured speed improvement.
 
+## Use the index that passed the test
+
+In `src/ir/lowering.ly`, `ArrayLoop` captures the initial length outside
+the loop. Load the private counter inside the condition on every attempt.
+Name the load `current` and use it both for the comparison and for
+`SelectIndex`, as in the archived `ArrayFor` at `ec34be4`. Every visit
+follows a successful test. Nothing writes the counter between that test and
+selection. An empty array never selects a slot.
+
+Reuse the index, not the element. A later visit must see any writes to its
+slot. Bind a `ref` directly to that slot or make the independent value for
+plain iteration. On a continuing path, `AdvanceArray` cleans up the visit
+before incrementing the counter. The computed iterable outlives the visits.
+
+Expect the predecessor's C to differ here. In one loop the old body loaded
+`t19 = t10` after the test had loaded `t15 = t10`. The new body indexes with
+`t15` and still checks bounds. Build again from the revised compiler's C.
+Compare two generations that both know the new rule, keeping the absolute
+library path fixed: moving it changed 4,688 embedded path occurrences in
+our run. With paths fixed, both C and headers matched byte for byte. The
+O2 rebuild passed 18 array executions, 16 rejections and both nested-loop
+code generation fixtures. One fewer IR load is not a timing result.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
