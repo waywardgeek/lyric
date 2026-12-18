@@ -2458,7 +2458,11 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 // Drop the suffix except for the result, which remains live.
                 let owned = value!.is_owner()
                 if owned {
-                    owners.truncate(len(owners) - 1u64)
+                    let depth = len(owners)
+                    if depth <= task.depth || owners[depth - 1u64] != value {
+                        return Result<unit>.Err(Status.error(StatusCode.Internal, "Expected result atop owner stack"))
+                    }
+                    owners.truncate(depth - 1u64)
                 }
                 ir_cleanup(region, owners, task.depth, null)?
                 owners.truncate(task.depth)

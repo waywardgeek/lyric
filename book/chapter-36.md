@@ -1308,6 +1308,24 @@ client printed `missing` from the returned status and again from the original
 after the returned value went out of scope. We inspected the diagnostic site
 rule rather than triggering `LYR015`. No speedup was measured.
 
+## Which owner survives expression cleanup?
+
+Enter an expression with `[outer]` on the owner stack. Finish with
+`[outer, temporary, result]`. In `src/ir/lowering.ly`, `FinishResult`
+sets the result aside, emits cleanup for the temporary and restores the
+result above `outer`. Swap the last two entries and the same pop would
+spare the temporary and release the result.
+
+`is_owner()` tells us that the result needs cleanup, not where it is.
+Before popping, require the current depth to exceed `task.depth`. Only
+then subtract one and check the top entry against the result itself.
+Report an internal error on either mismatch, before changing the stack.
+This adds a constant-time check for owning results, not a stack search.
+
+The revised native generations agreed on C and headers. The O2 rebuild
+passed 365 enum cases, 50 formatting checks and 11 Chapter 19 executions.
+These clients did not inject a misordered owner stack.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
