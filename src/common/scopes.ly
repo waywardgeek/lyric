@@ -258,15 +258,6 @@ relation relations.LinkedList<SemanticAnalysis:primitive_uses, IdentifierBinding
 // Search each scope's owned name index, nearest scope first. No temporary map
 // or copied symbol collection is needed for lexical lookup.
 func scope_lookup(scope: SemanticScope, name: Sym) -> SemanticSymbol?
-// Source lookup excludes locals until their complete initializer has ended.
-// A visible symbol with unknown type still prevents fallback to an outer name.
-func scope_lookup_at(source: SourceFile?, scope: SemanticScope, name: Sym, offset: u64) -> SemanticSymbol?
-
-// Reuse a block's real scope and prepare immediate local identities exactly once.
-// This does not publish types, diagnostics, use bindings or assignment effects.
-func semantic_prepare_block(analysis: SemanticAnalysis, source: SourceFile,
-    parent: SemanticScope, block: SyntaxNode) -> SemanticScope
-
 
 // Run once on a fresh analysis after every source has an accepted syntax root.
 // Collect all names before signatures; failure leaves partial scope-owned objects

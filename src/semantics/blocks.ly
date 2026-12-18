@@ -21,9 +21,9 @@ func semantic_prepare_pattern(source: SourceFile, scope: SemanticScope,
     }
 }
 
-// Preparation establishes identities, not successful checking. Populate all
-// immediate locals before branch frames can enumerate this scope, so frame
-// push/pop membership remains stable even for declarations later in the block.
+// Preparation publishes no types, diagnostics, use bindings or assignment effects.
+// Prepare every immediate local before a branch frame enumerates this scope.
+// Push and pop must see the same members, even for later declarations.
 func semantic_prepare_block(analysis: SemanticAnalysis, source: SourceFile,
     parent: SemanticScope, block: SyntaxNode) -> SemanticScope {
     let existing = block.block_scope.parent

@@ -1793,6 +1793,19 @@ local byte array, intern it with `std.sym` and pass the permanent key to
 lookup. Narrowing Common does not save that temporary copy. Three native
 generations agreed on C and headers. The O2 rebuild passed 21 drivers.
 
+A grader can be a client too. Keep `scope_lookup` in Common for
+`graders/ch16/expansion_probe.ly`. Only semantics calls `scope_lookup_at`
+and `semantic_prepare_block`, so keep their contracts with their bodies.
+
+In `src/semantics/blocks.ly`, prepare the identities of all immediate locals
+before a branch frame enumerates them. Push and pop must see the same members.
+That does not make a local visible in its own initializer. In
+`src/semantics/scopes.ly`, check the use offset before accepting a local.
+Once visible, even a symbol whose type is not yet known stops the search.
+
+Three native generations again agreed on C and headers and the O2 rebuild
+passed 21 drivers. The probe's dependency was checked by source inspection.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

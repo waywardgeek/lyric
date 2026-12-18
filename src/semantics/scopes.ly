@@ -184,6 +184,8 @@ func semantic_file_available(source: SourceFile, owner: SourceFile) -> bool {
         (module!.library || source.resident.parent == module || source_imports(source, module!)))
 }
 
+// Source lookup excludes locals until their complete initializer has ended.
+// A visible symbol with unknown type still prevents fallback to an outer name.
 func scope_lookup_at(source: SourceFile?, scope: SemanticScope, name: Sym, offset: u64) -> SemanticSymbol? {
     var current: SemanticScope? = scope
     while current != null {
