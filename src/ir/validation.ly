@@ -245,20 +245,26 @@ class IrNode {
             return false
         }
         if self.kind is Scope {
-            if self.children.get_count() != 1u64 {
+            let child = self.children.first
+            if child == null || child != self.children.last {
                 return false
             }
-            let body = self.children.first!
+            let body: IrNode = child!
             return body.kind is Region && body.role is Body && body.body_owner.parent == null
         }
         if !(self.kind is If || self.kind is While) {
             return self.children.first == null
         }
-        if self.children.get_count() != 2u64 {
+        let head = self.children.first
+        let tail = self.children.last
+        if head == null || tail == null || head == tail {
             return false
         }
-        let first: IrNode = self.children.first!
-        let last: IrNode = self.children.last!
+        let first: IrNode = head!
+        let last: IrNode = tail!
+        if first.parent.next != last {
+            return false
+        }
         if !(first.kind is Region && last.kind is Region) || first.body_owner.parent != null || last.body_owner.parent != null {
             return false
         }

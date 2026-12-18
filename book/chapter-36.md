@@ -520,6 +520,28 @@ before lowering. Chapter 31 permits a managed buffer field, not replacement
 by an owning array. Keep the historical check distinct from this later rule.
 These clients did not inject operand cycles or measure elapsed time.
 
+## Which count must stay?
+
+In `src/ir/validation.ly`, give `IrNode.has_valid_shape` a scope with no
+children. Its first and last links agree, but both are null. Require a
+present first child equal to the last. For `If` and `While`, require two
+present, distinct endpoints. Three children also pass that test. Follow
+`first.parent.next` and require the last child there. Now check the region
+roles in order: `Then`, `Else` or `Condition`, `Body`. A scope needs `Body`.
+
+These checks assume maintained sibling links. The predecessor reported
+`LYC304` at `next` in the combined guard using `head!.parent.next`. Check
+for missing endpoints first, then unwrap into nonnullable `IrNode` locals
+before following the sibling link.
+
+Keep `visited != function.nodes.get_count()` in `ir_validate_structure`.
+A function can own a draft outside its body tree. Every reachable node can
+have the right shape while the traversal misses that draft entirely.
+
+Native C and headers matched across generations. The O2 rebuild passed 65
+generator cases, 34 array iteration cases and both array code generation
+fixtures. These clients did not inject malformed trees or measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
