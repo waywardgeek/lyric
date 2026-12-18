@@ -976,14 +976,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
         for field in node.children() {
             if field.kind is SyntaxKind.Interpolation {
                 let expression: SyntaxNode = field.children.first!
-                if semantic_format_acquisition(source, expression) {
-                    return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                        expression.span.start, 306u32,
-                        "Interpolation cannot format a reference acquisition expression."))
-                }
-                let fact = semantic_expression(analysis, source, scope, expression, null)?
-                let options = semantic_format_options(analysis, source, field, fact.semantic_type)?
-                semantic_bind_format(analysis, source, scope, field, fact.semantic_type, options)?
+                semantic_display_value(analysis, source, scope, field, expression, null)?
             }
         }
         let defaults = FormattingOptions { width: 0u32, precision: 0u32,
@@ -1588,21 +1581,12 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     let output = function!.builtin is BuiltinKind.Print || function!.builtin is BuiltinKind.Println
     if output || function!.builtin is BuiltinKind.ToString {
         let argument: SyntaxNode = callee.parent.next!
-        if semantic_format_acquisition(source, argument) {
-            return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                argument.span.start, 306u32,
-                "Formatting requires a value, not a reference acquisition."))
-        }
         // Only a byte sink can consume bytes directly. to_string needs independent storage.
         var sink_type: SemanticType? = null
         if output {
             sink_type = function!.parameters.first!.semantic_type
         }
-        let fact = semantic_expression(analysis, source, scope, argument, null)?
-        if fact.semantic_type != sink_type {
-            let options = semantic_format_options(analysis, source, node, fact.semantic_type)?
-            semantic_bind_format(analysis, source, scope, node, fact.semantic_type, options)?
-        }
+        semantic_display_value(analysis, source, scope, node, argument, sink_type)?
         let absent = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
         return Result<SemanticFact>.Ok(SemanticFact(
             result_type!, ValueCategory.Value, absent))
@@ -1902,6 +1886,26 @@ func semantic_format_options(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_format_acquisition(source: SourceFile, operand: SyntaxNode) -> bool {
     return (operand.kind is SyntaxKind.Unary &&
         (semantic_text(source, operand, "const") || semantic_text(source, operand, "ref")))
+}
+
+// The destination may avoid conversion, but must not influence inference.
+func semantic_display_value(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
+    site: SyntaxNode, expression: SyntaxNode, sink_type: SemanticType?) -> Status {
+    preserve scope
+    if semantic_format_acquisition(source, expression) {
+        if site.kind is SyntaxKind.Interpolation {
+            return semantic_error(analysis, source, expression.span.start, 306u32,
+                "Interpolation cannot format a reference acquisition expression.")
+        }
+        return semantic_error(analysis, source, expression.span.start, 306u32,
+            "Formatting requires a value, not a reference acquisition.")
+    }
+    let fact = semantic_expression(analysis, source, scope, expression, null)?
+    if fact.semantic_type == sink_type {
+        return Status.ok()
+    }
+    let options = semantic_format_options(analysis, source, site, fact.semantic_type)?
+    return semantic_bind_format(analysis, source, scope, site, fact.semantic_type, options)
 }
 
 // A null subject selects the join of already formatted pieces. Resolve

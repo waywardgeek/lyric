@@ -321,6 +321,27 @@ path (`LYC329`). Both native generations emitted C for direct and explicit
 with `LYC329`. These probes stopped at emission. Compiler C and headers
 matched; the O2 rebuild passed 65 generator and 23 relationship cases.
 
+## Infer the value before choosing its display
+
+Compare `println([65, 66])` with `println([65u8, 66u8])`. The first prints
+`[65, 66]`; the second prints `AB`. Supplying the output parameter's byte
+array type as context would change the first answer.
+
+In `src/semantics/expressions.ly`, pass `semantic_display_value` both the
+expression and its display site. Reject reference acquisition at the start
+of the expression, keeping the distinct field and call messages. Check the
+expression once with no expected type. Only then compare its type with the
+sink type supplied by `print` or `println`. An exact match needs no conversion.
+
+Pass no sink for `to_string`, which needs independent storage even for bytes,
+or for an interpolation field, which can have its own options. Read options
+and bind the conversion at the site. Joining the finished pieces remains a
+separate operation on the whole interpolated string.
+
+The O2 rebuild passed 37 semantic and 13 formatting execution cases. Native
+C and headers matched across generations. This shares a rule, not a claim
+of faster execution.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
