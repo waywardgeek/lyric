@@ -46,7 +46,7 @@ func parse_function(source: SourceFile, var state: ParseState,
     var modifier: SyntaxNode? = null
     let external = parse_at(source, state, FUN_EXTERN)
     let safe_function = parse_at(source, state, FUN_SAFE)
-    if (operation || parse_at(source, state, FUN_SAFE)
+    if (operation || safe_function
         || parse_at(source, state, FUN_FFI)
         || external
         || parse_at(source, state, FUN_FINAL)) {

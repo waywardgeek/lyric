@@ -35,6 +35,12 @@ agree; otherwise check length and compare bytes in place. Neither query
 allocates a spelling or writes the cursor. Save checkpoints for alternatives
 that actually consume input.
 
+In `src/parser/functions.ly`, `parse_function` asks whether the current
+word is `safe`. Use the same `safe_function` answer in the modifier test
+and later, after the parameters, to reject `-> gen` for that form. Before
+advancing, a second lookup repeats work. After advancing, it answers a
+different question.
+
 Starting at `985fdfd`, the native predecessor and rebuilt O2 compiler emitted
 identical C and headers for the revised source. The rebuilt compiler passed
 the Chapter 3 recognition, tree and boundary drivers. This checks behavior,
