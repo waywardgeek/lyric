@@ -13,7 +13,7 @@ func parse_pattern(source: SourceFile, var state: ParseState,
     if !parse_enter(source, state) {
         return Result<SyntaxNode>.Err(state.error_status())
     }
-    let start = parse_current(source, state).span.start
+    let start = state.current(source).span.start
     let result = parse_pattern_inner(source, state, allow_typed)
     state.depth = state.depth - 1u64
     let node = result?
@@ -23,7 +23,7 @@ func parse_pattern(source: SourceFile, var state: ParseState,
 
 func parse_pattern_inner(source: SourceFile, var state: ParseState,
     allow_typed: bool) -> Result<SyntaxNode> {
-    let token = parse_current(source, state)
+    let token = state.current(source)
     match token.kind {
         TokenKind.Discard => {
             state.index = state.index + 1u64
@@ -36,18 +36,18 @@ func parse_pattern_inner(source: SourceFile, var state: ParseState,
         let first = parse_pattern(source, state, allow_typed)?
         tuple.children.append(first)
         parse_expect(source, state, PARSE_COMMA)?
-        if !parse_at(source, state, PARSE_CLOSE_PAREN) {
+        if !state.at(source, PARSE_CLOSE_PAREN) {
             do {
                 let child = parse_pattern(source, state, allow_typed)?
                 tuple.children.append(child)
             } while (parse_take(source, state, PARSE_COMMA) &&
-                !parse_at(source, state, PARSE_CLOSE_PAREN))
+                !state.at(source, PARSE_CLOSE_PAREN))
         }
         parse_expect(source, state, PARSE_CLOSE_PAREN)?
         return Result<SyntaxNode>.Ok(tuple)
     }
     if parse_take(source, state, PATTERN_MINUS) {
-        let integer = parse_current(source, state)
+        let integer = state.current(source)
         match integer.kind {
             TokenKind.Integer => {}
             _ => {
@@ -75,9 +75,9 @@ func parse_pattern_inner(source: SourceFile, var state: ParseState,
         }
         _ => {}
     }
-    if (parse_at(source, state, PARSE_TRUE)
-        || parse_at(source, state, PARSE_FALSE)
-        || parse_at(source, state, PARSE_NULL)) {
+    if (state.at(source, PARSE_TRUE)
+        || state.at(source, PARSE_FALSE)
+        || state.at(source, PARSE_NULL)) {
         literal = true
     }
     if literal {
@@ -95,15 +95,15 @@ func parse_pattern_inner(source: SourceFile, var state: ParseState,
     }
     let result = parse_wrapper(source, state, SyntaxKind.PatternName)
     result.children.append(name)
-    let arguments_start = parse_current(source, state).span.start
+    let arguments_start = state.current(source).span.start
     if parse_take(source, state, PARSE_OPEN_PAREN) {
         let arguments = parse_wrapper(source, state, SyntaxKind.PatternArguments)
-        if !parse_at(source, state, PARSE_CLOSE_PAREN) {
+        if !state.at(source, PARSE_CLOSE_PAREN) {
             do {
                 let argument = parse_pattern(source, state, allow_typed)?
                 arguments.children.append(argument)
             } while (parse_take(source, state, PARSE_COMMA) &&
-                !parse_at(source, state, PARSE_CLOSE_PAREN))
+                !state.at(source, PARSE_CLOSE_PAREN))
         }
         parse_expect(source, state, PARSE_CLOSE_PAREN)?
         parse_finish_span(source, state, arguments, arguments_start)
@@ -114,10 +114,10 @@ func parse_pattern_inner(source: SourceFile, var state: ParseState,
 
 // Selection is semantic. Even unselected blocks must parse completely.
 func parse_match_type(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    let start = parse_current(source, state).span.start
+    let start = state.current(source).span.start
     state.index = state.index + 1u64
     let result = parse_wrapper(source, state, SyntaxKind.MatchType)
-    if parse_at(source, state, PARSE_LESS) {
+    if state.at(source, PARSE_LESS) {
         let binders = parse_binders(source, state, false)?
         result.children.append(binders)
     }
@@ -125,9 +125,9 @@ func parse_match_type(source: SourceFile, var state: ParseState) -> Result<Synta
     result.children.append(subject)
     parse_expect(source, state, ST_OPEN)?
     parse_skip_separators(source, state)
-    while !parse_at(source, state, ST_CLOSE) {
+    while !state.at(source, ST_CLOSE) {
         let arm = parse_wrapper(source, state, SyntaxKind.MatchArm)
-        let token = parse_current(source, state)
+        let token = state.current(source)
         if parse_take(source, state, "_") {
             arm.children.append(parse_leaf(token, SyntaxKind.Wildcard))
         } else {
@@ -141,7 +141,7 @@ func parse_match_type(source: SourceFile, var state: ParseState) -> Result<Synta
         result.children.append(arm)
         let boundary = state.index
         parse_skip_separators(source, state)
-        if state.index == boundary && !parse_at(source, state, ST_CLOSE) {
+        if state.index == boundary && !state.at(source, ST_CLOSE) {
             return Result<SyntaxNode>.Err(parse_failure(source, state))
         }
     }
@@ -151,14 +151,14 @@ func parse_match_type(source: SourceFile, var state: ParseState) -> Result<Synta
 }
 
 func parse_match(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    let start = parse_current(source, state).span.start
+    let start = state.current(source).span.start
     state.index = state.index + 1u64
     let result = parse_wrapper(source, state, SyntaxKind.Match)
     let scrutinee = parse_expression_context(source, state, 1u64, true)?
     result.children.append(scrutinee)
     parse_expect(source, state, ST_OPEN)?
     parse_skip_separators(source, state)
-    while !parse_at(source, state, ST_CLOSE) {
+    while !state.at(source, ST_CLOSE) {
         let arm = parse_wrapper(source, state, SyntaxKind.MatchArm)
         let alternatives = parse_wrapper(source, state, SyntaxKind.Patterns)
         do {
@@ -167,7 +167,7 @@ func parse_match(source: SourceFile, var state: ParseState) -> Result<SyntaxNode
         } while parse_take(source, state, PATTERN_OR)
         parse_finish_span(source, state, alternatives, alternatives.span.start)
         arm.children.append(alternatives)
-        let guard_start = parse_current(source, state).span.start
+        let guard_start = state.current(source).span.start
         if parse_take(source, state, ST_IF) {
             let condition = parse_expression(source, state, 1u64)?
             let guard = parse_wrapper(source, state, SyntaxKind.Guard)
@@ -177,7 +177,7 @@ func parse_match(source: SourceFile, var state: ParseState) -> Result<SyntaxNode
         }
         parse_expect(source, state, MATCH_ARROW)?
         var body: SyntaxNode? = null
-        if parse_at(source, state, ST_OPEN) {
+        if state.at(source, ST_OPEN) {
             body = parse_block(source, state)?
         } else {
             body = parse_expression(source, state, 1u64)?

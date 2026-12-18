@@ -10,11 +10,11 @@ func parse_type_parameters(source: SourceFile, var state: ParseState) -> Result<
 }
 
 func parse_binders(source: SourceFile, var state: ParseState, constraints: bool) -> Result<SyntaxNode> {
-    let start = parse_current(source, state).span.start
+    let start = state.current(source).span.start
     parse_expect(source, state, PARSE_LESS)?
     let parameters = parse_wrapper(source, state, SyntaxKind.TypeParameters)
     do {
-        let token = parse_current(source, state)
+        let token = state.current(source)
         parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
         let parameter = parse_leaf(token, SyntaxKind.TypeParameter)
         if constraints && parse_take(source, state, PARSE_COLON) {
@@ -34,10 +34,10 @@ func parse_binders(source: SourceFile, var state: ParseState, constraints: bool)
 // The colon alternative is speculative: restore only cursor/diagnostic values.
 // No node in the already accepted tree is changed by a rejected alternative.
 func parse_requirement(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    let start = parse_current(source, state).span.start
+    let start = state.current(source).span.start
     let checkpoint = state.checkpoint()
     if parse_identifier(source, state) {
-        let token = parse_current(source, state)
+        let token = state.current(source)
         state.index = state.index + 1u64
         if parse_take(source, state, PARSE_COLON) {
             match parse_qualified_name(source, state) {
@@ -62,7 +62,7 @@ func parse_requirement(source: SourceFile, var state: ParseState) -> Result<Synt
     let name = parse_qualified_name(source, state)?
     let capability = parse_wrapper(source, state, SyntaxKind.Capability)
     capability.children.append(name)
-    if parse_at(source, state, PARSE_LESS) {
+    if state.at(source, PARSE_LESS) {
         let arguments = parse_type_arguments(source, state)?
         capability.children.append(arguments)
     }
@@ -71,7 +71,7 @@ func parse_requirement(source: SourceFile, var state: ParseState) -> Result<Synt
 }
 
 func parse_where(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    let start = parse_current(source, state).span.start
+    let start = state.current(source).span.start
     parse_expect(source, state, DECL_WHERE)?
     let requirements = parse_wrapper(source, state, SyntaxKind.Where)
     do {

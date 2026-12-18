@@ -15,15 +15,15 @@ const DECL_EXTENDS: [u8] = "extends"
 // An enum payload has named fields, unlike an ordinary tuple type. Keep this
 // distinction in the tree so later checking need not reconstruct source syntax.
 func parse_variant(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    let token = parse_current(source, state)
+    let token = state.current(source)
     parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
     let variant = parse_leaf(token, SyntaxKind.Variant)
-    let fields_start = parse_current(source, state).span.start
+    let fields_start = state.current(source).span.start
     if parse_take(source, state, PARSE_OPEN_PAREN) {
         let fields = parse_wrapper(source, state, SyntaxKind.VariantFields)
-        if !parse_at(source, state, PARSE_CLOSE_PAREN) {
+        if !state.at(source, PARSE_CLOSE_PAREN) {
             do {
-                let field_token = parse_current(source, state)
+                let field_token = state.current(source)
                 parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
                 let field = parse_leaf(field_token, SyntaxKind.VariantField)
                 parse_expect(source, state, PARSE_COLON)?
@@ -34,7 +34,7 @@ func parse_variant(source: SourceFile, var state: ParseState) -> Result<SyntaxNo
                 parse_finish_span(source, state, field, field_token.span.start)
                 fields.children.append(field)
             } while (parse_take(source, state, PARSE_COMMA) &&
-                !parse_at(source, state, PARSE_CLOSE_PAREN))
+                !state.at(source, PARSE_CLOSE_PAREN))
         }
         parse_expect(source, state, PARSE_CLOSE_PAREN)?
         parse_finish_span(source, state, fields, fields_start)
@@ -50,13 +50,13 @@ func parse_aggregate(source: SourceFile, var state: ParseState,
     kind: SyntaxKind, modifier: SyntaxNode?) -> Result<SyntaxNode> {
     let is_interface = kind is SyntaxKind.Interface
     state.index = state.index + 1u64
-    let name_token = parse_current(source, state)
+    let name_token = state.current(source)
     parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
     let declaration = parse_leaf(name_token, kind)
     if modifier != null {
         declaration.children.append(modifier!)
     }
-    if parse_at(source, state, PARSE_LESS) {
+    if state.at(source, PARSE_LESS) {
         var generics: SyntaxNode? = null
         if is_interface {
             generics = parse_participants(source, state)?
@@ -65,7 +65,7 @@ func parse_aggregate(source: SourceFile, var state: ParseState,
         }
         declaration.children.append(generics!)
     }
-    let bases_start = parse_current(source, state).span.start
+    let bases_start = state.current(source).span.start
     if is_interface && parse_take(source, state, DECL_EXTENDS) {
         let bases = parse_wrapper(source, state, SyntaxKind.Extends)
         do {
@@ -75,7 +75,7 @@ func parse_aggregate(source: SourceFile, var state: ParseState,
         parse_finish_span(source, state, bases, bases_start)
         declaration.children.append(bases)
     }
-    if parse_at(source, state, DECL_WHERE) {
+    if state.at(source, DECL_WHERE) {
         let requirements = parse_where(source, state)?
         declaration.children.append(requirements)
     }
@@ -89,42 +89,42 @@ func parse_aggregate_body(source: SourceFile, var state: ParseState,
     let is_interface = declaration.kind is SyntaxKind.Interface
     parse_expect(source, state, ST_OPEN)?
     parse_skip_separators(source, state)
-    while !parse_at(source, state, ST_CLOSE) {
-        let member_start = parse_current(source, state).span.start
+    while !state.at(source, ST_CLOSE) {
+        let member_start = state.current(source).span.start
         var visibility: SyntaxNode? = null
-        if !is_enum && (parse_at(source, state, DECL_PUB)
-            || parse_at(source, state, DECL_PRIVATE)) {
-            let marker = parse_current(source, state)
+        if !is_enum && (state.at(source, DECL_PUB)
+            || state.at(source, DECL_PRIVATE)) {
+            let marker = state.current(source)
             state.index = state.index + 1u64
             visibility = parse_leaf(marker, SyntaxKind.Visibility)
         }
         var member: SyntaxNode? = null
         if is_enum {
             member = parse_variant(source, state)?
-        } else if is_interface && parse_at(source, state, DECL_CLASS) {
+        } else if is_interface && state.at(source, DECL_CLASS) {
             state.index = state.index + 1u64
-            let name = parse_current(source, state)
+            let name = state.current(source)
             parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
             let participant = parse_leaf(name, SyntaxKind.Class)
             member = parse_aggregate_body(source, state, participant, true)?
-        } else if is_interface && parse_at(source, state, INTERFACE_FIELD) {
+        } else if is_interface && state.at(source, INTERFACE_FIELD) {
             member = parse_interface_field(source, state)?
-        } else if is_interface && parse_at(source, state, INTERFACE_DESTRUCTOR) {
+        } else if is_interface && state.at(source, INTERFACE_DESTRUCTOR) {
             member = parse_cleanup_template(source, state)?
         } else if (in_participant && visibility == null
-            && parse_at(source, state, RELATION_PARTIAL)
-            && !parse_followed_by(source, state, PARSE_COLON)) {
+            && state.at(source, RELATION_PARTIAL)
+            && !state.followed_by(source, PARSE_COLON)) {
             member = parse_fragment(source, state)?
-        } else if in_participant && (parse_at(source, state, RELATION_ADD) ||
-            parse_at(source, state, RELATION_REMOVE)) && parse_followed_by(source, state, FUN_WORD) {
+        } else if in_participant && (state.at(source, RELATION_ADD) ||
+            state.at(source, RELATION_REMOVE)) && state.followed_by(source, FUN_WORD) {
             member = parse_function(source, state, FunctionContext.Operation)?
         } else if parse_function_ahead(source, state) {
-            if is_interface && !parse_at(source, state, FUN_WORD) {
+            if is_interface && !state.at(source, FUN_WORD) {
                 return Result<SyntaxNode>.Err(parse_failure(source, state))
             }
             member = parse_function(source, state, FunctionContext.Member)?
         } else if !is_interface && parse_identifier(source, state) {
-            let field_token = parse_current(source, state)
+            let field_token = state.current(source)
             state.index = state.index + 1u64
             let field = parse_leaf(field_token, SyntaxKind.Field)
             parse_expect(source, state, PARSE_COLON)?
@@ -147,7 +147,7 @@ func parse_aggregate_body(source: SourceFile, var state: ParseState,
             parse_skip_separators(source, state)
         } else {
             let separated = parse_member_separator(source, state)
-            if !separated && !is_enum && !parse_at(source, state, ST_CLOSE) {
+            if !separated && !is_enum && !state.at(source, ST_CLOSE) {
                 return Result<SyntaxNode>.Err(parse_failure(source, state))
             }
         }

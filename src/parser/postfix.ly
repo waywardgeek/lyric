@@ -9,7 +9,7 @@ const PARSE_DOT: [u8] = "."
 // production finishes its full span once its closing syntax has been consumed.
 func parse_wrapper(source: SourceFile, var state: ParseState,
     kind: SyntaxKind) -> SyntaxNode {
-    return parse_wrapper_at(parse_position(source, state), kind)
+    return parse_wrapper_at(state.position(source), kind)
 }
 
 // Reuse the opening position when the cursor has advanced into the production.
@@ -22,7 +22,7 @@ func parse_identifier(source: SourceFile, var state: ParseState) -> bool {
     if state.half_close || state.code != 0u32 {
         return false
     }
-    let token = parse_current(source, state)
+    let token = state.current(source)
     match token.kind {
         TokenKind.Identifier => {
             return true
@@ -36,7 +36,7 @@ func parse_identifier(source: SourceFile, var state: ParseState) -> bool {
 // Required type arguments build a detached draft. The caller decides whether
 // this draft belongs to a committed type or a speculative expression suffix.
 func parse_type_arguments(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    let start = parse_position(source, state)
+    let start = state.position(source)
     parse_expect(source, state, PARSE_LESS)?
     let arguments = parse_wrapper_at(start, SyntaxKind.TypeArguments)
     do {
@@ -52,7 +52,7 @@ func parse_type_arguments(source: SourceFile, var state: ParseState) -> Result<S
 
 // Consume the whole .identifier or leave the dot for the postfix parser.
 func parse_take_member(source: SourceFile, var state: ParseState) -> Token? {
-    if state.code != 0u32 || !parse_at(source, state, PARSE_DOT) {
+    if state.code != 0u32 || !state.at(source, PARSE_DOT) {
         return null
     }
     let member = source.tokens.get_at(state.index + 1u64)
@@ -64,8 +64,8 @@ func parse_take_member(source: SourceFile, var state: ParseState) -> Token? {
 }
 
 func parse_named_type(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    let start = parse_position(source, state)
-    let token = parse_current(source, state)
+    let start = state.position(source)
+    let token = state.current(source)
     parse_require_identifier(source, state, EXPECT_IDENTIFIER)?
     var result = parse_leaf(token, SyntaxKind.TypeName)
     do {
@@ -76,7 +76,7 @@ func parse_named_type(source: SourceFile, var state: ParseState) -> Result<Synta
         qualified.children.append(result)
         result = qualified
     }
-    if parse_at(source, state, PARSE_LESS) {
+    if state.at(source, PARSE_LESS) {
         var saved_arguments = state.checkpoint()
         match parse_type_arguments(source, state) {
             Ok(arguments) => {
@@ -104,8 +104,8 @@ func parse_expression_generics(source: SourceFile, var state: ParseState) -> Res
     var saved = state.checkpoint()
     match parse_type_arguments(source, state) {
         Ok(arguments) => {
-            if (parse_at(source, state, PARSE_OPEN_PAREN)
-                || parse_at(source, state, PARSE_DOT)) {
+            if (state.at(source, PARSE_OPEN_PAREN)
+                || state.at(source, PARSE_DOT)) {
                 return Result<SyntaxNode?>.Ok(arguments)
             }
         }
@@ -120,11 +120,11 @@ func parse_expression_generics(source: SourceFile, var state: ParseState) -> Res
 }
 
 func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> Result<SyntaxNode> {
-    let start = parse_position(source, state)
-    let formatting = state.checking && parse_at(source, state, "to_string")
+    let start = state.position(source)
+    let formatting = state.checking && state.at(source, "to_string")
     var expression = parse_primary(source, state, header)?
     while state.code == 0u32 {
-        if parse_at(source, state, PARSE_LESS) {
+        if state.at(source, PARSE_LESS) {
             let arguments = parse_expression_generics(source, state)?
             if arguments != null {
                 let generic = parse_wrapper_at(start, SyntaxKind.Generic)
@@ -140,7 +140,7 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
         if parse_take(source, state, PARSE_OPEN_PAREN) {
             let call = parse_wrapper_at(start, SyntaxKind.Call)
             call.children.append(expression)
-            if !parse_at(source, state, PARSE_CLOSE_PAREN) {
+            if !state.at(source, PARSE_CLOSE_PAREN) {
                 do {
                     let argument = if formatting && expression.kind is SyntaxKind.Name {
                         parse_format_operand(source, state, true)?
@@ -149,12 +149,12 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
                     }
                     call.children.append(argument)
                 } while (parse_take(source, state, PARSE_COMMA) &&
-                    !parse_at(source, state, PARSE_CLOSE_PAREN))
+                    !state.at(source, PARSE_CLOSE_PAREN))
             }
             parse_expect(source, state, PARSE_CLOSE_PAREN)?
             expression = call
         } else if parse_take(source, state, PARSE_DOT) {
-            let member = parse_current(source, state)
+            let member = state.current(source)
             var accepted = parse_identifier(source, state)
             match member.kind {
                 TokenKind.TupleIndex => {
@@ -169,16 +169,16 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
             let access = parse_leaf(member, SyntaxKind.Member)
             access.children.append(expression)
             expression = access
-        } else if (parse_at(source, state, PARSE_BANG)
-            || parse_at(source, state, PARSE_QUESTION)) {
-            let operation = parse_current(source, state)
+        } else if (state.at(source, PARSE_BANG)
+            || state.at(source, PARSE_QUESTION)) {
+            let operation = state.current(source)
             state.index = state.index + 1u64
             let postfix = parse_leaf(operation, SyntaxKind.Postfix)
             postfix.children.append(expression)
             expression = postfix
-        } else if (parse_at(source, state, PARSE_AS)
-            || parse_at(source, state, PARSE_WRAP_AS)) {
-            let operation = parse_current(source, state)
+        } else if (state.at(source, PARSE_AS)
+            || state.at(source, PARSE_WRAP_AS)) {
+            let operation = state.current(source)
             state.index = state.index + 1u64
             let target = parse_type(source, state, false)?
             let cast = parse_leaf(operation, SyntaxKind.Cast)
@@ -187,7 +187,7 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
             expression = cast
         } else if parse_take(source, state, PARSE_OPEN_BRACKET) {
             var lower: SyntaxNode? = null
-            if !parse_at(source, state, PARSE_COLON) {
+            if !state.at(source, PARSE_COLON) {
                 lower = parse_expression(source, state, 1u64)?
             }
             if parse_take(source, state, PARSE_COLON) {
@@ -200,7 +200,7 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
                 }
                 slice.children.append(low)
                 let high = parse_wrapper(source, state, SyntaxKind.UpperBound)
-                if !parse_at(source, state, PARSE_CLOSE_BRACKET) {
+                if !state.at(source, PARSE_CLOSE_BRACKET) {
                     let upper = parse_expression(source, state, 1u64)?
                     high.span = copy upper.span
                     high.children.append(upper)
@@ -240,17 +240,17 @@ const PARSE_IS: [u8] = "is"
 // A variant's qualified name stops before a tuple selector. Leave that dot
 // untouched so the enclosing postfix loop can consume it on the test result.
 func parse_qualified_name(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    let start = parse_position(source, state)
-    let token = parse_current(source, state)
+    let start = state.position(source)
+    let token = state.current(source)
     parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
     var result = parse_leaf(token, SyntaxKind.Name)
     // Type arguments belong to the preceding component, which may itself
     // be qualified. Commit them only before a dot, not at the final name.
     do {
-        if parse_at(source, state, PARSE_LESS) {
+        if state.at(source, PARSE_LESS) {
             var before = state.checkpoint()
             let arguments = parse_expression_generics(source, state)?
-            if arguments != null && parse_at(source, state, PARSE_DOT) {
+            if arguments != null && state.at(source, PARSE_DOT) {
                 let generic = parse_wrapper_at(start, SyntaxKind.Generic)
                 parse_finish_span(source, state, generic, start)
                 generic.children.append(result)
@@ -273,16 +273,16 @@ func parse_qualified_name(source: SourceFile, var state: ParseState) -> Result<S
 // Foreign markers belong to the entire argument. Resolution decides whether
 // the selected declaration permits one. A lone const remains an identifier.
 func parse_argument(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    let readonly = (parse_at(source, state, "const") &&
-        parse_followed_by(source, state, "ref"))
-    if !readonly && !parse_at(source, state, "ref") {
+    let readonly = (state.at(source, "const") &&
+        state.followed_by(source, "ref"))
+    if !readonly && !state.at(source, "ref") {
         return parse_expression(source, state, 1u64)
     }
-    let first = parse_current(source, state)
+    let first = state.current(source)
     if readonly {
         state.index = state.index + 1u64
     }
-    let marker = parse_leaf(parse_current(source, state), SyntaxKind.Unary)
+    let marker = parse_leaf(state.current(source), SyntaxKind.Unary)
     state.index = state.index + 1u64
     let operand = parse_expression(source, state, 1u64)?
     marker.children.append(operand)

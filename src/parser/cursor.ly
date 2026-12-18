@@ -17,6 +17,31 @@ struct ParseState {
     error_position: Position,
     message: [u8],
 
+    func current(const self: ParseState, source: SourceFile) -> Token {
+        return source.tokens.get_at(self.index)
+    }
+
+    func position(const self: ParseState, source: SourceFile) -> Position {
+        let token = self.current(source)
+        var position = copy token.span.start
+        if self.half_close {
+            position.offset = position.offset + 1u64
+            position.column = position.column + 1u64
+        }
+        return position
+    }
+
+    // The caller has matched one contextual word. Inspect its successor without
+    // consuming the word or changing diagnostics when it is an ordinary name.
+    func followed_by(const self: ParseState, source: SourceFile, const word: [u8]) -> bool {
+        return !self.half_close && source.token_matches(self.index + 1u64, word)
+    }
+
+    func at(const self: ParseState, source: SourceFile,
+        const spelling: [u8]) -> bool {
+        return !self.half_close && source.token_matches(self.index, spelling)
+    }
+
     func checkpoint(self) -> ParseCheckpoint {
         return ParseCheckpoint {
             index: self.index,
@@ -80,31 +105,6 @@ class Token {
     }
 }
 
-func parse_current(source: SourceFile, var state: ParseState) -> Token {
-    return source.tokens.get_at(state.index)
-}
-
-func parse_position(source: SourceFile, var state: ParseState) -> Position {
-    let token = parse_current(source, state)
-    var position = copy token.span.start
-    if state.half_close {
-        position.offset = position.offset + 1u64
-        position.column = position.column + 1u64
-    }
-    return position
-}
-
-// The caller has matched one contextual word. Inspect its successor without
-// consuming the word or changing diagnostics when it is an ordinary name.
-func parse_followed_by(source: SourceFile, var state: ParseState, const word: [u8]) -> bool {
-    return !state.half_close && source.token_matches(state.index + 1u64, word)
-}
-
-func parse_at(source: SourceFile, var state: ParseState,
-    const spelling: [u8]) -> bool {
-    return !state.half_close && source.token_matches(state.index, spelling)
-}
-
 class SourceFile {
     // Match a physical token without allocating a spelling. The parser
     // decides whether a partly consumed >> permits a whole-token match.
@@ -137,7 +137,7 @@ class SourceFile {
 
 func parse_fail_message(source: SourceFile, var state: ParseState, const message: [u8]) {
     if state.code == 0u32 {
-        state.error_position = parse_position(source, state)
+        state.error_position = state.position(source)
         state.code = 201u32
         state.message = copy message
     }
@@ -149,7 +149,7 @@ func parse_fail(source: SourceFile, var state: ParseState) {
 
 func parse_take(source: SourceFile, var state: ParseState,
     const spelling: [u8]) -> bool {
-    if state.code != 0u32 || !parse_at(source, state, spelling) {
+    if state.code != 0u32 || !state.at(source, spelling) {
         return false
     }
     state.index = state.index + 1u64
@@ -170,7 +170,7 @@ func parse_type_close(source: SourceFile, var state: ParseState) -> bool {
     if parse_take(source, state, PARSE_CLOSE) {
         return true
     }
-    if parse_at(source, state, PARSE_DOUBLE_CLOSE) {
+    if state.at(source, PARSE_DOUBLE_CLOSE) {
         state.half_close = true
         return true
     }
@@ -185,7 +185,7 @@ func parse_enter(source: SourceFile, var state: ParseState) -> bool {
         return false
     }
     if state.depth >= 128u64 {
-        state.error_position = parse_position(source, state)
+        state.error_position = state.position(source)
         state.code = 203u32
         state.message = copy PARSE_RESOURCE_MESSAGE
         return false
@@ -198,7 +198,7 @@ func parse_is_end(source: SourceFile, var state: ParseState) -> bool {
     if state.half_close {
         return false
     }
-    let token = parse_current(source, state)
+    let token = state.current(source)
     match token.kind {
         TokenKind.End => {
             return true
@@ -220,7 +220,7 @@ func parse_finish_span(source: SourceFile, var state: ParseState,
     node: SyntaxNode, start: Position) {
     var end = start.offset
     if state.half_close {
-        end = parse_current(source, state).span.start.offset + 1u64
+        end = state.current(source).span.start.offset + 1u64
     } else if state.index > 0u64 {
         let previous = source.tokens.get_at(state.index - 1u64)
         let previous_end = previous.span.start.offset + previous.span.byte_length

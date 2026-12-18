@@ -25,8 +25,18 @@ and their byte spans. Contribute `token_matches` to `SourceFile` in
 `src/parser/cursor.ly`, without changing Common. Now lookahead reads:
 
 ```lyric
-return !state.half_close && source.token_matches(state.index + 1u64, word)
+func followed_by(const self: ParseState, source: SourceFile, const word: [u8]) -> bool {
+    return !self.half_close && source.token_matches(self.index + 1u64, word)
+}
 ```
+
+Keep `ParseState` local to the attempt. Give `current`, `position`, `at`
+and `followed_by` read-only receivers. A small cursor client compiled to C;
+assigning `self.index` through `const self` instead produced `LYC308` at the
+write. This protects the cursor through that receiver, not the source file.
+Pass the file explicitly rather than allocate a parser object and maintain
+a link just to save an argument. `current` returns the physical token;
+`position` accounts for a consumed first `>` without modifying that token.
 
 The caller has matched a word, so a successor exists, even if it is the
 end marker. Ordinary matching uses the current index. Both tests reject a

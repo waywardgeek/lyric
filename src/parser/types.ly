@@ -32,12 +32,12 @@ func parse_type(source: SourceFile, var state: ParseState,
 
 func parse_type_body(source: SourceFile, var state: ParseState,
     allow_union: bool) -> Result<SyntaxNode> {
-    let start = parse_position(source, state)
+    let start = state.position(source)
     var result: SyntaxNode? = null
-    if (parse_at(source, state, TYPE_GEN) || (state.recovering_field &&
-        (parse_at(source, state, TYPE_REF) || parse_at(source, state, TYPE_CONST)))) {
+    if (state.at(source, TYPE_GEN) || (state.recovering_field &&
+        (state.at(source, TYPE_REF) || state.at(source, TYPE_CONST)))) {
         var saved = state.checkpoint()
-        let operation = parse_current(source, state)
+        let operation = state.current(source)
         state.index = state.index + 1u64
         match parse_type(source, state, false) {
             Ok(operand) => {
@@ -57,7 +57,7 @@ func parse_type_body(source: SourceFile, var state: ParseState,
     if result == null {
         result = parse_optional_type(source, state)?
     }
-    if allow_union && parse_at(source, state, TYPE_BAR) {
+    if allow_union && state.at(source, TYPE_BAR) {
         let union_node = parse_wrapper(source, state, SyntaxKind.UnionType)
         union_node.children.append(result!)
         while parse_take(source, state, TYPE_BAR) {
@@ -73,16 +73,16 @@ func parse_type_body(source: SourceFile, var state: ParseState,
 // A contextual fn can also be an ordinary type name. Its failed signature
 // draft is released before falling back, without changing any accepted tree.
 func parse_function_type(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    let start = parse_position(source, state)
+    let start = state.position(source)
     parse_expect(source, state, TYPE_FN)?
     parse_expect(source, state, PARSE_OPEN_PAREN)?
     let function_type = parse_wrapper(source, state, SyntaxKind.FunctionType)
-    if !parse_at(source, state, PARSE_CLOSE_PAREN) {
+    if !state.at(source, PARSE_CLOSE_PAREN) {
         do {
             let parameter = parse_type(source, state, true)?
             function_type.children.append(parameter)
         } while (parse_take(source, state, PARSE_COMMA) &&
-            !parse_at(source, state, PARSE_CLOSE_PAREN))
+            !state.at(source, PARSE_CLOSE_PAREN))
     }
     parse_expect(source, state, PARSE_CLOSE_PAREN)?
     parse_expect(source, state, TYPE_ARROW)?
@@ -94,9 +94,9 @@ func parse_function_type(source: SourceFile, var state: ParseState) -> Result<Sy
 }
 
 func parse_optional_type(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    let start = parse_position(source, state)
+    let start = state.position(source)
     var result: SyntaxNode? = null
-    if parse_at(source, state, TYPE_FN) {
+    if state.at(source, TYPE_FN) {
         var saved = state.checkpoint()
         match parse_function_type(source, state) {
             Ok(node) => {
@@ -128,10 +128,10 @@ func parse_optional_type(source: SourceFile, var state: ParseState) -> Result<Sy
             let group = parse_wrapper(source, state, SyntaxKind.TypeGroup)
             let first = parse_type(source, state, true)?
             group.children.append(first)
-            if parse_at(source, state, PARSE_COMMA) {
-                let comma_token = parse_current(source, state)
+            if state.at(source, PARSE_COMMA) {
+                let comma_token = state.current(source)
                 state.index = state.index + 1u64
-                if parse_at(source, state, PARSE_CLOSE_PAREN) {
+                if state.at(source, PARSE_CLOSE_PAREN) {
                     group.has_text = true
                     group.text_offset = comma_token.span.start.offset
                     group.text_length = comma_token.span.byte_length
@@ -140,7 +140,7 @@ func parse_optional_type(source: SourceFile, var state: ParseState) -> Result<Sy
                         let member = parse_type(source, state, true)?
                         group.children.append(member)
                     } while (parse_take(source, state, PARSE_COMMA) &&
-                        !parse_at(source, state, PARSE_CLOSE_PAREN))
+                        !state.at(source, PARSE_CLOSE_PAREN))
                 }
             }
             parse_expect(source, state, PARSE_CLOSE_PAREN)?

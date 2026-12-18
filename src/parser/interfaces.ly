@@ -16,12 +16,12 @@ func parse_participants(source: SourceFile, var state: ParseState) -> Result<Syn
     let result = parse_wrapper(source, state, SyntaxKind.TypeParameters)
     parse_expect(source, state, PARSE_LESS)?
     do {
-        let first = parse_current(source, state)
-        let marked = parse_at(source, state, RELATION_PARENT) || parse_at(source, state, RELATION_CHILD)
+        let first = state.current(source)
+        let marked = state.at(source, RELATION_PARENT) || state.at(source, RELATION_CHILD)
         if marked {
             state.index = state.index + 1u64
         }
-        let name = parse_current(source, state)
+        let name = state.current(source)
         parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
         let parameter = parse_leaf(name, SyntaxKind.TypeParameter)
         if marked {
@@ -42,18 +42,18 @@ func parse_participants(source: SourceFile, var state: ParseState) -> Result<Syn
 func parse_fragment(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
     let fragment = parse_wrapper(source, state, SyntaxKind.Function)
     state.index = state.index + 1u64
-    let policy = parse_current(source, state)
+    let policy = state.current(source)
     if !parse_take(source, state, RELATION_OWNS) {
         parse_expect(source, state, RELATION_REFS)?
     }
-    let name = parse_current(source, state)
+    let name = state.current(source)
     parse_expect(source, state, RELATION_DESTROY)?
     fragment.children.append(parse_leaf(name, SyntaxKind.Name))
     fragment.children.append(parse_leaf(policy, SyntaxKind.RelationKind))
-    let start = parse_position(source, state)
+    let start = state.position(source)
     parse_expect(source, state, PARSE_OPEN_PAREN)?
     let parameters = parse_wrapper(source, state, SyntaxKind.Parameters)
-    let receiver = parse_current(source, state)
+    let receiver = state.current(source)
     parse_expect(source, state, FUN_SELF)?
     parameters.children.append(parse_leaf(receiver, SyntaxKind.Parameter))
     parse_expect(source, state, PARSE_CLOSE_PAREN)?
@@ -66,10 +66,10 @@ func parse_fragment(source: SourceFile, var state: ParseState) -> Result<SyntaxN
 
 func parse_interface_field(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
     state.index = state.index + 1u64
-    let participant = parse_current(source, state)
+    let participant = state.current(source)
     parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
     parse_expect(source, state, PARSE_DOT)?
-    let name = parse_current(source, state)
+    let name = state.current(source)
     parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
     let result = parse_leaf(name, SyntaxKind.InterfaceField)
     result.children.append(parse_leaf(participant, SyntaxKind.Name))
@@ -85,13 +85,13 @@ func parse_interface_field(source: SourceFile, var state: ParseState) -> Result<
 
 func parse_cleanup_template(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
     state.index = state.index + 1u64
-    if (!parse_at(source, state, RELATION_OWNS)
-        && !parse_at(source, state, RELATION_REFS)) {
+    if (!state.at(source, RELATION_OWNS)
+        && !state.at(source, RELATION_REFS)) {
         return Result<SyntaxNode>.Err(parse_failure(source, state))
     }
-    let marker = parse_current(source, state)
+    let marker = state.current(source)
     state.index = state.index + 1u64
-    let participant = parse_current(source, state)
+    let participant = state.current(source)
     parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
     let result = parse_leaf(participant, SyntaxKind.CleanupTemplate)
     result.children.append(parse_leaf(marker, SyntaxKind.RelationKind))

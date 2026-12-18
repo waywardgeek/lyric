@@ -5,12 +5,12 @@ import "common"
 // and nested strings are consumed recursively by the ordinary expression parser.
 func parse_interpolated_string(source: SourceFile,
     var state: ParseState) -> Result<SyntaxNode> {
-    let start = parse_current(source, state)
+    let start = state.current(source)
     state.index = state.index + 1u64
     let result = parse_wrapper(source, state, SyntaxKind.InterpolatedString)
     result.span = start.span
     while state.code == 0u32 {
-        let segment = parse_current(source, state)
+        let segment = state.current(source)
         match segment.kind {
             TokenKind.StringText => {
                 state.index = state.index + 1u64
@@ -20,7 +20,7 @@ func parse_interpolated_string(source: SourceFile,
             TokenKind.InterpStart => {
                 state.index = state.index + 1u64
                 let expression = parse_format_operand(source, state, false)?
-                let options = parse_current(source, state)
+                let options = state.current(source)
                 let formatted = match options.kind {
                     TokenKind.FormatOptions => { true }
                     _ => { false }
@@ -28,7 +28,7 @@ func parse_interpolated_string(source: SourceFile,
                 if formatted {
                     state.index = state.index + 1u64
                 }
-                let close = parse_current(source, state)
+                let close = state.current(source)
                 match close.kind {
                     TokenKind.InterpEnd => {
                         state.index = state.index + 1u64
@@ -74,8 +74,8 @@ func parse_format_operand(source: SourceFile, var state: ParseState,
         while parse_take(source, state, PARSE_OPEN_PAREN) {
             groups += 1u64
         }
-        if (parse_at(source, state, "ref") ||
-            (parse_at(source, state, "const") && parse_followed_by(source, state, "ref"))) {
+        if (state.at(source, "ref") ||
+            (state.at(source, "const") && state.followed_by(source, "ref"))) {
             let marker = parse_argument(source, state)?
             while groups != 0u64 {
                 parse_expect(source, state, PARSE_CLOSE_PAREN)?

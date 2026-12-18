@@ -37,7 +37,7 @@ func parse_skip_separators(source: SourceFile, var state: ParseState) {
 
 
 func parse_binding(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    let keyword = parse_current(source, state)
+    let keyword = state.current(source)
     state.index = state.index + 1u64
     let binding = parse_leaf(keyword, SyntaxKind.Binding)
     let pattern = parse_pattern(source, state, false)?
@@ -68,8 +68,8 @@ func parse_block_body(source: SourceFile, var state: ParseState) -> Result<Synta
     let block = parse_wrapper(source, state, SyntaxKind.Block)
     parse_expect(source, state, ST_OPEN)?
     parse_skip_separators(source, state)
-    while !parse_at(source, state, ST_CLOSE) {
-        match parse_current(source, state).kind {
+    while !state.at(source, ST_CLOSE) {
+        match state.current(source).kind {
             TokenKind.End => {
                 parse_fail_message(source, state, EXPECT_BLOCK_CLOSE)
                 return Result<SyntaxNode>.Err(state.error_status())
@@ -78,7 +78,7 @@ func parse_block_body(source: SourceFile, var state: ParseState) -> Result<Synta
         }
         let statement = parse_statement(source, state)?
         block.children.append(statement)
-        if !parse_at(source, state, ST_CLOSE) {
+        if !state.at(source, ST_CLOSE) {
             if !parse_separators(source, state, block) {
                 return Result<SyntaxNode>.Err(parse_failure(source, state))
             }
@@ -90,7 +90,7 @@ func parse_block_body(source: SourceFile, var state: ParseState) -> Result<Synta
 }
 
 func parse_if(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    let start = parse_current(source, state).span.start
+    let start = state.current(source).span.start
     parse_expect(source, state, ST_IF)?
     let result = parse_wrapper(source, state, SyntaxKind.If)
     let condition = parse_expression_context(source, state, 1u64, true)?
@@ -102,7 +102,7 @@ func parse_if(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
     }
     if parse_take(source, state, ST_ELSE) {
         var alternative: SyntaxNode? = null
-        if parse_at(source, state, ST_IF) {
+        if state.at(source, ST_IF) {
             // Re-enter through expressions to bound an else-if chain as well.
             alternative = parse_expression(source, state, 1u64)?
         } else {
@@ -119,14 +119,14 @@ func parse_if(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
 // Finalize at the statement boundary, before the block consumes separators.
 // A failed body propagates without publishing a partial statement.
 func parse_statement(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    let start = parse_current(source, state).span.start
+    let start = state.current(source).span.start
     let node = parse_statement_body(source, state)?
     parse_finish_span(source, state, node, start)
     return Result<SyntaxNode>.Ok(node)
 }
 
 func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    if parse_at(source, state, RELATION_PREPARE) && parse_followed_by(source, state, ST_OPEN) {
+    if state.at(source, RELATION_PREPARE) && state.followed_by(source, ST_OPEN) {
         let preparation = parse_wrapper(source, state, SyntaxKind.Prepare)
         state.index = state.index + 1u64
         let body = parse_block(source, state)?
@@ -135,7 +135,7 @@ func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<S
     }
     // A brace statement prefers a block. A colon can reject that choice and
     // allow a dictionary expression, without mutating any preexisting tree.
-    if parse_at(source, state, ST_OPEN) {
+    if state.at(source, ST_OPEN) {
         let checkpoint = state.checkpoint()
         match parse_block(source, state) {
             Ok(node) => {
@@ -149,11 +149,11 @@ func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<S
             }
         }
     }
-    if (parse_at(source, state, ST_VAR)
-        || parse_at(source, state, ST_LET)) {
+    if (state.at(source, ST_VAR)
+        || state.at(source, ST_LET)) {
         return parse_binding(source, state)
     }
-    if parse_at(source, state, ST_IF) {
+    if state.at(source, ST_IF) {
         return parse_expression(source, state, 1u64)
     }
     let prefixed = parse_take(source, state, ST_DO)
@@ -166,14 +166,14 @@ func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<S
         }
         let condition = parse_expression_context(source, state, 1u64, true)?
         loop.children.append(condition)
-        if !prefixed || parse_at(source, state, ST_OPEN) {
+        if !prefixed || state.at(source, ST_OPEN) {
             let body = parse_block(source, state)?
             loop.children.append(body)
         }
         return Result<SyntaxNode>.Ok(loop)
     }
     if parse_take(source, state, ST_FOR) {
-        let marker = parse_current(source, state)
+        let marker = state.current(source)
         let by_reference = parse_take(source, state, TYPE_REF)
         // Choose the representation before construction: exactly one For node.
         let loop = if by_reference {
@@ -184,7 +184,7 @@ func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<S
         let pattern = parse_pattern(source, state, false)?
         loop.children.append(pattern)
         if parse_take(source, state, PARSE_COMMA) {
-            let iteration_index_token = parse_current(source, state)
+            let iteration_index_token = state.current(source)
             parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
             loop.children.append(parse_leaf(iteration_index_token,
                 SyntaxKind.IterationIndex))
@@ -199,12 +199,12 @@ func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<S
     }
     // Contextual statement: a call named preserve remains an ordinary call.
     // Looking at the next token also prevents crossing a newline boundary.
-    if parse_at(source, state, ST_PRESERVE) {
+    if state.at(source, ST_PRESERVE) {
         let saved = state.index
-        let keyword = parse_current(source, state)
+        let keyword = state.current(source)
         state.index = saved + 1u64
         if parse_identifier(source, state) {
-            let target = parse_current(source, state)
+            let target = state.current(source)
             parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
             let statement = parse_leaf(keyword, SyntaxKind.Preserve)
             statement.children.append(parse_leaf(target, SyntaxKind.Name))
@@ -212,18 +212,18 @@ func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<S
         }
         state.index = saved
     }
-    if (parse_at(source, state, ST_RETURN)
-        || parse_at(source, state, ST_YIELD)) {
-        let token = parse_current(source, state)
+    if (state.at(source, ST_RETURN)
+        || state.at(source, ST_YIELD)) {
+        let token = state.current(source)
         var kind = SyntaxKind.Return
-        if parse_at(source, state, ST_YIELD) {
+        if state.at(source, ST_YIELD) {
             kind = SyntaxKind.Yield
         }
         state.index = state.index + 1u64
         let result = parse_wrapper(source, state, kind)
-        if (!parse_at(source, state, DECL_SEMICOLON)
-            && !parse_at(source, state, PARSE_NEWLINE)
-            && !parse_at(source, state, ST_CLOSE)
+        if (!state.at(source, DECL_SEMICOLON)
+            && !state.at(source, PARSE_NEWLINE)
+            && !state.at(source, ST_CLOSE)
             && !parse_is_end(source, state)) {
             let value = parse_expression(source, state, 1u64)?
             result.children.append(value)
@@ -233,7 +233,7 @@ func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<S
     let expression = parse_expression(source, state, 1u64)?
     var index = 0u64
     while index < len(ST_ASSIGNMENTS) {
-        let operator_token = parse_current(source, state)
+        let operator_token = state.current(source)
         if parse_take(source, state, ST_ASSIGNMENTS[index]) {
             let value = parse_expression(source, state, 1u64)?
             let assignment = parse_leaf(operator_token, SyntaxKind.Assignment)
