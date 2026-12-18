@@ -1677,7 +1677,6 @@ func semantic_call_input(analysis: SemanticAnalysis, source: SourceFile,
     return Result<SemanticFact>.Ok(fact!)
 }
 
-// Inference has no contextual type yet, but the acquisition contract is known.
 // Only a foreign call can consume an explicit marker. It is never a value,
 // including during generic inference or checking a builtin argument.
 func semantic_foreign_marker(analysis: SemanticAnalysis, source: SourceFile,
@@ -1686,6 +1685,7 @@ func semantic_foreign_marker(analysis: SemanticAnalysis, source: SourceFile,
         node.span.start, 325u32, "Explicit ref arguments require a foreign call."))
 }
 
+// Inference has no contextual type yet, but the acquisition contract is known.
 func semantic_acquire_input(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, value: SyntaxNode, target: SemanticSymbol, expected: SemanticType?) -> Result<SemanticFact> {
     let mode = semantic_acquisition(source, value)
@@ -1702,6 +1702,8 @@ func semantic_acquire_input(analysis: SemanticAnalysis, source: SourceFile,
         if required_mode is Acquisition.Ref {
             semantic_existing_place(analysis, source, storage)?
             let selected = semantic_expression(analysis, source, scope, storage, null)?
+            // Diagnose immutable foreign buffers at the storage expression
+            // before the general reference check can report a different error.
             if selected.read_only_storage {
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,
                     storage.span.start, 308u32, "Cannot expose immutable storage to a writable foreign buffer."))

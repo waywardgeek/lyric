@@ -1490,6 +1490,24 @@ descriptor. Testing for children before handling strings would mistake
 cost of a first-link check for nonstring arrays. The three native generations
 again agreed on C and headers and the same 444 checks passed.
 
+## What can inference check before it knows the type?
+
+In `src/semantics/generics.ly`, inference knows how the template takes an
+argument, but not yet the concrete parameter type. Pass `null` for the
+expected type to `semantic_acquire_input`. After specialization, reuse the
+checked expression's fact in `semantic_call_input`. A value may convert to
+the destination type. A reference must designate storage of exactly that
+type: converting a value would give us a different slot.
+
+Keep the inference comment on acquisition, not on `semantic_foreign_marker`.
+For a foreign writable buffer, distinguish a missing marker (`LYC325`) from
+an explicit request to write immutable storage (`LYC308`). Diagnose the
+latter at the storage expression before the general reference check.
+
+Only comments changed in `src/semantics/expressions.ly`. Three native
+generations agreed on C and headers. The O2 rebuild passed the preceding
+444 checks and the Chapter 20 borrowed-buffer and const-reference drivers.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
