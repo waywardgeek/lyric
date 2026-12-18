@@ -1728,6 +1728,24 @@ Twelve extra lines separate the slot rule from the producer checks. Three
 native generations agreed on C and headers. The O2 rebuild passed 17 drivers,
 including 12 transfer executions. These clients didn't inject malformed IR.
 
+## Which nodes need a place in the queue?
+
+In `src/ir/operations.ly`, give `ir_simplify` a function with no `Ref`
+nodes. We still scan the function once, but now nothing enters `in_flight`.
+Test the kind before appending, not after removing. Keep the references in
+function order and remove each pending link before calling `simplify_ref`.
+Fetch the next candidate from the function, never from a saved successor
+across a deletion.
+
+A successful rewrite changes the current `Ref` to a `Load` and destroys
+its matching `Unref`. It cannot turn a skipped node into a candidate. It
+can make an earlier reference eligible, so repeat the scan after a success.
+Every successful pass reduces the number of references still to consider.
+
+This saves queue updates, not scans. Three native generations agreed on C
+and headers. The O2 rebuild passed 17 drivers, including 12 transfer
+executions. These runs did not count retries or measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

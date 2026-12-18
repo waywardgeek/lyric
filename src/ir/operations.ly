@@ -1154,17 +1154,17 @@ func ir_simplify(program: IrProgram) {
         while changed {
             changed = false
             for node in function.nodes() {
-                function.in_flight.append(node)
+                if node.kind is Ref {
+                    function.in_flight.append(node)
+                }
             }
             // Never carry a successor across a rewrite that may delete it.
             while function.in_flight.first != null {
                 let pending = function.in_flight.first!
                 function.in_flight.remove(pending)
-                if pending.kind is Ref {
-                    // The rewrite may destroy a node. Use its result, not a saved handle.
-                    if pending.simplify_ref() {
-                        changed = true
-                    }
+                // The rewrite may destroy a node. Use its result, not a saved handle.
+                if pending.simplify_ref() {
+                    changed = true
                 }
             }
         }
