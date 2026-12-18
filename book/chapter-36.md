@@ -881,6 +881,28 @@ rebuild passed 76 struct-value, eight struct-storage and 34 multi-class cases.
 The nine extra source lines separate lookup from permission to pass the
 receiver. They do not establish a speedup.
 
+## Count bindings, not syntax children
+
+In `src/semantics/expressions.ly`, start `supplied` at zero after the
+record's type name. Increment it after each `IdentifierBinding`. Every
+successful binding names a distinct accessible field. If `supplied` equals
+the declared field count, none can be missing. Otherwise check omitted
+fields for defaults. This saves a linked-list walk, not a change in the
+asymptotic cost of checking a record.
+
+Keep the value checks separate. `IdentifierBinding` prepends a use to the
+field. Until we descend into expressions, the newest use tells us whether
+this construction already supplied that field. A nested construction of
+the same type could put its own use first and hide an outer duplicate.
+
+Native C and headers matched. The O2 rebuild passed 76 struct-value and
+31 nominal generic cases. I initially ran `graders/ch10/array_defaults.py`
+without `--chapter-28`. That ran two invalid unsafe growth cases and expected
+runtime rejections. Both failed that expectation. Use the Chapter 28 option:
+the same compiler passed eight safe cases and six valid unsafe executions;
+the driver inspected the other two unsafe cases at O0 and O2 without running
+them. No grader change was needed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

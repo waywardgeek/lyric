@@ -870,6 +870,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
         let members = owner.member_scope.child!
         // Bind all names before checking any input. Binding prepends a use,
         // so no nested expression can hide a duplicate within this pass.
+        var supplied = 0u64
         var current = name.parent.next
         while current != null {
             let input: SyntaxNode = current!
@@ -891,9 +892,10 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
                 }
             }
             IdentifierBinding(analysis, input, field!)
+            supplied += 1u64
             current = input.parent.next
         }
-        if node.children.get_count() != members.fields.get_length() + 1u64 {
+        if supplied != members.fields.get_length() {
             // Before descending into expressions, the newest use still
             // identifies any explicit input belonging to this construction.
             var position = 0u64
