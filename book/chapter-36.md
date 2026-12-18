@@ -1780,6 +1780,19 @@ Three native generations agreed on C and headers. The O2 rebuild passed
 58 token cases and the previous 20 drivers. The example is a walkthrough,
 not a separate test. The change narrows permissions without removing a copy.
 
+## Which module needs the name?
+
+`src/semantics/expressions.ly` calls `semantic_name` in
+`src/semantics/scopes.ly`. Different files, same module. Check the callers
+before declaring a shared operation: none outside semantics needs this
+helper. Remove its declaration from `src/common/scopes.ly` and move the
+spelling guidance beside the implementation.
+
+The lexer already checked NFC. Copy the identifier's source span into a
+local byte array, intern it with `std.sym` and pass the permanent key to
+lookup. Narrowing Common does not save that temporary copy. Three native
+generations agreed on C and headers. The O2 rebuild passed 21 drivers.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

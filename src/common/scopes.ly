@@ -261,9 +261,6 @@ func scope_lookup(scope: SemanticScope, name: Sym) -> SemanticSymbol?
 // Source lookup excludes locals until their complete initializer has ended.
 // A visible symbol with unknown type still prevents fallback to an outer name.
 func scope_lookup_at(source: SourceFile?, scope: SemanticScope, name: Sym, offset: u64) -> SemanticSymbol?
-// Accepted identifiers already have NFC spelling. Intern the source span once
-// at the caller's name-resolution boundary, then pass the permanent key.
-func semantic_name(source: SourceFile, node: SyntaxNode) -> Sym
 
 // Reuse a block's real scope and prepare immediate local identities exactly once.
 // This does not publish types, diagnostics, use bindings or assignment effects.

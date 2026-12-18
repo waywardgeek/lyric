@@ -231,6 +231,8 @@ func semantic_standard(analysis: SemanticAnalysis, source: SourceFile, name: Sym
     return null
 }
 
+// Accepted identifiers already have NFC spelling. Intern the source span once
+// at the caller's name-resolution boundary, then pass the permanent key.
 func semantic_name(source: SourceFile, node: SyntaxNode) -> Sym {
     var spelling: [u8] = []
     spelling.reserve(node.text_length)
