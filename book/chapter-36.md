@@ -299,6 +299,28 @@ rejected the list-role example with `LYC329`. An earlier probe stopped at
 alias and absolute compiler paths. Compiler C and headers matched and the
 O2 rebuild passed 10 execution and 19 rejection cases for object fields.
 
+## When can a role stand for `each`?
+
+Try `for x in g.items() {}` and `for x in (g.items()) {}`. Unlike grouping
+an object before selecting a method, grouping the call puts another node
+between it and `Iterable`. In `src/semantics/expressions.ly`, ask the call's
+`is_iterable_root()` query about its immediate parent. Do not climb the tree
+looking for an enclosing loop.
+
+In `semantic_instance_method`, exclude class constructors by the written
+name. Return ordinary functions without inspecting the parent. Only a
+namespace at the iterable root can abbreviate `each`. Look inside that
+scope and require a generator function, checking its declaration in its
+own file. The caller still checks access before the signature. Reuse the
+same parent rule before inference to reject ordinary calls to generators.
+
+The archived resolver at `6a109f4` receives an iterable flag and reports
+`LYC306` for a role lacking a generator there. Keep Lyric's missing-method
+path (`LYC329`). Both native generations emitted C for direct and explicit
+`g.items.each()` traversal and rejected standalone and grouped shorthand
+with `LYC329`. These probes stopped at emission. Compiler C and headers
+matched; the O2 rebuild passed 65 generator and 23 relationship cases.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

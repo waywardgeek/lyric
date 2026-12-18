@@ -1324,6 +1324,33 @@ func semantic_destroy(analysis: SemanticAnalysis, source: SourceFile,
     return Result<SemanticFact>.Ok(fact)
 }
 
+value class SyntaxNode {
+    func is_iterable_root(self) -> bool {
+        let site = self.parent.parent
+        return site != null && site!.kind is SyntaxKind.Iterable
+    }
+}
+
+func semantic_instance_method(call: SyntaxNode, receiver: SyntaxNode,
+    owner: SemanticSymbol, name: Sym, record: bool) -> SemanticSymbol? {
+    if !record && name == owner.name {
+        return null
+    }
+    let member = semantic_member(receiver, owner, name)
+    if member == null || member!.kind is SymbolKind.Function {
+        return member
+    }
+    // A role names a scope, not a callable value.
+    if member!.kind is SymbolKind.Namespace && call.is_iterable_root() {
+        let each = member!.member_scope.child!.symbols.get(`each`)
+        if (each != null && each!.kind is SymbolKind.Function &&
+            semantic_generator(each!.declaring_source.parent!, each!.declaration.first!)) {
+            return each
+        }
+    }
+    return null
+}
+
 func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, expected: SemanticType?) -> Result<SemanticFact> {
     let callee: SyntaxNode = node.children.first!
@@ -1418,19 +1445,8 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 if !record && member_name == `destroy` && !semantic_role_label(semantic_unwrap(receiver)) {
                     return semantic_destroy(analysis, source, callee, owner)
                 }
-                var member = semantic_member(receiver, owner, member_name)
-                // A role is not a value. Only the iterable root can abbreviate role.each().
-                let site = node.parent.parent
-                if (site != null && site!.kind is SyntaxKind.Iterable && member != null &&
-                    member!.kind is SymbolKind.Namespace) {
-                    let each = member!.member_scope.child!.symbols.get(`each`)
-                    if (each != null && each!.kind is SymbolKind.Function &&
-                        semantic_generator(each!.declaring_source.parent!, each!.declaration.first!)) {
-                        member = each
-                    }
-                }
-                if (member == null || !(member!.kind is SymbolKind.Function) ||
-                    (!record && member_name == owner.name)) {
+                var member = semantic_instance_method(node, receiver, owner, member_name, record)
+                if member == null {
                     let class_name = owner.name.get_name()
                     let method_name = member_name.get_name()
                     return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -1487,9 +1503,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         // Built-ins are callable without a source declaration.
         let origin = target.declaring_source.parent
         let syntax = target.declaration.first
-        let parent = node.parent.parent
-        let direct = parent != null && parent!.kind is SyntaxKind.Iterable
-        if !direct && origin != null && syntax != null && semantic_generator(origin!, syntax!) {
+        if !node.is_iterable_root() && origin != null && syntax != null && semantic_generator(origin!, syntax!) {
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 semantic_position(source, callee), 306u32,
                 "Generators may only be consumed directly by a for loop."))
