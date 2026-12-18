@@ -194,7 +194,7 @@ func parse_enter(source: SourceFile, var state: ParseState) -> bool {
     return true
 }
 
-func parse_is_end(source: SourceFile, var state: ParseState) -> bool {
+func parse_is_end(source: SourceFile, const state: ParseState) -> bool {
     if state.half_close {
         return false
     }
@@ -216,7 +216,7 @@ const EXPECT_BLOCK_CLOSE: [u8] = "Expected '}'."
 // Finish a production from its captured start, independently of its text anchor.
 // The cursor points at the next token, whose leading whitespace is not part of
 // this production. A split >> has consumed only the first closing byte.
-func parse_finish_span(source: SourceFile, var state: ParseState,
+func parse_finish_span(source: SourceFile, const state: ParseState,
     node: SyntaxNode, start: Position) {
     var end = start.offset
     if state.half_close {

@@ -1746,6 +1746,22 @@ This saves queue updates, not scans. Three native generations agreed on C
 and headers. The O2 rebuild passed 17 drivers, including 12 transfer
 executions. These runs did not count retries or measure speed.
 
+## Finish the span without advancing the cursor
+
+Trace `Outer<Inner<T>>` after consuming the first closing angle. The
+cursor still points at `>>` with `half_close` set. In `src/parser/cursor.ly`,
+`parse_finish_span` ends the inner span one byte into that token. The outer
+parser still needs the second angle, so `parse_is_end` must return false.
+
+Give both functions `const state: ParseState`. Finishing a span writes the
+syntax node, not the cursor. Recording a diagnostic can leave the index
+unchanged but still needs writable state. Neither signature change adds a
+copy or a new object.
+
+Three native generations agreed on C and headers. The O2 rebuild passed
+165 recognition, 74 tree and seven boundary cases plus the previous 17
+drivers. Tree JSON omits spans; the byte offset above is a source trace.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
