@@ -126,6 +126,7 @@ internal enum SyntaxKind
     While,
     Wildcard,
     Yield,
+    Preserve,
 }
 
 

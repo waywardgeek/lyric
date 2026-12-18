@@ -2338,6 +2338,24 @@ internal sealed partial class Compilation
                     case SyntaxKind.For:
                         CheckGeneratorFor(statement, scope, function);
                         break;
+                    case SyntaxKind.Block:
+                        continues = CheckBlock(statement, scope, function);
+                        break;
+                    case SyntaxKind.Preserve:
+                    {
+                        SyntaxNode operand = statement.ChildAt(0);
+                        SemanticType preservedType = CheckExpression(operand, scope);
+                        SemanticSymbol? binding = operand.Fact!.Symbol;
+                        if (binding is null || binding.Kind is not (SymbolKind.Local or SymbolKind.Parameter)
+                            || binding.Mutable || binding.IsReference
+                            || preservedType.ArrayDepth != 0 || preservedType.Kind != SemanticTypeKind.Nominal || preservedType.Class is null
+                            || preservedType.Class.IsCountedClass() || preservedType.Class.IsCreateOnlyClass())
+                        {
+                            Fail(operand, "LYC304", "Expected a stable ordinary object binding.");
+                        }
+                        preservedType.Class!.NeedsPreservation = true;
+                        break;
+                    }
                     case SyntaxKind.Yield:
                         CheckGeneratorYield(statement, scope, function);
                         break;

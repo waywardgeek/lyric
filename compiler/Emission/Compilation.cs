@@ -663,7 +663,7 @@ internal sealed partial class Compilation
                     or IrKind.NullHandle or IrKind.NullPointer or IrKind.WrapNullable or IrKind.UnwrapNullable
                     or IrKind.Unary or IrKind.Binary or IrKind.Convert
                     or IrKind.If or IrKind.While or IrKind.Yield
-                    or IrKind.Scope or IrKind.Leave
+                    or IrKind.Scope or IrKind.Leave or IrKind.Preserve or IrKind.Restore
                     or IrKind.NewArray or IrKind.Copy or IrKind.Move or IrKind.FreeArray
                     or IrKind.NewTuple or IrKind.SelectTuple or IrKind.DropTuple
                     or IrKind.NewStruct or IrKind.SelectStruct or IrKind.DropStruct or IrKind.DropEnum or IrKind.DropUnion
@@ -700,6 +700,10 @@ internal sealed partial class Compilation
                 string name = "ly_ir" + temporary.ToString(CultureInfo.InvariantCulture);
                 temporary += 1;
                 labels.Add(node, name);
+                if (node.Kind == IrKind.Preserve && !unsafeMode)
+                {
+                    Line($"unsigned char {name}_saved;");
+                }
                 if (node.Result == IrResult.None)
                 {
                     continue;
@@ -767,6 +771,35 @@ internal sealed partial class Compilation
             void Instruction(IrNode node, IrNode region, string? destination)
             {
                 string Operand(int index) => values[node.OperandAt(index).Definition!];
+                if (node.Kind is IrKind.Preserve or IrKind.Restore)
+                {
+                    IrNode capture = node.Kind == IrKind.Preserve ? node : node.OperandAt(0).Definition!;
+                    string handle = values[capture];
+                    string owner = Name(capture.Type!.Class!);
+                    if (node.Kind == IrKind.Preserve)
+                    {
+                        Line($"{handle} = {Operand(0)};");
+                    }
+                    if (!unsafeMode)
+                    {
+                        // Resolve on each access: nested calls may move slot arrays.
+                        string slot = debugChecks
+                            ? $"{owner}_resolve({handle}, {Location(node.Origin!)}, \"LYR016: invalid preservation target\")"
+                            : handle;
+                        string state = MetadataStorage(owner, slot, "preservation");
+                        if (node.Kind == IrKind.Preserve)
+                        {
+                            Line($"if ({state} == 2) ly_array_failure({Location(node.Origin!)}, \"LYR016: object destruction has begun\");");
+                            Line($"{labels[capture]}_saved = {state};");
+                            Line($"{state} = 1;");
+                        }
+                        else
+                        {
+                            Line($"{state} = {labels[capture]}_saved;");
+                        }
+                    }
+                    return;
+                }
                 if (node.Kind == IrKind.Global)
                 {
                     Line($"{labels[node]} = &{Name(node.Symbol!)};");
@@ -1779,7 +1812,7 @@ internal sealed partial class Compilation
         {
             if (structureOfArrays && !debugChecks)
             {
-                string element = field == "next_free" ? "uint32_t" : "uint64_t";
+                string element = field == "next_free" ? "uint32_t" : field == "preservation" ? "unsigned char" : "uint64_t";
                 return $"(({element} *){owner}_{field}.data)[{index}]";
             }
             if (!debugChecks)
@@ -1792,6 +1825,7 @@ internal sealed partial class Compilation
         {
             string name = Name(owner);
             List<SemanticSymbol> fields = Fields(owner);
+            bool trackPreservation = owner.NeedsPreservation && !unsafeMode;
             // The high-water mark must represent one past the largest handle.
             // Keep it wide and check the limit before converting to a handle.
             Line($"static uint64_t {name}_next = {(structureOfArrays && !debugChecks ? "1" : "0")};");
@@ -1805,6 +1839,10 @@ internal sealed partial class Compilation
             if (structureOfArrays && !debugChecks)
             {
                 Line($"static ly_array {name}_next_free;");
+                if (trackPreservation)
+                {
+                    Line($"static ly_array {name}_preservation;");
+                }
                 if (owner.IsCountedClass())
                 {
                     Line($"static ly_array {name}_references;");
@@ -1816,6 +1854,10 @@ internal sealed partial class Compilation
                 indentation += 1;
                 Line("uint64_t next_free;");
                 Line("unsigned char state;");
+                if (trackPreservation)
+                {
+                    Line("unsigned char preservation;");
+                }
                 if (owner.IsCountedClass())
                 {
                     Line("uint64_t references;");
@@ -1843,6 +1885,10 @@ internal sealed partial class Compilation
                 if (!debugChecks)
                 {
                     Line($"{name}_record *next_free;");
+                    if (trackPreservation)
+                    {
+                        Line("unsigned char preservation;");
+                    }
                     if (owner.IsCountedClass())
                     {
                         Line("uint64_t references;");
@@ -1913,6 +1959,10 @@ internal sealed partial class Compilation
             if (structureOfArrays && !debugChecks)
             {
                 Line($"ly_class_reserve(&{name}_next_free, index + 1, sizeof(uint32_t), file, line, column);");
+                if (trackPreservation)
+                {
+                    Line($"ly_class_reserve(&{name}_preservation, index + 1, sizeof(unsigned char), file, line, column);");
+                }
                 if (owner.IsCountedClass())
                 {
                     Line($"ly_class_reserve(&{name}_references, index + 1, sizeof(uint64_t), file, line, column);");
@@ -1956,6 +2006,10 @@ internal sealed partial class Compilation
                 // Construction returns the first owning holder. Reused slots
                 // start a new count rather than inheriting their old occupancy.
                 Line($"{MetadataStorage(name, allocated, "references")} = 1;");
+            }
+            if (trackPreservation)
+            {
+                Line($"{MetadataStorage(name, allocated, "preservation")} = 0;");
             }
             foreach (SemanticSymbol field in fields)
             {
@@ -2007,6 +2061,13 @@ internal sealed partial class Compilation
             if (debugChecks)
             {
                 Line($"(({name}_slot *){name}_slots.data)[slot_index].state = {name}_destroying_state;");
+            }
+            if (trackPreservation)
+            {
+                string slot = debugChecks ? "slot_index" : "index";
+                string state = MetadataStorage(name, slot, "preservation");
+                Line($"if ({state} == 1) ly_array_failure(file, line, column, \"LYR016: preserved object destruction\");");
+                Line($"{state} = 2;");
             }
             // The validated generated body alone owns hook/field/reclaim order.
             Line($"return {name}_destroy_body(index);");

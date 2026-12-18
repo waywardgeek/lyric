@@ -11,6 +11,7 @@ internal enum IrKind
     // One-shot structured body and its targeted exit. Unlike a loop, Scope has
     // no backedge; Leave preserves explicit cleanup before reaching its end.
     Scope, Leave,
+    Preserve, Restore,
     // EnumValue carries the actual variant symbol, not a reconstructed name.
     EnumValue,
     // Test a tagged value against Symbol, preserving its nominal identity.

@@ -108,6 +108,10 @@ internal sealed partial class Compilation
         // teardown fragment returns. Other values of its class are not protected.
         HashSet<int> teardownReceivers = new();
         Dictionary<SemanticSymbol, List<int>> objectBindings = new();
+        // Each negative cleanup entry complements a protected object index.
+        // Record protection at the effect, never at a later use.
+        List<(int Frame, int Slot, int Binding)> protections = new();
+        Dictionary<int, List<int>> protectedAt = new();
         Dictionary<SyntaxNode, List<int>> objectValues = new();
         Dictionary<int, SemanticSymbol> destroyedClasses = new();
         Dictionary<int, List<int>> selectedObjects = new();
@@ -511,10 +515,9 @@ internal sealed partial class Compilation
                         {
                             continue;
                         }
-                        // Relationship traversal borrows the child class for the
-                        // whole consumer, even if an indexed producer never reads
-                        // the child again. Follow nested producers to their sites.
-                        if (diagnose)
+                        // Counted cursors and yielded values own their handles.
+                        // Ordinary visits still depend on the child's survival.
+                        if (diagnose && !current.IsCountedClass())
                         {
                             for (SyntaxNode? source = step.Node; source is not null;
                                 source = source.Parent ?? source.ExpansionOwner?.Site)
@@ -572,7 +575,10 @@ internal sealed partial class Compilation
                             if (objectClasses[i] == current && !current.IsCountedClass()
                                 && !teardownReceivers.Contains(i))
                             {
-                                objectState.Add(i);
+                                if (!protectedAt.TryGetValue(index, out var active) || !active.Contains(i))
+                                {
+                                    objectState.Add(i);
+                                }
                             }
                         }
                     }
@@ -1550,6 +1556,15 @@ internal sealed partial class Compilation
                 Event(node, LifetimeOperation.MoveHolder, holder);
             }
         }
+        void PopCleanupFrame()
+        {
+            int frame = cleanupFrames.Count - 1;
+            while (protections.Count != 0 && protections[^1].Frame == frame)
+            {
+                protections.RemoveAt(protections.Count - 1);
+            }
+            cleanupFrames.RemoveAt(frame);
+        }
         void Cleanup(SyntaxNode node, int firstFrame)
         {
             for (int frame = cleanupFrames.Count - 1; frame >= firstFrame; frame -= 1)
@@ -1557,7 +1572,10 @@ internal sealed partial class Compilation
                 List<int> holders = cleanupFrames[frame].Holders;
                 for (int holder = holders.Count - 1; holder >= 0; holder -= 1)
                 {
-                    Event(node, LifetimeOperation.ReleaseHolder, holders[holder]);
+                    if (holders[holder] >= 0)
+                    {
+                        Event(node, LifetimeOperation.ReleaseHolder, holders[holder], frame, holder);
+                    }
                 }
                 // Finalizer effects run while this frame's local storage
                 // still exists; only then do its addresses cease to be valid.
@@ -1573,10 +1591,25 @@ internal sealed partial class Compilation
             int effect = Event(node, LifetimeOperation.DestroyClass, -1);
             destroyedClasses.Add(effect, owner);
         }
-        int Event(SyntaxNode node, LifetimeOperation operation, int borrow)
+        int Event(SyntaxNode node, LifetimeOperation operation, int borrow,
+            int frameLimit = int.MaxValue, int slotLimit = int.MaxValue)
         {
             int index = graph.Count;
             graph.Add((node, operation, borrow, new()));
+            foreach (var protection in protections)
+            {
+                if (protection.Frame > frameLimit ||
+                    (protection.Frame == frameLimit && protection.Slot >= slotLimit))
+                {
+                    continue;
+                }
+                if (!protectedAt.TryGetValue(index, out var active))
+                {
+                    active = new();
+                    protectedAt.Add(index, active);
+                }
+                active.Add(protection.Binding);
+            }
             foreach (int previous in frontier)
             {
                 graph[previous].Next.Add(index);
@@ -2004,6 +2037,9 @@ internal sealed partial class Compilation
             // would invent a possible finalizer during relationship prepare.
             // Keep this tied to the same semantic predicate used by lowering:
             // arbitrary computed receivers (including calls) still own cleanup.
+            // Unwrapping an immutable value parameter preserves identity.
+            // Its temporary decrements normally, but the caller keeps the
+            // object alive, so this cleanup cannot run its finalizer.
             SyntaxNode source = receiver;
             while (source.Kind == SyntaxKind.Group
                 || (source.Kind == SyntaxKind.Postfix && Text(source) == "!"))
@@ -2012,6 +2048,7 @@ internal sealed partial class Compilation
             }
             if (source.Kind == SyntaxKind.Name
                 && source.Fact?.Symbol is SemanticSymbol parameter
+                && !parameter.Mutable
                 && function.BorrowsParticipantParameter(parameter))
             {
                 return;
@@ -2783,7 +2820,7 @@ internal sealed partial class Compilation
                     cleanupFrames.Add((new(), new()));
                     BuildExpression(node.ChildAt(1));
                     Cleanup(node, rightCleanup);
-                    cleanupFrames.RemoveAt(cleanupFrames.Count - 1);
+                    PopCleanupFrame();
                     frontier.AddRange(skipped);
                     return;
                 }
@@ -2930,7 +2967,7 @@ internal sealed partial class Compilation
                     {
                         Use(alternative, target);
                     }
-                    cleanupFrames.RemoveAt(cleanupFrames.Count - 1);
+                    PopCleanupFrame();
                 }
                 else
                 {
@@ -2981,8 +3018,7 @@ internal sealed partial class Compilation
                 SemanticSymbol local = binding.Fact!.Symbol!;
                 SemanticType bindingType = local.Type!;
                 cleanupFrames[^1].Storage.Add(local);
-                int holder = function.BorrowsParticipantLocal(local)
-                    ? -1 : RegisterHolder(binding, bindingType, true);
+                int holder = RegisterHolder(binding, bindingType, true);
                 if (holder >= 0)
                 {
                     localHolders.Add(local, holder);
@@ -3218,9 +3254,7 @@ internal sealed partial class Compilation
                         if (!symbol.IsReference && symbol.Type is SemanticType ownedLocal)
                         {
                             cleanupFrames[^1].Storage.Add(symbol);
-                            // A relationship cursor has storage but no reference to release.
-                            int localHolder = function.BorrowsParticipantLocal(symbol) ? -1
-                                : RegisterHolder(statement, ownedLocal,
+                            int localHolder = RegisterHolder(statement, ownedLocal,
                                     initializer.Fact is not null && !KnownEmptyArray(initializer));
                             if (localHolder >= 0)
                             {
@@ -3396,7 +3430,7 @@ internal sealed partial class Compilation
                             }
                             frontier = new() { arrayExit };
                             Cleanup(statement, arrayCleanup);
-                            cleanupFrames.RemoveAt(cleanupFrames.Count - 1);
+                            PopCleanupFrame();
                             break;
                         }
 
@@ -3414,6 +3448,19 @@ internal sealed partial class Compilation
                         generatorEdges.Remove(expansion);
                         frontier = new() { generatorExit };
                         break;
+                    case SyntaxKind.Block:
+                        BuildBlock(statement);
+                        break;
+                    case SyntaxKind.Preserve:
+                    {
+                        SyntaxNode preservedName = statement.ChildAt(0);
+                        BuildExpression(preservedName);
+                        int bindingIndex = objectBindings[preservedName.Fact!.Symbol!][0];
+                        var holders = cleanupFrames[^1].Holders;
+                        protections.Add((cleanupFrames.Count - 1, holders.Count, bindingIndex));
+                        holders.Add(~bindingIndex);
+                        break;
+                    }
                     case SyntaxKind.Yield:
                         GeneratorExpansion yielding = statement.ExpansionOwner!;
                         BuildExpression(statement.ChildAt(0));
@@ -3451,7 +3498,7 @@ internal sealed partial class Compilation
                         {
                             graph[back].Next.Add(header);
                         }
-                        cleanupFrames.RemoveAt(cleanupFrames.Count - 1);
+                        PopCleanupFrame();
                         frontier = new() { exit };
                         break;
                     case SyntaxKind.Return:
@@ -3504,7 +3551,7 @@ internal sealed partial class Compilation
             }
             if (!sharesCleanup)
             {
-                cleanupFrames.RemoveAt(cleanupFrames.Count - 1);
+                PopCleanupFrame();
             }
         }
     }

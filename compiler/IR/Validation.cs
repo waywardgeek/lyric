@@ -120,6 +120,7 @@ internal sealed partial class IrProgram
                         or IrKind.WrapNullable or IrKind.UnwrapNullable
                         or IrKind.Copy or IrKind.Move or IrKind.Ref or IrKind.Unref
                         or IrKind.MembershipRetain or IrKind.MembershipRelease
+                        or IrKind.Preserve or IrKind.Restore
                         or IrKind.FreeArray or IrKind.DestroyObject or IrKind.ReclaimObject
                         or IrKind.ArrayLength or IrKind.ArrayCapacity
                         or IrKind.SelectTuple or IrKind.DropTuple
@@ -181,7 +182,7 @@ internal sealed partial class IrProgram
                         or IrKind.Return or IrKind.Yield or IrKind.Store or IrKind.Unref
                         or IrKind.MembershipRetain or IrKind.MembershipRelease
                         or IrKind.FreeArray or IrKind.DropTuple or IrKind.DropStruct or IrKind.DropEnum or IrKind.DropUnion
-                        or IrKind.ReclaimObject => IrResult.None,
+                        or IrKind.Restore or IrKind.ReclaimObject => IrResult.None,
                     IrKind.Local or IrKind.Global or IrKind.StaticConstant or IrKind.Borrow or IrKind.AddressOf or IrKind.SelectIndex or IrKind.SelectNativeIndex or IrKind.SelectTuple or IrKind.SelectStruct
                         => IrResult.Address,
                     IrKind.SelectField => IrResult.Place,
@@ -207,6 +208,21 @@ internal sealed partial class IrProgram
                     {
                         Require(first == IrResult.Address, "borrow requires a fixed address");
                     }
+                }
+
+                if (node.Kind == IrKind.Preserve)
+                {
+                    IrNode input = node.OperandAt(0).Definition!;
+                    Require(node.Type == input.Type && input.Result == IrResult.Value,
+                        "preserve requires a captured value");
+                    Require(node.Type!.ArrayDepth == 0 && node.Type.Kind == SemanticTypeKind.Nominal
+                        && node.Type.Class is not null && !node.Type.Class.IsCountedClass()
+                        && !node.Type.Class.IsCreateOnlyClass(), "preserve requires an ordinary object");
+                }
+                if (node.Kind == IrKind.Restore)
+                {
+                    Require(node.OperandAt(0).Definition!.Kind == IrKind.Preserve,
+                        "restore requires its preservation capture");
                 }
 
                 if (node.Kind == IrKind.Constant)
@@ -543,8 +559,7 @@ internal sealed partial class IrProgram
                             Require(!source.IsBorrowedHandleValue(),
                                 "cannot release a borrowed handle value");
                             Require(source.Kind != IrKind.Local
-                                || (function.Declaration?.BorrowsParticipantParameter(source.Symbol) != true
-                                    && function.Declaration?.BorrowsParticipantLocal(source.Symbol) != true),
+                                || function.Declaration?.BorrowsParticipantParameter(source.Symbol) != true,
                                 "cannot release borrowed participant storage");
                         }
                     }
@@ -647,8 +662,7 @@ internal sealed partial class IrProgram
                             && declaration.FunctionScope!.ParameterCount() > 0
                             && source.Symbol == declaration.FunctionScope.ParameterAt(0);
                         holder = function.Kind != IrFunctionKind.Destruction && !borrowedSelf
-                            && declaration?.BorrowsParticipantParameter(source.Symbol) != true
-                            && declaration?.BorrowsParticipantLocal(source.Symbol) != true;
+                            && declaration?.BorrowsParticipantParameter(source.Symbol) != true;
                     }
                     Require(holder && !source.IsBorrowedHandleValue(), "move source is not an owning holder");
                     Require(node.UseCount() == 1, "transfer must have exactly one consumer");

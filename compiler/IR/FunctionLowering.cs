@@ -135,9 +135,7 @@ internal sealed partial class Compilation
             IrNode node = new(function, kind, result: result, type: type,
                 origin: origin, symbol: symbol, literal: literal, operation: operation);
             region.AddChild(node);
-            bool borrowedLocal = kind == IrKind.Local
-                && declaration.BorrowsParticipantLocal(symbol);
-            if (registerOwner && !borrowedLocal && Owned(type) && (kind is IrKind.Local or IrKind.Copy or IrKind.Ref
+            if (registerOwner && Owned(type) && (kind is IrKind.Local or IrKind.Copy or IrKind.Ref
                 or IrKind.NewArray or IrKind.NewTuple or IrKind.NewStruct or IrKind.EnumValue or IrKind.EnumPayload
                 or IrKind.UnionValue or IrKind.UnionPayload or IrKind.NewObject
                 or IrKind.Call or IrKind.NullHandle or IrKind.WrapNullable or IrKind.UnwrapNullable
@@ -223,7 +221,7 @@ internal sealed partial class Compilation
             for (int i = list.Count - 1; i >= firstOwner; i -= 1)
             {
                 IrNode release = Add(output,
-                    DropKind(list[i].Type!), origin);
+                    list[i].Kind == IrKind.Preserve ? IrKind.Restore : DropKind(list[i].Type!), origin);
                 Input(release, list[i]);
             }
         }
@@ -927,9 +925,7 @@ internal sealed partial class Compilation
                         // the actual address chain, not the local's spelling.
                         // Transfer retains at a later owning boundary.
                         IrNode namedStorage = Storage(node, region);
-                        IrKind read = declaration.BorrowsParticipantParameter(fact.Symbol)
-                            || namedStorage.IsManagedHandleStorage()
-                            ? IrKind.Load : ReadKind(fact.Type);
+                        IrKind read = ReadKind(fact.Type);
                         IrNode load = Add(region, read,
                             node, fact.Type, IrResult.Value);
                         Input(load, namedStorage);
@@ -1011,9 +1007,7 @@ internal sealed partial class Compilation
                             // independently owned snapshot of the entire container.
                             SelectStorage(node, region, loop, selected =>
                             {
-                                IrKind readKind = selected.IsManagedHandleStorage()
-                                    ? IrKind.Load
-                                    : ReadKind(fact.Type);
+                                IrKind readKind = ReadKind(fact.Type);
                                 IrNode value = Add(region, readKind,
                                     node, fact.Type, IrResult.Value);
                                 Input(value, selected);
@@ -2114,18 +2108,34 @@ internal sealed partial class Compilation
             IrNode accounting = Add(region, kind, origin);
             Input(accounting, storage[child]);
         }
-        void Block(SyntaxNode syntax, IrNode region, IrNode? loop, IrKind ending, SemanticType type)
+        void Block(SyntaxNode syntax, IrNode region, IrNode? loop, IrKind? ending, SemanticType type)
         {
             bool tail = ending == IrKind.Yield && syntax.ChildCount() != 0
                 && syntax.ChildAt(syntax.ChildCount() - 1).Kind == SyntaxKind.ExpressionStatement;
-            if (!tail && syntax.Fact!.CanContinue)
+            if (ending == null)
+            {
+                // Standalone braces share the region, not its cleanup boundary.
+                int first = owners.TryGetValue(region, out var prior) ? prior.Count : 0;
+                work.Push(() =>
+                {
+                    if (syntax.Fact!.CanContinue)
+                    {
+                        Cleanup(region, region, syntax, first);
+                    }
+                    if (owners.TryGetValue(region, out var list))
+                    {
+                        list.RemoveRange(first, list.Count - first);
+                    }
+                });
+            }
+            else if (!tail && syntax.Fact!.CanContinue)
             {
                 work.Push(() =>
                 {
                     IrNode result = ending == IrKind.Return
                         ? SuccessfulReturn(region, syntax)
                         : Unit(region, syntax);
-                    End(region, ending, syntax, result, type);
+                    End(region, ending.Value, syntax, result, type);
                 });
                 if (syntax == block)
                 {
@@ -2395,6 +2405,17 @@ internal sealed partial class Compilation
                             }
                         });
                     }
+                    return;
+                case SyntaxKind.Block:
+                    Block(node, region, loop, null, type);
+                    return;
+                case SyntaxKind.Preserve:
+                    Expression(node.ChildAt(0), region, loop, value =>
+                    {
+                        IrNode capture = Add(region, IrKind.Preserve, node, value.Type, IrResult.Value);
+                        Input(capture, value);
+                        Own(region, capture);
+                    });
                     return;
                 case SyntaxKind.Yield:
                     GeneratorExpansion yielding = node.ExpansionOwner!;

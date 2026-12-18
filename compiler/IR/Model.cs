@@ -665,11 +665,6 @@ internal sealed partial class IrNode
                 return true;
             }
         }
-        if (current.Kind == IrKind.Local
-            && current.Function?.Declaration?.BorrowsParticipantLocal(current.Symbol) == true)
-        {
-            return true;
-        }
         return current.Kind == IrKind.SelectField
             && current.Symbol is not null
             && current.Symbol.IsManagedHandle();

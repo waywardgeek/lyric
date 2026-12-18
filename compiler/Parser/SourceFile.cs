@@ -970,6 +970,12 @@ internal sealed partial class SourceFile
                 }
                 return statement;
             }
+            // Contextual: preserve(x) is still an ordinary call.
+            if (At("preserve") && cursor + 1 < Tokens.Count && Tokens[cursor + 1].Kind == "identifier")
+            {
+                Take();
+                return Node(SyntaxKind.Preserve, -1, Node(SyntaxKind.Name, Name()));
+            }
             if (At("yield"))
             {
                 Take();

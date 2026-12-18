@@ -221,6 +221,8 @@ internal sealed partial class SemanticSymbol
     // Mutable grants writes through the alias, never retargeting or ownership.
     internal readonly bool IsReference;
     internal readonly bool Mutable;
+    // Set on the class declaration when a checked statement requires tracking.
+    internal bool NeedsPreservation;
     internal bool Destroyed;
 
     // A counted value is a snapshot kept alive by the caller, not a slot alias.
@@ -248,9 +250,6 @@ internal sealed partial class SemanticSymbol
     // Participant value parameters of this trusted relationship are borrowed.
     // Derive the contract from endpoint identity, never concrete class equality.
     internal partial bool BorrowsParticipantParameter(SemanticSymbol? parameter);
-    // Scalar participant locals borrow within this function's relationship.
-    // Explicit concrete annotations drop the participant view and remain owning.
-    internal partial bool BorrowsParticipantLocal(SemanticSymbol? local);
     // Lifetime policy comes from the class declaration, not copied state.
     internal partial bool IsCountedClass();
 
