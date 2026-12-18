@@ -2957,9 +2957,10 @@ func ir_propagate(region: IrNode, node: SyntaxNode, declaration: SemanticSymbol,
         ir_operand(test, subject)?
         ir_append(region, test)?
     }
+    let condition = region.children.last!
     let depth = len(owners)
     let choice = IrNode(function, IrKind.If, IrRole.None, IrResult.Value, selected, node)
-    ir_operand(choice, region.children.last!)?
+    ir_operand(choice, condition)?
     ir_append(region, choice)?
     let success = IrNode(function, IrKind.Region, IrRole.Then, IrResult.None, null, node)
     let failure = IrNode(function, IrKind.Region, IrRole.Else, IrResult.None, null, node)
@@ -2969,7 +2970,7 @@ func ir_propagate(region: IrNode, node: SyntaxNode, declaration: SemanticSymbol,
         let unit_value = IrNode(function, IrKind.Constant, IrRole.None, IrResult.Value, selected, node)
         ir_append(success, unit_value)?
     } else {
-        ir_result_payload(success, node, subject, ir_result_variant(actual, std.sym("Ok")), owners)?
+        ir_result_payload(success, node, subject, condition.symbol.parent!, owners)?
     }
     ir_yield(success, node, success.children.last, selected, owners, depth)?
     if status {

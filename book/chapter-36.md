@@ -1246,6 +1246,28 @@ Native C and headers matched across generations. The O2 rebuild passed
 11 Chapter 19 executions, 76 struct cases and 365 enum cases. These checks
 did not isolate `Result<Status>` or measure speed.
 
+## Extract the variant we tested
+
+Put the same non-OK `Status` in `Result<Status>.Ok(detail)` and then in
+`Result<Status>.Err(detail)`. Apply `?` in a forwarding function. Only the
+first call should continue. The tag decides, not the contents of `detail`.
+
+In `src/ir/lowering.ly`, save the condition before `ir_propagate` appends
+its `If`. For a `Result`, `ir_select` already connected the `EnumIs` test
+to the input's `Ok` symbol. Follow `condition.symbol.parent!` on success
+instead of looking up `Ok` again. The archived `FunctionLowering.cs` at
+`383bbd0` keeps `okVariant` in a local. For a plain `Status` the condition
+is an equality test with no variant. Success produces unit there.
+
+Keep the two `Err` selections. When forwarding from `Result<i32>` to
+`Result<bool>`, extract from the input's variant but construct the output's.
+Both carry `Status`; they belong to different concrete enums.
+
+Both compilers emitted identical C for the focused example. The O2 client
+printed `continued` once and `missing` twice. Native compiler C and headers
+matched across generations. The rebuild passed 11 Chapter 19 executions,
+76 struct cases and 365 enum cases. We did not measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
