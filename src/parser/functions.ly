@@ -94,8 +94,8 @@ func parse_function(source: SourceFile, var state: ParseState,
         do {
             let parameter_start = state.position(source)
             var access: SyntaxNode? = null
-            if (!external && (state.at(source, ST_VAR) ||
-                state.at(source, TYPE_CONST))) {
+            let writable = state.at(source, ST_VAR)
+            if !external && (writable || state.at(source, TYPE_CONST)) {
                 access = parse_leaf(state.current(source), SyntaxKind.Modifier)
                 state.index = state.index + 1u64
             }
@@ -116,6 +116,12 @@ func parse_function(source: SourceFile, var state: ParseState,
                     parameter.children.append(parameter_access)
                 } else {
                     parameter.children.append(annotation)
+                }
+                // The default belongs to the parameter, not its access modifier.
+                if (!external && !self_parameter && !writable &&
+                    parse_take(source, state, DECL_EQUAL)) {
+                    let initializer = parse_expression(source, state, 1u64)?
+                    parameter.children.append(initializer)
                 }
             }
             parse_finish_span(source, state, parameter, parameter_start)

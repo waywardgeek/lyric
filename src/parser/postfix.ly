@@ -141,13 +141,32 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
             let call = parse_wrapper_at(start, SyntaxKind.Call)
             call.children.append(expression)
             if !state.at(source, PARSE_CLOSE_PAREN) {
+                var named_tail = false
                 do {
+                    // A label belongs to this call, not to the operand grammar.
+                    let named = (parse_identifier(source, state) &&
+                        state.followed_by(source, PARSE_COLON))
+                    if named_tail && !named {
+                        return Result<SyntaxNode>.Err(parse_failure(source, state))
+                    }
+                    let label = state.current(source)
+                    if named {
+                        named_tail = true
+                        state.index = state.index + 2u64
+                    }
                     let argument = if formatting && expression.kind is SyntaxKind.Name {
                         parse_format_operand(source, state, true)?
                     } else {
                         parse_argument(source, state)?
                     }
-                    call.children.append(argument)
+                    if named {
+                        let input = parse_leaf(label, SyntaxKind.NamedArgument)
+                        input.children.append(argument)
+                        parse_finish_span(source, state, input, label.span.start)
+                        call.children.append(input)
+                    } else {
+                        call.children.append(argument)
+                    }
                 } while (parse_take(source, state, PARSE_COMMA) &&
                     !state.at(source, PARSE_CLOSE_PAREN))
             }

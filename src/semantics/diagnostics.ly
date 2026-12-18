@@ -42,6 +42,7 @@ func semantic_kind_name(kind: SyntaxKind) -> [u8] {
         Field => { "Field" }
         FieldBinding => { "FieldBinding" }
         FieldValue => { "FieldValue" }
+        NamedArgument => { "NamedArgument" }
         File => { "File" }
         Float => { "Float" }
         For => { "For" }

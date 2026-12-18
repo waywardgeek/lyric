@@ -34,6 +34,7 @@ enum SyntaxKind {
     Field,
     FieldBinding,
     FieldValue,
+    NamedArgument,
     File,
     Float,
     For,

@@ -39,6 +39,7 @@ func syntax_kind_name(kind: SyntaxKind) -> [u8] {
         SyntaxKind.Field => { return "field"; }
         SyntaxKind.FieldBinding => { return "field-binding"; }
         SyntaxKind.FieldValue => { return "field-value"; }
+        SyntaxKind.NamedArgument => { return "named-argument"; }
         SyntaxKind.File => { return "file"; }
         SyntaxKind.Float => { return "float"; }
         SyntaxKind.For => { return "for"; }
