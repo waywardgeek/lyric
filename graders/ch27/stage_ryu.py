@@ -8,7 +8,7 @@ from deploy_ryu import deploy
 
 
 def main(root):
-    base = Path(__file__).resolve().parents[3] / 'third_party/ryu'
+    base = Path(__file__).resolve().parents[2] / 'third_party/ryu'
     root.mkdir()
     deploy(root / 'src')
     shutil.copytree(base / 'graders', root / 'graders', ignore=shutil.ignore_patterns('__pycache__'))

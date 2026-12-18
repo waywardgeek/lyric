@@ -32,7 +32,7 @@ def migrate(path):
 
 
 def deploy(target):
-    base = Path(__file__).resolve().parents[2] / 'third_party/ryu'
+    base = Path(__file__).resolve().parents[1] / 'third_party/ryu'
     target.mkdir(exist_ok=True)
     sources = sorted((base / 'src').glob('*.ly'))
     if not sources or any(not (base / 'src' / path.name).is_file()
@@ -47,5 +47,5 @@ def deploy(target):
 if __name__ == '__main__':
     target = Path(sys.argv[1])
     deploy(target)
-    license_file = Path(__file__).resolve().parents[2] / 'third_party/ryu/LICENSE-APACHE'
+    license_file = Path(__file__).resolve().parents[1] / 'third_party/ryu/LICENSE-APACHE'
     shutil.copyfile(license_file, target / license_file.name)

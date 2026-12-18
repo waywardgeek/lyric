@@ -21,3 +21,8 @@ book/build/
 # Publication copies are reproducible too; retain chapter sources instead.
 /book/*.pdf
 /book/building-lyric.md
+/build/
+/edition-2/build/
+/edition-1/book/build/
+/edition-1/book/*.pdf
+/edition-1/book/building-lyric.md

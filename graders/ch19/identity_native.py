@@ -13,7 +13,7 @@ def judge(command, work):
     (work / 'program').mkdir()
     (work / 'program/main.ly').write_text(PROGRAM)
     (work / 'stdlib').mkdir()
-    shutil.copyfile(Path(__file__).resolve().parents[3] / 'stdlib/errors.ly',
+    shutil.copyfile(Path(__file__).resolve().parents[2] / 'edition-1/stdlib/errors.ly',
                     work / 'stdlib/errors.ly')
     actual = run(command, work, 60)
     if actual != b'true\n' * 5:
