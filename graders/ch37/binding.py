@@ -29,6 +29,18 @@ value class Number {
 func first<X, Y>(x: X, y: Y) -> X {
     return x
 }
+struct Point {
+    x: i32 = 0
+    y: i32 = 0
+}
+struct Triple {
+    a: i32 = mark(1)
+    b: i32 = mark(2)
+    c: i32 = mark(3)
+}
+func show(point: Point) {
+    println(pair(point.x, point.y))
+}
 func digits(x: i32, y: i32) -> gen i32 {
     let values = [x, y]
     for digit in values {
@@ -48,6 +60,15 @@ func main() {
     println(number.add(ones: 1, tens: 2))
     println(pair(6, y: 7))
     println(first(y: true, x: 7))
+    show(Point())
+    show(Point(3, 4))
+    show(Point(3, y: 4))
+    show(Point(y: 4, x: 3))
+    show(Point(y: 4))
+    let left = Triple(b: mark(8))
+    let right = Triple(b: mark(9))
+    println(left.a * 100 + left.b * 10 + left.c)
+    println(right.a * 100 + right.b * 10 + right.c)
     for digit in digits(y: mark(2), x: mark(1)) {
         println(digit)
     }
@@ -56,11 +77,15 @@ func main() {
     }
 }
 '''
-expected = b'2\n1\n12\n84\n1\n9\n[7, 9]\n64\n67\n7\n2\n1\n1\n2\n3\n4\n'
+expected = b'2\n1\n12\n84\n1\n9\n[7, 9]\n64\n67\n7\n0\n34\n34\n34\n4\n8\n1\n3\n9\n1\n3\n183\n193\n2\n1\n1\n2\n3\n4\n'
 
 # Mark the offending label, or the selection invalidated by a later argument.
 def pair_call(call):
     return 'func pair(x: i32, y: i32) {}\nfunc main() { ' + call + ' }\n'
+
+
+def point_call(call):
+    return 'struct Point { x: i32; y: i32 }\nfunc main() { let p = ' + call + ' }\n'
 
 
 stale = """func grow(items: [i32]) -> i32 {
@@ -79,6 +104,11 @@ rejections = [
     (pair_call('pair(x: 1, @x: 2)'), 302),
     (pair_call('pair(1, @x: 2)'), 302),
     (pair_call('pair(1, @missing: 2)'), 303),
+    (point_call('Point(1, @x: 2)'), 302),
+    (point_call('Point(y: 1, @y: 2)'), 302),
+    (point_call('Point(1, @z: 2)'), 329),
+    (point_call('@Point(y: 2)'), 304),
+    (point_call('Point(1, 2, @3)'), 303),
     (stale, 326),
 ]
 
@@ -108,4 +138,4 @@ with tempfile.TemporaryDirectory() as directory:
         diagnostic = re.escape(prefix) + rf'[^\n]+ \(byte {offset}\)\n'
         if result.returncode != 1 or result.stdout or not re.fullmatch(diagnostic, result.stderr.decode()):
             sys.exit(f'{source}: expected LYC{code} at byte {offset} and no C; got {result}')
-print('Chapter 37: named calls and 4 located rejections passed')
+print(f'Chapter 37: calls, structs and {len(rejections)} located rejections passed')

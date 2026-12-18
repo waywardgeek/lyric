@@ -845,15 +845,32 @@ func semantic_record(analysis: SemanticAnalysis, source: SourceFile,
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
             node.span.start, 306u32, "Unsupported record construction."))
     }
+    return semantic_construct_record(analysis, source, scope, node, record)
+}
+
+func semantic_construct_record(analysis: SemanticAnalysis, source: SourceFile,
+    scope: SemanticScope, node: SyntaxNode, record: SemanticType) -> Result<SemanticFact> {
+    preserve scope
+    let name: SyntaxNode = node.children.first!
     let owner: SemanticSymbol = record.class_symbol.child!
     let members = owner.member_scope.child!
     // Bind all names before checking any input. Binding prepends a use,
     // so no nested expression can hide a duplicate within this pass.
+    var positional = 0u64
     var supplied = 0u64
     var current = name.parent.next
     while current != null {
         let input: SyntaxNode = current!
-        let field = members.symbols.get(semantic_name(source, input))
+        let labeled = input.kind is FieldValue || input.kind is NamedArgument
+        var field: SemanticSymbol? = null
+        if labeled {
+            field = members.symbols.get(semantic_name(source, input))
+        } else if positional < members.fields.get_length() {
+            field = members.fields.get_at(positional)
+        } else {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                input.span.start, 303u32, "Too many struct arguments."))
+        }
         if field == null || !(field!.kind is SymbolKind.Field) {
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 input.span.start, 329u32, "Unknown struct field."))
@@ -863,21 +880,23 @@ func semantic_record(analysis: SemanticAnalysis, source: SourceFile,
                 input.span.start, 301u32, "Unavailable field."))
         }
         let previous = field!.uses.first
-        if previous != null {
-            let occurrence: SyntaxNode = previous!.identifier.parent!
-            if occurrence.parent.parent == node {
+        if labeled {
+            if (field!.field_scope.get_index() < positional ||
+                (previous != null && previous!.identifier.parent!.parent.parent == node)) {
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,
                     input.span.start, 302u32, "Duplicate struct field."))
             }
+            IdentifierBinding(analysis, input, field!)
+        } else {
+            positional += 1u64
         }
-        IdentifierBinding(analysis, input, field!)
         supplied += 1u64
         current = input.parent.next
     }
     if supplied != members.fields.get_length() {
         // Before descending into expressions, the newest use still
         // identifies any explicit input belonging to this construction.
-        var position = 0u64
+        var position = positional
         while position < members.fields.get_length() {
             let field = members.fields.get_at(position)
             let use = field.uses.first
@@ -889,11 +908,18 @@ func semantic_record(analysis: SemanticAnalysis, source: SourceFile,
             position += 1u64
         }
     }
+    var index = 0u64
     current = name.parent.next
     while current != null {
         let input: SyntaxNode = current!
-        let field = input.binding.child!.symbol.parent!
-        let expression: SyntaxNode = input.children.first!
+        var expression = input
+        let field = if index < positional {
+            record.class_symbol.child!.member_scope.child!.fields.get_at(index)
+        } else {
+            expression = input.children.first!
+            input.binding.child!.symbol.parent!
+        }
+        index += 1u64
         let value = semantic_input(analysis, source, scope, expression, field)?
         current = input.parent.next
     }
@@ -1573,6 +1599,12 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         function = declaration.declared_symbol.parent!
     }
     let result_type = function!.semantic_type
+    if function!.kind is SymbolKind.Struct {
+        if callee.binding.child == null {
+            IdentifierBinding(analysis, callee, function!)
+        }
+        return semantic_construct_record(analysis, source, scope, node, result_type!)
+    }
     if function!.kind is SymbolKind.Class {
         function = function!.member_scope.child!.symbols.get(name)
         if function == null || !(function!.kind is SymbolKind.Function) {

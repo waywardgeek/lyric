@@ -238,7 +238,10 @@ func schedule_input(var work: [LowerTask], region: IrNode, argument: SyntaxNode,
     work.push(LowerTask { step: LowerStep.Input, region: region,
         syntax: argument, consumer: consumer, parameter: destination, depth: position })
     if consumer.kind is NewStruct {
-        schedule(work, LowerStep.Expression, region, argument.children.first!)
+        if argument.kind is FieldValue || argument.kind is NamedArgument {
+            actual = argument.children.first!
+        }
+        schedule(work, LowerStep.Expression, region, actual)
         return
     }
     if (destination != null && !(destination!.acquisition is Value) && consumer.kind is Call &&
@@ -593,11 +596,21 @@ func ir_capture_input(region: IrNode, payload: SemanticType, origin: SyntaxNode,
     return Result<unit>.Ok(())
 }
 
+// A positional expression's own binding belongs to the caller. Only a
+// label carries a field binding; otherwise use the written prefix position.
+func ir_struct_field(record: IrNode, input: SyntaxNode, position: u64) -> SemanticSymbol {
+    if input.kind is FieldValue || input.kind is NamedArgument {
+        return input.binding.child!.symbol.parent!
+    }
+    let owner = record.semantic_type.parent!.class_symbol.child!
+    return owner.member_scope.child!.fields.get_at(position)
+}
+
 func ir_component_input(region: IrNode, consumer: IrNode, node: SyntaxNode,
     position: u64, var value: IrNode?, var owners: [IrNode]) -> Result<unit> {
     let pushing = consumer.kind is ArrayPush
     let component = if consumer.kind is NewStruct {
-        let field = node.binding.child!.symbol.parent!
+        let field = ir_struct_field(consumer, node, position)
         field.semantic_type!
     } else if consumer.kind is EnumValue {
         let members = consumer.symbol.parent!.member_scope.child!
@@ -1856,7 +1869,9 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
         kind = IrKind.NewArray
     } else if expression.kind is SyntaxKind.Tuple {
         kind = IrKind.NewTuple
-    } else if expression.kind is SyntaxKind.Record {
+    } else if (expression.kind is SyntaxKind.Record ||
+        (expression.kind is SyntaxKind.Call && argument!.binding.child != null &&
+        argument!.binding.child!.symbol.parent!.kind is SymbolKind.Struct)) {
         kind = IrKind.NewStruct
         let name: SyntaxNode = argument!
         argument = name.parent.next
@@ -2793,9 +2808,11 @@ func ir_arrange_fields(region: IrNode, record: IrNode, var owners: [IrNode]) -> 
     let name: SyntaxNode = syntax.children.first!
     var current = name.parent.next
     var cursor = record.operands.first
+    var position = 0u64
     while current != null {
         let input: SyntaxNode = current!
-        let field = input.binding.child!.symbol.parent!
+        let field = ir_struct_field(record, input, position)
+        position += 1u64
         let slot: IrOperand = cursor!
         let saved: IrNode = slot.definition.parent!
         saved.supplied_fields.prepend(field)
