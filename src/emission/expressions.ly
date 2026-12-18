@@ -5,9 +5,13 @@ func emission_site(var output: [u8], source: SourceFile, node: SyntaxNode) {
     let origin = semantic_site_source(source, node)
     let position = semantic_position(origin, node)
     append_text(output, "(ly_site){")
-    var quoted: [u8] = []
-    append_json(quoted, origin.path)
-    emission_quote(output, quoted)
+    // Even an empty path produces quotes. Only the first site needs both escapes.
+    if len(origin.site_path) == 0u64 {
+        var quoted: [u8] = []
+        append_json(quoted, origin.path)
+        emission_quote(origin.site_path, quoted)
+    }
+    append_text(output, origin.site_path)
     append_text(output, f", UINT64_C({position.line}), UINT64_C({position.column})}}")
 }
 

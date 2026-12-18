@@ -1001,6 +1001,28 @@ declarations. Native C and headers matched across generations. The revised
 O2 build passed 48 tuple, 76 struct-value and 365 enum cases plus four
 union-default runs. These checks did not measure speed.
 
+## Escape the path once per source file
+
+Two checks on different lines of the same file need different positions,
+but the same path. In `src/emission/expressions.ly`, let `emission_site`
+resolve the origin first. Use that file, not necessarily the caller's file,
+for both the path and the position. As in the archived C# `Location` at
+`5afdf50`, encode the path as JSON, then quote that text for C.
+
+Initialize `SourceFile.site_path` to an empty array in the constructor.
+Even an empty path produces quotes, so zero length means the first site
+still has to do both escapes. Append the saved bytes at every site and
+format its line and column separately. This trades one array descriptor
+per file and retained bytes for files used in sites for fewer escaping
+passes. The original path must stay fixed. Generated teardown releases
+the array with its file. The first use writes shared state: parallel
+emitters could not safely race to fill it.
+
+Native C and headers matched across generations. The O2 rebuild passed
+48 tuple, 76 struct-value and 365 enum cases, four union-default runs and
+eight Chapter 17 CLI checks including five executed programs. These checks
+did not measure speed or memory use.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

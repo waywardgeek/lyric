@@ -27,6 +27,8 @@ class Compilation {
 // Bytes remain unchanged after loading. Spelling and offsets always refer here.
 class SourceFile {
     path: string
+    // Emission cache: C literal for the JSON path, valid while path stays fixed.
+    site_path: [u8]
     bytes: [u8]
     func SourceFile(self, parent: Compilation, path: string)
     final func retire_analysis(self)

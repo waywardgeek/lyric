@@ -21,6 +21,7 @@ func Compilation.Compilation(self, types: CanonicalTypes, unsafe_mode: bool, deb
 
 func SourceFile.SourceFile(self, parent: Compilation, path: string) {
     self.path = copy path
+    self.site_path = []
     self.bytes = []
     source_retire_analysis(parent)
     parent.source_files.append(self)
