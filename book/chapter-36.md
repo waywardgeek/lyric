@@ -755,6 +755,27 @@ Native C and headers matched. The O2 rebuild passed the same 128 checks as
 for signatures and the nested foreign record round trip in four layouts.
 These runs did not isolate a missing generator body or measure speed.
 
+## Select the instance before binding the name
+
+Compare a type annotation `Box<i32>` with a constructor call `Box<i32>(7)`.
+Both need the same concrete class. Only the call needs its constructor.
+In `src/semantics/generics.ly`, let `semantic_explicit_instance` read the
+written type arguments in order, using the caller's file and scope. Append
+each resolved type to a local `TypeKey`. Pass that key to
+`semantic_instance_declaration` and return the counted declaration syntax.
+Do not install a binding for the site in this helper.
+
+A type application can bind the concrete symbol immediately and reuse that
+binding on a later visit. In `semantic_call`, keep the class as the source
+of the result type, but look up its constructor before binding the call.
+Binding the class itself would point a call dependency at a nonfunction.
+Inference already builds its own key and needs no written argument list.
+
+This removes a second implementation of the loop, not a traversal per use.
+Native C and headers matched. The O2 rebuild passed five global module,
+31 nominal generic, 79 static capability and 13 formatting checks plus the
+nested foreign record round trip in four layouts.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

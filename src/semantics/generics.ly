@@ -501,17 +501,24 @@ func semantic_instance_declaration(analysis: SemanticAnalysis, source: SourceFil
     return Result<SyntaxNode>.Ok(declaration)
 }
 
+// Resolve written types in the caller's scope. Selection does not bind the site.
+func semantic_explicit_instance(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
+    site: SyntaxNode, template: SemanticSymbol, arguments: SyntaxNode) -> Result<SyntaxNode> {
+    preserve scope
+    preserve template
+    var key = TypeKey { tag: 0u64, element: null, nominal: null, parts: [] }
+    for argument in arguments.children() {
+        let actual = semantic_read_type(analysis, source, scope, argument)?
+        key.parts.push(actual)
+    }
+    return semantic_instance_declaration(analysis, source, scope, site, template, key)
+}
+
 func semantic_enum_application(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
     site: SyntaxNode, template: SemanticSymbol, arguments: SyntaxNode) -> Result<SemanticType> {
     if site.binding.child == null {
-        preserve scope
-        preserve template
-        var key = TypeKey { tag: 0u64, element: null, nominal: null, parts: [] }
-        for argument in arguments.children() {
-            let actual = semantic_read_type(analysis, source, scope, argument)?
-            key.parts.push(actual)
-        }
-        semantic_specialize(analysis, source, scope, site, template, key, null)?
+        let declaration = semantic_explicit_instance(analysis, source, scope, site, template, arguments)?
+        IdentifierBinding(analysis, site, declaration.declared_symbol.parent!)
     }
     let selected = site.binding.child!.symbol.parent!
     return Result<SemanticType>.Ok(selected.semantic_type!)

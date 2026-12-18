@@ -1515,17 +1515,9 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                 callee.span.start, 304u32, "Expected a generic function or class."))
         }
-        let template = function!
-        preserve template
-        var key = TypeKey { tag: 0u64, element: null, nominal: null, parts: [] }
+        // Wait for constructor lookup before binding a call to a concrete class.
         let arguments: SyntaxNode = named.parent.next!
-        for part in arguments.children() {
-            let argument_type = semantic_read_type(analysis, source, scope, part)?
-            key.parts.push(argument_type)
-        }
-        // Select the concrete type or function now. Bind the call only after
-        // constructor lookup, so its dependency always targets a callable.
-        let declaration = semantic_instance_declaration(analysis, source, scope, callee, template, key)?
+        let declaration = semantic_explicit_instance(analysis, source, scope, callee, function!, arguments)?
         function = declaration.declared_symbol.parent!
     }
     if function!.finalizer_owner.parent != null {
