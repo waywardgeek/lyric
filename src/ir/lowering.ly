@@ -2212,9 +2212,9 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 }
             }
             InitializeParameter => {
-                // Schedule only the successor. Both evaluation and registration
-                // then follow the forward-only formal list in source order.
-                let formal = task.parameter!
+                // Advance in written order before selecting a destination.
+                // The first label could name the last parameter.
+                var formal = task.parameter!
                 let next = formal.parameter_function.next
                 if next != null {
                     work.push(LowerTask { step: LowerStep.InitializeParameter, region: region,
@@ -2226,6 +2226,11 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 var actual = node
                 if call.children.first == node {
                     actual = semantic_receiver(node.children.first!)
+                } else if node.kind is NamedArgument {
+                    // The label binds to the producer; this loop owns the storage.
+                    let name = node.binding.child!.symbol.parent!.name
+                    formal = formal.scope.parent!.symbols.get(name)!
+                    actual = node.children.first!
                 }
                 if ir_borrowed_storage(formal) {
                     work.push(LowerTask { step: LowerStep.FinishParameter, region: region,

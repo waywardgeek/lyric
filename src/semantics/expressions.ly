@@ -1691,10 +1691,6 @@ func semantic_call_arguments(analysis: SemanticAnalysis, source: SourceFile,
         parameter = parameter!.parameter_function.next
     }
     if first != null && first!.parent.parent!.children.last!.kind is NamedArgument {
-        if first!.parent.parent!.is_iterable_root() {
-            return Result<SemanticFact>.Err(semantic_error(analysis, source,
-                first!.span.start, 303u32, "Named generator inputs not implemented."))
-        }
         semantic_bind_labels(analysis, source, first!, function, parameter)?
     }
     while argument != null {
