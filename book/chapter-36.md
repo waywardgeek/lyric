@@ -1945,6 +1945,20 @@ native generations agreed on C and headers. The O2 rebuild passed 25
 drivers, including 19 managed-buffer mode executions and two expected
 rejections. These runs did not inject malformed IR or measure speed.
 
+## Borrow the array method names
+
+In `semantic_array_method`, compare the callee’s source span with four
+named byte constants in the semantics module. Keep the original order:
+`reserve`, `resize`, `truncate`, `push`. A match on `reserve` stops at the
+first comparison. A match on `push` reaches all four.
+
+Why not just pass `"push"` to `semantic_text`? Its read-only parameter
+limits what the callee can do, not what the caller must build. An ordinary
+literal produces a fresh mutable array. A named constant supplies permanent
+backing that the comparison can borrow. Inspect the generated C: four
+allocation sites disappear, not four allocations on every call. Keep the
+caller’s spelling for diagnostics and the selected operation for lowering.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

@@ -1753,6 +1753,11 @@ func semantic_preview_type(source: SourceFile, scope: SemanticScope,
     return hint
 }
 
+const ARRAY_METHOD_RESERVE: [u8] = "reserve"
+const ARRAY_METHOD_RESIZE: [u8] = "resize"
+const ARRAY_METHOD_TRUNCATE: [u8] = "truncate"
+const ARRAY_METHOD_PUSH: [u8] = "push"
+
 // Resolve a closed operation once. The receiver is checked before the argument;
 // the later borrow-effect pass must additionally validate that selection across
 // argument effects. Type checking alone is not that lifetime proof.
@@ -1761,13 +1766,13 @@ func semantic_array_method(analysis: SemanticAnalysis, source: SourceFile,
     callee: SyntaxNode, receiver_fact: SemanticFact) -> Result<SemanticFact> {
     let table = source.sources.parent!.types.parent!
     var operation = ArrayOperation.None
-    if semantic_text(source, callee, "reserve") {
+    if semantic_text(source, callee, ARRAY_METHOD_RESERVE) {
         operation = ArrayOperation.Reserve
-    } else if semantic_text(source, callee, "resize") {
+    } else if semantic_text(source, callee, ARRAY_METHOD_RESIZE) {
         operation = ArrayOperation.Resize
-    } else if semantic_text(source, callee, "truncate") {
+    } else if semantic_text(source, callee, ARRAY_METHOD_TRUNCATE) {
         operation = ArrayOperation.Truncate
-    } else if semantic_text(source, callee, "push") {
+    } else if semantic_text(source, callee, ARRAY_METHOD_PUSH) {
         operation = ArrayOperation.Push
     } else {
         return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, callee))
