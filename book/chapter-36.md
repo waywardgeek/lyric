@@ -1670,6 +1670,27 @@ the Chapter 6 driver, including `compound-uninitialized`, and the previous
 16 drivers. This removes a repeated spelling test on the named path, not
 a check of assignment state.
 
+## Select the destination before sharing the write check
+
+Compare `self.item = value` with `items[i] = value`. In `semantic_assignment`,
+exclude a qualified global before treating a member as a field selection.
+Reject compound assignment for either projected destination. For a member,
+check the receiver, then call `semantic_field` with `read_value` false.
+The first write in a constructor cannot require an earlier write. For an
+index, check the whole selection. Writing an element does not rebind the array.
+
+Both paths now yield a fact. Check writability before checking the right
+side against the selected type. Require conversion to succeed. Only then,
+for a member of the constructor's own receiver, follow the binding and mark
+the field initialized. Otherwise `self.item = self.item` could make its own
+right side legal. Lifetime checking still has to keep an indexed selection
+valid across effects on the right.
+
+This saves six source lines but reads the receiver link again on the member
+path. Three native generations agreed on C and headers. The O2 rebuild passed
+17 drivers, including 29 object-field and 34 array iteration cases. The
+self-assignment above is a walkthrough, not a separate execution test.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

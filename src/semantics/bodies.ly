@@ -170,37 +170,31 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
         storage_node = semantic_global_member(analysis, source, scope, target)?
     }
     let compound = !semantic_text(source, node, ASSIGNMENT_EQUALS)
-    if target.kind is SyntaxKind.Member && storage_node == null {
+    let member = target.kind is SyntaxKind.Member && storage_node == null
+    if member || target.kind is SyntaxKind.Index {
         if compound {
             return Result<unit>.Err(semantic_unsupported(analysis, source, node))
         }
-        let receiver: SyntaxNode = target.children.first!
-        let receiver_fact = semantic_expression(analysis, source, scope, receiver, null)?
-        let selected = semantic_field(analysis, source, scope, target, false)?
+        let selected = if member {
+            // The first write in a constructor must not read the field.
+            let receiver: SyntaxNode = target.children.first!
+            let receiver_fact = semantic_expression(analysis, source, scope, receiver, null)?
+            semantic_field(analysis, source, scope, target, false)?
+        } else {
+            // Select the element, not the container binding. Lifetime checking
+            // separately validates the selection across RHS effects.
+            semantic_expression(analysis, source, scope, target, null)?
+        }
         semantic_writable(analysis, source, target, selected)?
         let destination_type = selected.semantic_type
         let expression: SyntaxNode = node.children.last!
         let value = semantic_expression(analysis, source, scope, expression, destination_type)?
         semantic_require_type(analysis, source, expression, destination_type, value.semantic_type)?
-        if semantic_self_constructor(receiver) != null {
+        if member && semantic_self_constructor(target.children.first!) != null {
             let field = target.binding.child!.symbol.parent!
             field.definitely_assigned = true
             field.possibly_assigned = true
         }
-        return Result<unit>.Ok(())
-    }
-    if target.kind is SyntaxKind.Index {
-        // Element selection is a storage write, not assignment to the container
-        // binding. Lifetime checking separately validates the selection across RHS effects.
-        if compound {
-            return Result<unit>.Err(semantic_unsupported(analysis, source, node))
-        }
-        let selected = semantic_expression(analysis, source, scope, target, null)?
-        semantic_writable(analysis, source, target, selected)?
-        let destination_type = selected.semantic_type
-        let operand: SyntaxNode = node.children.last!
-        let value = semantic_expression(analysis, source, scope, operand, destination_type)?
-        semantic_require_type(analysis, source, operand, destination_type, value.semantic_type)?
         return Result<unit>.Ok(())
     }
     if storage_node == null && !(target.kind is SyntaxKind.Name) {
