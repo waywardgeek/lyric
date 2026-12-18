@@ -107,7 +107,7 @@ func semantic_known_ok(source: SourceFile, input: SyntaxNode) -> bool {
             return false
         }
         let body = semantic_body(function)
-        if body == null || body!.children.get_count() != 1u64 {
+        if body == null || body!.children.first == null || body!.children.first != body!.children.last {
             return false
         }
         let statement: SyntaxNode = body!.children.first!

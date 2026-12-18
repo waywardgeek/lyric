@@ -552,6 +552,17 @@ both how many arguments were expected and how many were supplied.
 Native C and headers matched. The O2 rebuild passed 82 semantic cases and
 the Chapter 17 CLI driver (nine checks, six emitted-C executions).
 
+In `src/semantics/expressions.ly`, `semantic_known_ok` can reject
+`Result<i32>.Err(Status.ok())` by inspecting the zero-argument factory.
+Require a body with a present first statement equal to its last. That
+rules out both empty and longer bodies without walking the statement list.
+The sole statement must still return a checked, explicitly null-backed
+`Status` record. Never follow a second call. Failure to prove OK leaves
+the dynamic check in place; it does not prove a non-OK status.
+
+Native C and headers matched. The O2 rebuild passed six Chapter 19 static
+checks and four status execution cases. No timing was measured.
+
 ## What stays fixed during a call check?
 
 In `src/ir/operations.ly`, `ir_valid_call` checks the target before walking
