@@ -2488,19 +2488,25 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 if node.kind is SyntaxKind.Block {
                     ir_protect(region, value, owners)?
                 }
-                // Drop the suffix except for the result, which remains live.
+                // Exclude the result from the suffix to release. If nothing
+                // else was added, the stack is already in its final state.
                 let owned = value!.is_owner()
+                var end = len(owners)
                 if owned {
-                    let depth = len(owners)
-                    if depth <= task.depth || owners[depth - 1u64] != value {
+                    if end <= task.depth || owners[end - 1u64] != value {
                         return Result<unit>.Err(Status.error(StatusCode.Internal, "Expected result atop owner stack"))
                     }
-                    owners.truncate(depth - 1u64)
+                    end -= 1u64
                 }
-                ir_cleanup(region, owners, task.depth, null)?
-                owners.truncate(task.depth)
-                if owned {
-                    owners.push(value!)
+                if end != task.depth {
+                    if owned {
+                        owners.truncate(end)
+                    }
+                    ir_cleanup(region, owners, task.depth, null)?
+                    owners.truncate(task.depth)
+                    if owned {
+                        owners.push(value!)
+                    }
                 }
             }
             ResultValue => {

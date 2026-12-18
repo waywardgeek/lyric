@@ -1341,6 +1341,14 @@ then subtract one and check the top entry against the result itself.
 Report an internal error on either mismatch, before changing the stack.
 This adds a constant-time check for owning results, not a stack search.
 
+Compute the end of the cleanup range before changing the stack. Start at
+`len(owners)` and subtract one only for a validated owning result. If that
+end equals `task.depth`, there are no temporaries to release. Leave
+`[outer, result]` alone: the result is already in the right slot for later
+cleanup. For a nonowning result, `[outer]` is already right too. Otherwise
+keep the reverse cleanup described above. This saves work in the compiler;
+it does not omit a release from the generated program.
+
 The revised native generations agreed on C and headers. The O2 rebuild
 passed 365 enum cases, 50 formatting checks and 11 Chapter 19 executions.
 These clients did not inject a misordered owner stack.
