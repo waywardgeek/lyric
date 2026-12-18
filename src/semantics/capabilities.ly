@@ -5,9 +5,9 @@ import "common"
 func semantic_constraints(analysis: SemanticAnalysis, source: SourceFile,
     inputs: SemanticScope, root: SyntaxNode) -> Result<unit> {
     preserve inputs
-    for group in syntax_children(root) {
+    for group in root.children() {
         if group.kind is SyntaxKind.TypeParameters || group.kind is SyntaxKind.Where {
-            for node in syntax_children(group) {
+            for node in group.children() {
                 if node.kind is SyntaxKind.Capability {
                     return Result<unit>.Err(semantic_error(analysis, source, node.span.start,
                         303u32, "Expected a constrained type parameter."))
@@ -189,15 +189,4 @@ func semantic_satisfies(analysis: SemanticAnalysis, access: SourceFile, source: 
         }
     }
     return Result<bool>.Ok(!unit_result || method.semantic_type!.kind is ScalarKind.Unit)
-}
-
-// Keep the current child alive across yield. Consumers must leave the
-// child list intact: the successor is read when the producer resumes.
-func syntax_children(parent: SyntaxNode) -> gen SyntaxNode {
-    var cursor = parent.children.first
-    while cursor != null {
-        let child: SyntaxNode = cursor!
-        yield child
-        cursor = child.parent.next
-    }
 }

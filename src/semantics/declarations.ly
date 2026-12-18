@@ -1788,13 +1788,10 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
         assert(added)
         // Collect contracts before any definitions, even in earlier files.
         // Shells can release syntax elsewhere, but never splice this child list.
-        var cursor = file.syntax_root.child!.children.first
-        while cursor != null {
-            let contract: SyntaxNode = cursor!
+        for contract in file.syntax_root.child!.children() {
             if semantic_contract(contract) {
                 semantic_declare_shell(analysis, file, semantic_package_scope(file), table, contract)?
             }
-            cursor = contract.parent.next
         }
         source = file.sources.next
     }
@@ -1802,9 +1799,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     source = compilation.source_files.first
     while source != null {
         let file = source!
-        var cursor = file.syntax_root.child!.children.first
-        while cursor != null {
-            let node: SyntaxNode = cursor!
+        for node in file.syntax_root.child!.children() {
             // Contracts were preclaimed before ordinary library exports existed.
             if semantic_contract(node) {
                 let claimed = node.declared_symbol.parent!
@@ -1817,16 +1812,13 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
             } else if !(node.kind is SyntaxKind.Package) && node.declared_symbol.parent == null {
                 semantic_declare_shell(analysis, file, semantic_package_scope(file), table, node)?
             }
-            cursor = node.parent.next
         }
         source = file.sources.next
     }
     source = compilation.source_files.first
     while source != null {
         let file = source!
-        var cursor = file.syntax_root.child!.children.first
-        while cursor != null {
-            let node: SyntaxNode = cursor!
+        for node in file.syntax_root.child!.children() {
             if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
                 let parameters = semantic_nominal_parameters(node)
                 let owner = node.declared_symbol.parent!
@@ -1851,7 +1843,6 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                         "Standard-library Status requires one nullable counted-class field."))
                 }
             }
-            cursor = node.parent.next
         }
         source = file.sources.next
     }
@@ -1859,9 +1850,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     source = compilation.source_files.first
     while source != null {
         let file = source!
-        var cursor = file.syntax_root.child!.children.first
-        while cursor != null {
-            let node: SyntaxNode = cursor!
+        for node in file.syntax_root.child!.children() {
             if node.kind is SyntaxKind.Impl {
                 semantic_relation(analysis, file, node)?
             } else if node.kind is SyntaxKind.Constant {
@@ -1879,7 +1868,6 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                 symbol.definitely_assigned = true
                 symbol.possibly_assigned = true
             }
-            cursor = node.parent.next
         }
         source = file.sources.next
     }
@@ -1889,9 +1877,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     source = compilation.source_files.first
     while source != null {
         let file = source!
-        var cursor = file.syntax_root.child!.children.first
-        while cursor != null {
-            let node: SyntaxNode = cursor!
+        for node in file.syntax_root.child!.children() {
             if node.kind is SyntaxKind.Constant {
                 let binding = node.declared_symbol.parent!
                 if semantic_contents(binding.semantic_type!, ContentQuery.NonStatic, null, []) {
@@ -1900,13 +1886,10 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                 }
             } else if ((node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct) &&
                 semantic_nominal_parameters(node) == null) {
-                var part_cursor = node.children.first
-                while part_cursor != null {
-                    let part: SyntaxNode = part_cursor!
+                for part in node.children() {
                     if part.kind is SyntaxKind.Function {
                         semantic_signature(analysis, file, part)?
                     }
-                    part_cursor = part.parent.next
                 }
             } else if node.kind is SyntaxKind.Function && node.declared_symbol.parent != null {
                 if node.declared_symbol.parent!.kind is SymbolKind.Template {
@@ -1915,7 +1898,6 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                     semantic_signature(analysis, file, node)?
                 }
             }
-            cursor = node.parent.next
         }
         source = file.sources.next
     }
@@ -1948,9 +1930,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     source = compilation.source_files.first
     while source != null {
         let file = source!
-        var cursor = file.syntax_root.child!.children.first
-        while cursor != null {
-            let node: SyntaxNode = cursor!
+        for node in file.syntax_root.child!.children() {
             if node.kind is SyntaxKind.Constant {
                 let symbol = node.declared_symbol.parent!
                 let expression = semantic_initializer(node)
@@ -1959,7 +1939,6 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                 semantic_require_type(analysis, file, expression, expected, fact.semantic_type)?
                 constants.push(node)
             }
-            cursor = node.parent.next
         }
         source = file.sources.next
     }
@@ -1972,9 +1951,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     source = compilation.source_files.first
     while source != null {
         let file = source!
-        var cursor = file.syntax_root.child!.children.first
-        while cursor != null {
-            let node: SyntaxNode = cursor!
+        for node in file.syntax_root.child!.children() {
             if (node.kind is SyntaxKind.Function && node.declared_symbol.parent == null &&
                 node.implemented_symbol.parent == null) {
                 let matched = semantic_implementation(analysis, file, node)?
@@ -2000,7 +1977,6 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                     }
                 }
             }
-            cursor = node.parent.next
         }
         source = file.sources.next
     }
