@@ -561,6 +561,28 @@ Native C and headers matched. The O2 rebuild passed the nested record and
 borrowed buffer runs in four configurations, five buffer rejections and
 65 generator cases. These checks did not measure speed.
 
+## Carry the component position through nested expressions
+
+Trace `(a, (b, c), d)`. The inner tuple starts at zero while the outer
+one waits at position one. At `85eb3c0`, the archived C# tuple loop in
+`FunctionLowering.cs` indexes an array of evaluated arguments. Lyric's
+`Input` step in `src/ir/lowering.ly` needs the component type as each value
+arrives. Counting the linked operands already attached visits zero slots,
+then one, then two: `n * (n - 1) / 2` visits for `n` inputs.
+
+Start `schedule_input` at zero. Save the position in `LowerTask.depth`:
+`Input` needs no cleanup depth. Each successful tuple or enum payload input
+adds one operand to its consumer. Widening can add a conversion, but that
+node has its own operands. Schedule the next sibling at position plus one.
+A nested construction gets separate tasks. For a named struct field, use
+its binding's declared index instead of its position in written order.
+
+The shared scheduler now passes a position even where it isn't needed.
+No task grew and no node needs a count field. Native C and headers matched
+across generations. The O2 rebuild passed 48 tuple, 76 struct-value and 365
+enum cases plus four union-default runs. Removing this quadratic walk does
+not establish the timing or complexity of the whole lowering pass.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

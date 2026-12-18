@@ -100,6 +100,7 @@ struct LowerTask {
     syntax: SyntaxNode,
     consumer: IrNode?,
     parameter: SemanticSymbol?,
+    // Input uses this slot for position, never for cleanup depth.
     depth: u64,
 }
 
@@ -194,9 +195,9 @@ func schedule_initialization(var work: [LowerTask], region: IrNode, symbol: Sema
 // The consumer decides whether to snapshot or forward an address. Keep the
 // original argument for sibling navigation even when acquisition is grouped.
 func schedule_input(var work: [LowerTask], region: IrNode, argument: SyntaxNode,
-    consumer: IrNode, formal: SemanticSymbol?) {
+    consumer: IrNode, formal: SemanticSymbol?, position: u64) {
     work.push(LowerTask { step: LowerStep.Input, region: region,
-        syntax: argument, consumer: consumer, parameter: formal, depth: 0u64 })
+        syntax: argument, consumer: consumer, parameter: formal, depth: position })
     if consumer.kind is NewStruct {
         schedule(work, LowerStep.Expression, region, argument.children.first!)
         return
@@ -978,7 +979,7 @@ func ir_lower_address(function: IrFunction, source: SourceFile, region: IrNode,
         let kind = if semantic_native_storage(place) { IrKind.SelectNative } else { IrKind.SelectIndex }
         let selection = IrNode(function, kind, IrRole.None,
             IrResult.Address, place.fact!.semantic_type, place)
-        schedule_input(work, region, place.children.first!, selection, null)
+        schedule_input(work, region, place.children.first!, selection, null, 0u64)
         return Result<unit>.Ok(())
     }
     if !(place.kind is SyntaxKind.Name) {
@@ -1672,7 +1673,7 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
         let test = IrNode(function, IrKind.EnumIs, IrRole.None,
             IrResult.Value, selected, expression)
         ir_select(test, variant)?
-        schedule_input(work, region, expression.children.first!, test, null)
+        schedule_input(work, region, expression.children.first!, test, null, 0u64)
         return
     }
     if expression.kind is SyntaxKind.Postfix {
@@ -1684,7 +1685,7 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
         }
         let unwrap = IrNode(function, IrKind.UnwrapNullable, IrRole.None,
             IrResult.Value, selected, expression)
-        schedule_input(work, region, expression.children.first!, unwrap, null)
+        schedule_input(work, region, expression.children.first!, unwrap, null, 0u64)
         return
     }
     if (selected.kind is Nullable || selected.kind is NativePointer) && expression.kind is SyntaxKind.Literal {
@@ -1758,7 +1759,7 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
             if first == null {
                 ir_finish_operation(region, constructed, owners, value)?
             } else {
-                schedule_input(work, region, first!, constructed, null)
+                schedule_input(work, region, first!, constructed, null, 0u64)
             }
             return
         }
@@ -1770,7 +1771,7 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
                 let destroy = IrNode(function, IrKind.DestroyObject, IrRole.None,
                     IrResult.Value, selected, expression)
                 ir_select(destroy, owner)?
-                schedule_input(work, region, receiver, destroy, null)
+                schedule_input(work, region, receiver, destroy, null, 0u64)
                 return
             }
             let method = callee.binding.child!.symbol.parent!
@@ -1826,7 +1827,7 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
     if argument == null {
         ir_finish_operation(region, operation, owners, value)?
     } else {
-        schedule_input(work, region, argument!, operation, formal)
+        schedule_input(work, region, argument!, operation, formal, 0u64)
     }
 }
 
@@ -2563,7 +2564,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 let method: IrNode = task.consumer!
                 let member: SyntaxNode = node.children.first!
                 ir_destination(region, method, value!, member.children.first!)?
-                schedule_input(work, region, node.children.last!, method, null)
+                schedule_input(work, region, node.children.last!, method, null, 0u64)
             }
             LoadSelection => {
                 ir_read(region, node, value!, owners)?
@@ -2665,7 +2666,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     formal = parameter.parameter_function.next
                 } else if consumer.kind is NewStruct || consumer.kind is NewTuple || consumer.kind is EnumValue {
                     let record = consumer.semantic_type.parent!
-                    var index: u64 = consumer.operands.get_count()
+                    var index: u64 = task.depth
                     if consumer.kind is NewStruct {
                         let field = node.binding.child!.symbol.parent!
                         index = field.field_scope.get_index()
@@ -2707,7 +2708,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 // Cast types and tag-test names are syntax, not runtime operands.
                 let next = node.parent.next
                 if next != null && !(consumer.kind is IrKind.Convert || consumer.kind is IrKind.EnumIs) {
-                    schedule_input(work, region, next!, consumer, formal)
+                    schedule_input(work, region, next!, consumer, formal, task.depth + 1u64)
                 } else {
                     // Until the last input completes, an early exit must still
                     // clean every evaluated holder in the caller.
