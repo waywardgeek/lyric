@@ -1806,6 +1806,26 @@ Once visible, even a symbol whose type is not yet known stops the search.
 Three native generations again agreed on C and headers and the O2 rebuild
 passed 21 drivers. The probe's dependency was checked by source inspection.
 
+## Did the pattern include parentheses?
+
+Compare `x` and `x()` when the subject is an enum with no variant named
+`x`. Only the first can bind a local. In `src/parser/patterns.ly`, the
+parser appends the name first and an argument list only for parentheses.
+Even an empty list has a node. In `semantic_match_pattern` in
+`src/semantics/bodies.ly`, read `name.parent.next` once. A simple name
+with no sibling is bare. A qualified name cannot bind a local either.
+
+For a known variant, count the children of the argument list, or use zero
+if the list is absent. Check arity before checking any payload patterns so
+a wrong count still wins over a bad nested pattern. The archived `Check.cs`
+at `08bfb1c` uses the outer child count to recognize explicit variants.
+Three extra lines replace a walk of at most two children on the selected
+path, not three walks per pattern.
+
+Three native generations agreed on C and headers. The O2 rebuild passed
+21 drivers, including 197 enum executions and 168 expected rejections.
+The `x()` comparison above is a walkthrough, not a separate test.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

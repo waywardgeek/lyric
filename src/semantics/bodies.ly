@@ -484,8 +484,11 @@ func semantic_match_pattern(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_unsupported(analysis, source, pattern))
     }
     let name: SyntaxNode = pattern.children.first!
+    // Even empty parentheses rule out a local binding.
+    let payload = name.parent.next
+    let bare = name.kind is SyntaxKind.Name && payload == null
     if !(subject.kind is ScalarKind.Enum) {
-        if name.kind is SyntaxKind.Name && pattern.children.get_count() == 1u32 {
+        if bare {
             return semantic_match_local(analysis, source, arm.block_scope.parent!, root, pattern, subject)
         }
         return Result<unit>.Err(semantic_unsupported(analysis, source, pattern))
@@ -494,7 +497,7 @@ func semantic_match_pattern(analysis: SemanticAnalysis, source: SourceFile,
     let owner = subject.class_symbol.child!
     let found = owner.member_scope.child!.symbols.get(semantic_name(source, name))
     if found == null || !(found!.kind is SymbolKind.Variant) {
-        if name.kind is SyntaxKind.Name && pattern.children.get_count() == 1u32 {
+        if bare {
             return semantic_match_local(analysis, source, arm.block_scope.parent!, root, pattern, subject)
         }
         return Result<unit>.Err(semantic_error(analysis, source, name.span.start,
@@ -504,15 +507,15 @@ func semantic_match_pattern(analysis: SemanticAnalysis, source: SourceFile,
     // Publish the same variant whose fields we check recursively.
     preserve variant
     var count = 0u32
-    if pattern.children.get_count() == 2u32 {
-        count = pattern.children.last!.children.get_count()
+    if payload != null {
+        count = payload!.children.get_count()
     }
     if count as u64 != variant.member_scope.child!.fields.get_length() {
         return Result<unit>.Err(semantic_error(analysis, source, name.span.start,
             304u32, "Variant pattern payload count does not match its declaration."))
     }
     if count != 0u32 {
-        let arguments: SyntaxNode = pattern.children.last!
+        let arguments: SyntaxNode = payload!
         var index = 0u64
         for part in arguments.children() {
             let field = variant.member_scope.child!.fields.get_at(index)
