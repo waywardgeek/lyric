@@ -10,6 +10,8 @@ class SemanticAnalysis {
     // First located failure of this run. The source link below supplies its path;
     // propagated Result statuses do not duplicate this message.
     diagnostic: ParseResult
+    // Render before temporary IR effects retire, only for the first failure.
+    lifetime_notes: [u8]
     // Checking-order sequence for deterministic loop-write diagnostics, not lookup.
     // Nested expression checks save and restore this query mode.
     unevaluated: bool
@@ -150,6 +152,8 @@ class SemanticSymbol {
     initializer_state: SignatureState
     counted_class: bool
     permanent_class: bool
+    // Safe runtime tracking is needed only for classes targeted by preserve.
+    needs_preservation: bool
     acquisition: Acquisition
     // Borrowed aggregate locals preserve access permission from their initializer.
     // A fresh copy owns writable storage even when its input is read-only.

@@ -6,11 +6,6 @@ pub interface OneToOne<parent P, child C> {
     class P {
         child: C?
 
-        // Deprecated: read .child directly.
-        pub func get_child(self) -> C? {
-            return self.child
-        }
-
         pub add func insert(self, child: C) {
             prepare {
                 assert(self.child == null)
@@ -46,11 +41,6 @@ pub interface OneToOne<parent P, child C> {
 
     class C {
         parent: P?
-
-        // Deprecated: read .parent directly.
-        pub func get_parent(self) -> P? {
-            return self.parent
-        }
 
         partial owns destroy(self) {
             if self.parent != null {

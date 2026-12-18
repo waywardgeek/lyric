@@ -6,7 +6,7 @@ enum IrKind {
     Region, If, While, Scope, Leave, Return, Yield,
     Constant, Local, Global, StaticConstant, Borrow, AddressOf, SelectIndex, SelectNative, SelectTuple, SelectStruct, SelectField, Load, Store, Call, CallInitializer, NewObject, DestroyObject, ReclaimObject,
     Unary, Binary, Convert, NullHandle, NullPointer, WrapNullable, UnwrapNullable,
-    Copy, Move, Ref, Unref, MembershipRetain, MembershipRelease, NewTuple, NewStruct, EnumValue, EnumIs, EnumPayload,
+    Copy, Move, Ref, Unref, Preserve, Restore, MembershipRetain, MembershipRelease, NewTuple, NewStruct, EnumValue, EnumIs, EnumPayload,
     UnionValue, UnionIs, UnionPayload, DropRecord, DropEnum, DropUnion, NewArray, BytesEqual, FreeArray,
     ArrayLength, ArrayCapacity, ArrayReserve, ArrayResize, ArrayTruncate, ArrayPush
 }
@@ -43,6 +43,7 @@ class IrFunction {
 // doubles as the growing loop header; joined collects arm or exit facts.
 struct IrStorageFrame {
     active: bool,
+    preservation_depth: u64,
     incoming: bool,
     joined: bool,
     backedge: bool,
@@ -80,9 +81,16 @@ class IrNode {
     // Temporary lifetime fact on a holder root: at least one counted
     // leaf may require release. A valid descriptor can still be empty.
     occupied: bool
+    // Recomputed after validation. This Unref leaves another live owner.
+    nonfinal_release: bool
+    // Recomputed by ir_check on both ends of a redundant count pair.
+    elide_count: bool
     // Temporary lifetime fact: an ordinary handle or saved field
     // receiver may have died, independently of address relocation.
     object_dead: bool
+    // Temporary local-check extension: active assertions for this exact binding
+    // or saved preservation capture, never ownership or class-wide permission.
+    preservation_depth: u64
     // Local lifetime walk: a holder may lack a readable value even
     // though its slot still exists and accepts cleanup or initialization.
     unavailable: bool

@@ -103,7 +103,8 @@ func semantic_reference_access(analysis: SemanticAnalysis, source: SourceFile,
     // Permission follows the selected storage, even for a field whose receiver
     // is a computed expression rather than a named local.
     if mode is Acquisition.Ref && fact.read_only_storage {
-        let root_binding = semantic_storage_root(source, plain).binding.child
+        let storage_root = semantic_storage_root(source, plain)
+        let root_binding = storage_root.binding.child
         if root_binding != null && root_binding!.symbol.parent!.kind is SymbolKind.Constant {
             return semantic_writable(analysis, source, plain, fact)
         }

@@ -109,7 +109,7 @@ func semantic_cast_fact(analysis: SemanticAnalysis, source: SourceFile,
                     semantic_position(source, node), 318u32, f"Integer conversion is outside {name} range."))
             }
         }
-        return Result<SemanticFact>.Ok(SemanticFact(target, ValueCategory.Value, operand.integer))
+        return Result<SemanticFact>.Ok(SemanticFact(target, ValueCategory.Value, copy operand.integer))
     }
     if semantic_integer_width(operand.semantic_type.kind) == 0u64 || semantic_integer_width(target.kind) == 0u64 {
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -203,7 +203,7 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
         (semantic_operator(source, node, "+") || semantic_operator(source, node, "-") ||
         semantic_operator(source, node, "*") || semantic_operator(source, node, "/"))) {
         let width = semantic_arithmetic_type(left_type, right_type)!
-        let result = SemanticFact(width, ValueCategory.Value, left.integer)
+        let result = SemanticFact(width, ValueCategory.Value, copy left.integer)
         if left.floating_known && right.floating_known {
             // The payload is wide, but each operation rounds at its own width.
             result.floating_known = true

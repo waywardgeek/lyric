@@ -218,3 +218,23 @@ empty is present: true
 ```
 
 The two mutations affect only independent arrays. Try replacing the program with a direct call to `Sym()` or a write to `literal.name`; both must be rejected for privacy rather than creating or changing a canonical symbol. Human use and acceptance of this walkthrough are still pending.
+
+### Crossover bootstrap: standalone blocks
+
+The preservation seed parsed braces but rejected a standalone block with
+LYC306. Checking the block in a child scope and cleaning only its own holders
+lets protection end before intentional destruction. The separate Release
+seed `bseed.WyVG56pN` ran the `AX` example without replacing the older pins.
+See [Chapter 35](chapter-35.md#standalone-blocks-end-protection-before-destruction)
+for construction and native verification.
+
+### Counted values inside relationships
+
+The separate Release seed `ownunwrap.BD8JFAHj` replaces the earlier
+participant-local borrowing rule. Use normal counted reads and local cleanup,
+including producer locals and consumer bindings. Keep structural destinations
+nonowning. The first build rejected `previous!.parent` in LinkedList preparation:
+the computed receiver cleanup could not finalize the immutable argument while
+its caller held it. Correct that effect without skipping the actual decrement.
+The counted visit emitted C; direct ordinary child destruction still failed
+with LYC330. See Chapter 35 for the last-membership experiment.

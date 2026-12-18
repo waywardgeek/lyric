@@ -46,9 +46,12 @@ def check_receivers(functions):
     nodes = main["nodes"]
     call, = (n for n in nodes if n["kind"] == "Call" and n["symbol"] == "show")
     box, = (n for n in nodes if n["kind"] == "Local" and n["symbol"] == "box")
-    snapshot, = (n for n in nodes if n["kind"] == "Ref" and n["operands"] == [box["id"]])
+    # The immutable local protects this receiver. No second owner or release.
+    snapshot, = (n for n in nodes if n["kind"] == "Load" and n["operands"] == [box["id"]])
+    assert not any(n["kind"] == "Ref" and n["operands"] == [box["id"]] for n in nodes)
+    assert not any(n["kind"] == "Unref" and n["operands"] == [snapshot["id"]] for n in nodes)
     assert call["operands"] == [snapshot["id"]]
-    release, = (n for n in nodes if n["kind"] == "Unref" and n["operands"] == call["operands"])
+    release, = (n for n in nodes if n["kind"] == "Unref" and n["operands"] == [box["id"]])
     order, = (n["children"] for n in nodes if n["kind"] == "Region" and call["id"] in n["children"])
     assert order.index(snapshot["id"]) < order.index(call["id"]) < order.index(release["id"])
 

@@ -34,7 +34,8 @@ class GeneratorExpansion {
 // declaration membership retains the cloned syntax, including its children.
 relation relations.LinkedList<SemanticAnalysis:expansions, GeneratorExpansion:analysis> owns
 relation relations.LinkedList<SemanticSymbol:expansions, GeneratorExpansion:producer> owns
-relation relations.OneToOne<SyntaxNode:expansion, GeneratorExpansion:site> owns
+// A site identifies an expansion; it does not own semantic scopes.
+relation relations.OneToOne<SyntaxNode:expansion, GeneratorExpansion:site> refs
 relation relations.OneToOne<GeneratorExpansion:declaration, SemanticSymbol:expansion> refs
 relation relations.DoublyLinkedList<GeneratorExpansion:owned_scopes, SemanticScope:expansion> owns
 

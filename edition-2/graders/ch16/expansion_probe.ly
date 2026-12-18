@@ -141,10 +141,22 @@ func probe_lifetime(compilation: Compilation, draft: bool) -> Result<unit> {
     let baseline = analysis.scopes.get_count()
     if draft {
         let clone = probe_detach_site(analysis, producer, body)
-        if (clone.declared_symbol.parent == null && analysis.expansions.get_count() == 0u64 &&
-            analysis.scopes.get_count() == baseline && scope_lookup(global, std.sym("producer"))!.expansions.first == null) {
-            println("site-retired")
+        // Only inspect the damaged draft to verify detach, then discard it.
+        let remaining = analysis.expansions.first
+        if remaining != null && analysis.expansions.get_count() == 1u64 {
+            let expansion: GeneratorExpansion = remaining!
+            if (expansion.site.parent == null && expansion.producer.parent == producer &&
+                producer.expansions.first == expansion && analysis.scopes.get_count() > baseline &&
+                clone.declared_symbol.parent != null &&
+                expansion.declaration.child == clone.declared_symbol.parent) {
+                println("site-detached")
+            }
         }
+        analysis.destroy()
+        if clone.declared_symbol.parent == null {
+            println("draft-retired")
+        }
+        return Result<unit>.Ok(())
     } else {
         let site: SyntaxNode = body.children.first!
         let program = analysis.ir.child!

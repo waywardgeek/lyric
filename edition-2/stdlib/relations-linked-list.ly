@@ -14,11 +14,6 @@ pub interface LinkedList<parent P, child C> {
             }
         }
 
-        // Deprecated: read .first directly.
-        pub func get_first(self) -> C? {
-            return self.first
-        }
-
         pub func get_count(self) -> u32 {
             var count = 0u32
             var current = self.first
@@ -103,16 +98,6 @@ pub interface LinkedList<parent P, child C> {
     class C {
         parent: P?
         next: C?
-
-        // Deprecated: read .parent directly.
-        pub func get_parent(self) -> P? {
-            return self.parent
-        }
-
-        // Deprecated: read .next directly.
-        pub func get_next(self) -> C? {
-            return self.next
-        }
 
         partial owns destroy(self) {
             if self.parent != null {

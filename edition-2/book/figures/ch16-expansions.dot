@@ -11,7 +11,7 @@ digraph Expansions {
   scopes [label="SemanticScope\nfresh checking scopes"];
   edge [penwidth=2, color="#164f86"];
   analysis -> expansion [id="analysis-expansions", label="owns many"];
-  site -> expansion [id="site-expansion", label="owns one"];
+  site -> expansion [id="site-expansion", label="identifies", style=dashed];
   producer -> expansion [id="producer-uses", label="owns many"];
   expansion -> scopes [id="expansion-scopes", label="owns many"];
   scopes -> declaration [id="scope-symbols", label="owns by name"];

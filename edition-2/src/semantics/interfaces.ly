@@ -377,7 +377,11 @@ func semantic_relation(analysis: SemanticAnalysis, source: SourceFile,
         return semantic_bind_interface(analysis, source, root, root, global)
     }
     let inputs = SemanticScope(analysis, global, null, null)
-    let checked = semantic_relation_patterns(analysis, source, inputs, variables)
+    let checked: Result<unit>
+    {
+        preserve inputs
+        checked = semantic_relation_patterns(analysis, source, inputs, variables)
+    }
     inputs.destroy()
     return checked
 }
@@ -387,6 +391,8 @@ func semantic_relation(analysis: SemanticAnalysis, source: SourceFile,
 func semantic_fixed_parts(analysis: SemanticAnalysis, source: SourceFile,
     inputs: SemanticScope, pattern: SyntaxNode) -> Result<unit> {
     let global = semantic_package_scope(source)
+    preserve global
+    preserve inputs
     var work = [pattern]
     while len(work) != 0u64 {
         let last = len(work) - 1u64
@@ -436,10 +442,12 @@ func semantic_relation_patterns(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_error(analysis, source, name.span.start,
             304u32, "A relationship policy requires parent and child roles and vice versa."))
     }
+    preserve global
+    preserve inputs
     var cursor = target!.parameters.first
     for argument in arguments.children() {
         let parameter = cursor!
-        cursor = parameter.parameter_function.next
+        preserve parameter
         if marked && semantic_participant_role(parameter) is ParticipantRole.Plain {
             if argument.kind is SyntaxKind.RoleBinding {
                 return Result<unit>.Err(semantic_error(analysis, source, argument.span.start,
@@ -470,9 +478,12 @@ func semantic_relation_patterns(analysis: SemanticAnalysis, source: SourceFile,
                 return Result<unit>.Err(semantic_error(analysis, source, pattern.span.start,
                     303u32, "Wrong number of endpoint arguments."))
             }
+            let template = owner!
+            preserve template
             semantic_fixed_parts(analysis, source, inputs, pattern)?
-            owner!.patterns.append(pattern)
+            template.patterns.append(pattern)
         }
+        cursor = parameter.parameter_function.next
     }
     return Result<unit>.Ok(())
 }
@@ -484,6 +495,7 @@ func semantic_match_relation(analysis: SemanticAnalysis, source: SourceFile, inp
         let binder = SemanticSymbol(inputs, null, name, SymbolKind.Type, null, false)
     }
     if semantic_match_shape(source, inputs, pattern, actual, true) {
+        preserve inputs
         semantic_constraints(analysis, source, inputs, root)?
         // Concrete type resolution records bindings on syntax. Never share
         // those bindings with another specialization of the same pattern.
@@ -499,6 +511,7 @@ func semantic_drain_relations(analysis: SemanticAnalysis, first: GenericSpeciali
     var pending = first
     while pending != null {
         let instance = pending!
+        preserve instance
         let template = instance.template.parent!
         for pattern in template.patterns() {
             var arguments = pattern.parent.parent!
@@ -511,7 +524,11 @@ func semantic_drain_relations(analysis: SemanticAnalysis, first: GenericSpeciali
             // The partner request inherits depth, not lexical names.
             instance.owned_scopes.append(inputs)
             let actual = instance.declaration.child!.semantic_type!
-            let result = semantic_match_relation(analysis, source, inputs, root, pattern, actual)
+            let result: Result<unit>
+            {
+                preserve inputs
+                result = semantic_match_relation(analysis, source, inputs, root, pattern, actual)
+            }
             inputs.destroy()
             result?
         }
@@ -578,6 +595,8 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_error(analysis, source, name.span.start,
             303u32, "Wrong number of interface arguments."))
     }
+    preserve inputs
+    preserve template
     var key = ApplicationKey { policy: policy, parts: [] }
     var parameter_cursor = template.parameters.first
     for argument in arguments.children() {
@@ -587,8 +606,9 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
             label = semantic_name(source, argument)
             annotation = argument.children.first!
         }
-        let concrete = semantic_read_type(analysis, source, inputs, annotation)?
         let parameter = parameter_cursor!
+        preserve parameter
+        let concrete = semantic_read_type(analysis, source, inputs, annotation)?
         parameter_cursor = parameter.parameter_function.next
         if marked && semantic_participant_role(parameter) is ParticipantRole.Plain {
             if label != null {
@@ -636,7 +656,11 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
         position += 1u64
     }
     let application = MultiClassInstantiation(analysis, template, key, origin)
-    let result = semantic_contribute(analysis, template.declaring_source.parent!, application)
+    let result: Result<unit>
+    {
+        preserve application
+        result = semantic_contribute(analysis, template.declaring_source.parent!, application)
+    }
     match result {
         Ok(_) => { return Result<unit>.Ok(()) }
         Err(status) => {
@@ -706,6 +730,8 @@ func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
     let root = semantic_copy_template(template.declaration.first!)
     application.syntax.insert(root)
     let table = analysis.compilation.parent!.types.parent!
+    preserve application
+    preserve aliases
     var cursor = root.children.first
     // Export visibility follows the participant blocks.
     while cursor != null && !(cursor!.kind is SyntaxKind.Visibility) {
@@ -713,10 +739,17 @@ func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
         let bound = aliases.symbols.get(semantic_name(source, block))!
         let endpoint = bound.bound_role.parent!
         let owner = endpoint.concrete.parent!
-        var members = owner.member_scope.child!
-        if endpoint.label != null {
-            members = members.symbols.get(endpoint.label!)!.member_scope.child!
+        let layout = owner.member_scope.child!
+        let members = if endpoint.label == null {
+            layout
+        } else {
+            layout.symbols.get(endpoint.label!)!.member_scope.child!
         }
+        let owner_name = owner.name
+        preserve bound
+        preserve endpoint
+        preserve layout
+        preserve members
         var item = block.children.first
         while item != null {
             let node: SyntaxNode = item!
@@ -734,7 +767,7 @@ func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
                     return Result<unit>.Err(semantic_unsupported(analysis, source, node))
                 }
                 semantic_declare_view(field, semantic_annotation_view(annotation))
-                owner.member_scope.child!.fields.append(field)
+                layout.fields.append(field)
             } else if node.kind is SyntaxKind.Function {
                 let identifier: SyntaxNode = node.children.first!
                 let name = semantic_name(source, identifier)
@@ -757,7 +790,7 @@ func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
                     application.contributions.append(method)
                     endpoint.contributed.prepend(method)
                     source.body_owners.prepend(method)
-                    if semantic_body(method) == null || name == owner.name {
+                    if semantic_body(method) == null || name == owner_name {
                         return Result<unit>.Err(semantic_unsupported(analysis, source, node))
                     }
                 }

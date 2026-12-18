@@ -84,7 +84,7 @@ child field is writable. It cannot assign `graph.nodes.first` or pass it as a
 `var` slot. The array buffer, bookkeeping and unrelated payloads do not gain
 public access. Saving a counted handle still requires ordinary ownership.
 
-The library's direct forwarding getters are deprecated, not removed. Prefer
+The library no longer supplies forwarding getters for stored links. Read
 `.child`, `.parent`, `.first`, `.last`, `.next` and `.previous` where present.
 Keep methods that compute a result: for example, HashIndex searches occupied
 slots in `get_first()` and `get_next()`; it has no such fields.
@@ -110,13 +110,11 @@ second attachment. Audit the earlier at-least-two-parameters rule in semantic an
 and release instructions must still name parameter one. Ordinary checking applies
 to trailing arguments.
 
-Preparation must finish before managed-link mutation. Nullable unwrap of a
-borrowed participant parameter does not create an owning receiver temporary in
-lowering. Lifetime analysis must use the same rule: peel grouping and postfix
-unwrap, recognize the existing borrowed-participant predicate, and avoid inventing
-a cleanup holder. Do not suppress actual release effects merely because some
-other reference might keep the object alive. Retain the existing rejection of
-real cleanup that could change links during preparation.
+Preparation must finish before managed-link mutation. Unwrapping an immutable
+counted value parameter does not change its identity. A temporary release
+cannot finalize it while the caller protects it. Do not extend that argument
+to a replaceable field of the parameter. Keep rejecting actual cleanup that
+could change links during preparation.
 
 ## Implement the linked structures
 
@@ -192,11 +190,11 @@ Allocation already installs empty backing values. Constructor analysis must also
 recognize the approved initialized relationship defaults; physical zeroing is not
 a general replacement for source initialized-field checking.
 
-An indexed managed slot is borrowed storage. Lowering must select the original
-buffer, not first copy an ordinary array value and retain all its elements. Reads
-of such slots use borrowed loads. Stores do not perform ordinary counted-element
-retain/release: designated add/remove already owns that accounting. Whole buffers
-still own and free their allocations after relationship teardown has emptied them.
+An indexed managed slot belongs to the original buffer. Select it without
+copying the array. A writable alias follows the slot's policy: stores do
+not adjust individual counts because add/remove accounts for membership.
+An independent counted value read from that slot needs its own protection.
+The buffer still owns its allocation and frees it after teardown.
 
 Follow each managed field's reverse uses after resolving bodies. Inspect the
 bound member expression's parent, not every expression in every body. In the IR,
@@ -222,7 +220,7 @@ The implementation must still clear occupied slots before shrinking and preserve
 reciprocal links. The compiler does not derive the correctness of a list algorithm
 from its `add` or `remove` annotation.
 
-## Borrow a child for one visit
+## Visit a child
 
 For the labeled binding above, write `for node in graph.nodes() { node.visited = true }`
 when `Node` has a writable `visited` field. Give each many-child parent a public
@@ -239,8 +237,8 @@ while current != null {
 Read the successor **after** the consumer finishes. For ArrayList yield the
 current dense slot unwrapped, then advance the index. The later HashIndex walks
 occupied slots in unspecified order, costing time proportional to capacity.
-No snapshot, saved successor or defensive retain is needed. Do not change the
-traversed membership. A destructive drain instead reacquires from the survivor.
+No snapshot or manual retain is needed. The compiler gives a counted cursor
+its ordinary ownership. Keep membership stable if traversal resumes. A destructive drain instead reacquires from the survivor.
 
 Resolve the actual member, not a list of library names. Only at the iterable
 root may a role namespace select its accessible `each` generator. Check the
@@ -265,18 +263,18 @@ walk use the callee as the position for `self`, evaluate its actual receiver,
 then advance to the callee's next sibling for the first written argument. Starting
 at that sibling for `each()` tried to unwrap a nonexistent argument.
 
-Keep the suspended visit active for destruction checks. At a possible class
-destruction, follow enclosing consumer bodies, crossing cloned producer roots
-back to their sites. Reject a match by **class** with LYC330, even for another
-parent's child or a helper followed by immediate return. Include cascades and
-counted releases. Receiver evaluation is not that loop's consumer. Indexed
-traversal shows why waiting for a stale read of `current.next` is insufficient.
+For ordinary children, check possible destruction throughout the suspended
+visit. Walk enclosing consumer bodies, crossing cloned producer roots back
+to their sites. Reject a matching class with LYC330, even for another
+parent's child or a helper followed by immediate return. Include cascades
+and counted releases that could destroy an ordinary child.
 
-The structural cursor and visit borrow. Keep storage observations but give
-neither an owning cleanup holder. Reading the managed buffer's length creates
-no owning array temporary either. In contrast, returning a counted child must
-secure a reference before cleanup. Try destroying the parent after the return:
-the returned child must remain usable and finalize once its last holder ends.
+For counted children, lower each saved cursor and yielded binding just as
+in handwritten code. Acquire the successor before releasing the old cursor.
+Keep producer locals alive through suspension and clean them on exit. A
+consumer returning a child must secure its own reference before cleanup.
+Do not infer these rules from the spelling of a particular generator.
+Retaining a node keeps it alive, not attached.
 
 ## Destroy while membership is visible
 
@@ -299,7 +297,7 @@ locals that accidentally keep every child alive.
 
 ## Exercises and checks
 
-Implement the five library interfaces, qualified binding admission, borrowed
+Implement the five library interfaces, qualified binding admission, caller-protected
 receiver scheduling, and the managed-buffer rules. Integrate the earlier signature
 contract, including trailing placement arguments.
 Preserve ordinary-array and existing relationship behavior. Public case sources

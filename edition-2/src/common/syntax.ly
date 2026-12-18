@@ -80,6 +80,7 @@ enum SyntaxKind {
     Patterns,
     Postfix,
     Prepare,
+    Preserve,
     Record,
     Relation,
     RelationBinding,

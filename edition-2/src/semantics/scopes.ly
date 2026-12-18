@@ -6,6 +6,7 @@ func SemanticAnalysis.SemanticAnalysis(self, compilation: Compilation) {
     self.expanding_nominals = false
     self.relation_discovery = RelationDiscovery.Collecting
     self.next_loop_write = 0u64
+    self.lifetime_notes = []
     self.diagnostic = ParseResult {
         code: 0u32,
         position: Position { offset: 0u64, line: 1u64, column: 1u64 },
@@ -106,6 +107,7 @@ func SemanticSymbol.SemanticSymbol(self, scope: SemanticScope, declaration: Synt
     self.initializer_state = SignatureState.Pending
     self.counted_class = false
     self.permanent_class = false
+    self.needs_preservation = false
     self.acquisition = Acquisition.Value
     self.read_only_storage = false
     self.owns_aggregate = false

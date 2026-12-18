@@ -36,6 +36,7 @@ func semantic_unique(analysis: SemanticAnalysis, source: SourceFile,
 // Check the real operand, but neither path contributes assignment state.
 func semantic_query(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, operand: SyntaxNode) -> Result<SemanticFact> {
+    preserve scope
     let previous = analysis.unevaluated
     analysis.unevaluated = true
     assignment_step(scope, AssignmentStep.Begin, true, true)
@@ -67,6 +68,9 @@ func semantic_read_pointee(analysis: SemanticAnalysis, source: SourceFile,
 
 func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<SemanticType> {
+    // Recursive type construction may destroy other temporary scopes. This
+    // particular lookup scope must survive; safe builds enforce that promise.
+    preserve scope
     if node.kind is SyntaxKind.OptionalType {
         let base = semantic_read_type(analysis, source, scope, node.children.first!)?
         if !(base.kind is ScalarKind.Class) {
@@ -86,7 +90,7 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
     // Parameter access is resolved before reading its value type. A reference
     // here would become part of the value, even inside an unused declaration.
     if node.kind is SyntaxKind.TypePrefix && !(semantic_acquisition(source, node) is Acquisition.Value) {
-        return Result<SemanticType>.Err(semantic_stored_reference(analysis, source, node))
+        return Result<SemanticType>.Err(semantic_stored_reference(analysis, source, semantic_position(source, node)))
     }
     if node.kind is SyntaxKind.TypeApplication {
         let base: SyntaxNode = node.children.first!
@@ -149,9 +153,12 @@ func semantic_read_type(analysis: SemanticAnalysis, source: SourceFile,
         }
         let union_type = node.kind is SyntaxKind.UnionType
         var key = semantic_type_key(if union_type { ScalarKind.Union } else { ScalarKind.Tuple })
-        for part in node.children() {
+        var component_cursor: SyntaxNode? = first
+        while component_cursor != null {
+            let part: SyntaxNode = component_cursor!
             let component = semantic_read_type(analysis, source, scope, part)?
             key.parts.push(component)
+            component_cursor = part.parent.next
         }
         let initial: SemanticType = key.parts[0]
         let table = initial.table.parent!
@@ -503,18 +510,22 @@ func semantic_bind_body(analysis: SemanticAnalysis, source: SourceFile,
         return Result<bool>.Ok(false)
     }
     let body_scope = SemanticScope(analysis, global, null, null)
-    var formal: SemanticSymbol? = function.parameters.first
+    preserve function
+    preserve body_scope
+    var parameters_match = false
     var unit_result = true
     var next: SyntaxNode? = name.parent.next
     while next != null {
         let part: SyntaxNode = next!
         next = part.parent.next
         if part.kind is SyntaxKind.Parameters {
+            var formal: SemanticSymbol? = function.parameters.first
             for node in part.children() {
                 if formal == null || formal!.name != semantic_name(source, node) {
                     return Result<bool>.Ok(false)
                 }
                 let parameter = formal!
+                preserve parameter
                 // Equal types do not make an implicit receiver an annotated one.
                 if parameter.name == `self` {
                     let contract: SyntaxNode = parameter.declaration.first!
@@ -530,7 +541,7 @@ func semantic_bind_body(analysis: SemanticAnalysis, source: SourceFile,
                 } else if node.children.get_count() == 1 {
                     let annotation: SyntaxNode = node.children.first!
                     let mode = semantic_acquisition(source, annotation)
-                    let actual = semantic_read_type(analysis, source, global,
+                    let actual = semantic_read_type(analysis, source, body_scope.lexical_parent.parent!,
                         semantic_parameter_type(source, annotation))?
                     let readonly = semantic_read_only_parameter(source, annotation, mode)
                     if (actual != parameter.semantic_type || readonly != parameter.read_only_storage ||
@@ -546,6 +557,7 @@ func semantic_bind_body(analysis: SemanticAnalysis, source: SourceFile,
                 local.read_only_storage = parameter.read_only_storage
                 formal = parameter.parameter_function.next
             }
+            parameters_match = formal == null
         } else if part.kind is SyntaxKind.ResultType {
             var annotation: SyntaxNode = part.children.first!
             if producer {
@@ -557,7 +569,7 @@ func semantic_bind_body(analysis: SemanticAnalysis, source: SourceFile,
             }
             unit_result = false
         } else if part.kind is SyntaxKind.Block {
-            if formal != null || (unit_result && !(function.semantic_type!.kind is ScalarKind.Unit)) {
+            if !parameters_match || (unit_result && !(function.semantic_type!.kind is ScalarKind.Unit)) {
                 return Result<bool>.Ok(false)
             }
             // Rotate exactly the declaration prefix, preserving parameter order.
@@ -589,10 +601,11 @@ func semantic_initializer(node: SyntaxNode) -> SyntaxNode {
     return annotation.parent.next!
 }
 
-func semantic_static_dependencies(analysis: SemanticAnalysis, constants: [SemanticSymbol]) -> Result<unit> {
-    for symbol in constants {
+func semantic_static_dependencies(analysis: SemanticAnalysis, constants: [SyntaxNode]) -> Result<unit> {
+    for declaration in constants {
+        let symbol = declaration.declared_symbol.parent!
         if symbol.initializer_state is Pending {
-            semantic_static_path(analysis, symbol)?
+            semantic_static_path(analysis, declaration)?
         }
     }
     return Result<unit>.Ok(())
@@ -616,8 +629,8 @@ func semantic_static_literal(node: SyntaxNode) -> bool {
 
 // A declaration below its expression on the stack marks the end of its
 // dependency path. A completed declaration may occur in many other values.
-func semantic_static_path(analysis: SemanticAnalysis, root: SemanticSymbol) -> Result<unit> {
-    var pending: [SyntaxNode] = [root.declaration.first!]
+func semantic_static_path(analysis: SemanticAnalysis, root: SyntaxNode) -> Result<unit> {
+    var pending: [SyntaxNode] = [root]
     while len(pending) != 0u64 {
         let node = pending[len(pending) - 1u64]
         pending.truncate(len(pending) - 1u64)
@@ -687,6 +700,7 @@ func semantic_global_type(analysis: SemanticAnalysis, symbol: SemanticSymbol) ->
         return Result<unit>.Err(semantic_error(analysis, file, storage.span.start,
             345u32, "Circular dependency in global type."))
     }
+    preserve symbol
     symbol.signature_state = SignatureState.Active
     let resolved = semantic_read_type(analysis, file, symbol.scope.parent!, storage)
     symbol.signature_state = SignatureState.Pending
@@ -705,6 +719,7 @@ func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_error(analysis, source, declaration.span.start,
             345u32, "Circular dependency in function signature."))
     }
+    preserve function
     function.signature_state = SignatureState.Active
     let checked = semantic_complete_signature(analysis, source, declaration, function)
     function.signature_state = SignatureState.Pending
@@ -781,7 +796,16 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
         concrete.owned_scopes.append(inputs)
         semantic_bind_arguments(concrete, source, inputs)
     }
+    // Annotations can recurse. Keep the canonical type, not a saved class symbol.
+    let member = class_owner != null
+    let is_constructor = instance_required && function.name == class_owner!.name
+    var receiver_type: SemanticType? = null
+    if member {
+        receiver_type = class_owner!.semantic_type
+    }
     let scope = SemanticScope(analysis, inputs, body_owner, null)
+    preserve function
+    preserve scope
     let name_node: SyntaxNode = declaration.children.first!
     var is_final = false
     var operation = false
@@ -798,7 +822,7 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                 let node: SyntaxNode = parameter_node!
                 let name = semantic_name(source, node)
                 semantic_unique(analysis, source, scope, node, name)?
-                let first_member_parameter = class_owner != null && parameter_node == part.children.first
+                let first_member_parameter = member && parameter_node == part.children.first
                 if (first_member_parameter && (instance_required ||
                     (name == `self` && node.children.get_count() == 0))) {
                     if name != `self` || node.children.get_count() != 0 {
@@ -806,8 +830,8 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                             node.span.start, 306u32, "Unsupported semantic construct: Parameter."))
                     }
                     let receiver = SemanticSymbol(scope, node, name, SymbolKind.Parameter,
-                        class_owner!.semantic_type, false)
-                    semantic_declare_view(receiver, contributor)
+                        receiver_type!, false)
+                    semantic_declare_view(receiver, function.contributor.parent)
                     function.parameters.append(receiver)
                 } else {
                     if node.children.get_count() != 1 {
@@ -816,11 +840,11 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                     }
                     let type_node: SyntaxNode = node.children.first!
                     let mode = semantic_acquisition(source, type_node)
-                    let outer = inputs
+                    let outer = scope.lexical_parent.parent!
                     let parameter_type = semantic_read_type(analysis, source, outer,
                         semantic_parameter_type(source, type_node))?
-                    if (class_owner != null && name == `self` &&
-                        (!first_member_parameter || parameter_type != class_owner!.semantic_type)) {
+                    if (member && name == `self` &&
+                        (!first_member_parameter || parameter_type != receiver_type!)) {
                         return Result<unit>.Err(semantic_error(analysis, source,
                             node.span.start, 304u32, "Receiver must be first and match the enclosing type."))
                     }
@@ -850,8 +874,8 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                     }
                     // An outside caller cannot supply a slot with structural assignment semantics.
                     if (mode is Acquisition.Ref && !parameter.read_only_storage &&
-                        parameter.participant_view.parent != null && contributor != null &&
-                        !(contributor!.application.parent!.policy is RelationshipPolicy.None) &&
+                        parameter.participant_view.parent != null && function.contributor.parent != null &&
+                        !(function.contributor.parent!.application.parent!.policy is RelationshipPolicy.None) &&
                         !semantic_private_method(source, declaration)) {
                         return Result<unit>.Err(semantic_error(analysis, source, node.span.start,
                             308u32, "A writable participant slot requires a private method."))
@@ -873,7 +897,7 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
                     306u32, "Expected a fixed-width integer or unit foreign result."))
             }
             let result_view = semantic_annotation_view(annotation)
-            if producer && class_owner != null {
+            if producer && member {
                 // Class identity alone loses the distinction between roles
                 // in a self-relationship. Require this binding's child view.
                 let parent = function.contributor.parent!
@@ -895,14 +919,14 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
             // Authority belongs to the body, not the parameter list.
         } else if (instance_required && part.kind is SyntaxKind.Modifier
             && semantic_text(source, part, "final")) {
-            if contributor != null {
+            if function.contributor.parent != null {
                 return Result<unit>.Err(semantic_unsupported(analysis, source, part))
             }
             is_final = true
-        } else if (contributor != null && part.kind is SyntaxKind.Modifier &&
+        } else if (function.contributor.parent != null && part.kind is SyntaxKind.Modifier &&
             (semantic_text(source, part, OP_ADD) || semantic_text(source, part, OP_REMOVE))) {
             operation = true
-        } else if instance != null && part.kind is SyntaxKind.Where {
+        } else if function.specialization.parent != null && part.kind is SyntaxKind.Where {
             // Check both constraint spellings on the original template below.
         } else if part.kind is SyntaxKind.RelationKind && semantic_fragment_owner(function) != null {
             // Policy selected this private body during contribution.
@@ -918,7 +942,7 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
             304u32, "Relationship operation requires parent self, a nonnullable child next, and unit result."))
     }
     if is_final {
-        let owner = class_owner!
+        let owner = function.scope.parent!.class_owner.parent!
         if function.name == owner.name {
             return Result<unit>.Err(semantic_error(analysis, source,
                 declaration.span.start, 333u32, "A constructor cannot be a final hook."))
@@ -938,7 +962,7 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
         }
         // Validate all refusals before attaching the role.
         owner.finalizer.insert(function)
-    } else if instance_required && function.name == class_owner!.name {
+    } else if is_constructor {
         // Construction produces the allocated handle, not a body result.
         if !(function.semantic_type!.kind is ScalarKind.Unit) {
             return Result<unit>.Err(semantic_error(analysis, source,
@@ -948,14 +972,15 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
     }
     // Check the separate result while this signature is still active. A caller
     // must not consume an unchecked result while the body waits in the queue.
-    if instance != null {
-        let template = instance!.template.parent!
-        semantic_constraints(analysis, source, inputs, template.declaration.first!)?
+    if function.specialization.parent != null {
+        let contract = function.specialization.parent!.template.parent!.declaration.first!
+        semantic_constraints(analysis, source, scope.lexical_parent.parent!, contract)?
+        let template = function.specialization.parent!.template.parent!
         let implementation = template.implementation.child
         if implementation != null {
             let file = semantic_body_source(template)
             let clone = semantic_copy_template(implementation!)
-            let matched = semantic_bind_body(analysis, file, inputs, function, clone)?
+            let matched = semantic_bind_body(analysis, file, scope.lexical_parent.parent!, function, clone)?
             if !matched {
                 return Result<unit>.Err(semantic_error(analysis, file, clone.span.start,
                     342u32, "Generic implementation does not match its contract."))
@@ -968,13 +993,13 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
 // Install members after every nominal identity exists. Fields resolve types in
 // globals, while their names belong only to the class's qualified namespace.
 func semantic_stored_reference(analysis: SemanticAnalysis, source: SourceFile,
-    node: SyntaxNode) -> Status {
-    return semantic_error(analysis, source, semantic_position(source, node), 343u32,
+    position: Position) -> Status {
+    return semantic_error(analysis, source, position, 343u32,
         "Cannot store a reference. Pass storage as a parameter or use a class for shared identity.")
 }
 
 func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
-    declaration: SyntaxNode, var borrowed_field: SemanticSymbol?) -> Result<unit> {
+    declaration: SyntaxNode, var borrowed_source: SourceFile?, var borrowed_position: Position) -> Result<unit> {
     let symbol = declaration.declared_symbol.parent!
     let members = symbol.member_scope.child!
     let global = if symbol.specialization.parent == null {
@@ -982,6 +1007,10 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
     } else {
         members
     }
+    let record = symbol.kind is SymbolKind.Struct
+    let allows_modifier = symbol.counted_class || symbol.permanent_class
+    preserve members
+    preserve global
     let table = analysis.compilation.parent!.types.parent!
     var current: SyntaxNode? = declaration.children.first
     while current != null {
@@ -996,7 +1025,6 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
         } else if node.kind is SyntaxKind.Field {
             let name = semantic_name(source, node)
             semantic_unique(analysis, source, members, node, name)?
-            let record = symbol.kind is SymbolKind.Struct
             // A forbidden reference is not an inline value: resolving its target
             // could invent a layout cycle. Use a non-ABI placeholder until the
             // signature pass or the saved storage diagnostic rejects the input.
@@ -1007,8 +1035,10 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
                 field_type = semantic_read_type(analysis, source, global, annotation)?
             }
             let field = SemanticSymbol(members, node, name, SymbolKind.Field, field_type, true)
-            if borrowed && borrowed_field == null {
-                borrowed_field = field
+            // Keep the first location, not a symbol across later declaration passes.
+            if borrowed && borrowed_source == null {
+                borrowed_position = semantic_position(source, annotation)
+                borrowed_source = source
             }
             // Physical order is independent of the scope used for lookup.
             members.fields.append(field)
@@ -1022,7 +1052,7 @@ func semantic_members(analysis: SemanticAnalysis, source: SourceFile,
                 let initializer = SemanticScope(analysis, global, field, null)
             }
         } else if (!(node.kind is SyntaxKind.DiscardResult || node.kind is SyntaxKind.Visibility) &&
-            !(node.kind is SyntaxKind.Modifier && (symbol.counted_class || symbol.permanent_class))) {
+            !(node.kind is SyntaxKind.Modifier && allows_modifier)) {
             return Result<unit>.Err(semantic_error(analysis, source,
                 node.span.start, 306u32, "Unsupported semantic construct: Class."))
         }
@@ -1086,11 +1116,14 @@ func semantic_declare_variant(analysis: SemanticAnalysis, source: SourceFile,
     if payload == null {
         return Result<unit>.Ok(())
     }
+    let concrete = owner.kind is SymbolKind.Enum
+    preserve fields
+    preserve inputs
     for field in payload!.children() {
         let field_name = semantic_name(source, field)
         semantic_unique(analysis, source, fields, field, field_name)?
         var field_type: SemanticType? = null
-        if owner.kind is SymbolKind.Enum {
+        if concrete {
             field_type = semantic_read_type(analysis, source, inputs, field.children.first!)?
         }
         let symbol = SemanticSymbol(fields, field, field_name, SymbolKind.Field,
@@ -1121,11 +1154,14 @@ func semantic_enum_members(analysis: SemanticAnalysis, source: SourceFile,
     declaration: SyntaxNode) -> Result<unit> {
     let owner = declaration.declared_symbol.parent!
     let members = owner.member_scope.child!
-    let global = semantic_package_scope(source)
-    var inputs: SemanticScope = global
-    if owner.specialization.parent != null {
-        inputs = members
+    let inputs = if owner.specialization.parent == null {
+        semantic_package_scope(source)
+    } else {
+        members
     }
+    preserve owner
+    preserve members
+    preserve inputs
     var has_variant = false
     for node in declaration.children() {
         // Validate even unused headers. Type names share the variant namespace,
@@ -1722,7 +1758,8 @@ func semantic_contract(node: SyntaxNode) -> bool {
 }
 
 func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
-    var borrowed_field: SemanticSymbol? = null
+    var borrowed_source: SourceFile? = null
+    var borrowed_position = Position { offset: 0u64, line: 1u64, column: 1u64 }
     semantic_builtins(analysis)
     let compilation = analysis.compilation.parent!
     let table = compilation.types.parent!
@@ -1750,10 +1787,14 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
         let added = group!.add_source(file)
         assert(added)
         // Collect contracts before any definitions, even in earlier files.
-        for contract in file.syntax_root.child!.children() {
+        // Shells can release syntax elsewhere, but never splice this child list.
+        var cursor = file.syntax_root.child!.children.first
+        while cursor != null {
+            let contract: SyntaxNode = cursor!
             if semantic_contract(contract) {
                 semantic_declare_shell(analysis, file, semantic_package_scope(file), table, contract)?
             }
+            cursor = contract.parent.next
         }
         source = file.sources.next
     }
@@ -1761,7 +1802,9 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     source = compilation.source_files.first
     while source != null {
         let file = source!
-        for node in file.syntax_root.child!.children() {
+        var cursor = file.syntax_root.child!.children.first
+        while cursor != null {
+            let node: SyntaxNode = cursor!
             // Contracts were preclaimed before ordinary library exports existed.
             if semantic_contract(node) {
                 let claimed = node.declared_symbol.parent!
@@ -1774,18 +1817,21 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
             } else if !(node.kind is SyntaxKind.Package) && node.declared_symbol.parent == null {
                 semantic_declare_shell(analysis, file, semantic_package_scope(file), table, node)?
             }
+            cursor = node.parent.next
         }
         source = file.sources.next
     }
     source = compilation.source_files.first
     while source != null {
         let file = source!
-        for node in file.syntax_root.child!.children() {
+        var cursor = file.syntax_root.child!.children.first
+        while cursor != null {
+            let node: SyntaxNode = cursor!
             if node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct {
                 let parameters = semantic_nominal_parameters(node)
                 let owner = node.declared_symbol.parent!
                 if parameters == null {
-                    semantic_members(analysis, file, node, borrowed_field)?
+                    semantic_members(analysis, file, node, borrowed_source, borrowed_position)?
                 } else if owner.declaration.first == node {
                     semantic_nominal_header(analysis, file, owner.member_scope.child!, parameters!)?
                 }
@@ -1805,6 +1851,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                         "Standard-library Status requires one nullable counted-class field."))
                 }
             }
+            cursor = node.parent.next
         }
         source = file.sources.next
     }
@@ -1812,14 +1859,16 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     source = compilation.source_files.first
     while source != null {
         let file = source!
-        for node in file.syntax_root.child!.children() {
+        var cursor = file.syntax_root.child!.children.first
+        while cursor != null {
+            let node: SyntaxNode = cursor!
             if node.kind is SyntaxKind.Impl {
                 semantic_relation(analysis, file, node)?
             } else if node.kind is SyntaxKind.Constant {
                 semantic_global_type(analysis, node.declared_symbol.parent!)?
             } else if node.kind is SyntaxKind.Global {
+                semantic_global_type(analysis, node.declared_symbol.parent!)?
                 let symbol: SemanticSymbol = node.declared_symbol.parent!
-                semantic_global_type(analysis, symbol)?
                 if !semantic_has_default(symbol.semantic_type!) {
                     let name: SyntaxNode = node.children.first!
                     let annotation: SyntaxNode = name.parent.next!
@@ -1830,6 +1879,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                 symbol.definitely_assigned = true
                 symbol.possibly_assigned = true
             }
+            cursor = node.parent.next
         }
         source = file.sources.next
     }
@@ -1839,7 +1889,9 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
     source = compilation.source_files.first
     while source != null {
         let file = source!
-        for node in file.syntax_root.child!.children() {
+        var cursor = file.syntax_root.child!.children.first
+        while cursor != null {
+            let node: SyntaxNode = cursor!
             if node.kind is SyntaxKind.Constant {
                 let binding = node.declared_symbol.parent!
                 if semantic_contents(binding.semantic_type!, ContentQuery.NonStatic, null, []) {
@@ -1848,10 +1900,13 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                 }
             } else if ((node.kind is SyntaxKind.Class || node.kind is SyntaxKind.Struct) &&
                 semantic_nominal_parameters(node) == null) {
-                for part in node.children() {
+                var part_cursor = node.children.first
+                while part_cursor != null {
+                    let part: SyntaxNode = part_cursor!
                     if part.kind is SyntaxKind.Function {
                         semantic_signature(analysis, file, part)?
                     }
+                    part_cursor = part.parent.next
                 }
             } else if node.kind is SyntaxKind.Function && node.declared_symbol.parent != null {
                 if node.declared_symbol.parent!.kind is SymbolKind.Template {
@@ -1860,56 +1915,66 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                     semantic_signature(analysis, file, node)?
                 }
             }
+            cursor = node.parent.next
         }
         source = file.sources.next
     }
     var active = analysis.applications.first
     while active != null {
-        let application = active!
+        var application = active!
         var entry = application.contributions.first
         while entry != null {
             let method = entry!
             if method.kind is SymbolKind.Function {
-                semantic_signature(analysis, method.declaring_source.parent!, method.declaration.first!)?
+                let declaration: SyntaxNode = method.declaration.first!
+                semantic_signature(analysis, method.declaring_source.parent!, declaration)?
+                // Resolution can add contributions. Read the successor afterwards.
+                let resolved: SemanticSymbol = declaration.declared_symbol.parent!
+                application = resolved.application.parent!
+                entry = resolved.application.next
+            } else {
+                entry = method.application.next
             }
-            entry = method.application.next
         }
         active = application.analysis.next
     }
     // No recovered record may reach body checking, even if never used.
-    if borrowed_field != null {
-        let field = borrowed_field!
-        let declaration: SyntaxNode = field.declaration.first!
-        return Result<unit>.Err(semantic_stored_reference(analysis,
-            field.declaring_source.parent!, declaration.children.first!))
+    if borrowed_source != null {
+        return Result<unit>.Err(semantic_stored_reference(analysis, borrowed_source!, borrowed_position))
     }
     // Resolve each initializer in its own file, never in an importing scope.
-    var constants: [SemanticSymbol] = []
+    // Later expressions may invalidate ordinary handles. Keep the declarations.
+    var constants: [SyntaxNode] = []
     source = compilation.source_files.first
     while source != null {
         let file = source!
-        for node in file.syntax_root.child!.children() {
+        var cursor = file.syntax_root.child!.children.first
+        while cursor != null {
+            let node: SyntaxNode = cursor!
             if node.kind is SyntaxKind.Constant {
                 let symbol = node.declared_symbol.parent!
                 let expression = semantic_initializer(node)
                 let expected = symbol.semantic_type!
                 let fact = semantic_expression(analysis, file, symbol.scope.parent!, expression, expected)?
                 semantic_require_type(analysis, file, expression, expected, fact.semantic_type)?
-                constants.push(symbol)
+                constants.push(node)
             }
+            cursor = node.parent.next
         }
         source = file.sources.next
     }
     let checked = semantic_static_dependencies(analysis, constants)
-    for symbol in constants {
-        symbol.initializer_state = SignatureState.Pending
+    for declaration in constants {
+        declaration.declared_symbol.parent!.initializer_state = SignatureState.Pending
     }
     checked?
     // A qualified definition can precede its declaration in source order.
     source = compilation.source_files.first
     while source != null {
         let file = source!
-        for node in file.syntax_root.child!.children() {
+        var cursor = file.syntax_root.child!.children.first
+        while cursor != null {
+            let node: SyntaxNode = cursor!
             if (node.kind is SyntaxKind.Function && node.declared_symbol.parent == null &&
                 node.implemented_symbol.parent == null) {
                 let matched = semantic_implementation(analysis, file, node)?
@@ -1935,6 +2000,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                     }
                 }
             }
+            cursor = node.parent.next
         }
         source = file.sources.next
     }

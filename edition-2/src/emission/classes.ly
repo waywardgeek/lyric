@@ -9,6 +9,7 @@ func emission_class_storage(var output: [u8], object_class: SemanticSymbol,
     let members = object_class.member_scope.child!
     let aos = compilation.class_layout is ClassLayout.Aos
     let debug = compilation.debug_mode
+    let preservation = object_class.needs_preservation && !compilation.unsafe_mode
     if aos && debug {
         append_text(output, f"typedef struct ly_c{id}_record *ly_c{id}_pointer;\n")
     }
@@ -17,6 +18,9 @@ func emission_class_storage(var output: [u8], object_class: SemanticSymbol,
         if object_class.counted_class {
             append_text(output, "    uint64_t refs;\n")
         }
+        if preservation {
+            append_text(output, "    unsigned char preservation;\n")
+        }
         append_text(output, f"    ly_c{id} next;\n")
         if debug {
             append_text(output, "    unsigned char state;\n")
@@ -24,6 +28,9 @@ func emission_class_storage(var output: [u8], object_class: SemanticSymbol,
     } else {
         // Free links identify physical slots, even when debug identities are wider.
         append_text(output, f"static ly_array ly_c{id}_next_free;\n")
+        if preservation {
+            append_text(output, f"static ly_array ly_c{id}_preservation;\n")
+        }
         if object_class.counted_class {
             append_text(output, f"static ly_array ly_c{id}_references;\n")
         }
@@ -84,9 +91,15 @@ func emission_class_storage(var output: [u8], object_class: SemanticSymbol,
         if debug {
             append_text(output, f"    ly_class_reserve(&ly_c{id}_states, index + 1, sizeof(unsigned char), site);\n")
         }
+        if preservation {
+            append_text(output, f"    ly_class_reserve(&ly_c{id}_preservation, index + 1, sizeof(unsigned char), site);\n")
+        }
         emission_columns(output, members, true)
         append_text(output, f"        value = (uint32_t)index;\n        ++ly_c{id}_used;\n    }}\n")
         emission_columns(output, members, false)
+        if preservation {
+            append_text(output, f"    ((unsigned char *)ly_c{id}_preservation.data)[value] = 0;\n")
+        }
         if object_class.counted_class {
             append_text(output, f"    ((uint64_t *)ly_c{id}_references.data)[value] = 1;\n")
         }
@@ -154,12 +167,30 @@ func emission_class_lifetime(var output: [u8], owner: SemanticSymbol, compilatio
     let id = owner.output_id
     let debug = compilation.debug_mode
     let aos = compilation.class_layout is Aos
+    let preservation = owner.needs_preservation && !compilation.unsafe_mode
     let physical = if debug { "position" } else { "value" }
     let record = if debug { f"ly_c{id}_at(position)" } else { "value" }
     // Emit lvalues, never addresses cached across a hook that may grow a column.
     let count_slot = if aos { f"{record}->refs" } else { f"((uint64_t *)ly_c{id}_references.data)[{physical}]" }
     let state = if aos { f"{record}->state" } else { f"((unsigned char *)ly_c{id}_states.data)[{physical}]" }
     let link = if aos { f"{record}->next" } else { f"((uint32_t *)ly_c{id}_next_free.data)[{physical}]" }
+    let protection = if aos { f"{record}->preservation" } else { f"((unsigned char *)ly_c{id}_preservation.data)[{physical}]" }
+    // Each invocation saves a byte, not a pointer into relocatable metadata.
+    // Re-resolve the captured identity on restoration after arbitrary calls.
+    if preservation {
+        append_text(output, f"static unsigned char ly_c{id}_preserve(ly_c{id} value, ly_site site) {{\n")
+        if debug {
+            append_text(output, f"    uint64_t position = ly_c{id}_resolve(value, site, \"invalid preservation\");\n")
+        }
+        append_text(output, f"    unsigned char saved = {protection};\n")
+        append_text(output, "    if (saved == 2) ly_fail(\"LYR016\", site, \"cannot preserve a destroying object\");\n")
+        append_text(output, f"    {protection} = 1;\n    return saved;\n}}\n")
+        append_text(output, f"static void ly_c{id}_restore(ly_c{id} value, unsigned char saved, ly_site site) {{\n")
+        if debug {
+            append_text(output, f"    uint64_t position = ly_c{id}_resolve(value, site, \"invalid preservation restore\");\n")
+        }
+        append_text(output, f"    {protection} = saved;\n}}\n")
+    }
     append_text(output, f"static ly_unit f{id}(ly_c{id}, ly_site);\n")
     if debug || !owner.counted_class {
         append_text(output, f"static ly_unit ly_c{id}_destroy(ly_c{id} value, ly_site site) {{\n")
@@ -167,6 +198,10 @@ func emission_class_lifetime(var output: [u8], owner: SemanticSymbol, compilatio
             append_text(output, f"    uint64_t position = ly_c{id}_resolve(value, site, \"invalid object destruction\");\n")
             append_text(output, f"    if ({state} != 1) ly_fail(\"LYR009\", site, \"invalid object destruction\");\n")
             append_text(output, f"    {state} = 2;\n")
+        }
+        if preservation {
+            append_text(output, f"    if ({protection} == 1) ly_fail(\"LYR016\", site, \"cannot destroy a preserved object\");\n")
+            append_text(output, f"    {protection} = 2;\n")
         }
         append_text(output, f"    return f{id}(value, site);\n}}\n")
     }
@@ -179,12 +214,22 @@ func emission_class_lifetime(var output: [u8], owner: SemanticSymbol, compilatio
         append_text(output, f"#if LY_SAFE\n    if ({count_slot} == UINT64_MAX) {{\n")
         append_text(output, "        ly_fail(\"LYR012\", site, \"object reference count overflow\");\n    }\n#endif\n")
         append_text(output, f"    ++{count_slot};\n    return value;\n}}\n")
-        append_text(output, f"static void ly_c{id}_release(ly_c{id} *holder, ly_site site) {{\n")
-        append_text(output, f"    ly_c{id} value = *holder;\n    *holder = 0;\n    if (!value) return;\n")
+        // Both paths empty the holder and tolerate null. Only a potentially
+        // final release dispatches destruction. Debug checks the static proof.
+        var prologue: [u8] = []
+        append_text(prologue, f"    ly_c{id} value = *holder;\n    *holder = 0;\n    if (!value) return;\n")
         if debug {
-            append_text(output, f"    uint64_t position = ly_c{id}_resolve(value, site, \"invalid object release\");\n")
-            append_text(output, f"    if (!{count_slot}) ly_fail(\"LYR009\", site, \"empty object reference count\");\n")
+            append_text(prologue, f"    uint64_t position = ly_c{id}_resolve(value, site, \"invalid object release\");\n")
+            append_text(prologue, f"    if (!{count_slot}) ly_fail(\"LYR009\", site, \"empty object reference count\");\n")
         }
+        append_text(output, f"static inline void ly_c{id}_decrement(ly_c{id} *holder, ly_site site) {{\n")
+        append_text(output, prologue)
+        if debug {
+            append_text(output, f"    if ({count_slot} == 1) ly_fail(\"LYR009\", site, \"missing surviving owner\");\n")
+        }
+        append_text(output, f"    --{count_slot};\n}}\n")
+        append_text(output, f"static void ly_c{id}_release(ly_c{id} *holder, ly_site site) {{\n")
+        append_text(output, prologue)
         append_text(output, f"    if (--{count_slot}) return;\n")
         // A temporary retain during teardown balances against the hold, not zero.
         append_text(output, f"    {count_slot} = 1;\n")
@@ -337,7 +382,21 @@ func emission_object(var output: [u8], source: SourceFile, node: IrNode) -> Resu
         let nominal = if t.kind is Nullable { t.element.parent! } else { t }
         let owner = nominal.class_symbol.child!.output_id
         let place = emission_place(source, input)
-        if kind is DestroyObject {
+        if kind is Preserve || kind is Restore {
+            if kind is Preserve {
+                append_text(output, f"t{id} = {place};\n")
+            }
+            if !source.sources.parent!.unsafe_mode {
+                if kind is Preserve {
+                    append_text(output, f"t{id}_saved = ly_c{owner}_preserve(t{id}, ")
+                } else {
+                    append_text(output, f"ly_c{owner}_restore({place}, t{input.output_id}_saved, ")
+                }
+                emission_site(output, source, node.origin!)
+                append_text(output, ");\n")
+            }
+            return Result<unit>.Ok(())
+        } else if kind is DestroyObject {
             append_text(output, f"t{id} = ly_c{owner}_destroy({place}, ")
         } else if kind is MembershipRetain {
             append_text(output, f"ly_c{owner}_retain({place}, ")
@@ -345,6 +404,13 @@ func emission_object(var output: [u8], source: SourceFile, node: IrNode) -> Resu
             // Release empties its argument. The parameter is only borrowed.
             append_text(output, f"ly_c{owner} membership{id} = {place};\n")
             append_text(output, f"ly_c{owner}_release(&membership{id}, ")
+        } else if node.elide_count {
+            if kind is Ref {
+                append_text(output, f"t{id} = {place};\n")
+            } else if !(input.kind is SelectField) {
+                append_text(output, f"{place} = 0;\n")
+            }
+            return Result<unit>.Ok(())
         } else if kind is Ref {
             if t.kind is Nullable {
                 append_text(output, f"t{id} = {place};\nif (t{id}) ly_c{owner}_retain(t{id}, ")
@@ -352,7 +418,11 @@ func emission_object(var output: [u8], source: SourceFile, node: IrNode) -> Resu
                 append_text(output, f"t{id} = ly_c{owner}_retain({place}, ")
             }
         } else {
-            append_text(output, f"ly_c{owner}_release(&{place}, ")
+            if node.nonfinal_release {
+                append_text(output, f"ly_c{owner}_decrement(&{place}, ")
+            } else {
+                append_text(output, f"ly_c{owner}_release(&{place}, ")
+            }
         }
     }
     emission_site(output, source, node.origin!)

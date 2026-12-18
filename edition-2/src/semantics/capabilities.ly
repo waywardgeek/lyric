@@ -4,9 +4,10 @@ import "common"
 // The clone omits binders. Both constraint spellings belong to the template.
 func semantic_constraints(analysis: SemanticAnalysis, source: SourceFile,
     inputs: SemanticScope, root: SyntaxNode) -> Result<unit> {
-    for group in root.children() {
+    preserve inputs
+    for group in syntax_children(root) {
         if group.kind is SyntaxKind.TypeParameters || group.kind is SyntaxKind.Where {
-            for node in group.children() {
+            for node in syntax_children(group) {
                 if node.kind is SyntaxKind.Capability {
                     return Result<unit>.Err(semantic_error(analysis, source, node.span.start,
                         303u32, "Expected a constrained type parameter."))
@@ -48,15 +49,21 @@ func semantic_capability(analysis: SemanticAnalysis, access: SourceFile, source:
     let role: SemanticSymbol = contract.parameters.first!
     let bindings = SemanticScope(analysis, contract.scope.parent!, null, null)
     let bound = SemanticSymbol(bindings, null, role.name, SymbolKind.Type, concrete, false)
-    contract.checking_bases = true
-    let checked = semantic_obligations(analysis, access, contract, bindings, role, concrete, supplied)
-    contract.checking_bases = false
+    let checked: Result<unit>
+    {
+        preserve bindings
+        preserve contract
+        contract.checking_bases = true
+        checked = semantic_obligations(analysis, access, contract, bindings, concrete, supplied)
+        contract.checking_bases = false
+    }
     bindings.destroy()
     return checked
 }
 
 func semantic_obligations(analysis: SemanticAnalysis, access: SourceFile, contract: SemanticSymbol,
-    bindings: SemanticScope, role: SemanticSymbol, concrete: SemanticType, supplied: SemanticType?) -> Result<unit> {
+    bindings: SemanticScope, concrete: SemanticType, supplied: SemanticType?) -> Result<unit> {
+    preserve bindings
     let source = contract.declaring_source.parent!
     let root: SyntaxNode = contract.declaration.first!
     for group in root.children() {
@@ -73,16 +80,26 @@ func semantic_obligations(analysis: SemanticAnalysis, access: SourceFile, contra
             }
         }
     }
-    let requirements = role.member_scope.child
-    if requirements != null {
-        let members = requirements!
-        for required in members.symbols() {
-            let declaration: SyntaxNode = required.declaration.first!
-            if !semantic_satisfies(analysis, access, source, bindings, required, concrete, supplied)? {
-                return Result<unit>.Err(semantic_error(analysis, source, declaration.span.start,
-                    303u32, "Concrete type lacks a matching accessible capability method."))
+    // Registration groups participant blocks before direct methods. Check
+    // them in written order instead, after all inherited requirements.
+    for part in root.children() {
+        if part.kind is SyntaxKind.Function {
+            semantic_requirement(analysis, access, source, bindings, part, concrete, supplied)?
+        } else if part.kind is SyntaxKind.Class {
+            for member in part.children() {
+                semantic_requirement(analysis, access, source, bindings, member, concrete, supplied)?
             }
         }
+    }
+    return Result<unit>.Ok(())
+}
+
+func semantic_requirement(analysis: SemanticAnalysis, access: SourceFile, source: SourceFile,
+    bindings: SemanticScope, declaration: SyntaxNode, concrete: SemanticType, supplied: SemanticType?) -> Result<unit> {
+    let required: SemanticSymbol = declaration.declared_symbol.parent!
+    if !semantic_satisfies(analysis, access, source, bindings, required, concrete, supplied)? {
+        return Result<unit>.Err(semantic_error(analysis, source, declaration.span.start,
+            303u32, "Concrete type lacks a matching accessible capability method."))
     }
     return Result<unit>.Ok(())
 }
@@ -106,7 +123,9 @@ func semantic_satisfies(analysis: SemanticAnalysis, access: SourceFile, source: 
     if candidate == null || !(candidate!.kind is SymbolKind.Function) {
         return Result<bool>.Ok(false)
     }
+    preserve bindings
     let method = candidate!
+    preserve method
     if method.builtin is BuiltinKind.None {
         let file = method.declaring_source.parent!
         let syntax: SyntaxNode = method.declaration.first!
@@ -126,6 +145,7 @@ func semantic_satisfies(analysis: SemanticAnalysis, access: SourceFile, source: 
                     return Result<bool>.Ok(false)
                 }
                 let parameter: SemanticSymbol = formal!
+                preserve parameter
                 let receiver = semantic_name(source, node) == `self`
                 let first = formal == method.parameters.first
                 if receiver != (first && semantic_has_receiver(method)) {
@@ -169,4 +189,15 @@ func semantic_satisfies(analysis: SemanticAnalysis, access: SourceFile, source: 
         }
     }
     return Result<bool>.Ok(!unit_result || method.semantic_type!.kind is ScalarKind.Unit)
+}
+
+// Keep the current child alive across yield. Consumers must leave the
+// child list intact: the successor is read when the producer resumes.
+func syntax_children(parent: SyntaxNode) -> gen SyntaxNode {
+    var cursor = parent.children.first
+    while cursor != null {
+        let child: SyntaxNode = cursor!
+        yield child
+        cursor = child.parent.next
+    }
 }

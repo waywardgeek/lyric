@@ -99,7 +99,7 @@ func main() {
     let table=Table()
     let name=Name(table,7)
     table.destroy()
-    assert(name.table.get_parent()==null)
+    assert(name.table.parent==null)
     assert(name.code==7)
     print("ok")
 }
@@ -116,7 +116,7 @@ func main() {
     let table=Table()
     let item=Item(table)
     item.destroy()
-    assert(table.item.get_child()==null)
+    assert(table.item.child==null)
     print("done")
 }
 """, b'dropdone'),

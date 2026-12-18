@@ -2,13 +2,13 @@
 
 ![Compiler-owned generator expansions](figures/ch16-expansions.svg)
 
-- **GeneratorExpansion** is one checked use of a producer at a `for` site. The analysis and site own its lifetime. The producer records dependent expansions so retiring the producer invalidates them, but destroying an expansion does not destroy its producer.
+- **GeneratorExpansion** is one checked use of a producer at a `for` site. The analysis and producer own it. The loop site identifies it through a reciprocal nonowning link. Destroying the expansion does not destroy its producer.
 - **SemanticSymbol** represents both the original producer and the expansion's fresh function declaration. These are different identities even when their source names agree. Each consumption gets fresh parameter and local symbols.
 - **SyntaxNode** represents the original `for` site and the expansion's cloned producer syntax. The clone preserves source anchors, not old checking facts. The consumer body remains caller syntax.
 - **SemanticScope** supplies lexical lookup and owns symbols. Expansion scopes belong to the expansion as well as the analysis. Their lexical parent is a lookup relationship, not permission to share another consumption's locals.
 - **SemanticAnalysis** owns the checked model. Retire published IR and checked identities together, not by editing individual declarations.
 
-The relationship inventory is in [the figure companion](figures/ch16-relationships.md). Follow the solid arrows to find the owners. The two dashed links illustrate why the child type matters: the fresh declaration is borrowed, but its counted syntax is retained. Built-in array iteration adds no persistent expansion object: it uses existing checked symbols, storage selections, and structured IR.
+The relationship inventory is in [the figure companion](figures/ch16-relationships.md). Follow the solid arrows to find the owners. The three dashed links are not all alike: the site borrows the expansion, the expansion borrows its fresh declaration, and the declaration retains its counted syntax. Built-in array iteration adds no persistent expansion object: it uses existing checked symbols, storage selections, and structured IR.
 
 ## Introduction
 
@@ -75,11 +75,11 @@ It is lowering that inserts the consumer at `yield`. This distinction matters wh
 
 ### Retire identities before their storage disappears
 
-Build and roll back while the analysis is private. The analysis, producer and `For` site each own the expansion. Losing any one of them retires the expansion; the reverse links let it detach from the other two. Rolling back one expansion leaves the producer and sibling uses alone.
+Build and roll back while the analysis is private. The analysis and producer each own the expansion. Losing either retires it. Rolling back one expansion detaches its site and leaves the producer and sibling uses alone. Keep checked syntax intact through checking and emission. On failure discard the analysis; retire it before editing the tree. Do not resume a partially dismantled analysis, including one whose nested sites were inside a discarded clone.
 
 Follow the ownership path before adding another field. The expansion owns its private scopes. The hidden declaration scope owns the fresh function symbol, and that symbol's declaration membership holds the counted syntax root. `expansion.declaration` gives direct access to the symbol but does not own it again. The root already keeps its descendants alive. Generated teardown does the detaching; there is no handwritten retirement flag or call back up to a dying parent.
 
-Try removing a draft `For` from its body's children while a helper still holds the site. The expansion is still there! Unlinking released one reference, not the last one. Return only the clone's syntax from the helper. Now the site's last holder is gone, the expansion disappears from the analysis and producer, and the surviving clone has no declared symbol. Check through those survivors, never through a saved handle to a destroyed expansion.
+Why not let the site own the expansion too? A counted syntax node would then have authority to destroy scopes and symbols whenever its last reference vanished. We need navigation, not that cascade. In the model probe only, detach a draft `For` while a helper holds the site. On losing its last holder the site clears the backlink but the expansion remains attached to the analysis and producer. Inspect the surviving links, then immediately retire the draft analysis. Check the retained clone's declaration backlink is clear. Never dereference a retired expansion or continue checking this damaged draft. [Chapter 35](chapter-35.md) traces the original cascade.
 
 Once IR exists, refuse new expansions. Treat published syntax and checked identities as fixed: retire the analysis as a unit and check the retained source tree afresh. This is a compiler phase rule, not a claim that every syntax list operation enforces immutability. Do not port the C# tests that destroy individual published objects and query their retired shells literally.
 

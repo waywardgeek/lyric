@@ -436,9 +436,19 @@ is needed.
 Start at a storage-backed `Ref` and walk forward through execution siblings.
 Count operand occurrences, not instructions: `x == x` uses `x` twice. Subtract
 observations in binary comparisons and require one remaining use at the matching
-`Unref`. Allow plain loads and constants (including null) in between. Stop at
-any possible effect, even after the last comparison. A call can remove the last
-other owner; the seemingly unused temporary then determines when `final` runs.
+`Unref`. Allow plain loads and constants (including null) in between. Normally
+stop at any possible effect, even after the last comparison. A call can remove
+the last other owner; the temporary then determines when `final` runs.
+
+There is a useful exception. `ir_stable_snapshot` recognizes a direct immutable
+value local, including a by-value parameter protected by its caller. Exclude
+participant borrows, slot aliases, fields and array elements. The binding itself
+keeps the handle alive across calls. Count each call operand that uses the holder;
+no call consumes it. Other temporary retains and releases may intervene, but not
+release of the source, a move, a store or a control-flow boundary. `ir_valid_call`
+checks the same source rule for the resulting load. In `box.show()` the call now
+observes `Load(box)` and the local's own release stays after the call. In contrast,
+a call result already carrying independent ownership has no such matching retain.
 
 With that proof, change the opcode in place to `Load` and destroy the cleanup.
 No operand needs redirecting. Its deletion cancels a pending visit if there is

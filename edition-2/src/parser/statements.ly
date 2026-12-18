@@ -15,6 +15,7 @@ const ST_FOR: [u8] = "for"
 const ST_IN: [u8] = "in"
 const ST_RETURN: [u8] = "return"
 const ST_YIELD: [u8] = "yield"
+const ST_PRESERVE: [u8] = "preserve"
 const ST_ASSIGNMENTS: [[u8]] = ["=", "+=", "-=", "*=", "/=", "!+=", "!-=", "!*="]
 const ST_DISCARD: [u8] = "_"
 
@@ -195,6 +196,21 @@ func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<S
         loop.children.append(iterable)
         loop.children.append(body)
         return Result<SyntaxNode>.Ok(loop)
+    }
+    // Contextual statement: a call named preserve remains an ordinary call.
+    // Looking at the next token also prevents crossing a newline boundary.
+    if parse_at(source, state, ST_PRESERVE) {
+        let saved = state.index
+        let keyword = parse_current(source, state)
+        state.index = saved + 1u64
+        if parse_identifier(source, state) {
+            let target = parse_current(source, state)
+            parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
+            let statement = parse_leaf(keyword, SyntaxKind.Preserve)
+            statement.children.append(parse_leaf(target, SyntaxKind.Name))
+            return Result<SyntaxNode>.Ok(statement)
+        }
+        state.index = saved
     }
     if (parse_at(source, state, ST_RETURN)
         || parse_at(source, state, ST_YIELD)) {

@@ -92,7 +92,7 @@ expansion, lifecycle, recursion rejection, combined borrow checking, or performa
 OPT=0 python3 graders/ch16/expansion_native.py "$PWD"
 ```
 
-Repeat with `OPT=2` in the same environment. The native judge checks 29 observations, including distinct checked identities, lexical isolation, atomic duplicate refusal, classification and teardown. Before publication, retire a draft through its owner and examine surviving memberships and retained syntax. After publication, refuse late expansion and retire the entire analysis. The 41 observations of the original C# `expansion_model.py` include queries on retired shells; native code must not dereference those handles. Neither model probe demonstrates executable consumption.
+Repeat with `OPT=2` in the same environment. The native judge checks 30 observations, including distinct checked identities, lexical isolation, atomic duplicate refusal, classification and teardown. Before publication, verify explicit rollback and producer retirement. Losing the last draft site holder now detaches only that link. Check the remaining owners, retire the analysis and check the retained clone. After publication, refuse late expansion and retire the entire analysis. The 41 observations of the original C# `expansion_model.py` include queries on retired shells; native code must not dereference those handles. Neither model probe demonstrates executable consumption.
 
 ## Ordinary-call rejection
 

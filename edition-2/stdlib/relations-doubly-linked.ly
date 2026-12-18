@@ -15,16 +15,6 @@ pub interface DoublyLinkedList<parent P, child C> {
             }
         }
 
-        // Deprecated: read .first directly.
-        pub func get_first(self) -> C? {
-            return self.first
-        }
-
-        // Deprecated: read .last directly.
-        pub func get_last(self) -> C? {
-            return self.last
-        }
-
         pub func get_count(self) -> u32 {
             var count = 0u32
             var current = self.first
@@ -161,21 +151,6 @@ pub interface DoublyLinkedList<parent P, child C> {
         parent: P?
         previous: C?
         next: C?
-
-        // Deprecated: read .parent directly.
-        pub func get_parent(self) -> P? {
-            return self.parent
-        }
-
-        // Deprecated: read .previous directly.
-        pub func get_previous(self) -> C? {
-            return self.previous
-        }
-
-        // Deprecated: read .next directly.
-        pub func get_next(self) -> C? {
-            return self.next
-        }
 
         partial owns destroy(self) {
             if self.parent != null {

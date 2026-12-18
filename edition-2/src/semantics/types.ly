@@ -654,7 +654,10 @@ func semantic_injection_variant(actual: SemanticType, expected: SemanticType) ->
     }
     let owner = expected.class_symbol.child!
     var selected: SemanticSymbol? = null
-    for syntax in owner.declaration.first!.children() {
+    let declaration: SyntaxNode = owner.declaration.first!
+    var cursor: SyntaxNode? = declaration.children.first
+    while cursor != null {
+        let syntax: SyntaxNode = cursor!
         if syntax.kind is SyntaxKind.Variant && semantic_variant_arity(syntax) == 1u64 {
             // During typeof even a later candidate may still be unresolved.
             // Until every eligible type is known we cannot establish uniqueness.
@@ -675,6 +678,7 @@ func semantic_injection_variant(actual: SemanticType, expected: SemanticType) ->
                 selected = variant
             }
         }
+        cursor = syntax.parent.next
     }
     return selected
 }

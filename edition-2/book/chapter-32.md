@@ -107,6 +107,14 @@ Mark the contract symbol `checking_bases` while checking obligations. Save the r
 
 This implementation diagnoses an inheritance cycle when the contract is used for satisfaction. It is not a whole-program audit of unused interface inheritance graphs. Malformed base applications and unsupported arities must still be rejected, not ignored.
 
+After the bases pass, check this contract's requirements in written order.
+Registration groups participant blocks before direct methods to catch duplicate
+contributions. That order does not decide which missing method to report. Walk
+the contract syntax again. Check a qualified function where it appears; at a
+participant class check its members in order before continuing. Include fields:
+they cannot satisfy a method requirement. Follow each declaration's symbol link
+and use the concrete type's index for lookup, never for diagnostic ordering.
+
 ## 5. Give canonical primitives ordinary member symbols
 
 Think of the scope on `i32` as the place to find `add`, not the place to find the components of a tuple. Each analysis declares its own name for `i32`. The type behind that name and its operations survive the analysis.

@@ -88,6 +88,7 @@ func semantic_kind_name(kind: SyntaxKind) -> [u8] {
         Patterns => { "Patterns" }
         Postfix => { "Postfix" }
         Prepare => { "Prepare" }
+        Preserve => { "Preserve" }
         Record => { "Record" }
         Relation => { "Relation" }
         RelationBinding => { "RelationBinding" }

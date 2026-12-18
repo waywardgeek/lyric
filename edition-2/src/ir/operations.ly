@@ -24,28 +24,6 @@ func ir_counted(t: SemanticType) -> bool {
     return t.kind is Class && t.class_symbol.child!.counted_class
 }
 
-func ir_borrowed_participant(symbol: SemanticSymbol, function: IrFunction) -> bool {
-    let syntax = symbol.declaration.first
-    if syntax != null {
-        let declaration: SyntaxNode = syntax!
-        let parent = declaration.parent.parent
-        // Only the visit itself borrows, never a saved copy inside the consumer.
-        if (parent != null && parent!.expansion.child != null &&
-            parent!.children.first == syntax) {
-            let producer = parent!.expansion.child!.producer.parent!
-            return producer.application.parent != null
-        }
-        if symbol.participant_view.parent == null {
-            return false
-        }
-        let lexical = semantic_statement_function(syntax!)
-        if lexical != null {
-            return semantic_participant_slot(symbol, lexical!)
-        }
-    }
-    return semantic_participant_slot(symbol, function.declaration.parent!)
-}
-
 // Only transparent aliases carry a slot policy through to a new address.
 // A direct participant buffer is the one exception for indexed slots.
 func ir_participant_slot(address: IrNode) -> bool {
@@ -61,7 +39,9 @@ func ir_participant_slot(address: IrNode) -> bool {
                 return false
             }
             if !(current.kind is SelectField) {
-                return !indexed && ir_borrowed_participant(symbol!, function)
+                // A writable formal aliases the structural slot, not a copy.
+                return (!indexed && current.kind is Borrow && symbol!.kind is Parameter &&
+                    semantic_participant_slot(symbol!, function.declaration.parent!))
             }
             if symbol!.application.parent == null {
                 return false
@@ -112,7 +92,7 @@ func ir_owning_binding(symbol: SemanticSymbol, function: IrFunction) -> bool {
     if !(symbol.acquisition is Value) || ir_external_parameter(symbol) {
         return false
     }
-    return !ir_borrowed_participant(symbol, function)
+    return true
 }
 
 func ir_owner(node: IrNode) -> bool {
@@ -697,6 +677,24 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     }
     // Resolve a deferred field slot at the operation, not across intervening calls.
     let slot = input.result is Address || (input.kind is SelectField && input.result is Place)
+    if kind is Preserve {
+        if !(input.kind is Load) || input.operands.first == null {
+            return false
+        }
+        let binding = input.operands.first!.definition.parent!
+        if !(binding.kind is Local) || binding.symbol.parent == null {
+            return false
+        }
+        let preserved_symbol = binding.symbol.parent!
+        return (source.kind is Class && semantic_ordinary_handle(source, null) &&
+            !preserved_symbol.mutable_binding && preserved_symbol.acquisition is Acquisition.Value &&
+            (preserved_symbol.kind is SymbolKind.Local || preserved_symbol.kind is SymbolKind.Parameter) &&
+            input.result is Value && node.result is Value && selected == source)
+    }
+    if kind is Restore {
+        return (input.kind is Preserve && source.kind is Class &&
+            node.result is None && selected == null)
+    }
     if kind is Ref {
         return (ir_counted(source) && (slot || ir_observation(input) || (input.result is Value && ir_owner(input))) &&
             node.result is Value && selected == source)
@@ -915,24 +913,6 @@ func ir_valid_storage(node: IrNode, symbol: SemanticSymbol, declaration: Semanti
     return false
 }
 
-func ir_participant_call(call: IrNode, formal: SemanticSymbol, argument: IrNode) -> bool {
-    // The visit already forbids destruction through later arguments and the
-    // call. Only the child itself has this protection, not a projected field.
-    if argument.kind is Load && argument.operands.get_count() == 1u64 {
-        let address = argument.operands.first!.definition.parent
-        if address != null && address!.kind is Local && address!.symbol.parent != null {
-            let binding = address!.symbol.parent!.declaration.first
-            if binding != null && ir_visiting(call, formal.semantic_type, binding) {
-                return true
-            }
-        }
-    }
-    let caller = call.function.parent!
-    let target = formal.parameter_function.parent!
-    return (caller.declaration.parent!.application.parent == target.application.parent &&
-        semantic_participant_slot(formal, target))
-}
-
 // A plain descriptor address would not protect backing across later inputs.
 func ir_buffer_lease(node: IrNode) -> bool {
     if (!(node.kind is Borrow) || node.symbol.parent != null ||
@@ -942,6 +922,16 @@ func ir_buffer_lease(node: IrNode) -> bool {
     let use: IrOperand = node.uses.first!
     let call: IrNode = use.consumer.parent!
     return call.kind is Call && semantic_foreign(call.symbol.parent!)
+}
+
+// A counted value local owns its handle, or borrows the caller's protected
+// snapshot for the whole invocation. Never follow aliases or projections.
+func ir_stable_snapshot(source: IrNode) -> bool {
+    if !(source.kind is Local) || source.symbol.parent == null {
+        return false
+    }
+    let symbol = source.symbol.parent!
+    return !symbol.mutable_binding && symbol.acquisition is Value
 }
 
 func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
@@ -968,7 +958,8 @@ func ir_valid_call(node: IrNode, target: SemanticSymbol) -> bool {
             return false
         }
         if (ir_counted(formal.semantic_type!) && !ir_borrowed_storage(formal) && !ir_owner(argument) &&
-            !(ir_observation(argument) && ir_participant_call(node, formal, argument))) {
+            !(argument.kind is Load && argument.operands.first != null &&
+                ir_stable_snapshot(argument.operands.first!.definition.parent!))) {
             // Generated teardown loads self under the runtime destruction hold.
             if (!(argument.kind is Load) || (target.finalizer_owner.parent == null &&
                 semantic_fragment_owner(target) == null)) {
@@ -1046,51 +1037,86 @@ func ir_valid_binary(tag: IrOperator, left: SemanticType, right: SemanticType, r
     return false
 }
 
-// Only storage can supply a Load. Count comparison operands, not consumers:
-// the same holder can occur twice. Stop at the first possible effect, even
-// after the last observation: the holder could delay a finalizer until cleanup.
-func ir_simplify_ref(holder: IrNode) {
+// Only storage can supply a Load. Count operands, not consumers: the same
+// holder can occur twice. Calls observe, never consume, their value inputs.
+// Only a stable binding survives arbitrary call effects and sibling releases.
+// Keep checking through cleanup: even an unused holder can delay a finalizer.
+func ir_simplify_ref(holder: IrNode) -> bool {
     let source = holder.operands.first!.definition.parent!
     if source.result is Value {
-        return
+        return false
     }
+    let stable = ir_stable_snapshot(source)
     var remaining = holder.uses.get_count()
     var cursor = holder.parent.next
     while cursor != null {
         let step: IrNode = cursor!
         if step.kind is Unref {
-            if remaining == 1u32 && step.operands.first!.definition.parent == holder {
-                // Preserve the definition and all observation links in place.
-                holder.kind = IrKind.Load
-                step.destroy()
+            let released = step.operands.first!.definition.parent!
+            if released == holder {
+                if remaining == 1u32 {
+                    // Preserve the definition and all observation links in place.
+                    holder.kind = IrKind.Load
+                    step.destroy()
+                    return true
+                }
+                return false
             }
-            return
-        }
-        if step.kind is Binary {
-            if step.operands.first!.definition.parent == holder {
-                remaining -= 1u32
+            if !stable || released == source {
+                return false
             }
-            if step.operands.last!.definition.parent == holder {
-                remaining -= 1u32
+        } else if step.kind is Binary || (stable && step.kind is Call) {
+            for slot in step.operands() {
+                if slot.definition.parent == holder {
+                    remaining -= 1u32
+                }
             }
-        } else if !(step.kind is Load || step.kind is Constant || step.kind is NullHandle) {
-            return
+        } else if step.kind is Call && remaining == 1u32 {
+            // The comparison already consumed the handle. The built-in
+            // assertion only checks its Boolean result or traps.
+            let target = step.symbol.parent
+            if target == null || !(target!.builtin is Assert) {
+                return false
+            }
+        } else if stable && (step.kind is NewArray || step.kind is AddressOf || step.kind is FreeArray) {
+            // A sibling byte literal owns bytes, never the protected handle.
+            // Keep its allocation, address and cleanup in execution order.
+            var literal = step
+            if !(step.kind is NewArray) {
+                literal = step.operands.first!.definition.parent!
+            }
+            if !(literal.kind is NewArray && literal.literal is Bytes) {
+                return false
+            }
+        } else if !(step.kind is Load || step.kind is Constant || step.kind is NullHandle ||
+            (stable && step.kind is Ref)) {
+            return false
         }
         cursor = step.parent.next
     }
+    return false
 }
 
 func ir_simplify(program: IrProgram) {
     for function in program.functions() {
-        for node in function.nodes() {
-            function.in_flight.append(node)
-        }
-        // Never carry a successor across a rewrite that may delete it.
-        while function.in_flight.first != null {
-            let pending = function.in_flight.first!
-            function.in_flight.remove(pending)
-            if pending.kind is Ref {
-                ir_simplify_ref(pending)
+        // Simplifying a later argument can expose an earlier pair. Each
+        // successful rewrite consumes a Ref and never introduces another.
+        var changed = true
+        while changed {
+            changed = false
+            for node in function.nodes() {
+                function.in_flight.append(node)
+            }
+            // Never carry a successor across a rewrite that may delete it.
+            while function.in_flight.first != null {
+                let pending = function.in_flight.first!
+                function.in_flight.remove(pending)
+                if pending.kind is Ref {
+                    // The rewrite may destroy a node. Use its result, not a saved handle.
+                    if ir_simplify_ref(pending) {
+                        changed = true
+                    }
+                }
             }
         }
     }

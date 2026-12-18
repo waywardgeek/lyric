@@ -7,6 +7,8 @@ import "common"
 // declarations or export block-local assignment facts into an outer join.
 func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<unit> {
+    // The annotation and initializer are checked in the same live scope.
+    preserve scope
     let pattern: SyntaxNode = node.children.first!
     if pattern.kind is SyntaxKind.Wildcard {
         // A visible discard still checks and evaluates its initializer.
@@ -31,7 +33,7 @@ func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
     var next: SyntaxNode? = pattern.parent.next
     var declared: SemanticType? = null
     var mode = Acquisition.Value
-    var view: ParticipantBinding? = null
+    var annotated: SyntaxNode? = null
     if next != null {
         let annotation: SyntaxNode = next!
         if annotation.kind is SyntaxKind.Annotation {
@@ -39,7 +41,7 @@ func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
             mode = semantic_acquisition(source, type_node)
             let annotation_type = semantic_acquired_node(source, type_node)
             declared = semantic_read_type(analysis, source, scope, annotation_type)?
-            view = semantic_annotation_view(annotation_type)
+            annotated = annotation_type
             next = annotation.parent.next
         }
     }
@@ -73,7 +75,6 @@ func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
             }
         } else {
             declared = fact.semantic_type
-            view = fact.participant_view.parent
         }
     }
     if next == null && !(mode is Acquisition.Value) {
@@ -91,7 +92,13 @@ func semantic_binding(analysis: SemanticAnalysis, source: SourceFile,
     // Preparation established identity; checking alone publishes its type/state.
     let symbol = node.declared_symbol.parent!
     symbol.semantic_type = declared!
-    semantic_declare_view(symbol, view)
+    // Resolve the live role after initializer checking. Only inferred types
+    // inherit the initializer's view, even when an annotation has no role.
+    if annotated != null {
+        semantic_declare_view(symbol, semantic_annotation_view(annotated!))
+    } else if next != null {
+        semantic_declare_view(symbol, next!.fact!.participant_view.parent)
+    }
     symbol.acquisition = mode
     symbol.read_only_storage = mode is Acquisition.ConstRef
     if next != null && semantic_aggregate(declared!.kind) {
@@ -122,10 +129,13 @@ func semantic_pattern(analysis: SemanticAnalysis, source: SourceFile, scope: Sem
                 304u32, "Tuple pattern must match the initializer shape."))
         }
         var index = 0u64
-        for part in pattern.children() {
+        var cursor: SyntaxNode? = pattern.children.first
+        while cursor != null {
+            let part: SyntaxNode = cursor!
             let position = component.components.get_at(index)
             semantic_pattern(analysis, source, scope, part, position.target.parent!, publish)?
             index += 1
+            cursor = part.parent.next
         }
     } else if publish {
         let symbol = pattern.declared_symbol.parent!
@@ -154,12 +164,13 @@ func semantic_pattern(analysis: SemanticAnalysis, source: SourceFile, scope: Sem
 
 func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode) -> Result<unit> {
+    preserve scope
     let target: SyntaxNode = node.children.first!
-    var found: SemanticSymbol? = null
+    var storage_node: SyntaxNode? = null
     if target.kind is SyntaxKind.Member {
-        semantic_global_member(analysis, source, scope, target, found)?
+        storage_node = semantic_global_member(analysis, source, scope, target)?
     }
-    if target.kind is SyntaxKind.Member && found == null {
+    if target.kind is SyntaxKind.Member && storage_node == null {
         if !semantic_text(source, node, "=") {
             return Result<unit>.Err(semantic_unsupported(analysis, source, node))
         }
@@ -167,9 +178,10 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
         let receiver_fact = semantic_expression(analysis, source, scope, receiver, null)?
         let selected = semantic_field(analysis, source, scope, target, false)?
         semantic_writable(analysis, source, target, selected)?
+        let destination_type = selected.semantic_type
         let expression: SyntaxNode = node.children.last!
-        let value = semantic_expression(analysis, source, scope, expression, selected.semantic_type)?
-        semantic_require_type(analysis, source, expression, selected.semantic_type, value.semantic_type)?
+        let value = semantic_expression(analysis, source, scope, expression, destination_type)?
+        semantic_require_type(analysis, source, expression, destination_type, value.semantic_type)?
         if semantic_self_constructor(receiver) != null {
             let field = target.binding.child!.symbol.parent!
             field.definitely_assigned = true
@@ -185,12 +197,13 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
         }
         let selected = semantic_expression(analysis, source, scope, target, null)?
         semantic_writable(analysis, source, target, selected)?
+        let destination_type = selected.semantic_type
         let operand: SyntaxNode = node.children.last!
-        let value = semantic_expression(analysis, source, scope, operand, selected.semantic_type)?
-        semantic_require_type(analysis, source, operand, selected.semantic_type, value.semantic_type)?
+        let value = semantic_expression(analysis, source, scope, operand, destination_type)?
+        semantic_require_type(analysis, source, operand, destination_type, value.semantic_type)?
         return Result<unit>.Ok(())
     }
-    if found == null && !(target.kind is SyntaxKind.Name) {
+    if storage_node == null && !(target.kind is SyntaxKind.Name) {
         return Result<unit>.Err(semantic_unsupported(analysis, source, node))
     }
     // Sharing numeric lowering must not enable later assignment operators.
@@ -205,7 +218,10 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_unsupported(analysis, source, node))
     }
     let name = semantic_name(source, target)
-    if found == null {
+    var found: SemanticSymbol? = null
+    if storage_node != null {
+        found = storage_node!.declared_symbol.parent!
+    } else {
         found = scope_lookup_at(source, scope, name, target.span.start.offset)
     }
     if found == null {
@@ -214,6 +230,8 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
             semantic_position(source, target), 301u32, f"Unknown name '{spelling}'."))
     }
     let symbol = found!
+    // The RHS can change this binding’s assignment state. Read it again after checking.
+    preserve symbol
     if symbol.kind is SymbolKind.Constant {
         return Result<unit>.Err(semantic_error(analysis, source,
             semantic_position(source, target), 308u32,
@@ -273,7 +291,7 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_error(analysis, source, semantic_position(source, target),
             308u32, f"Cannot assign immutable binding '{spelling}' again."))
     }
-    let binding = IdentifierBinding(analysis, target, symbol)
+    IdentifierBinding(analysis, target, symbol)
     target.fact = SemanticFact(symbol.semantic_type!, ValueCategory.Place,
         IntegerConstant { present: false, negative: false, magnitude: 0u64 })
     if single_assignment {
@@ -287,8 +305,10 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
 // An if statement and a value-if use the same effects, scopes, and joins.
 // Only value mode asks continuing arms to publish a block-tail fact.
 func semantic_if(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
-    function: SemanticSymbol?, node: SyntaxNode, expected: SemanticType?,
+    node: SyntaxNode, expected: SemanticType?,
     value_mode: bool) -> Result<bool> {
+    // Both arms must finish the assignment frame in the original scope.
+    preserve scope
     let condition: SyntaxNode = node.children.first!
     let then_block: SyntaxNode = condition.parent.next!
     let alternative: SyntaxNode? = then_block.parent.next
@@ -301,7 +321,7 @@ func semantic_if(analysis: SemanticAnalysis, source: SourceFile, scope: Semantic
     let condition_fact = semantic_expression(analysis, source, scope, condition, bool_type)?
     semantic_require_type(analysis, source, condition, bool_type, condition_fact.semantic_type)?
     assignment_step(scope, AssignmentStep.Begin, false, false)
-    let left_result = semantic_block(analysis, source, scope, function,
+    let left_result = semantic_block(analysis, source, scope, semantic_enclosing_function(scope),
         then_block, expected, value_mode)
     var left_continues = false
     match left_result {
@@ -317,9 +337,9 @@ func semantic_if(analysis: SemanticAnalysis, source: SourceFile, scope: Semantic
         let arm: SyntaxNode = alternative!
         var right_result = Result<bool>.Ok(true)
         if arm.kind is SyntaxKind.If {
-            right_result = semantic_if(analysis, source, scope, function, arm, expected, value_mode)
+            right_result = semantic_if(analysis, source, scope, arm, expected, value_mode)
         } else {
-            right_result = semantic_block(analysis, source, scope, function, arm, expected, value_mode)
+            right_result = semantic_block(analysis, source, scope, semantic_enclosing_function(scope), arm, expected, value_mode)
         }
         match right_result {
             Ok(continues) => { right_continues = continues }
@@ -403,17 +423,17 @@ func semantic_match_local(analysis: SemanticAnalysis, source: SourceFile,
 }
 
 func semantic_match_pattern(analysis: SemanticAnalysis, source: SourceFile,
-    scope: SemanticScope, bindings: SemanticScope, root: SyntaxNode,
+    arm: SyntaxNode, root: SyntaxNode,
     pattern: SyntaxNode, subject: SemanticType) -> Result<unit> {
     if pattern.kind is SyntaxKind.PatternTyped {
         let annotation: SyntaxNode = pattern.children.last!
-        let selected = semantic_read_type(analysis, source, scope, annotation)?
+        let selected = semantic_read_type(analysis, source, arm.block_scope.parent!.lexical_parent.parent!, annotation)?
         if (subject.kind is ScalarKind.Union &&
             semantic_union_index(subject, selected) < subject.components.get_length()) {
             // Coverage needs the whole domain; the local holds just the chosen payload.
             pattern.fact = SemanticFact(subject, ValueCategory.Value,
                 IntegerConstant { present: false, negative: false, magnitude: 0u64 })
-            return semantic_match_local(analysis, source, bindings, root, pattern, selected)
+            return semantic_match_local(analysis, source, arm.block_scope.parent!, root, pattern, selected)
         }
         return Result<unit>.Err(semantic_error(analysis, source, annotation.span.start,
             304u32, "Typed pattern requires an exact union alternative."))
@@ -427,10 +447,13 @@ func semantic_match_pattern(analysis: SemanticAnalysis, source: SourceFile,
                 304u32, "Tuple pattern does not match the subject shape."))
         }
         var position = 0u64
-        for component in pattern.children() {
+        var cursor: SyntaxNode? = pattern.children.first
+        while cursor != null {
+            let component: SyntaxNode = cursor!
             let target = subject.components.get_at(position).target.parent!
-            semantic_match_pattern(analysis, source, scope, bindings, root, component, target)?
+            semantic_match_pattern(analysis, source, arm, root, component, target)?
             position += 1
+            cursor = component.parent.next
         }
         return Result<unit>.Ok(())
     }
@@ -473,21 +496,23 @@ func semantic_match_pattern(analysis: SemanticAnalysis, source: SourceFile,
     let name: SyntaxNode = pattern.children.first!
     if !(subject.kind is ScalarKind.Enum) {
         if name.kind is SyntaxKind.Name && pattern.children.get_count() == 1u32 {
-            return semantic_match_local(analysis, source, bindings, root, pattern, subject)
+            return semantic_match_local(analysis, source, arm.block_scope.parent!, root, pattern, subject)
         }
         return Result<unit>.Err(semantic_unsupported(analysis, source, pattern))
     }
+    semantic_check_qualifier(analysis, source, arm.block_scope.parent!.lexical_parent.parent!, name, subject)?
     let owner = subject.class_symbol.child!
-    semantic_check_qualifier(analysis, source, scope, name, subject)?
     let found = owner.member_scope.child!.symbols.get(semantic_name(source, name))
     if found == null || !(found!.kind is SymbolKind.Variant) {
         if name.kind is SyntaxKind.Name && pattern.children.get_count() == 1u32 {
-            return semantic_match_local(analysis, source, bindings, root, pattern, subject)
+            return semantic_match_local(analysis, source, arm.block_scope.parent!, root, pattern, subject)
         }
         return Result<unit>.Err(semantic_error(analysis, source, name.span.start,
             301u32, "Unknown enum variant in pattern."))
     }
     let variant = found!
+    // Publish the same variant whose fields we check recursively.
+    preserve variant
     var count = 0u32
     if pattern.children.get_count() == 2u32 {
         count = pattern.children.last!.children.get_count()
@@ -499,10 +524,13 @@ func semantic_match_pattern(analysis: SemanticAnalysis, source: SourceFile,
     if count != 0u32 {
         let arguments: SyntaxNode = pattern.children.last!
         var index = 0u64
-        for part in arguments.children() {
+        var cursor: SyntaxNode? = arguments.children.first
+        while cursor != null {
+            let part: SyntaxNode = cursor!
             let field = variant.member_scope.child!.fields.get_at(index)
-            semantic_match_pattern(analysis, source, scope, bindings, root, part, field.semantic_type!)?
+            semantic_match_pattern(analysis, source, arm, root, part, field.semantic_type!)?
             index = index + 1u64
+            cursor = part.parent.next
         }
     }
     IdentifierBinding(analysis, pattern, variant)
@@ -743,8 +771,9 @@ func semantic_covered(rows: [SyntaxNode?], width: u64) -> bool {
 // Check a guard on the selected path, after bindings but before the body.
 // The caller balances the assignment frame on either kind of failure.
 func semantic_selected_arm(analysis: SemanticAnalysis, source: SourceFile,
-    scope: SemanticScope, function: SemanticSymbol?, arm: SyntaxNode,
+    scope: SemanticScope, arm: SyntaxNode,
     expected: SemanticType?, value_mode: bool) -> Result<bool> {
+    preserve scope
     let bindings = arm.block_scope.parent!
     let patterns: SyntaxNode = arm.children.first!
     let guard: SyntaxNode = patterns.parent.next!
@@ -757,16 +786,19 @@ func semantic_selected_arm(analysis: SemanticAnalysis, source: SourceFile,
         assignment_step(scope, AssignmentStep.Guard, false, false)
     }
     let block: SyntaxNode = arm.children.last!
-    return semantic_block(analysis, source, bindings, function, block, expected, value_mode)
+    return semantic_block(analysis, source, arm.block_scope.parent!,
+        semantic_enclosing_function(scope), block, expected, value_mode)
 }
 
 func semantic_match_arms(analysis: SemanticAnalysis, source: SourceFile,
-    scope: SemanticScope, function: SemanticSymbol?, arm: SyntaxNode,
+    scope: SemanticScope, arm: SyntaxNode,
     expected: SemanticType?, value_mode: bool) -> Result<bool> {
+    // The frame must close in this scope even when either arm fails.
+    preserve scope
     let block: SyntaxNode = arm.children.last!
     let next: SyntaxNode? = arm.parent.next
     assignment_step(scope, AssignmentStep.Begin, false, false)
-    let checked = semantic_selected_arm(analysis, source, scope, function, arm, expected, value_mode)
+    let checked = semantic_selected_arm(analysis, source, scope, arm, expected, value_mode)
     var left = false
     match checked {
         Ok(continues) => { left = continues }
@@ -778,7 +810,7 @@ func semantic_match_arms(analysis: SemanticAnalysis, source: SourceFile,
     assignment_step(scope, AssignmentStep.Else, false, false)
     var right = false
     if next != null {
-        let rest = semantic_match_arms(analysis, source, scope, function, next!, expected, value_mode)
+        let rest = semantic_match_arms(analysis, source, scope, next!, expected, value_mode)
         match rest {
             Ok(continues) => { right = continues }
             Err(status) => {
@@ -820,13 +852,15 @@ func semantic_byte_array_type(subject: SemanticType) -> bool {
 }
 
 func semantic_match(analysis: SemanticAnalysis, source: SourceFile,
-    scope: SemanticScope, function: SemanticSymbol?, node: SyntaxNode,
+    scope: SemanticScope, node: SyntaxNode,
     expected: SemanticType?, value_mode: bool) -> Result<bool> {
+    preserve scope
     let subject: SyntaxNode = node.children.first!
     let fact = semantic_expression(analysis, source, scope, subject, null)?
-    if !(fact.semantic_type.kind is ScalarKind.Enum || fact.semantic_type.kind is ScalarKind.Union || fact.semantic_type.kind is ScalarKind.Bool ||
-        fact.semantic_type.kind is ScalarKind.Nullable || fact.semantic_type.kind is ScalarKind.Tuple ||
-        semantic_byte_array_type(fact.semantic_type) || semantic_integer_width(fact.semantic_type.kind) != 0u64) {
+    let subject_type = fact.semantic_type
+    if !(subject_type.kind is ScalarKind.Enum || subject_type.kind is ScalarKind.Union || subject_type.kind is ScalarKind.Bool ||
+        subject_type.kind is ScalarKind.Nullable || subject_type.kind is ScalarKind.Tuple ||
+        semantic_byte_array_type(subject_type) || semantic_integer_width(subject_type.kind) != 0u64) {
         return Result<bool>.Err(semantic_unsupported(analysis, source, subject))
     }
     var rows: [SyntaxNode?] = []
@@ -839,13 +873,15 @@ func semantic_match(analysis: SemanticAnalysis, source: SourceFile,
         let bindings = SemanticScope(analysis, scope, null, null)
         bindings.block.insert(arm)
         let patterns: SyntaxNode = arm.children.first!
-        for pattern in patterns.children() {
-            semantic_match_pattern(analysis, source, scope, bindings, pattern, pattern, fact.semantic_type)?
+        var alternative: SyntaxNode? = patterns.children.first
+        while alternative != null {
+            let pattern: SyntaxNode = alternative!
+            semantic_match_pattern(analysis, source, arm, pattern, pattern, subject_type)?
             if arm.children.get_count() == 2u32 {
                 rows.push(semantic_constraint(pattern))
             }
             if pattern != patterns.children.first {
-                var local = bindings.symbols.get_first()
+                var local = arm.block_scope.parent!.symbols.get_first()
                 while local != null {
                     if !semantic_supplied(local!, pattern) {
                         return Result<bool>.Err(semantic_error(analysis, source, pattern.span.start,
@@ -854,6 +890,7 @@ func semantic_match(analysis: SemanticAnalysis, source: SourceFile,
                     local = local!.scope.get_next()
                 }
             }
+            alternative = pattern.parent.next
         }
         current = arm.parent.next
     }
@@ -862,7 +899,7 @@ func semantic_match(analysis: SemanticAnalysis, source: SourceFile,
             304u32, "Match must cover every possible value; guarded arms do not establish coverage."))
     }
     let first: SyntaxNode = subject.parent.next!
-    let continues = semantic_match_arms(analysis, source, scope, function, first, expected, value_mode)?
+    let continues = semantic_match_arms(analysis, source, scope, first, expected, value_mode)?
     node.fact = first.fact
     node.semantic_continues = continues
     return Result<bool>.Ok(continues)
@@ -890,16 +927,15 @@ func semantic_enclosing_function(scope: SemanticScope) -> SemanticSymbol? {
 
 func semantic_value_choice(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, node: SyntaxNode, expected: SemanticType?) -> Result<SemanticFact> {
-    let function = semantic_enclosing_function(scope)
     // Input annotations and field types can query a block outside a function.
     // They need normal lexical checking, not a fabricated return target.
     var continues = false
     if node.kind is SyntaxKind.Match {
-        continues = semantic_match(analysis, source, scope, function, node, expected, true)?
+        continues = semantic_match(analysis, source, scope, node, expected, true)?
     } else if node.kind is SyntaxKind.MatchType {
-        continues = semantic_match_type(analysis, source, scope, function, node, expected, true)?
+        continues = semantic_match_type(analysis, source, scope, node, expected, true)?
     } else {
-        continues = semantic_if(analysis, source, scope, function, node, expected, true)?
+        continues = semantic_if(analysis, source, scope, node, expected, true)?
     }
     if !continues {
         // Expression-wide never/transfer propagation is not part of this chapter.
@@ -912,6 +948,8 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
     function: SemanticSymbol?, block: SyntaxNode, expected: SemanticType?,
     value_mode: bool) -> Result<bool> {
     let scope = semantic_prepare_block(analysis, source, parent, block)
+    // Every statement is checked in the same pre-indexed block scope.
+    preserve scope
     let table = analysis.compilation.parent!.types.parent!
     var tail_type = canonical_type(table, ScalarKind.Unit)
     var current: SyntaxNode? = block.children.first
@@ -947,25 +985,54 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
         }
         let tail = value_mode && current == null
         match statement.kind {
+            Block => {
+                continues = semantic_block(analysis, source, scope,
+                    semantic_enclosing_function(scope), statement, null, false)?
+            }
             Binding => { semantic_binding(analysis, source, scope, statement)? }
             Assignment => { semantic_assignment(analysis, source, scope, statement)? }
+            Preserve => {
+                let operand: SyntaxNode = statement.children.first!
+                let fact = semantic_expression(analysis, source, scope, operand, null)?
+                let binding = operand.binding.child
+                if binding == null || !(fact.semantic_type.kind is ScalarKind.Class) {
+                    return Result<bool>.Err(semantic_error(analysis, source, operand.span.start,
+                        304u32, "Expected a stable ordinary object binding."))
+                }
+                let symbol = binding!.symbol.parent!
+                let owner = fact.semantic_type.class_symbol.child!
+                // The captured identity cannot follow a mutable slot or an alias.
+                // Preservation neither retains it nor protects its children.
+                if (!(symbol.kind is SymbolKind.Local || symbol.kind is SymbolKind.Parameter) ||
+                    symbol.mutable_binding || !(symbol.acquisition is Acquisition.Value) ||
+                    owner.counted_class || owner.permanent_class) {
+                    return Result<bool>.Err(semantic_error(analysis, source, operand.span.start,
+                        304u32, "Expected a stable ordinary object binding."))
+                }
+                owner.needs_preservation = true
+            }
             Yield => {
                 let value = statement.children.first
-                if function == null || function!.expansion.parent == null || value == null {
+                let producer = semantic_enclosing_function(scope)
+                if producer == null || producer!.expansion.parent == null || value == null {
                     return Result<bool>.Err(semantic_unsupported(analysis, source, statement))
                 }
-                let element = function!.semantic_type!
+                let element = producer!.semantic_type!
                 let fact = semantic_expression(analysis, source, scope, value!, element)?
                 semantic_require_type(analysis, source, value!, element, fact.semantic_type)?
             }
             Return => {
                 let value: SyntaxNode? = statement.children.first
-                if function == null {
+                let enclosing = semantic_enclosing_function(scope)
+                if enclosing == null {
                     return Result<bool>.Err(semantic_unsupported(analysis, source, statement))
                 }
-                let return_type = function!.semantic_type!
+                // Check completion on the same function after evaluating the result.
+                let return_owner: SemanticSymbol = enclosing!
+                preserve return_owner
+                let return_type = return_owner.semantic_type!
                 // A producer's result describes yield, not a return operand.
-                if function!.expansion.parent != null {
+                if return_owner.expansion.parent != null {
                     if value != null {
                         return Result<bool>.Err(semantic_error(analysis, source, statement.span.start,
                             304u32, "A generator return cannot supply a value."))
@@ -984,21 +1051,21 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
                 } else if !semantic_empty_return(return_type) {
                     let wanted = semantic_type_name(return_type)
                     return Result<bool>.Err(semantic_error(analysis, source,
-                        semantic_position(source, function!.declaration.first!),
+                        semantic_position(source, return_owner.declaration.first!),
                         304u32, f"Expected {wanted}, got unit."))
                 }
-                semantic_complete_constructor(analysis, source, function!, statement)?
+                semantic_complete_constructor(analysis, source, return_owner, statement)?
                 continues = false
             }
             For => {
-                semantic_for(analysis, source, scope, function, statement)?
+                semantic_for(analysis, source, scope, statement)?
             }
             While => {
-                semantic_while(analysis, source, scope, function, statement)?
+                semantic_while(analysis, source, scope, statement)?
                 continues = statement.semantic_continues
             }
             If => {
-                continues = semantic_if(analysis, source, scope, function, statement, expected, tail)?
+                continues = semantic_if(analysis, source, scope, statement, expected, tail)?
                 if tail && continues {
                     tail_type = statement.fact!.semantic_type
                 }
@@ -1007,11 +1074,11 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
                 let expression: SyntaxNode = statement.children.first!
                 let plain = semantic_unwrap(expression)
                 if !tail && plain.kind is SyntaxKind.Match {
-                    continues = semantic_match(analysis, source, scope, function, plain, null, false)?
+                    continues = semantic_match(analysis, source, scope, plain, null, false)?
                 } else if !tail && plain.kind is SyntaxKind.MatchType {
-                    continues = semantic_match_type(analysis, source, scope, function, plain, null, false)?
+                    continues = semantic_match_type(analysis, source, scope, plain, null, false)?
                 } else if !tail && plain.kind is SyntaxKind.If {
-                    continues = semantic_if(analysis, source, scope, function, plain, null, false)?
+                    continues = semantic_if(analysis, source, scope, plain, null, false)?
                 } else {
                     let context: SemanticType? = if tail { expected } else { null }
                     let fact = semantic_expression(analysis, source, scope, expression, context)?
@@ -1073,7 +1140,8 @@ func semantic_check_producer(analysis: SemanticAnalysis, source: SourceFile,
 }
 
 func semantic_for(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
-    function: SemanticSymbol?, node: SyntaxNode) -> Result<unit> {
+    node: SyntaxNode) -> Result<unit> {
+    preserve scope
     let pattern: SyntaxNode = node.children.first!
     let iterable: SyntaxNode = pattern.parent.next!
     if (!(pattern.kind is SyntaxKind.PatternName) ||
@@ -1091,7 +1159,8 @@ func semantic_for(analysis: SemanticAnalysis, source: SourceFile, scope: Semanti
             let origin = selected.declaring_source.parent
             let syntax = selected.declaration.first
             if origin != null && syntax != null && semantic_generator(origin!, syntax!) {
-                semantic_check_producer(analysis, source, function, node, input, selected)?
+                semantic_check_producer(analysis, source, semantic_enclosing_function(scope),
+                    node, input, callee.binding.child!.symbol.parent!)?
             }
         }
     }
@@ -1128,7 +1197,7 @@ func semantic_for(analysis: SemanticAnalysis, source: SourceFile, scope: Semanti
     loop_step(scope, source, LoopStep.Condition)?
     let body: SyntaxNode = node.children.last!
     var checked = Result<unit>.Ok(())
-    match semantic_block(analysis, source, bindings, function, body, null, false) {
+    match semantic_block(analysis, source, bindings, semantic_enclosing_function(scope), body, null, false) {
         Err(error) => { checked = Result<unit>.Err(error) }
         Ok(repeats) => {
             if repeats {
@@ -1145,10 +1214,11 @@ func semantic_for(analysis: SemanticAnalysis, source: SourceFile, scope: Semanti
 }
 
 func semantic_while(analysis: SemanticAnalysis, source: SourceFile,
-    scope: SemanticScope, function: SemanticSymbol?, node: SyntaxNode) -> Result<unit> {
+    scope: SemanticScope, node: SyntaxNode) -> Result<unit> {
+    preserve scope
     loop_step(scope, source, LoopStep.Begin)?
     // Capture before propagating: every error restores entry flags and pops frames.
-    let checked = semantic_while_body(analysis, source, scope, function, node)
+    let checked = semantic_while_body(analysis, source, scope, node)
     match checked {
         Err(error) => {
             loop_step(scope, source, LoopStep.Abort)?
@@ -1160,14 +1230,15 @@ func semantic_while(analysis: SemanticAnalysis, source: SourceFile,
 }
 
 func semantic_while_body(analysis: SemanticAnalysis, source: SourceFile,
-    scope: SemanticScope, function: SemanticSymbol?, node: SyntaxNode) -> Result<unit> {
+    scope: SemanticScope, node: SyntaxNode) -> Result<unit> {
+    preserve scope
     // Only enclosing bindings have loop frames. A prefix introduces fresh
     // locals each time, visible through both the test and the successful body.
     let first: SyntaxNode = node.children.first!
     var condition: SyntaxNode = first
     var iteration = scope
     if first.kind is SyntaxKind.Block {
-        let reaches_test = semantic_block(analysis, source, scope, function, first, null, false)?
+        let reaches_test = semantic_block(analysis, source, scope, semantic_enclosing_function(scope), first, null, false)?
         iteration = first.block_scope.parent!
         condition = first.parent.next!
         node.semantic_continues = reaches_test
@@ -1182,7 +1253,10 @@ func semantic_while_body(analysis: SemanticAnalysis, source: SourceFile,
     let body = condition.parent.next
     var continues = true
     if body != null {
-        continues = semantic_block(analysis, source, iteration, function, body!, null, false)?
+        // The prefix locals are visible in the body as well as the test.
+        let body_parent = if first.kind is SyntaxKind.Block { first.block_scope.parent! } else { scope }
+        continues = semantic_block(analysis, source, body_parent,
+            semantic_enclosing_function(scope), body!, null, false)?
     }
     if node.semantic_continues && continues {
         return loop_step(scope, source, LoopStep.Repeat)
@@ -1213,29 +1287,31 @@ func semantic_function_body(analysis: SemanticAnalysis, source: SourceFile,
     }
     let checked = semantic_block(analysis, semantic_body_source(function),
         function.function_scope.child!, function, body!, null, false)
+    let resolved = declaration.declared_symbol.parent!
     // Capture every error before resetting constructor-only field flow state.
     var completion = Result<unit>.Ok(())
     match checked {
         Ok(continues) => {
             if continues {
-                completion = semantic_complete_constructor(analysis, source, function, declaration)
+                completion = semantic_complete_constructor(analysis, source, resolved, declaration)
             }
         }
         Err(error) => {}
     }
-    if constructor != null {
-        semantic_reset_fields(constructor!, false)
+    let owner = semantic_constructor(resolved)
+    if owner != null {
+        semantic_reset_fields(owner!, false)
     }
     let continues = checked?
     completion?
-    if continues && !semantic_empty_return(function.semantic_type!) {
-        let name = function.name.get_name()
-        let result_name = semantic_type_name(function.semantic_type!)
+    if continues && !semantic_empty_return(resolved.semantic_type!) {
+        let name = resolved.name.get_name()
+        let result_name = semantic_type_name(resolved.semantic_type!)
         return Result<unit>.Err(semantic_error(analysis, source,
             semantic_position(source, declaration), 309u32,
             f"Function '{name}' may finish without returning {result_name}."))
     }
-    return semantic_check_reads(analysis, semantic_body_source(function), body!)
+    return semantic_check_reads(analysis, semantic_body_source(resolved), body!)
 }
 
 // Early refusal can leave incomplete declarations. Clear marks in that case
@@ -1288,7 +1364,9 @@ func semantic_finish_types(analysis: SemanticAnalysis, completed: bool) -> Resul
 
 // Late methods may not yet have been called. Complete their signatures too.
 func semantic_member_bodies(analysis: SemanticAnalysis, declaration: SyntaxNode) -> Result<unit> {
-    for member in declaration.children() {
+    var cursor: SyntaxNode? = declaration.children.first
+    while cursor != null {
+        let member: SyntaxNode = cursor!
         if member.kind is SyntaxKind.Function {
             let method = member.declared_symbol.parent!
             let source = method.declaring_source.parent!
@@ -1300,10 +1378,12 @@ func semantic_member_bodies(analysis: SemanticAnalysis, declaration: SyntaxNode)
             let scope = field.function_scope.child
             if scope != null {
                 let expression: SyntaxNode = semantic_body(field)!
-                let value = semantic_expression(analysis, source, scope!, expression, field.semantic_type)?
-                semantic_require_type(analysis, source, expression, field.semantic_type!, value.semantic_type)?
+                let field_type = field.semantic_type!
+                let value = semantic_expression(analysis, source, scope!, expression, field_type)?
+                semantic_require_type(analysis, source, expression, field_type, value.semantic_type)?
             }
         }
+        cursor = member.parent.next
     }
     return Result<unit>.Ok(())
 }
@@ -1365,7 +1445,11 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
     var current_source: SourceFile? = compilation.source_files.first
     while current_source != null {
         let source = current_source!
-        for declaration in source.syntax_root.child!.children() {
+        // Checking bodies can add specializations, not reorder source declarations.
+        let file_root: SyntaxNode = source.syntax_root.child!
+        var cursor: SyntaxNode? = file_root.children.first
+        while cursor != null {
+            let declaration: SyntaxNode = cursor!
             if ((declaration.kind is SyntaxKind.Class || declaration.kind is SyntaxKind.Struct) &&
                 semantic_nominal_parameters(declaration) == null) {
                 semantic_member_bodies(analysis, declaration)?
@@ -1373,67 +1457,100 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
                 declaration.declared_symbol.parent!.kind is SymbolKind.Function) {
                 semantic_function_body(analysis, source, declaration)?
             }
+            cursor = declaration.parent.next
         }
         current_source = source.sources.next
     }
     // Either kind of body can discover more of the other kind. Recheck
     // the last processed links, not the entire lists, after each drain.
-    var last_application: MultiClassInstantiation? = null
-    var last_instance: GenericSpecialization? = null
+    // Bookmark concrete syntax, never the shared template. Follow its live
+    // owner link only when resuming after the other list has grown.
+    var last_application: SyntaxNode? = null
+    var last_instance: SyntaxNode? = null
     do {
         var active = analysis.applications.first
         if last_application != null {
-            active = last_application!.analysis.next
+            active = last_application!.application.parent!.analysis.next
         }
         while active != null {
-            let application = active!
-            for method in application.contributions() {
+            var application = active!
+            var entry = application.contributions.first
+            while entry != null {
+                let method = entry!
                 if method.kind is SymbolKind.Function {
                     let file = method.declaring_source.parent!
-                    let declaration = method.declaration.first!
+                    let declaration: SyntaxNode = method.declaration.first!
                     semantic_signature(analysis, file, declaration)?
                     semantic_function_body(analysis, file, declaration)?
+                    // Body checking can append work. Follow the live links afterwards.
+                    let resolved: SemanticSymbol = declaration.declared_symbol.parent!
+                    application = resolved.application.parent!
+                    entry = resolved.application.next
+                } else {
+                    entry = method.application.next
                 }
             }
-            last_application = application
+            last_application = application.syntax.child!
             active = application.analysis.next
         }
         var pending = analysis.instances.first
         if last_instance != null {
-            pending = last_instance!.discovery.next
+            let previous = last_instance!.declared_symbol.parent!.specialization.parent!
+            pending = previous.discovery.next
         }
         while pending != null {
-            let instance = pending!
-            let concrete = instance.declaration.child!
+            let concrete = pending!.declaration.child!
+            let primary: SyntaxNode = concrete.declaration.first!
             if concrete.kind is SymbolKind.Function {
-                semantic_function_body(analysis, concrete.declaring_source.parent!, concrete.declaration.first!)?
+                semantic_function_body(analysis, concrete.declaring_source.parent!, primary)?
             } else if concrete.kind is SymbolKind.Class || concrete.kind is SymbolKind.Struct {
-                for root in concrete.declaration() {
+                var contribution: SyntaxNode? = primary
+                while contribution != null {
+                    let root: SyntaxNode = contribution!
                     semantic_member_bodies(analysis, root)?
+                    contribution = root.declared_symbol.next
                 }
             }
-            last_instance = instance
-            pending = instance.discovery.next
+            last_instance = primary
+            let resolved_instance = primary.declared_symbol.parent!.specialization.parent!
+            pending = resolved_instance.discovery.next
         }
-    } while analysis.applications.last != last_application
+        var more = analysis.applications.first != null
+        if last_application != null {
+            more = last_application!.application.parent!.analysis.next != null
+        }
+    } while more
     semantic_instance_layouts(analysis)?
     // Only now do we have every use and its resolved callee. Follow the
     // field's reverse links instead of revisiting every expression.
     for application in analysis.applications() {
         for field in application.contributions() {
             if semantic_managed_buffer(field) {
-                for use in field.uses() {
-                    let node = use.identifier.parent!
+                // Inspection leaves bindings attached. Hold the syntax, then
+                // follow its live binding to the next use of this field.
+                var identifier = semantic_use_node(field.uses.first)
+                while identifier != null {
+                    let node: SyntaxNode = identifier!
                     if !semantic_buffer_use(node) {
                         let source = semantic_site_source(field.declaring_source.parent!, node)
                         return Result<unit>.Err(semantic_error(analysis, source,
                             semantic_position(source, node), 308u32, "Managed buffer cannot escape its relationship."))
                     }
+                    identifier = semantic_use_node(node.binding.child!.symbol.next)
                 }
             }
         }
     }
     return Result<unit>.Ok(())
+}
+
+// Carry counted syntax across loop cleanup, not the ordinary binding.
+// Both use-list inspections leave the bindings attached.
+func semantic_use_node(use: IdentifierBinding?) -> SyntaxNode? {
+    if use == null {
+        return null
+    }
+    return use!.identifier.parent!
 }
 
 // Even a grouped borrow would lose the field's special element policy.
@@ -1489,13 +1606,15 @@ func semantic_discard_error(analysis: SemanticAnalysis, source: SourceFile, node
 
 // Binding the left side of '=' identifies a slot, not a read of its contents.
 func semantic_has_read(source: SourceFile, symbol: SemanticSymbol) -> bool {
-    for use in symbol.uses() {
-        let name = use.identifier.parent!
+    var identifier = semantic_use_node(symbol.uses.first)
+    while identifier != null {
+        let name: SyntaxNode = identifier!
         let parent = name.parent.parent!
         if (!(parent.kind is SyntaxKind.Assignment) || parent.children.first != name ||
                 !semantic_text(source, parent, "=")) {
             return true
         }
+        identifier = semantic_use_node(name.binding.child!.symbol.next)
     }
     return false
 }

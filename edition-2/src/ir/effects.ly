@@ -102,6 +102,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
         match step {
             Enter => {
                 node.storage_frames.push(IrStorageFrame {
+                    preservation_depth: node.preservation_depth,
                     active: node.storage_active, incoming: node.storage_invalid, joined: false, backedge: false,
                     occupied: node.occupied, joined_occupied: false, back_occupied: false,
                     dead: node.object_dead, joined_dead: false, back_dead: false,
@@ -116,6 +117,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                 let frame_slot = node.storage_frames[index]
                 let hit = copy frame_slot
                 node.storage_frames[index] = IrStorageFrame {
+                    preservation_depth: hit.preservation_depth,
                     active: hit.active, incoming: node.storage_invalid || hit.joined, joined: false, backedge: false,
                     occupied: node.occupied || hit.joined_occupied, joined_occupied: false, back_occupied: false,
                     dead: node.object_dead || hit.joined_dead, joined_dead: false, back_dead: false,
@@ -123,6 +125,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                     global_backing: node.global_backing || hit.joined_global_backing, joined_global_backing: false, back_global_backing: false,
                     unavailable: node.unavailable || hit.joined_unavailable, joined_unavailable: false, back_unavailable: false
                 }
+                node.preservation_depth = hit.preservation_depth
                 node.object_dead = hit.joined_dead
                 node.local_backing = hit.joined_local_backing
                 node.global_backing = hit.joined_global_backing
@@ -132,6 +135,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                 ir_restore_selection(node, hit.joined)
             }
             ElseArm => {
+                node.preservation_depth = node.storage_frames[index].preservation_depth
                 node.object_dead = node.storage_frames[index].dead
                 node.local_backing = node.storage_frames[index].local_backing
                 node.global_backing = node.storage_frames[index].global_backing
@@ -157,6 +161,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                 if node.storage_invalid { node.storage_frames[index].backedge = true }
             }
             Repeat => {
+                node.preservation_depth = node.storage_frames[index].preservation_depth
                 if node.storage_frames[index].back_dead && !node.storage_frames[index].dead {
                     node.storage_frames[index].dead = true
                     changed = true
@@ -190,6 +195,9 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                 ir_restore_selection(node, node.storage_frames[index].incoming)
             }
             Leave => {
+                // Preservation is lexically balanced by generated cleanup. A
+                // terminal arm must not clear the enclosing assertion elsewhere.
+                node.preservation_depth = node.storage_frames[index].preservation_depth
                 node.object_dead = node.storage_frames[index].joined_dead
                 node.local_backing = node.storage_frames[index].joined_local_backing
                 node.global_backing = node.storage_frames[index].joined_global_backing
@@ -207,6 +215,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                 }
             }
             Clear => {
+                node.preservation_depth = 0u64
                 node.object_dead = false
                 node.local_backing = false
                 node.global_backing = false
@@ -528,7 +537,37 @@ func ir_active_receiver(slot: IrNode?, value: IrNode) -> bool {
 // The consumer borrows the child even on a path that immediately returns.
 // Crossing a cloned producer resumes the search at its expansion site, not
 // inside that site's consumer. An outer visit can still be suspended there.
-func ir_visiting(node: IrNode, affected: SemanticType?, binding: SyntaxNode?) -> bool {
+// Exit cleanup uses the return or propagation site for diagnostics. By the
+// time reverse cleanup reaches the receiver, this producer and its consumer
+// have unwound. Require the exact actual and no continuation back to either.
+func ir_leaving_receiver(node: IrNode, site: SyntaxNode) -> bool {
+    if !(node.kind is Unref) {
+        return false
+    }
+    let holder = node.operands.first!.definition.parent!
+    let pattern: SyntaxNode = site.children.first!
+    let iterable: SyntaxNode = pattern.parent.next!
+    let call: SyntaxNode = iterable.children.first!
+    let callee: SyntaxNode = call.children.first!
+    if callee.children.first == null || holder.origin != semantic_receiver(callee.children.first!) {
+        return false
+    }
+    var current = node.parent.next
+    while current != null {
+        let step: IrNode = current!
+        let kind = step.kind
+        if kind is Return {
+            return true
+        }
+        if !(kind is Unref || kind is FreeArray || kind is DropRecord || kind is DropEnum || kind is DropUnion) {
+            return false
+        }
+        current = step.parent.next
+    }
+    return false
+}
+
+func ir_visiting(node: IrNode, affected: SemanticType?) -> bool {
     var current = node.origin
     while current != null {
         let child: SyntaxNode = current!
@@ -540,7 +579,7 @@ func ir_visiting(node: IrNode, affected: SemanticType?, binding: SyntaxNode?) ->
             } else if parent.expansion.child != null && parent.children.last == child {
                 let producer = parent.expansion.child!.producer.parent!
                 if (producer.application.parent != null && producer.semantic_type == affected &&
-                    (binding == null || parent.children.first == binding)) {
+                    !ir_leaving_receiver(node, parent)) {
                     return true
                 }
             }
@@ -554,7 +593,7 @@ func ir_visiting(node: IrNode, affected: SemanticType?, binding: SyntaxNode?) ->
 func ir_class_effect(function: IrFunction, node: IrNode, affected: SemanticSymbol,
     cause: LifetimeCause) -> Result<unit> {
     let destroys = cause is Destruction
-    if destroys && ir_visiting(node, affected.semantic_type, null) {
+    if destroys && !affected.counted_class && ir_visiting(node, affected.semantic_type) {
         return ir_object_error(function, node)
     }
     let ends_instance = destroys && !affected.counted_class
@@ -580,7 +619,7 @@ func ir_class_effect(function: IrFunction, node: IrNode, affected: SemanticSymbo
                     }
                 }
             }
-        } else if (ends_instance && !ir_active_receiver(receiver, holder) &&
+        } else if (ends_instance && holder.preservation_depth == 0u64 && !ir_active_receiver(receiver, holder) &&
             semantic_ordinary_handle(holder.semantic_type.parent!, affected)) {
             holder.object_dead = true
         }
@@ -849,6 +888,20 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
     }
     if local {
         ir_object_inputs(function, node)?
+        // Entry checks the existing value before asserting anything. Restore
+        // consumes the saved identity at its exact reverse-cleanup position.
+        if node.kind is Preserve {
+            let captured = node.operands.first!.definition.parent!
+            let binding = captured.operands.first!.definition.parent!
+            binding.preservation_depth = binding.preservation_depth + 1u64
+            node.preservation_depth = 1u64
+        } else if node.kind is Restore {
+            let assertion = node.operands.first!.definition.parent!
+            let captured = assertion.operands.first!.definition.parent!
+            let binding = captured.operands.first!.definition.parent!
+            binding.preservation_depth = binding.preservation_depth - 1u64
+            assertion.preservation_depth = 0u64
+        }
         if ir_owner(node) {
             node.unavailable = node.kind is Local && !ir_external_parameter(node.symbol.parent!)
         }
@@ -901,7 +954,9 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
                 (node.kind is DropRecord || node.kind is DropEnum || node.kind is DropUnion || node.kind is FreeArray || node.kind is Unref)) {
                 root.occupied = false
             }
-            ir_release_effects(function, node, focus, local, holder.semantic_type.parent!)?
+            if !(node.kind is Unref && node.nonfinal_release) {
+                ir_release_effects(function, node, focus, local, holder.semantic_type.parent!)?
+            }
         }
     }
     // Establish the result after applying effects to earlier values.
@@ -1094,10 +1149,226 @@ func ir_discover_storage(program: IrProgram) -> Result<unit> {
     return Result<unit>.Ok(())
 }
 
+// A retained copy adds one to a known live count. Follow the actual Move
+// into the local, not a name or type match. Reject ambiguous initializations.
+func ir_copy_source(holder: IrNode) -> IrNode? {
+    if !ir_stable_snapshot(holder) {
+        return null
+    }
+    var source: IrNode? = null
+    for slot in holder.uses() {
+        let use = slot.consumer.parent!
+        if use.kind is Store {
+            if source != null || use.operands.first != slot {
+                return null
+            }
+            let transfer = use.operands.last!.definition.parent!
+            if !(transfer.kind is Move) {
+                return null
+            }
+            source = transfer.operands.first!.definition.parent
+        }
+    }
+    return source
+}
+
+// The caller protects this exact object through every exit. Follow temporary
+// holders, not the fields they select. A Move may only feed a single nullable
+// conversion; a store or return needs the original independent reference.
+func ir_parameter_temporary(capture: IrNode, mark: bool) -> bool {
+    var holder = capture
+    while true {
+        var converted: IrNode? = null
+        for slot in holder.uses() {
+            let use = slot.consumer.parent!
+            if use.kind is Move {
+                if converted != null || use.uses.first == null || use.uses.first != use.uses.last {
+                    return false
+                }
+                let conversion: IrNode = use.uses.first!.consumer.parent!
+                if !(conversion.kind is WrapNullable || conversion.kind is UnwrapNullable) {
+                    return false
+                }
+                converted = conversion
+            } else if use.kind is Unref {
+                if mark {
+                    use.elide_count = true
+                    use.nonfinal_release = true
+                }
+            } else if !(use.kind is Call || use.kind is SelectField || use.kind is Binary) {
+                return false
+            }
+        }
+        if converted == null {
+            return true
+        }
+        holder = converted!
+    }
+    return false
+}
+
+// Only the validated constructor receives a fresh object. Follow the exact
+// receiver slot; a load of another object of the same class is not self.
+func ir_self_field(place: IrNode, receiver: IrNode) -> bool {
+    if !(place.kind is SelectField) {
+        return false
+    }
+    let base = place.operands.first!.definition.parent!
+    return base.kind is Load && base.operands.first!.definition.parent == receiver
+}
+
+// Prove emptiness, not merely absence of definite assignment. Reject joins,
+// calls and aliases rather than trying to reconstruct a field's history.
+func ir_empty_field(release: IrNode) -> bool {
+    let field = release.operands.first!.definition.parent!
+    if !(field.kind is SelectField) {
+        return false
+    }
+    if release.parent.parent == null {
+        return false
+    }
+    let body = release.parent.parent!
+    let function = body.body_owner.parent
+    if function == null {
+        return false
+    }
+    let declaration = function!.declaration.parent!
+    if !(declaration.kind is Function) || semantic_constructor(declaration) == null {
+        return false
+    }
+    let receiver = body.children.first!
+    if !ir_self_field(field, receiver) || release.parent.next == null {
+        return false
+    }
+    let store: IrNode = release.parent.next!
+    if !(store.kind is Store) || store.operands.first!.definition.parent != field {
+        return false
+    }
+    for step in body.children() {
+        if step == release {
+            release.elide_count = true
+            return true
+        }
+        let kind = step.kind
+        if kind is Store {
+            let target = step.operands.first!.definition.parent!
+            if !ir_self_field(target, receiver) || target.symbol.parent == field.symbol.parent {
+                return false
+            }
+            if target.semantic_type.parent!.kind is Array {
+                let transfer = step.operands.last!.definition.parent!
+                if !(transfer.kind is Move) || !(transfer.operands.first!.definition.parent!.kind is NewArray) {
+                    return false
+                }
+            }
+        } else if kind is FreeArray {
+            let buffer = step.operands.first!.definition.parent!
+            if !(buffer.kind is NewArray) && !ir_self_field(buffer, receiver) {
+                return false
+            }
+        } else if kind is NewArray {
+            if step.operands.first != null {
+                return false
+            }
+        } else if !(kind is Local || kind is Load || kind is SelectField || kind is Constant || kind is EnumValue || kind is Ref || kind is Move || kind is NullHandle) {
+            return false
+        }
+    }
+    return false
+}
+
+func ir_nonfinal_release(node: IrNode) -> bool {
+    let holder = node.operands.first!.definition.parent!
+    var retained = holder
+    if holder.kind is Local {
+        let copied = ir_copy_source(holder)
+        if copied == null {
+            return false
+        }
+        retained = copied!
+    } else if holder.kind is WrapNullable {
+        // Widening moves the retained handle, not the caller's protection.
+        let transfer = holder.operands.first!.definition.parent!
+        if !(transfer.kind is Move) {
+            return false
+        }
+        retained = transfer.operands.first!.definition.parent!
+    }
+    if !(retained.kind is Ref) {
+        return false
+    }
+    let source = retained.operands.first!.definition.parent!
+    if !ir_stable_snapshot(source) || source == holder {
+        return false
+    }
+    if holder.kind is WrapNullable {
+        return ir_external_parameter(source.symbol.parent!)
+    }
+    // A direct capture of a caller-protected parameter can be cleaned up
+    // on a nested return. It needs no ordering proof against local drops.
+    if retained.parent.parent != node.parent.parent {
+        return holder == retained && ir_external_parameter(source.symbol.parent!)
+    }
+    // Caller protection lasts through all local cleanup. Otherwise require
+    // the protecting local's own release later in this cleanup sequence.
+    if ir_external_parameter(source.symbol.parent!) {
+        return true
+    }
+    var initialized = false
+    var cleanup: IrNode? = null
+    for slot in source.uses() {
+        let use = slot.consumer.parent!
+        if use.kind is Unref {
+            if cleanup != null {
+                return false
+            }
+            cleanup = use
+        } else if use.kind is Store {
+            if initialized || use.operands.first != slot {
+                return false
+            }
+            initialized = true
+        } else if !(use.kind is Load || use.kind is Ref) {
+            return false
+        }
+    }
+    if !initialized {
+        return false
+    }
+    var cursor = node.parent.next
+    while cursor != null && cursor!.kind is Unref {
+        if cursor == cleanup {
+            return true
+        }
+        let step: IrNode = cursor!
+        cursor = step.parent.next
+    }
+    return false
+}
+
 // Summaries belong to this check, not to a later edit of the program.
 // Destroying an effect removes its requirements and both symbol memberships.
 func ir_check(program: IrProgram) -> Result<unit> {
     ir_validate(program)?
+    for body in program.functions() {
+        for instruction in body.nodes() {
+            instruction.elide_count = false
+        }
+    }
+    for body in program.functions() {
+        for instruction in body.nodes() {
+            if instruction.kind is Unref {
+                instruction.nonfinal_release = instruction.elide_count || ir_empty_field(instruction) || ir_nonfinal_release(instruction)
+            } else if instruction.kind is Ref {
+                let source = instruction.operands.first!.definition.parent!
+                // Check all paths before marking any cleanup, including those
+                // on early exits and those of emptied move sources.
+                if ir_stable_snapshot(source) && ir_external_parameter(source.symbol.parent!) && ir_parameter_temporary(instruction, false) {
+                    instruction.elide_count = ir_parameter_temporary(instruction, true)
+                }
+            }
+        }
+    }
     let result = ir_check_storage(program)
     let analysis = program.analysis.parent!
     while analysis.lifetime_pending.first != null {

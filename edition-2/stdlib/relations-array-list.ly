@@ -72,11 +72,6 @@ pub interface ArrayList<parent P, child C> {
         parent: P?
         index: u64
 
-        // Deprecated: read .parent directly.
-        pub func get_parent(self) -> P? {
-            return self.parent
-        }
-
         // Zero means either first or detached. Test the parent for membership.
         pub func get_index(self) -> u64 {
             return self.index

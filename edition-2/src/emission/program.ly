@@ -406,6 +406,9 @@ func emission_body(var output: [u8], source: SourceFile, function: IrFunction) -
     var cursor = function.nodes.first
     while cursor != null {
         emission_local(output, cursor!)
+        if cursor!.kind is Preserve && !source.sources.parent!.unsafe_mode {
+            append_text(output, f"unsigned char t{cursor!.output_id}_saved;\n")
+        }
         cursor = cursor!.function.next
     }
     cursor = function.body.child
@@ -480,7 +483,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
     } else if kind is SelectField {
         // The receiver is already saved. Resolve the field at the use.
         return Result<unit>.Ok(())
-    } else if kind is NewObject || kind is DestroyObject || kind is ReclaimObject || kind is Ref || kind is Unref || kind is MembershipRetain || kind is MembershipRelease {
+    } else if kind is NewObject || kind is DestroyObject || kind is ReclaimObject || kind is Ref || kind is Unref || kind is Preserve || kind is Restore || kind is MembershipRetain || kind is MembershipRelease {
         return emission_object(output, source, node)
     } else if kind is NullPointer {
         append_text(output, f"t{id} = NULL;\n")

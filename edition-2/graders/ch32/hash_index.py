@@ -130,7 +130,7 @@ func main() {
     table.index.remove(original)
     let replacement = Entry<i32>(table, 7)
     let admitted = table.index.try_insert(original, 7)
-    let owner: Table<i32>? = original.owner.get_parent()
+    let owner: Table<i32>? = original.owner.parent
     let detached = owner == null
     let found = table.index.get(7)
     println(f"{admitted} {detached} {table.index.get_length()} {found == replacement}")

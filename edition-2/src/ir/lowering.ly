@@ -51,7 +51,11 @@ func ir_declare_members(program: IrProgram, node: SyntaxNode) -> Result<unit> {
 func ir_declare_bodies(program: IrProgram) -> Result<unit> {
     let compilation = program.analysis.parent!.compilation.parent!
     for source in compilation.source_files() {
-        for node in source.syntax_root.child!.children() {
+        // Body construction keeps syntax linked but may release syntax temporaries.
+        let file_root: SyntaxNode = source.syntax_root.child!
+        var cursor: SyntaxNode? = file_root.children.first
+        while cursor != null {
+            let node: SyntaxNode = cursor!
             if (node.kind is SyntaxKind.Function && node.declared_symbol.parent != null &&
                 node.declared_symbol.parent!.kind is SymbolKind.Function) {
                 ir_declare_body(program, node)?
@@ -60,6 +64,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
                  node.declared_symbol.parent!.kind is SymbolKind.Struct)) {
                 ir_declare_members(program, node)?
             }
+            cursor = node.parent.next
         }
     }
     for application in program.analysis.parent!.applications() {
@@ -74,8 +79,11 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
         if concrete.kind is SymbolKind.Function {
             ir_declare_body(program, concrete.declaration.first!)?
         } else if concrete.kind is SymbolKind.Class || concrete.kind is SymbolKind.Struct {
-            for root in concrete.declaration() {
+            var contribution: SyntaxNode? = concrete.declaration.first
+            while contribution != null {
+                let root: SyntaxNode = contribution!
                 ir_declare_members(program, root)?
+                contribution = root.declared_symbol.next
             }
         }
     }
@@ -87,7 +95,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
     Block, InlineBlock, ArrayLoop, AdvanceArray, Generation, InitializeParameter, FinishParameter, Statement, Expression, Capture, Assemble, Address, Input, Choice, MatchStart, MatchArm, MatchBranch, ResultValue, FinishResult, FinishBinding,
-    Source, Membership, BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, Propagate, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
+    Source, Membership, Preserve, BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, Propagate, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
 struct LowerTask {
     step: LowerStep,
@@ -236,7 +244,7 @@ func ir_read(region: IrNode, origin: SyntaxNode, address: IrNode, var owners: [I
     if (selected.kind is Enum || selected.kind is Union) && semantic_owned_contents(selected) {
         return ir_stage_copy(region, address, origin, owners)
     }
-    if !ir_counted(selected) || ir_participant_slot(address) {
+    if !ir_counted(selected) {
         return ir_load(region, origin, address)
     }
     // A literal opposite a checked handle can only be null. No intervening
@@ -515,7 +523,11 @@ func ir_cleanup(region: IrNode, const owners: [IrNode], depth: u64, exit_site: S
     while cursor > depth {
         cursor = cursor - 1u64
         let holder: IrNode = owners[cursor]
-        let kind = ir_release_kind(holder.semantic_type.parent!)
+        let kind = if holder.kind is IrKind.Preserve {
+            IrKind.Restore
+        } else {
+            ir_release_kind(holder.semantic_type.parent!)
+        }
         // An operation can keep a preparation local until function exit.
         // Its release runs at the exit, not at the declaration.
         var site = holder.origin
@@ -1047,11 +1059,13 @@ func ir_capture_object(region: IrNode, site: SyntaxNode, receiver: IrNode,
     let owner = receiver.semantic_type.parent!.class_symbol.child!
     var piece = site.formatting.child!.pieces.first
     for field in owner.member_scope.child!.fields() {
+        let current_piece = piece!
+        preserve current_piece
         let kind = field.semantic_type!.kind
         let function = region.function.parent!
         if kind is Class {
             // A nonnullable link is present by type. Do not even materialize its address.
-            let boolean = piece!.formatter.parent!.parameters.first!.semantic_type!
+            let boolean = current_piece.formatter.parent!.parameters.first!.semantic_type!
             let present = IrNode(function, IrKind.Constant, IrRole.None, IrResult.Value, boolean, site)
             present.literal = IrLiteral.Boolean(false)
             ir_append(region, present)?
@@ -1065,7 +1079,7 @@ func ir_capture_object(region: IrNode, site: SyntaxNode, receiver: IrNode,
             ir_argument_address(region, site, address)?
             if kind is Nullable {
                 // Snapshot absence before any later expression can release the target.
-                let boolean = piece!.formatter.parent!.parameters.first!.semantic_type!
+                let boolean = current_piece.formatter.parent!.parameters.first!.semantic_type!
                 ir_load(region, site, address!)?
                 let link = region.children.last!
                 let empty = IrNode(function, IrKind.NullHandle, IrRole.None, IrResult.Value, field.semantic_type, site)
@@ -1082,7 +1096,7 @@ func ir_capture_object(region: IrNode, site: SyntaxNode, receiver: IrNode,
             }
         }
         captures.push(region.children.last!)
-        piece = piece!.container.next
+        piece = current_piece.container.next
     }
 }
 
@@ -1098,18 +1112,15 @@ func ir_format_captured(region: IrNode, site: SyntaxNode, captured: IrNode,
         }
         let absent = captures[cursor]
         cursor += 1u64
-        ir_format_link(region, site, selection, linked, absent, owners, value)?
+        return ir_format_link(region, site, selection, linked, absent, owners, value)
     } else if subject.kind is Nullable {
         let snapshot = captures[cursor]
         cursor += 1u64
         ir_optional_parts(region, site, subject.element.parent!, selection, snapshot, owners, value)?
-        ir_format_call(region, site, selection, value!, owners, value)?
     } else if subject.kind is Enum || subject.kind is Union {
         ir_tagged_parts(region, site, captured, selection, owners, value)?
-        ir_format_call(region, site, selection, value!, owners, value)?
     } else if subject.kind is Struct || subject.kind is Tuple || subject.kind is Class {
         ir_record_parts(region, site, captured, subject, selection, captures, cursor, owners, value)?
-        ir_format_call(region, site, selection, value!, owners, value)?
     } else if subject.kind is Unit {
         // The original expression has already run, including any effects.
         let bytes = selection.formatter.parent!.semantic_type!
@@ -1117,10 +1128,11 @@ func ir_format_captured(region: IrNode, site: SyntaxNode, captured: IrNode,
             IrResult.Value, bytes, site)
         literal.literal = IrLiteral.Bytes(std.sym("()"))
         ir_complete(region, literal, owners)?
-        ir_format_call(region, site, selection, literal, owners, value)?
+        return ir_format_call(region, site, site.formatting.child!, literal, owners, value)
     } else {
-        ir_format_call(region, site, selection, captured, owners, value)?
+        return ir_format_call(region, site, selection, captured, owners, value)
     }
+    return ir_format_call(region, site, site.formatting.child!, value!, owners, value)
 }
 
 func ir_record_text(region: IrNode, parts: IrNode, text: [u8], var owners: [IrNode]) -> Result<unit> {
@@ -2009,9 +2021,19 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                         }
                     }
                 }
-                schedule_exit(work, LowerStep.FinishStatement, region, node, len(owners))
+                // A preservation capture belongs to the enclosing block, not
+                // the statement's temporary-expression cleanup suffix.
+                // InlineBlock schedules its own cleanup at the saved depth.
+                if !(node.kind is SyntaxKind.Preserve) && !(node.kind is SyntaxKind.Block) {
+                    schedule_exit(work, LowerStep.FinishStatement, region, node, len(owners))
+                }
                 match node.kind {
+                    Block => { schedule(work, LowerStep.InlineBlock, region, node) }
                     DiscardResult => {}
+                    Preserve => {
+                        schedule(work, LowerStep.Preserve, region, node)
+                        schedule(work, LowerStep.Expression, region, node.children.first!)
+                    }
                     ExpressionStatement => {
                         schedule(work, LowerStep.Expression, region, semantic_unwrap(node.children.first!))
                     }
@@ -2226,6 +2248,16 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 value = null
                 let step = if region == body { LowerStep.ReturnValue } else { LowerStep.YieldValue }
                 schedule_exit(work, step, region, node, task.depth)
+            }
+            Preserve => {
+                let captured: IrNode = value!
+                let assertion = IrNode(function, IrKind.Preserve, IrRole.None,
+                    IrResult.Value, captured.semantic_type.parent, node)
+                ir_operand(assertion, captured)?
+                ir_append(region, assertion)?
+                // This is a restoration obligation, never a counted owner.
+                owners.push(assertion)
+                value = null
             }
             Propagate => {
                 ir_propagate(region, node, declaration, owners, value)?
@@ -2560,9 +2592,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                         ir_operand(consumer, value!)?
                     } else if parameter.semantic_type != null {
                         ir_wrap(region, parameter.semantic_type!, value, owners)?
-                        if (!ir_participant_call(consumer, parameter, value!)) {
-                            ir_protect(region, value, owners)?
-                        }
+                        ir_protect(region, value, owners)?
                         ir_value_input(region, consumer, value!, parameter.semantic_type!)?
                     } else {
                         return Result<unit>.Err(Status.error(StatusCode.Unimplemented, "Expected scalar argument"))

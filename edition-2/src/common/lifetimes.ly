@@ -15,6 +15,12 @@ class LifetimeEffect {
 relation relations.LinkedList<SemanticSymbol:lifetime_effects, LifetimeEffect:storage_root> owns
 relation relations.LinkedList<SemanticSymbol:storage_effects, LifetimeEffect:function> owns
 
+// First proof of a destruction summary. An imported proof already exists
+// when the caller learns the fact, so even recursive calls form a finite chain.
+// These diagnostic links own neither instructions nor other summaries.
+relation relations.DoublyLinkedList<IrNode:explained_effects, LifetimeEffect:instruction> refs
+relation relations.DoublyLinkedList<LifetimeEffect:explanations, LifetimeEffect:via> refs
+
 // Directional requirement: the effect may precede use of this storage path on
 // one execution path. Both prerequisites own the requirement; deleting either
 // detaches it from the other through generated cleanup. No counted fact retains

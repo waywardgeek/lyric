@@ -384,9 +384,11 @@ That `relation` declaration does a lot:
 
 Read `Group:items` as “on a Group, use the role `items`.” In
 `group.items.append(item)`, **`group` is `self`** and `item` is the child
-argument. In `item.group.get_parent()`, **`item` is `self`** and `group`
-is the child-side role. The middle word selects the relationship; it isn't
-a separate collection object. Use the parent role to add or remove a child.
+argument. Read `item.group.parent` to find the group or `group.items.first`
+to find its first item. The middle word selects the relationship, not a
+separate collection object. These links are nullable and read-only outside
+the relationship. Use the parent role's methods to add or remove a child
+so both ends change together. A read-only link does not freeze the child.
 
 **Let relationships manage object lifetimes.** Generated teardown removes
 memberships, destroys owned children, and cleans up fields. A `final` function
@@ -455,9 +457,11 @@ memberships and reverse links without the membership keeping the child alive.
 For counted children, each `refs` membership owns **one reference**. `add func`
 retains after `prepare`; `remove func` releases after unlinking.
 
-Inside the relationship, structural links (including parent backlinks) and
-scalar participant parameters and locals borrow. Relationship authors must
-not use a borrowed child after its last reference is released.
+Structural links, including parent backlinks, hold no individual count.
+A writable alias of a link still designates that same slot. But a local
+initialized from a link holds the value: for a counted object it owns a
+reference, even inside relationship code. A counted value parameter has
+the caller's protection through the call.
 
 ### Visiting children
 
@@ -465,25 +469,27 @@ Write `for item in group.items() { inspect(item) }`. The role `items` comes
 from `Group:items`, not from the list implementation. This is shorthand for
 `group.items.each()`; without a label use `group.each()`.
 
-Unlike a copied array element, the visit **borrows** the child. You can change
-ordinary data through it. The visit adds no reference count. Keep membership
-stable: a linked traversal reads `next` **after** your body. The checker rejects
-possible destruction of any instance of the child class during a visit, even
-through a helper, even in another group. For deletion, reacquire a child from
-the surviving parent on each pass instead.
+A counted child stays alive through the visit. The producer's saved handles
+and the consumer's binding follow ordinary counted-value rules. An ordinary
+child has no such protection: the checker rejects possible destruction of
+any instance of its class during the visit, even through a helper.
+
+Object lifetime does not guarantee traversal order. A linked traversal reads
+`next` **after** your body. Keep membership stable when resuming a traversal;
+for deletion, reacquire a child from the surviving parent on each pass.
 
 ### Relationship Families
 
 Each family gives participants different navigation and storage characteristics:
 
-| Family | Parent operations | Child operations | Character |
+| Family | Parent links and methods | Child links and methods | Character |
 | --- | --- | --- | --- |
-| `OneToOne` | `insert`, `remove`, `get_child` | `get_parent` | Exactly one child slot |
-| `LinkedList` | `prepend`, `insert_after`, `remove`, `get_first`, `get_count`, `get_at` | `get_parent`, `get_next` | Singly linked, forward-only |
-| `TailLinked` | `prepend`, `append`, `insert_after`, `remove`, `get_first`, `get_last`, `get_count`, `get_at` | `get_parent`, `get_next` | Singly linked with tail access |
-| `DoublyLinkedList` | `append`, `prepend`, `insert_after`, `insert_before`, `remove`, `get_first`, `get_last`, `get_count`, `get_at` | `get_parent`, `get_previous`, `get_next` | Doubly linked, insert/remove anywhere |
-| `ArrayList` | `append`, `remove`, `get_length`, `get_at` | `get_parent`, `get_index` | Dense storage; may swap on removal |
-| `HashIndex<P, C, K>` | `try_insert`, `get`, `remove`, `get_length`, `get_first` | `get_parent`, `get_next` | Keyed lookup; unordered traversal |
+| `OneToOne` | `insert`, `remove`, `child` | `parent` | Exactly one child slot |
+| `LinkedList` | `prepend`, `insert_after`, `remove`, `first`, `get_count`, `get_at` | `parent`, `next` | Singly linked, forward-only |
+| `TailLinked` | `prepend`, `append`, `insert_after`, `remove`, `first`, `last`, `get_count`, `get_at` | `parent`, `next` | Singly linked with tail access |
+| `DoublyLinkedList` | `append`, `prepend`, `insert_after`, `insert_before`, `remove`, `first`, `last`, `get_count`, `get_at` | `parent`, `previous`, `next` | Doubly linked, insert/remove anywhere |
+| `ArrayList` | `append`, `remove`, `get_length`, `get_at` | `parent`, `get_index` | Dense storage; may swap on removal |
+| `HashIndex<P, C, K>` | `try_insert`, `get`, `remove`, `get_length`, `get_first` | `parent`, `get_next` | Keyed lookup; unordered traversal |
 
 `HashIndex.get_first()` followed by `get_next()` visits all members in
 unspecified order without allocating. Don't insert, remove, change keys, or

@@ -329,6 +329,9 @@ func report_analysis(analysis: SemanticAnalysis, fallback: [u8]) {
     } else {
         report_location(file!.path, diagnostic.position, diagnostic.code, diagnostic.message)
     }
+    if diagnostic.code == 330u32 && len(analysis.lifetime_notes) != 0u64 {
+        let written = write_bytes(2u32, analysis.lifetime_notes)
+    }
 }
 
 // Only semantic modes discover imports. IR inspection does not require an entry.
