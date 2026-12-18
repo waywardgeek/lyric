@@ -1362,7 +1362,7 @@ func semantic_member_bodies(analysis: SemanticAnalysis, declaration: SyntaxNode)
         if member.kind is SyntaxKind.Function {
             let method = member.declared_symbol.parent!
             let source = method.declaring_source.parent!
-            semantic_signature(analysis, source, member)?
+            semantic_signature(analysis, member)?
             semantic_function_body(analysis, source, member)?
         } else if member.kind is SyntaxKind.Field {
             let field = member.declared_symbol.parent!
@@ -1468,7 +1468,7 @@ func semantic_check_sources(analysis: SemanticAnalysis, executable: bool) -> Res
                 if method.kind is SymbolKind.Function {
                     let file = method.declaring_source.parent!
                     let declaration: SyntaxNode = method.declaration.first!
-                    semantic_signature(analysis, file, declaration)?
+                    semantic_signature(analysis, declaration)?
                     semantic_function_body(analysis, file, declaration)?
                     // Body checking can append work. Follow the live links afterwards.
                     let resolved: SemanticSymbol = declaration.declared_symbol.parent!

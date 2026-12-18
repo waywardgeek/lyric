@@ -134,7 +134,7 @@ func semantic_satisfies(analysis: SemanticAnalysis, access: SourceFile, source: 
             semantic_generator(file, syntax)) {
             return Result<bool>.Ok(false)
         }
-        semantic_signature(analysis, file, syntax)?
+        semantic_signature(analysis, syntax)?
     }
     var unit_result = true
     for part in declaration.children() {

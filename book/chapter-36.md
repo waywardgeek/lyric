@@ -713,6 +713,28 @@ only after all explicit expressions have run.
 Native C and headers matched. The O2 rebuild passed 48 tuple, 76 struct-value,
 365 enum and 31 nominal generic cases. We did not measure elapsed time.
 
+## Which file owns a signature error?
+
+A call in one file can demand a signature declared in another, even when
+its body lives in a third. In `src/semantics/declarations.ly`, pass
+`semantic_signature` the analysis and the exact declaration. Follow
+`declaration.declared_symbol.parent!` to the function. If its signature is
+complete, return immediately. Otherwise read `function.declaring_source.parent!`.
+Pair that file with the declaration's start for a cycle (`LYC345`). Keep
+argument errors in the caller's file.
+
+The archived `CheckSignature` at `a654aee` tracks active and completed
+functions in two sets. Lyric already has one state on the function. Mark
+it active while resolving the signature, reset it to pending **before**
+propagating failure with `?`, and mark it complete only on success. A failed
+attempt must not look like an active dependency on retry.
+
+Thirteen callers no longer choose a file for this check. Some still need
+one for other work, so an incomplete signature can repeat a link read.
+Native C and headers matched. The O2 rebuild passed five global module,
+31 nominal generic, 79 static capability and 13 formatting checks. The
+cycle location above was checked by inspection, not a three-file test.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

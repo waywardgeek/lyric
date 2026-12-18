@@ -496,7 +496,7 @@ func semantic_instance_declaration(analysis: SemanticAnalysis, source: SourceFil
         }
     }
     if !nominal {
-        semantic_signature(analysis, origin!, declaration)?
+        semantic_signature(analysis, declaration)?
     }
     return Result<SyntaxNode>.Ok(declaration)
 }

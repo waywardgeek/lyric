@@ -1041,7 +1041,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
                 preserve scope
                 let origin = selected!.declaring_source.parent!
                 let declaration: SyntaxNode = selected!.declaration.first!
-                semantic_signature(analysis, origin, declaration)?
+                semantic_signature(analysis, declaration)?
                 let function = declaration.declared_symbol.parent!
                 if (function.parameters.get_count() == 1u32 && !semantic_foreign(function) &&
                     !semantic_generator(origin, declaration)) {
@@ -1395,8 +1395,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 preserve method
                 preserve named_type
                 if method.builtin is BuiltinKind.None {
-                    semantic_signature(analysis, method.declaring_source.parent!,
-                        method.declaration.first!)?
+                    semantic_signature(analysis, method.declaration.first!)?
                 }
                 if semantic_has_receiver(method) {
                     return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -1449,7 +1448,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_method_access(analysis, source, scope, callee, member!)?
                 // A query can reach a later method before its receiver is installed.
                 let declaration: SyntaxNode = member!.declaration.first!
-                semantic_signature(analysis, member!.declaring_source.parent!, declaration)?
+                semantic_signature(analysis, declaration)?
                 member = declaration.declared_symbol.parent!
                 if record {
                     if !semantic_has_receiver(member!) {
@@ -1540,7 +1539,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     if (!method_selected && function!.kind is SymbolKind.Function &&
         function!.builtin is BuiltinKind.None) {
         let declaration: SyntaxNode = function!.declaration.first!
-        semantic_signature(analysis, function!.declaring_source.parent!, declaration)?
+        semantic_signature(analysis, declaration)?
         function = declaration.declared_symbol.parent!
     }
     let result_type = function!.semantic_type
@@ -1553,7 +1552,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 f"Class '{spelling}' has no constructor."))
         }
         let declaration: SyntaxNode = function!.declaration.first!
-        semantic_signature(analysis, function!.declaring_source.parent!, declaration)?
+        semantic_signature(analysis, declaration)?
         function = declaration.declared_symbol.parent!
     }
     if !(function!.kind is SymbolKind.Function) {
@@ -2048,7 +2047,7 @@ func semantic_choose_format(analysis: SemanticAnalysis, source: SourceFile, scop
                 valid = semantic_formatter_signature(analysis, target, subject)
             }
         } else if target.kind is SymbolKind.Function {
-            semantic_signature(analysis, origin, syntax)?
+            semantic_signature(analysis, syntax)?
             target = syntax.declared_symbol.parent!
             valid = semantic_formatter_signature(analysis, target, subject)
         }

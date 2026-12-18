@@ -715,12 +715,12 @@ func semantic_global_type(analysis: SemanticAnalysis, symbol: SemanticSymbol) ->
     return Result<unit>.Ok(())
 }
 
-func semantic_signature(analysis: SemanticAnalysis, source: SourceFile,
-    declaration: SyntaxNode) -> Result<unit> {
+func semantic_signature(analysis: SemanticAnalysis, declaration: SyntaxNode) -> Result<unit> {
     let function = declaration.declared_symbol.parent!
     if function.signature_state is SignatureState.Complete {
         return Result<unit>.Ok(())
     }
+    let source = function.declaring_source.parent!
     if function.signature_state is SignatureState.Active {
         return Result<unit>.Err(semantic_error(analysis, source, declaration.span.start,
             345u32, "Circular dependency in function signature."))
@@ -1903,14 +1903,14 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
                 node.nominal_parameters() == null) {
                 for part in node.children() {
                     if part.kind is SyntaxKind.Function {
-                        semantic_signature(analysis, file, part)?
+                        semantic_signature(analysis, part)?
                     }
                 }
             } else if node.kind is SyntaxKind.Function && node.declared_symbol.parent != null {
                 if node.declared_symbol.parent!.kind is SymbolKind.Template {
                     semantic_template(analysis, file, node)?
                 } else {
-                    semantic_signature(analysis, file, node)?
+                    semantic_signature(analysis, node)?
                 }
             }
         }
@@ -1924,7 +1924,7 @@ func semantic_declarations(analysis: SemanticAnalysis) -> Result<unit> {
             let method = entry!
             if method.kind is SymbolKind.Function {
                 let declaration: SyntaxNode = method.declaration.first!
-                semantic_signature(analysis, method.declaring_source.parent!, declaration)?
+                semantic_signature(analysis, declaration)?
                 // Resolution can add contributions. Read the successor afterwards.
                 let resolved: SemanticSymbol = declaration.declared_symbol.parent!
                 application = resolved.application.parent!
