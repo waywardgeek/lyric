@@ -1959,6 +1959,27 @@ backing that the comparison can borrow. Inspect the generated C: four
 allocation sites disappear, not four allocations on every call. Keep the
 caller’s spelling for diagnostics and the selected operation for lowering.
 
+## Change the default without losing the choice
+
+In `src/main.ly`, start `class_layout` at `ClassLayout.Soa` and
+`layout_seen` at false. The first answers “what should we generate?”
+The second answers “did the caller already choose?” An explicit `--soa`
+changes only the second answer. Reject a second flag, even the same one.
+Use the same choice for the generated C and its header.
+
+Try a program that actually allocates a class. For a native build put
+`--aos` or `--soa` after the input. For `--emit-c` and `--emit-c-header`,
+put the flag between the operation and the input. Compare the omitted
+case with explicit SoA, then check that explicit AoS changes the storage
+but not the program’s answer. A test that calls omission “AoS” and runs
+`--soa` for its second case now exercises the same layout twice.
+
+Distinguish the layout a compiler runs with from the layout it emits.
+The old compiler still builds the first revised compiler as AoS by
+default. That executable already emits SoA by default. Compare successive
+revised emissions on identical inputs; compare the predecessor’s default
+with explicit AoS, not with the changed default.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

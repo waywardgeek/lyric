@@ -57,7 +57,8 @@ CC=clang lyric hello.ly      # compile with a specific C compiler
 | Flag | Effect |
 | --- | --- |
 | `--unsafe` | Remove arithmetic, conversion, and bounds checks (benchmark mode) |
-| `--soa` | Use struct-of-arrays class layout |
+| `--soa` | Use structure-of-arrays class layout (default) |
+| `--aos` | Use array-of-structures class layout |
 | `--debug` | Enable debug call-stack tracking |
 | `-O0` … `-O3` | Set optimization level |
 | `-o OUTPUT` | Name the output executable |
@@ -68,7 +69,7 @@ CC=clang lyric hello.ly      # compile with a specific C compiler
 
 Safe mode is the default. `--unsafe` removes dynamic checks but preserves
 typing, ownership, and static lifetime rules. Allocation-failure checks always
-remain. `--soa` selects layout independently.
+remain. Layout is independent of safety. Specify at most one layout flag.
 
 ---
 

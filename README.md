@@ -6,6 +6,53 @@ The [compiler](src) is written in Lyric. The [book](book/README.md) teaches you 
 
 [Try Lyric](#try-lyric) · [Language guide](docs/lyric-cheat-sheet.md) · [How Lyric became self-hosting](book/chapter-35.md)
 
+## One flag, 19.4% less time and 26.1% less peak memory
+
+We built the Lyric compiler twice from the same source. At the benchmark revision, the default layout kept each object's fields together (array of structures, **AoS**). With `--soa`, each field gets its own array (structure of arrays, **SoA**).
+
+Then we asked each compiler to compile itself on an Apple M5 Pro. **The slowest SoA run beat the fastest AoS run.** Both emitted byte-for-byte identical C.
+
+| Compiler | Median wall time | Median peak RSS |
+|---|---:|---:|
+| Lyric SoA, O2 | 5.475 s | 243.0 MiB |
+| Lyric AoS, O2 | 6.794 s | 328.9 MiB |
+| C# Release, `--fast` | 8.588 s | 454.9 MiB |
+
+**What happens on your program?** Give your AI coding agent the [Lyric cheat sheet](docs/lyric-cheat-sheet.md) and this prompt:
+
+> Translate my program to Lyric and verify it against the original on representative inputs. Build the same Lyric source twice, once with `--aos` and once with `--soa` (the current default). Keep all other settings identical. Check that both builds give the right answers. Then alternate runs on the same inputs and report median wall time and peak resident memory for each layout.
+
+Translate once, build twice. We'd love to see your results, whichever layout wins. Include your CPU, compiler revision, workload and input size so others can repeat the experiment.
+
+<details>
+<summary>All six rounds and how to repeat the layout comparison</summary>
+
+Each cell gives seconds / peak resident memory in MiB. We discarded one warmup per compiler, then ran one process at a time in all six orders. These are separate measurements from the earlier two-compiler baseline below.
+
+| Round | Order | AoS | SoA | C# |
+|---:|---|---:|---:|---:|
+| 1 | AoS → SoA → C# | 6.539 / 329.00 | 5.387 / 242.97 | 7.975 / 455.25 |
+| 2 | AoS → C# → SoA | 6.740 / 328.89 | 5.437 / 243.03 | 8.611 / 457.02 |
+| 3 | SoA → AoS → C# | 6.782 / 328.80 | 5.452 / 243.00 | 8.363 / 454.61 |
+| 4 | SoA → C# → AoS | 6.855 / 328.92 | 5.498 / 242.95 | 8.836 / 454.77 |
+| 5 | C# → AoS → SoA | 6.860 / 328.83 | 5.538 / 243.00 | 8.836 / 454.75 |
+| 6 | C# → SoA → AoS | 6.805 / 328.81 | 5.580 / 242.95 | 8.565 / 455.00 |
+
+Use [revision 287f8eb](https://github.com/waywardgeek/lyric/tree/287f8eb87661b11b6d76484d7befab16fa4a5c1e) and the [Chapter 35 native build](book/chapter-35.md#the-native-fixed-point). Use one self-hosted seed for both O2 builds. For SoA only, insert `--soa` after `--emit-c` and after `--emit-c-header`, before the source path. Link each build with its own matching header. Put both executables beside the same deployed library.
+
+**Leave `--soa` off the timed commands.** We're changing how the compiler stores its own objects, not the layout it generates. From the revision root, with the executable paths in `AOS` and `SOA` and the Release DLL path in `DLL`, run these commands in the order shown for each round:
+
+```sh
+/usr/bin/time -l "$AOS" --emit-c "$PWD/src/main.ly" > aos.c
+/usr/bin/time -l "$SOA" --emit-c "$PWD/src/main.ly" > soa.c
+/usr/bin/time -l dotnet "$DLL" --emit-c --fast "$PWD/src/main.ly" > bootstrap.c
+cmp aos.c soa.c
+```
+
+We measured wall time around each `/usr/bin/time -l` invocation, including startup and file output but excluding C compilation and linking. On macOS divide maximum resident set size in bytes by 1,048,576. Compare outputs outside the timer. Both Lyric builds check lifetimes. The .NET 10.0.14 bootstrap includes runtime and JIT costs but skips the final lifetime-effects pass. Only the two Lyric rows isolate the layout change.
+
+</details>
+
 ## What does a node know about its graph?
 
 Imagine a graph with a million nodes. You have one of those nodes in hand. How much work should it take to find its graph, remove it, and update the position of the node that fills the gap?
@@ -30,7 +77,7 @@ Consider what a programmer or a coding agent needs to know before changing `Grap
 
 - **Make ownership visible.** Choose ordinary objects with explicit destruction or reference-counted value classes. A link back to a parent need not keep it alive.
 - **Explain lifetime errors.** When a saved object may no longer be live, the compiler can show a possible path from an earlier call through implicit cleanup to destruction. That path can start dozens of lines before the rejected read.
-- **Experiment with memory layout.** Compile the same program with the default array of structures or use `--soa` for a structure of arrays. Measure which layout suits your workload without rewriting your classes.
+- **Experiment with memory layout.** Compile the same program with the default structure of arrays (`--soa`) or use `--aos` for an array of structures. Measure which layout suits your workload without rewriting your classes.
 
 We build the [codebook](book/README.md) alongside the compiler. The [specification](lyric-language-spec.md) describes what the language means. The book teaches the algorithms, the alternatives we tried, and how to check the result with [public graders](graders). For the larger experiment, start with [Bill’s preface](book/preface.md).
 

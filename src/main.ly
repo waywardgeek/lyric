@@ -71,7 +71,7 @@ ffi func main() {
     var unsafe_mode = false
     var debug_mode = false
     var optimization = -1
-    var class_layout = ClassLayout.Aos
+    var class_layout = ClassLayout.Soa
     var layout_seen = false
     var valid_policy = true
     var path_index = 2u64
@@ -123,7 +123,9 @@ ffi func main() {
         } else if emit_mode && !debug_mode && same_bytes(policy, "--debug") {
             debug_mode = true
         } else if emit_mode && !layout_seen && same_bytes(policy, "--soa") {
-            class_layout = ClassLayout.Soa
+            layout_seen = true
+        } else if emit_mode && !layout_seen && same_bytes(policy, "--aos") {
+            class_layout = ClassLayout.Aos
             layout_seen = true
         } else {
             valid_policy = false
@@ -135,7 +137,7 @@ ffi func main() {
     }
     if native_mode {
         if !valid_policy {
-            let written = write_bytes(2u32, "usage: lyric INPUT [-o OUTPUT] [--c-source FILE] [--c-library FILE] [-I DIR] [-L DIR] [-l NAME] [--soa] [--debug] [--unsafe]\n")
+            let written = write_bytes(2u32, "usage: lyric INPUT [-o OUTPUT] [--c-source FILE] [--c-library FILE] [-I DIR] [-L DIR] [-l NAME] [--soa | --aos] [--debug] [--unsafe]\n")
             let status = host_status(2)
             return
         }

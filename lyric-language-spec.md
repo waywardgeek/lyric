@@ -3008,7 +3008,7 @@ Keep these names unless deliberately changed. `lyric fmt` formats `.ly` language
 
 The initial C-backend target scope is Clang on x86-64 and ARM64. Target-specific lowering may use established compiler/target guarantees, such as arithmetic signed right shift, but CPU instruction behavior alone is not a guarantee for a C expression with undefined behavior. Verification on one architecture does not establish execution or performance on the other.
 
-`--soa` selects layout without changing language behavior. `--lir-dump` provides diagnostic output. A UAF-debug option is diagnostic support, not a substitute for static checking. `--unsafe` selects the explicitly unchecked numeric/index mode defined in Section 14; emitted C identifies this mode, and benchmarks must report it. Old RC-disable flags cannot silently change the accepted lifetime contract in an ordinary safe build.
+The default class layout is structure of arrays (`--soa`). Use `--aos` for array of structures. Specify at most one layout flag. Neither choice changes language behavior. `--lir-dump` provides diagnostic output. A UAF-debug option is diagnostic support, not a substitute for static checking. `--unsafe` selects the explicitly unchecked numeric/index mode defined in Section 14; emitted C identifies this mode, and benchmarks must report it. Old RC-disable flags cannot silently change the accepted lifetime contract in an ordinary safe build.
 
 A whole-module compile includes the declared files and resolves dependencies deterministically. Parser/checker errors prevent executable output. An example appearing in this document is not tested merely because it is fenced as Lyric; compiler validation remains future work.
 

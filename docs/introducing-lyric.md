@@ -216,8 +216,9 @@ memory** — compiling its own source, with zero changes to the Lyric code.
 Both layouts are available for benchmarking and comparison:
 
 ```sh
-lyric program.ly           # default (AoS) layout
-lyric --soa program.ly     # struct-of-arrays layout
+lyric program.ly           # default: structure of arrays
+lyric program.ly --soa     # same layout, selected explicitly
+lyric program.ly --aos     # array of structures
 ```
 
 You can test your own code both ways with a compiler flag. The program doesn't
