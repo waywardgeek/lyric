@@ -187,7 +187,7 @@ func semantic_cast_fact(analysis: SemanticAnalysis, source: SourceFile,
 
 // Match an arithmetic operator, excluding the final '=' on Assignment syntax.
 // Reads the source span without copying spelling or changing the syntax tree.
-func semantic_operator(source: SourceFile, node: SyntaxNode, text: [u8]) -> bool
+func semantic_operator(source: SourceFile, node: SyntaxNode, const text: [u8]) -> bool
 // Combine checked binary operands. Arithmetic constants must fit their selected
 // type; comparisons return bool without an integer constant payload.
 func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,

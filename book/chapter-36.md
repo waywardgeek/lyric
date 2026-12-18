@@ -1610,6 +1610,29 @@ depth from before the visit binding. Three native generations agreed on C
 and headers. The O2 rebuild passed 12 transfer executions, 29 object-field
 cases and 34 array iteration cases. Finalizer order does not measure copies.
 
+## Who supplies the spelling's storage?
+
+Trace `+=` through `ir_operator` in `src/ir/scalars.ly`. The comparison
+needs only the bytes of `+`. The pooled C literal already held those bytes,
+but evaluating a Lyric string literal made a fresh writable array. A later
+match paid that cost for every earlier spelling it tried too.
+
+Declare `const text: [u8]` on `semantic_operator` in both Common and
+`src/semantics/arithmetic.ly`. That permits a read-only argument. Supply
+named byte constants from the IR module so the comparisons borrow permanent
+storage. Keep the assignment suffix check in `semantic_operator`: require
+and exclude the final `=` before comparing the remaining span.
+
+We tried pairing spellings with `IrOperator` in a constant tuple array.
+Unlike the parser's integer precedence table, this initializer failed with
+`LYC306` at line 4. Keep the original branches and their order. The 24
+extra source lines remove 22 `ly_array_new` sites from the generated C
+compared with `0724393`. The first comparison now passes the address of a
+static descriptor. These are allocation sites, not runtime counts or timings.
+
+Three native generations agreed on C and headers. The O2 rebuild passed
+all 16 client drivers, including 18 constant checks and 365 enum cases.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

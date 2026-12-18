@@ -3,7 +3,7 @@ import "common"
 
 // Assignment operator spans include a final equals sign. Compare their arithmetic
 // portion in place so checking and emission share the ordinary numeric rules.
-func semantic_operator(source: SourceFile, node: SyntaxNode, text: [u8]) -> bool {
+func semantic_operator(source: SourceFile, node: SyntaxNode, const text: [u8]) -> bool {
     var length = node.text_length
     if node.kind is SyntaxKind.Assignment {
         if length == 0u64 || source.bytes[node.text_offset + length - 1u64] != 61u8 {
