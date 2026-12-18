@@ -11,7 +11,7 @@ const PATTERN_MINUS: [u8] = "-"
 func parse_pattern(source: SourceFile, var state: ParseState,
     allow_typed: bool) -> Result<SyntaxNode> {
     if !parse_enter(source, state) {
-        return Result<SyntaxNode>.Err(parse_error(state))
+        return Result<SyntaxNode>.Err(state.error_status())
     }
     let start = parse_current(source, state).span.start
     let result = parse_pattern_inner(source, state, allow_typed)

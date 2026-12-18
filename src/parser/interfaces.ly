@@ -31,7 +31,7 @@ func parse_participants(source: SourceFile, var state: ParseState) -> Result<Syn
         result.children.append(parameter)
     } while parse_take(source, state, PARSE_COMMA)
     if !parse_type_close(source, state) {
-        return Result<SyntaxNode>.Err(parse_error(state))
+        return Result<SyntaxNode>.Err(state.error_status())
     }
     parse_finish_span(source, state, result, result.span.start)
     return Result<SyntaxNode>.Ok(result)

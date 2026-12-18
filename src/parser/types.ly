@@ -23,7 +23,7 @@ func parse_field_type(source: SourceFile, var state: ParseState) -> Result<Synta
 func parse_type(source: SourceFile, var state: ParseState,
     allow_union: bool) -> Result<SyntaxNode> {
     if !parse_enter(source, state) {
-        return Result<SyntaxNode>.Err(parse_error(state))
+        return Result<SyntaxNode>.Err(state.error_status())
     }
     let result = parse_type_body(source, state, allow_union)
     state.depth = state.depth - 1u64
@@ -36,7 +36,7 @@ func parse_type_body(source: SourceFile, var state: ParseState,
     var result: SyntaxNode? = null
     if (parse_at(source, state, TYPE_GEN) || (state.recovering_field &&
         (parse_at(source, state, TYPE_REF) || parse_at(source, state, TYPE_CONST)))) {
-        var saved = parse_checkpoint(state)
+        var saved = state.checkpoint()
         let operation = parse_current(source, state)
         state.index = state.index + 1u64
         match parse_type(source, state, false) {
@@ -50,7 +50,7 @@ func parse_type_body(source: SourceFile, var state: ParseState,
                 if state.code == 203u32 {
                     return Result<SyntaxNode>.Err(status)
                 }
-                parse_restore(state, saved)
+                state.restore(saved)
             }
         }
     }
@@ -97,7 +97,7 @@ func parse_optional_type(source: SourceFile, var state: ParseState) -> Result<Sy
     let start = parse_position(source, state)
     var result: SyntaxNode? = null
     if parse_at(source, state, TYPE_FN) {
-        var saved = parse_checkpoint(state)
+        var saved = state.checkpoint()
         match parse_function_type(source, state) {
             Ok(node) => {
                 result = node
@@ -106,7 +106,7 @@ func parse_optional_type(source: SourceFile, var state: ParseState) -> Result<Sy
                 if state.code == 203u32 {
                     return Result<SyntaxNode>.Err(status)
                 }
-                parse_restore(state, saved)
+                state.restore(saved)
             }
         }
     }

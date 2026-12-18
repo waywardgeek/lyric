@@ -16,6 +16,36 @@ struct ParseState {
     code: u32,
     error_position: Position,
     message: [u8],
+
+    func checkpoint(self) -> ParseCheckpoint {
+        return ParseCheckpoint {
+            index: self.index,
+            half_close: self.half_close,
+            code: self.code,
+            error_position: copy self.error_position,
+            message: copy self.message,
+        }
+    }
+
+    // Resource exhaustion must never become an ordinary failed grammar choice.
+    func restore(self, var saved: ParseCheckpoint) {
+        if self.code != 203u32 {
+            self.index = saved.index
+            self.half_close = saved.half_close
+            self.code = saved.code
+            self.error_position = copy saved.error_position
+            self.message = copy saved.message
+        }
+    }
+
+    // Detailed diagnostics stay in ParseState, including their checkpoint semantics.
+    // The propagated status carries only the recovery category, never a second message.
+    func error_status(self) -> Status {
+        if self.code == 203u32 {
+            return Status.error(StatusCode.ResourceExhausted, "")
+        }
+        return Status.error(StatusCode.InvalidArgument, "")
+    }
 }
 
 // A checkpoint restores recognition state, not tree structure. Alternatives
@@ -127,27 +157,6 @@ func parse_type_close(source: SourceFile, var state: ParseState) -> bool {
     return false
 }
 
-func parse_checkpoint(var state: ParseState) -> ParseCheckpoint {
-    return ParseCheckpoint {
-        index: state.index,
-        half_close: state.half_close,
-        code: state.code,
-        error_position: copy state.error_position,
-        message: copy state.message,
-    }
-}
-
-// Resource exhaustion must never become an ordinary failed grammar choice.
-func parse_restore(var state: ParseState, var saved: ParseCheckpoint) {
-    if state.code != 203u32 {
-        state.index = saved.index
-        state.half_close = saved.half_close
-        state.code = saved.code
-        state.error_position = copy saved.error_position
-        state.message = copy saved.message
-    }
-}
-
 // Recursive grammar entries balance this with a decrement on every exit.
 // Flat operator chains use loops and do not consume one depth slot per term.
 func parse_enter(source: SourceFile, var state: ParseState) -> bool {
@@ -215,7 +224,7 @@ func parse_require_identifier(source: SourceFile, var state: ParseState,
     const message: [u8]) -> Result<unit> {
     if !parse_identifier(source, state) {
         parse_fail_message(source, state, message)
-        return Result<unit>.Err(parse_error(state))
+        return Result<unit>.Err(state.error_status())
     }
     state.index = state.index + 1u64
     return Result<unit>.Ok(())
@@ -226,5 +235,5 @@ func parse_require_identifier(source: SourceFile, var state: ParseState,
 // parse_error therefore retains the authoritative recovery category as well.
 func parse_failure(source: SourceFile, var state: ParseState) -> Status {
     parse_fail(source, state)
-    return parse_error(state)
+    return state.error_status()
 }

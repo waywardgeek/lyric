@@ -192,9 +192,9 @@ func parse_function_ahead(source: SourceFile, var state: ParseState) -> bool {
         && !parse_at(source, state, FUN_FINAL)) {
         return false
     }
-    let saved = parse_checkpoint(state)
+    let saved = state.checkpoint()
     state.index = state.index + 1u64
     let found = parse_at(source, state, FUN_WORD)
-    parse_restore(state, saved)
+    state.restore(saved)
     return found
 }

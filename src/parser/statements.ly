@@ -56,7 +56,7 @@ func parse_binding(source: SourceFile, var state: ParseState) -> Result<SyntaxNo
 
 func parse_block(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
     if !parse_enter(source, state) {
-        return Result<SyntaxNode>.Err(parse_error(state))
+        return Result<SyntaxNode>.Err(state.error_status())
     }
     // Capture rather than propagate: rejected block alternatives must balance depth.
     let result = parse_block_body(source, state)
@@ -72,7 +72,7 @@ func parse_block_body(source: SourceFile, var state: ParseState) -> Result<Synta
         match parse_current(source, state).kind {
             TokenKind.End => {
                 parse_fail_message(source, state, EXPECT_BLOCK_CLOSE)
-                return Result<SyntaxNode>.Err(parse_error(state))
+                return Result<SyntaxNode>.Err(state.error_status())
             }
             _ => {}
         }
@@ -97,7 +97,7 @@ func parse_if(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
     let body = parse_block(source, state)?
     result.children.append(condition)
     result.children.append(body)
-    let before_else = parse_checkpoint(state)
+    let before_else = state.checkpoint()
     while parse_take(source, state, PARSE_NEWLINE) {
     }
     if parse_take(source, state, ST_ELSE) {
@@ -110,7 +110,7 @@ func parse_if(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
         }
         result.children.append(alternative!)
     } else {
-        parse_restore(state, before_else)
+        state.restore(before_else)
     }
     parse_finish_span(source, state, result, start)
     return Result<SyntaxNode>.Ok(result)
@@ -136,7 +136,7 @@ func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<S
     // A brace statement prefers a block. A colon can reject that choice and
     // allow a dictionary expression, without mutating any preexisting tree.
     if parse_at(source, state, ST_OPEN) {
-        let checkpoint = parse_checkpoint(state)
+        let checkpoint = state.checkpoint()
         match parse_block(source, state) {
             Ok(node) => {
                 return Result<SyntaxNode>.Ok(node)
@@ -145,7 +145,7 @@ func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<S
                 if state.code == 203u32 {
                     return Result<SyntaxNode>.Err(status)
                 }
-                parse_restore(state, checkpoint)
+                state.restore(checkpoint)
             }
         }
     }
@@ -245,13 +245,4 @@ func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<S
     }
     let statement = syntax_wrap_child(SyntaxKind.ExpressionStatement, expression)
     return Result<SyntaxNode>.Ok(statement)
-}
-
-// Detailed diagnostics stay in ParseState, including their checkpoint semantics.
-// The propagated status carries only the recovery category, never a second message.
-func parse_error(var state: ParseState) -> Status {
-    if state.code == 203u32 {
-        return Status.error(StatusCode.ResourceExhausted, "")
-    }
-    return Status.error(StatusCode.InvalidArgument, "")
 }

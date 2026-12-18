@@ -35,7 +35,7 @@ func parse_binders(source: SourceFile, var state: ParseState, constraints: bool)
 // No node in the already accepted tree is changed by a rejected alternative.
 func parse_requirement(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
     let start = parse_current(source, state).span.start
-    let checkpoint = parse_checkpoint(state)
+    let checkpoint = state.checkpoint()
     if parse_identifier(source, state) {
         let token = parse_current(source, state)
         state.index = state.index + 1u64
@@ -55,9 +55,9 @@ func parse_requirement(source: SourceFile, var state: ParseState) -> Result<Synt
             }
         }
     }
-    parse_restore(state, checkpoint)
+    state.restore(checkpoint)
     if state.code != 0u32 {
-        return Result<SyntaxNode>.Err(parse_error(state))
+        return Result<SyntaxNode>.Err(state.error_status())
     }
     let name = parse_qualified_name(source, state)?
     let capability = parse_wrapper(source, state, SyntaxKind.Capability)

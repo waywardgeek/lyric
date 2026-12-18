@@ -61,7 +61,7 @@ func parse_interpolated_string(source: SourceFile,
             }
         }
     }
-    return Result<SyntaxNode>.Err(parse_error(state))
+    return Result<SyntaxNode>.Err(state.error_status())
 }
 
 // Checking alone recovers an acquisition at a formatting boundary for

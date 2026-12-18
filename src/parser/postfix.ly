@@ -40,7 +40,7 @@ func parse_type_arguments(source: SourceFile, var state: ParseState) -> Result<S
         arguments.children.append(argument)
     } while parse_take(source, state, PARSE_COMMA)
     if !parse_type_close(source, state) {
-        return Result<SyntaxNode>.Err(parse_error(state))
+        return Result<SyntaxNode>.Err(state.error_status())
     }
     parse_finish_span(source, state, arguments, start)
     return Result<SyntaxNode>.Ok(arguments)
@@ -51,12 +51,12 @@ func parse_member_dot(source: SourceFile, var state: ParseState) -> bool {
     if !parse_at(source, state, PARSE_DOT) {
         return false
     }
-    var saved = parse_checkpoint(state)
+    var saved = state.checkpoint()
     state.index = state.index + 1u64
     if parse_identifier(source, state) {
         return true
     }
-    parse_restore(state, saved)
+    state.restore(saved)
     return false
 }
 
@@ -74,7 +74,7 @@ func parse_named_type(source: SourceFile, var state: ParseState) -> Result<Synta
         result = qualified
     }
     if parse_at(source, state, PARSE_LESS) {
-        var saved_arguments = parse_checkpoint(state)
+        var saved_arguments = state.checkpoint()
         match parse_type_arguments(source, state) {
             Ok(arguments) => {
                 let application = parse_wrapper(source, state, SyntaxKind.TypeApplication)
@@ -87,7 +87,7 @@ func parse_named_type(source: SourceFile, var state: ParseState) -> Result<Synta
                 if state.code == 203u32 {
                     return Result<SyntaxNode>.Err(status)
                 }
-                parse_restore(state, saved_arguments)
+                state.restore(saved_arguments)
             }
         }
     }
@@ -98,7 +98,7 @@ func parse_named_type(source: SourceFile, var state: ParseState) -> Result<Synta
 // Restoring the value checkpoint also restores a partially consumed >> token.
 // Counted locals release the detached argument draft on failure.
 func parse_expression_generics(source: SourceFile, var state: ParseState) -> Result<SyntaxNode?> {
-    var saved = parse_checkpoint(state)
+    var saved = state.checkpoint()
     match parse_type_arguments(source, state) {
         Ok(arguments) => {
             if (parse_at(source, state, PARSE_OPEN_PAREN)
@@ -112,7 +112,7 @@ func parse_expression_generics(source: SourceFile, var state: ParseState) -> Res
             }
         }
     }
-    parse_restore(state, saved)
+    state.restore(saved)
     return Result<SyntaxNode?>.Ok(null)
 }
 
@@ -132,7 +132,7 @@ func parse_postfix(source: SourceFile, var state: ParseState, header: bool) -> R
             }
         }
         if state.code != 0u32 {
-            return Result<SyntaxNode>.Err(parse_error(state))
+            return Result<SyntaxNode>.Err(state.error_status())
         }
         if parse_take(source, state, PARSE_OPEN_PAREN) {
             let call = parse_wrapper(source, state, SyntaxKind.Call)
@@ -245,7 +245,7 @@ func parse_qualified_name(source: SourceFile, var state: ParseState) -> Result<S
     // be qualified. Commit them only before a dot, not at the final name.
     do {
         if parse_at(source, state, PARSE_LESS) {
-            var before = parse_checkpoint(state)
+            var before = state.checkpoint()
             let arguments = parse_expression_generics(source, state)?
             if arguments != null && parse_at(source, state, PARSE_DOT) {
                 let generic = parse_wrapper(source, state, SyntaxKind.Generic)
@@ -254,7 +254,7 @@ func parse_qualified_name(source: SourceFile, var state: ParseState) -> Result<S
                 generic.children.append(arguments!)
                 result = generic
             } else {
-                parse_restore(state, before)
+                state.restore(before)
             }
         }
     } while parse_member_dot(source, state) {

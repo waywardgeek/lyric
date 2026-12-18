@@ -60,7 +60,7 @@ func parse_primary(source: SourceFile, var state: ParseState, header: bool) -> R
         _ => {}
     }
     if parse_at(source, state, PARSE_OPEN_PAREN) {
-        let checkpoint = parse_checkpoint(state)
+        let checkpoint = state.checkpoint()
         match parse_closure(source, state) {
             Ok(node) => {
                 return Result<SyntaxNode>.Ok(node)
@@ -69,7 +69,7 @@ func parse_primary(source: SourceFile, var state: ParseState, header: bool) -> R
                 if state.code == 203u32 {
                     return Result<SyntaxNode>.Err(status)
                 }
-                parse_restore(state, checkpoint)
+                state.restore(checkpoint)
             }
         }
     }
@@ -114,7 +114,7 @@ func parse_primary(source: SourceFile, var state: ParseState, header: bool) -> R
         return Result<SyntaxNode>.Ok(array)
     }
     if !header && parse_identifier(source, state) {
-        let checkpoint = parse_checkpoint(state)
+        let checkpoint = state.checkpoint()
         match parse_record(source, state) {
             Ok(node) => {
                 return Result<SyntaxNode>.Ok(node)
@@ -123,7 +123,7 @@ func parse_primary(source: SourceFile, var state: ParseState, header: bool) -> R
                 if state.code == 203u32 {
                     return Result<SyntaxNode>.Err(status)
                 }
-                parse_restore(state, checkpoint)
+                state.restore(checkpoint)
             }
         }
     }
@@ -163,7 +163,7 @@ func parse_primary(source: SourceFile, var state: ParseState, header: bool) -> R
     }
     if !accepted || state.half_close {
         parse_fail_message(source, state, EXPECT_EXPRESSION)
-        return Result<SyntaxNode>.Err(parse_error(state))
+        return Result<SyntaxNode>.Err(state.error_status())
     }
     state.index = state.index + 1u64
     let node = parse_leaf(token, kind)
@@ -182,7 +182,7 @@ func parse_prefix(source: SourceFile, var state: ParseState, header: bool) -> Re
     while index < len(PARSE_PREFIXES) {
         if parse_at(source, state, PARSE_PREFIXES[index]) {
             if !parse_enter(source, state) {
-                return Result<SyntaxNode>.Err(parse_error(state))
+                return Result<SyntaxNode>.Err(state.error_status())
             }
             let operation = parse_current(source, state)
             state.index = state.index + 1u64
@@ -213,7 +213,7 @@ func parse_expression(source: SourceFile, var state: ParseState,
 func parse_expression_context(source: SourceFile, var state: ParseState,
     minimum: u64, header: bool) -> Result<SyntaxNode> {
     if !parse_enter(source, state) {
-        return Result<SyntaxNode>.Err(parse_error(state))
+        return Result<SyntaxNode>.Err(state.error_status())
     }
     let result = parse_expression_body(source, state, minimum, header)
     state.depth = state.depth - 1u64
