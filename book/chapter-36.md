@@ -1633,6 +1633,24 @@ static descriptor. These are allocation sites, not runtime counts or timings.
 Three native generations agreed on C and headers. The O2 rebuild passed
 all 16 client drivers, including 18 constant checks and 365 enum cases.
 
+## Which spellings belong in Common?
+
+For `+=`, the checker decides whether the assignment is legal. IR lowering
+selects the operation. Both compare against `+`. Move the 21 byte constants
+used by both modules to `src/common/semantics.ly`, beside the declaration of
+`semantic_operator`. Keep `!` in `src/ir/scalars.ly`: only lowering passes
+that spelling to this helper. Neither module needs to import the other.
+
+Check names in the importers too. Our first attempt called `+` `OP_ADD`.
+The predecessor reported `LYC302` in `src/semantics/interfaces.ly` at line
+6. That file already uses `OP_ADD` for the relationship modifier `add`.
+Name the shared constant `SCALAR_OP_ADD` and leave the modifier alone.
+
+Compared with `5e5eae1`, the generated C has 35 fewer `ly_array_new` sites
+in `arithmetic.ly` and seven fewer in `bodies.ly`. The comparison order
+has not changed. Three native generations agreed on C and headers, and the
+O2 rebuild passed the same 16 client drivers. We did not measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.

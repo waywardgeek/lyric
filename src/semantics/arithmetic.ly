@@ -26,13 +26,13 @@ func semantic_operator(source: SourceFile, node: SyntaxNode, const text: [u8]) -
 
 func semantic_comparison(source: SourceFile, node: SyntaxNode) -> bool {
     return ((node.kind is SyntaxKind.Binary) &&
-        (semantic_operator(source, node, "==") || semantic_operator(source, node, "!=") ||
-        semantic_operator(source, node, "<") || semantic_operator(source, node, "<=") ||
-        semantic_operator(source, node, ">") || semantic_operator(source, node, ">=")))
+        (semantic_operator(source, node, SCALAR_OP_EQUAL) || semantic_operator(source, node, SCALAR_OP_NOT_EQUAL) ||
+        semantic_operator(source, node, SCALAR_OP_LESS) || semantic_operator(source, node, SCALAR_OP_LESS_EQUAL) ||
+        semantic_operator(source, node, SCALAR_OP_GREATER) || semantic_operator(source, node, SCALAR_OP_GREATER_EQUAL)))
 }
 
 func semantic_shift(source: SourceFile, node: SyntaxNode) -> bool {
-    return semantic_operator(source, node, "<<") || semantic_operator(source, node, ">>")
+    return semantic_operator(source, node, SCALAR_OP_LEFT_SHIFT) || semantic_operator(source, node, SCALAR_OP_RIGHT_SHIFT)
 }
 
 // Value-only conversion to the low bits of the mathematical integer. Wrapping
@@ -65,7 +65,7 @@ func semantic_cast_fact(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode, operand: SemanticFact, target: SemanticType) -> Result<SemanticFact> {
     let from_float = semantic_float(operand.semantic_type.kind)
     let to_float = semantic_float(target.kind)
-    if (semantic_operator(source, node, "as") && to_float &&
+    if (semantic_operator(source, node, SCALAR_OP_CAST) && to_float &&
         (from_float || semantic_integer_width(operand.semantic_type.kind) != 0u64)) {
         let unknown = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
         let result = SemanticFact(target, ValueCategory.Value, unknown)
@@ -88,7 +88,7 @@ func semantic_cast_fact(analysis: SemanticAnalysis, source: SourceFile,
         }
         return Result<SemanticFact>.Ok(result)
     }
-    if from_float && semantic_integer_width(target.kind) != 0u64 && semantic_operator(source, node, "as") {
+    if from_float && semantic_integer_width(target.kind) != 0u64 && semantic_operator(source, node, SCALAR_OP_CAST) {
         // Range proof only: publishing an integer constant here would let
         // lowering discard the floating expression and the conversion.
         if operand.floating_known && !analysis.compilation.parent!.unsafe_mode {
@@ -117,7 +117,7 @@ func semantic_cast_fact(analysis: SemanticAnalysis, source: SourceFile,
     }
     var integer = copy operand.integer
     if integer.present {
-        if semantic_operator(source, node, "!as") {
+        if semantic_operator(source, node, SCALAR_OP_WRAP_CAST) {
             integer = semantic_from_bits(semantic_low_bits(integer), target.kind)
         } else if !semantic_represents(target.kind, integer) {
             if analysis.compilation.parent!.unsafe_mode {
@@ -139,7 +139,7 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
     let left_type = left.semantic_type
     let right_type = right.semantic_type
     if semantic_comparison(source, node) {
-        let equality = semantic_operator(source, node, "==") || semantic_operator(source, node, "!=")
+        let equality = semantic_operator(source, node, SCALAR_OP_EQUAL) || semantic_operator(source, node, SCALAR_OP_NOT_EQUAL)
         let booleans = (left_type.kind is ScalarKind.Bool) && (right_type.kind is ScalarKind.Bool)
         let integers = (semantic_integer_width(left_type.kind) != 0u64 &&
             semantic_integer_width(right_type.kind) != 0u64)
@@ -186,7 +186,7 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
             }
             let bits = semantic_low_bits(left.integer) & mask
             var shifted = 0u64
-            if semantic_operator(source, node, "<<") {
+            if semantic_operator(source, node, SCALAR_OP_LEFT_SHIFT) {
                 shifted = bits << count
             } else {
                 shifted = bits >> count
@@ -200,8 +200,8 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
         return Result<SemanticFact>.Ok(SemanticFact(left.semantic_type, ValueCategory.Value, result))
     }
     if (semantic_float(left_type.kind) && semantic_float(right_type.kind) &&
-        (semantic_operator(source, node, "+") || semantic_operator(source, node, "-") ||
-        semantic_operator(source, node, "*") || semantic_operator(source, node, "/"))) {
+        (semantic_operator(source, node, SCALAR_OP_ADD) || semantic_operator(source, node, SCALAR_OP_SUBTRACT) ||
+        semantic_operator(source, node, SCALAR_OP_MULTIPLY) || semantic_operator(source, node, SCALAR_OP_DIVIDE))) {
         let width = semantic_arithmetic_type(left_type, right_type)!
         let result = SemanticFact(width, ValueCategory.Value, copy left.integer)
         if left.floating_known && right.floating_known {
@@ -210,20 +210,20 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
             if width.kind is F32 {
                 let a = left.floating as f32
                 let b = right.floating as f32
-                if semantic_operator(source, node, "+") {
+                if semantic_operator(source, node, SCALAR_OP_ADD) {
                     result.floating = a + b
-                } else if semantic_operator(source, node, "-") {
+                } else if semantic_operator(source, node, SCALAR_OP_SUBTRACT) {
                     result.floating = a - b
-                } else if semantic_operator(source, node, "*") {
+                } else if semantic_operator(source, node, SCALAR_OP_MULTIPLY) {
                     result.floating = a * b
                 } else {
                     result.floating = a / b
                 }
-            } else if semantic_operator(source, node, "+") {
+            } else if semantic_operator(source, node, SCALAR_OP_ADD) {
                 result.floating = left.floating + right.floating
-            } else if semantic_operator(source, node, "-") {
+            } else if semantic_operator(source, node, SCALAR_OP_SUBTRACT) {
                 result.floating = left.floating - right.floating
-            } else if semantic_operator(source, node, "*") {
+            } else if semantic_operator(source, node, SCALAR_OP_MULTIPLY) {
                 result.floating = left.floating * right.floating
             } else {
                 result.floating = left.floating / right.floating
@@ -231,10 +231,10 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
         }
         return Result<SemanticFact>.Ok(result)
     }
-    let bitwise = (semantic_operator(source, node, "&") ||
-        semantic_operator(source, node, "|") || semantic_operator(source, node, "^"))
-    let wrapping = (semantic_operator(source, node, "!+") ||
-        semantic_operator(source, node, "!-") || semantic_operator(source, node, "!*"))
+    let bitwise = (semantic_operator(source, node, SCALAR_OP_BIT_AND) ||
+        semantic_operator(source, node, SCALAR_OP_BIT_OR) || semantic_operator(source, node, SCALAR_OP_BIT_XOR))
+    let wrapping = (semantic_operator(source, node, SCALAR_OP_WRAP_ADD) ||
+        semantic_operator(source, node, SCALAR_OP_WRAP_SUBTRACT) || semantic_operator(source, node, SCALAR_OP_WRAP_MULTIPLY))
     if (semantic_integer_width(left_type.kind) == 0u64 ||
         semantic_integer_width(right_type.kind) == 0u64) {
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -249,8 +249,8 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
             semantic_position(source, node), 312u32,
             f"No integer arithmetic type contains both {left_name} and {right_name}."))
     }
-    let division = semantic_operator(source, node, "/")
-    let remainder = semantic_operator(source, node, "%")
+    let division = semantic_operator(source, node, SCALAR_OP_DIVIDE)
+    let remainder = semantic_operator(source, node, SCALAR_OP_REMAINDER)
     // A known zero divisor is invalid even if the dividend is not constant.
     if (division || remainder) && right.integer.present && right.integer.magnitude == 0u64 {
         // Do not evaluate undefined arithmetic inside the compiler itself.
@@ -275,11 +275,11 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
             let left_bits = semantic_low_bits(left.integer)
             let right_bits = semantic_low_bits(right.integer)
             var bits = 0u64
-            if semantic_operator(source, node, "!+") {
+            if semantic_operator(source, node, SCALAR_OP_WRAP_ADD) {
                 bits = left_bits !+ right_bits
-            } else if semantic_operator(source, node, "!-") {
+            } else if semantic_operator(source, node, SCALAR_OP_WRAP_SUBTRACT) {
                 bits = left_bits !- right_bits
-            } else if semantic_operator(source, node, "!*") {
+            } else if semantic_operator(source, node, SCALAR_OP_WRAP_MULTIPLY) {
                 bits = left_bits !* right_bits
             } else if operation == 38u8 {
                 bits = left_bits & right_bits

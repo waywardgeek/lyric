@@ -205,13 +205,13 @@ func semantic_assignment(analysis: SemanticAnalysis, source: SourceFile,
     }
     // Sharing numeric lowering must not enable later assignment operators.
     if (!semantic_text(source, node, "=") &&
-        !semantic_operator(source, node, "+") &&
-        !semantic_operator(source, node, "-") &&
-        !semantic_operator(source, node, "*") &&
-        !semantic_operator(source, node, "/") &&
-        !semantic_operator(source, node, "!+") &&
-        !semantic_operator(source, node, "!-") &&
-        !semantic_operator(source, node, "!*")) {
+        !semantic_operator(source, node, SCALAR_OP_ADD) &&
+        !semantic_operator(source, node, SCALAR_OP_SUBTRACT) &&
+        !semantic_operator(source, node, SCALAR_OP_MULTIPLY) &&
+        !semantic_operator(source, node, SCALAR_OP_DIVIDE) &&
+        !semantic_operator(source, node, SCALAR_OP_WRAP_ADD) &&
+        !semantic_operator(source, node, SCALAR_OP_WRAP_SUBTRACT) &&
+        !semantic_operator(source, node, SCALAR_OP_WRAP_MULTIPLY)) {
         return Result<unit>.Err(semantic_unsupported(analysis, source, node))
     }
     let name = semantic_name(source, target)

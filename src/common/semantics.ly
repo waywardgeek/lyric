@@ -185,6 +185,30 @@ func semantic_shift(source: SourceFile, node: SyntaxNode) -> bool
 func semantic_cast_fact(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode, operand: SemanticFact, target: SemanticType) -> Result<SemanticFact>
 
+// Semantic checks and IR lowering borrow these spellings. Each decides which
+// operators apply; neither needs a writable copy of the bytes.
+const SCALAR_OP_ADD: [u8] = "+"
+const SCALAR_OP_SUBTRACT: [u8] = "-"
+const SCALAR_OP_MULTIPLY: [u8] = "*"
+const SCALAR_OP_DIVIDE: [u8] = "/"
+const SCALAR_OP_REMAINDER: [u8] = "%"
+const SCALAR_OP_WRAP_ADD: [u8] = "!+"
+const SCALAR_OP_WRAP_SUBTRACT: [u8] = "!-"
+const SCALAR_OP_WRAP_MULTIPLY: [u8] = "!*"
+const SCALAR_OP_LEFT_SHIFT: [u8] = "<<"
+const SCALAR_OP_RIGHT_SHIFT: [u8] = ">>"
+const SCALAR_OP_BIT_AND: [u8] = "&"
+const SCALAR_OP_BIT_OR: [u8] = "|"
+const SCALAR_OP_BIT_XOR: [u8] = "^"
+const SCALAR_OP_EQUAL: [u8] = "=="
+const SCALAR_OP_NOT_EQUAL: [u8] = "!="
+const SCALAR_OP_LESS: [u8] = "<"
+const SCALAR_OP_LESS_EQUAL: [u8] = "<="
+const SCALAR_OP_GREATER: [u8] = ">"
+const SCALAR_OP_GREATER_EQUAL: [u8] = ">="
+const SCALAR_OP_CAST: [u8] = "as"
+const SCALAR_OP_WRAP_CAST: [u8] = "!as"
+
 // Match an arithmetic operator, excluding the final '=' on Assignment syntax.
 // Reads the source span without copying spelling or changing the syntax tree.
 func semantic_operator(source: SourceFile, node: SyntaxNode, const text: [u8]) -> bool
