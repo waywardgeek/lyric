@@ -129,7 +129,7 @@ func semantic_satisfies(analysis: SemanticAnalysis, access: SourceFile, source: 
     if method.builtin is BuiltinKind.None {
         let file = method.declaring_source.parent!
         let syntax: SyntaxNode = method.declaration.first!
-        let exported = supplied == concrete && semantic_exported(method)
+        let exported = supplied == concrete && method.is_exported()
         if ((!exported && !semantic_accessible(access, method)) || semantic_private_method(file, syntax) ||
             semantic_generator(file, syntax)) {
             return Result<bool>.Ok(false)

@@ -34,15 +34,17 @@ func semantic_acquired_node(source: SourceFile, node: SyntaxNode) -> SyntaxNode 
     return semantic_unwrap(plain)
 }
 
-func semantic_match_slot(symbol: SemanticSymbol) -> bool {
-    // A pattern owns a copy, but its binding cannot be replaced through ref.
-    if symbol.kind is SymbolKind.Local {
-        let block = symbol.scope.parent!.block.child
-        if block != null && block!.kind is SyntaxKind.MatchArm {
-            return true
+class SemanticSymbol {
+    func is_match_slot(self) -> bool {
+        // A pattern owns a copy, but its binding cannot be replaced through ref.
+        if self.kind is SymbolKind.Local {
+            let block = self.scope.parent!.block.child
+            if block != null && block!.kind is SyntaxKind.MatchArm {
+                return true
+            }
         }
+        return false
     }
-    return false
 }
 
 // A fixed aggregate binding selects storage. Replacing its contents is a
@@ -127,7 +129,7 @@ func semantic_reference_access(analysis: SemanticAnalysis, source: SourceFile,
     }
     if mode is Acquisition.Ref && plain.kind is SyntaxKind.Name {
         let symbol = plain.binding.child!.symbol.parent!
-        if semantic_single_assignment(symbol) || semantic_match_slot(symbol) {
+        if semantic_single_assignment(symbol) || symbol.is_match_slot() {
             let spelling = symbol.name.get_name()
             return Result<unit>.Err(semantic_error(analysis, source,
                 semantic_position(source, plain), 308u32,

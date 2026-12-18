@@ -237,7 +237,7 @@ func semantic_global_member(analysis: SemanticAnalysis, source: SourceFile,
     if group == null || !semantic_package_visible(source, group!) {
         return Result<SyntaxNode?>.Ok(null)
     }
-    let first = semantic_qualifier_base(prefix)
+    let first = prefix.qualifier_base()
     if scope_lookup_at(source, scope, semantic_name(source, first), first.span.start.offset) != null {
         return Result<SyntaxNode?>.Err(semantic_error(analysis, source,
             prefix.span.start, 302u32, "Ambiguous package qualifier."))
@@ -463,27 +463,29 @@ func semantic_discover(source: SourceFile, scope: SemanticScope,
 // clear separate invocations. Prune zero-phase
 // subtrees so nested calls do not repeatedly walk already-cleared descendants.
 // Cleanup never destroys nodes or accepted facts.
-func semantic_clear_scratch(root: SyntaxNode) {
-    var node: SyntaxNode = root
-    do {
-        var child: SyntaxNode? = null
-        if node.semantic_phase != SEMANTIC_CLEAR {
-            node.semantic_phase = SEMANTIC_CLEAR
-            node.semantic_hint = null
-            node.semantic_expected = null
-            child = node.children.first
-        }
-        if child != null {
-            node = child!
-        } else {
-            while node != root && node.parent.next == null {
-                node = node.parent.parent!
+value class SyntaxNode {
+    func clear_scratch(self) {
+        var node: SyntaxNode = self
+        do {
+            var child: SyntaxNode? = null
+            if node.semantic_phase != SEMANTIC_CLEAR {
+                node.semantic_phase = SEMANTIC_CLEAR
+                node.semantic_hint = null
+                node.semantic_expected = null
+                child = node.children.first
             }
-            if node != root {
-                node = node.parent.next!
+            if child != null {
+                node = child!
+            } else {
+                while node != self && node.parent.next == null {
+                    node = node.parent.parent!
+                }
+                if node != self {
+                    node = node.parent.next!
+                }
             }
-        }
-    } while node != root
+        } while node != self
+    }
 }
 
 func semantic_expression(analysis: SemanticAnalysis, source: SourceFile,
@@ -503,7 +505,7 @@ func semantic_expression(analysis: SemanticAnalysis, source: SourceFile,
         assignment_step(scope, AssignmentStep.Finish, false, false)
         open_branches -= 1u64
     }
-    semantic_clear_scratch(root)
+    root.clear_scratch()
     return result
 }
 
@@ -945,7 +947,7 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
             if element == null {
                 element = item.semantic_type
             }
-            if !semantic_array_element(element!) {
+            if !element!.can_be_array_element() {
                 return Result<SemanticFact>.Err(semantic_unsupported(analysis, source, child!))
             }
             semantic_require_type(analysis, source, child!, element!, item.semantic_type)?
@@ -1058,8 +1060,8 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
 // A library cannot import its future clients. Only their exported operations
 // on actual type arguments become available, never their package names.
 func semantic_bound_method(scope: SemanticScope, method: SemanticSymbol) -> bool {
-    let lexical = semantic_enclosing_function(scope)
-    if lexical == null || !semantic_exported(method) {
+    let lexical = scope.enclosing_function()
+    if lexical == null || !method.is_exported() {
         return false
     }
     let target = method.scope.parent!.class_owner.parent!.semantic_type!
@@ -1100,7 +1102,7 @@ func semantic_method_access(analysis: SemanticAnalysis, source: SourceFile,
     if declaration == null || !semantic_private_method(method.declaring_source.parent!, declaration!) {
         return Result<unit>.Ok(())
     }
-    let lexical = semantic_enclosing_function(scope)
+    let lexical = scope.enclosing_function()
     if lexical != null {
         let caller = semantic_authority(lexical!)
         let application = method.application.parent
@@ -1195,7 +1197,7 @@ func semantic_variant_call(analysis: SemanticAnalysis, source: SourceFile,
     // A typeof expression can select this variant while its own payload
     // types are being checked. The resolved prefix is not the declared arity.
     let declaration: SyntaxNode = variant.declaration.first!
-    let required = semantic_variant_arity(declaration)
+    let required = declaration.variant_arity()
     if !called && required != 0u64 {
         let spelling = variant.name.get_name()
         return Result<SemanticFact>.Err(semantic_error(analysis, source,
@@ -1258,7 +1260,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         let prefix: SyntaxNode = named.children.first!
         let group = semantic_qualifier(analysis, source, prefix)
         if group != null && semantic_package_visible(source, group!) {
-            let first = semantic_qualifier_base(prefix)
+            let first = prefix.qualifier_base()
             if scope_lookup_at(source, scope, semantic_name(source, first), first.span.start.offset) != null {
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,
                     prefix.span.start, 302u32, "Ambiguous package qualifier."))
@@ -1297,7 +1299,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 if group != null && semantic_package_visible(source, group!) {
                     symbol = semantic_package_member(source, group!, semantic_name(source, base))
                     if symbol != null && symbol!.kind is SymbolKind.Struct {
-                        let first = semantic_qualifier_base(prefix)
+                        let first = prefix.qualifier_base()
                         if scope_lookup_at(source, scope, semantic_name(source, first), first.span.start.offset) != null {
                             return Result<SemanticFact>.Err(semantic_error(analysis, source,
                                 prefix.span.start, 302u32, "Ambiguous package qualifier."))
@@ -1687,7 +1689,7 @@ func semantic_preview_type(source: SourceFile, scope: SemanticScope,
     table: CanonicalTypes, node: SyntaxNode) -> SemanticType? {
     semantic_discover(source, scope, table, node)
     var hint: SemanticType? = node.semantic_hint
-    semantic_clear_scratch(node)
+    node.clear_scratch()
     // A standalone local initializer or branch tail has no later-use context.
     // First allow typed operands to guide normal discovery; only then default
     // an otherwise untyped integer expression, not an unknown name or type.
@@ -1841,7 +1843,7 @@ func semantic_format_options(analysis: SemanticAnalysis, source: SourceFile,
     if text {
         // Only bytes admit an explicit s. Neither text type truncates.
         compatible = (!options.has_precision && !options.zero && options.sign == 0u8 &&
-            (p == 0u8 || (p == 115u8 && semantic_byte_array_type(subject))))
+            (p == 0u8 || (p == 115u8 && subject.is_byte_array())))
     } else if floating {
         // Default with precision is general, just like g.
         let general = p == 0u8 || p == 103u8
@@ -1873,7 +1875,7 @@ func semantic_bind_format(analysis: SemanticAnalysis, source: SourceFile, scope:
     site: SyntaxNode, subject: SemanticType?, options: FormattingOptions) -> Status {
     var name = `join_fields`
     if subject != null {
-        if semantic_byte_array_type(subject!) || subject!.kind is ScalarKind.Unit {
+        if subject!.is_byte_array() || subject!.kind is ScalarKind.Unit {
             name = `format_bytes`
         } else if subject!.kind is ScalarKind.NativePointer {
             name = `format_link`
@@ -1995,7 +1997,7 @@ func semantic_choose_format(analysis: SemanticAnalysis, source: SourceFile, scop
     if (module != null && module!.library && syntax.kind is SyntaxKind.Function &&
         !semantic_foreign(target) && !semantic_generator(origin, syntax)) {
         if name == `format_array` || name == `format_element` {
-            if target.kind is SymbolKind.Template && semantic_binders(target).children.get_count() == 1u64 {
+            if target.kind is SymbolKind.Template && target.binder_list().children.get_count() == 1u64 {
                 var key = TypeKey { tag: 0u64, element: null, nominal: null, parts: [] }
                 if name == `format_array` {
                     key.parts.push(subject!.element.parent!)

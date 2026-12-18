@@ -22,31 +22,33 @@ pub func GenericSpecialization.key_equals(self, key: TypeKey) -> bool {
 // Copy only parser data. Walk both parent chains in lockstep; neither
 // recursion nor a stack of pending siblings is necessary. Omit only the
 // template's own binders, not generic calls inside the copied body.
-func semantic_copy_template(root: SyntaxNode) -> SyntaxNode {
-    let result = SyntaxNode(root.kind, copy root.span, root.text_offset, root.text_length, root.has_text)
-    var source = root
-    var target = result
-    while true {
-        var next = source.children.first
-        while next == null || (source == root && next!.kind is SyntaxKind.TypeParameters) {
-            if next == null {
-                if source == root {
-                    return result
+value class SyntaxNode {
+    func copy_template(self) -> SyntaxNode {
+        let result = SyntaxNode(self.kind, copy self.span, self.text_offset, self.text_length, self.has_text)
+        var source = self
+        var target = result
+        while true {
+            var next = source.children.first
+            while next == null || (source == self && next!.kind is SyntaxKind.TypeParameters) {
+                if next == null {
+                    if source == self {
+                        return result
+                    }
+                    next = source.parent.next
+                    source = source.parent.parent!
+                    target = target.parent.parent!
+                } else {
+                    let binders: SyntaxNode = next!
+                    next = binders.parent.next
                 }
-                next = source.parent.next
-                source = source.parent.parent!
-                target = target.parent.parent!
-            } else {
-                let binders: SyntaxNode = next!
-                next = binders.parent.next
             }
+            source = next!
+            let child = SyntaxNode(source.kind, copy source.span, source.text_offset, source.text_length, source.has_text)
+            target.children.append(child)
+            target = child
         }
-        source = next!
-        let child = SyntaxNode(source.kind, copy source.span, source.text_offset, source.text_length, source.has_text)
-        target.children.append(child)
-        target = child
+        return result
     }
-    return result
 }
 
 func semantic_expand_producer(analysis: SemanticAnalysis, producer: SemanticSymbol,
@@ -79,7 +81,7 @@ func GeneratorExpansion.GeneratorExpansion(self, analysis: SemanticAnalysis, pro
     if definition == null {
         definition = producer.declaration.first
     }
-    let root = semantic_copy_template(definition!)
+    let root = definition!.copy_template()
     let function = SemanticSymbol(hidden, root, producer.name, SymbolKind.Function, producer.semantic_type, false)
     self.declaration.insert(function)
     let source = semantic_body_source(producer)
@@ -139,7 +141,7 @@ func GenericSpecialization.GenericSpecialization(self, analysis: SemanticAnalysi
     let scope = SemanticScope(analysis, null, null, null)
     self.owned_scopes.append(scope)
     let primary = template.declaration.first!
-    let root = semantic_copy_template(primary)
+    let root = primary.copy_template()
     let source = template.declaring_source.parent!
     if semantic_nominal_template(template.kind) {
         // Only split classes need scratch storage. Each declaration membership
@@ -151,7 +153,7 @@ func GenericSpecialization.GenericSpecialization(self, analysis: SemanticAnalysi
             var next = primary.declared_symbol.next
             while next != null {
                 let original: SyntaxNode = next!
-                contributions.push(semantic_copy_template(original))
+                contributions.push(original.copy_template())
                 next = original.declared_symbol.next
             }
         }
@@ -307,22 +309,24 @@ func semantic_nominal_template(kind: SymbolKind) -> bool {
 }
 
 // A counted class carries its policy before the parameter list.
-func semantic_nominal_parameters(root: SyntaxNode) -> SyntaxNode? {
-    var first = root.children.first
-    if first != null && first!.kind is SyntaxKind.Modifier {
-        let modifier: SyntaxNode = first!
-        first = modifier.parent.next
+value class SyntaxNode {
+    func nominal_parameters(self) -> SyntaxNode? {
+        var first = self.children.first
+        if first != null && first!.kind is SyntaxKind.Modifier {
+            let modifier: SyntaxNode = first!
+            first = modifier.parent.next
+        }
+        if first != null && first!.kind is SyntaxKind.TypeParameters {
+            return first
+        }
+        return null
     }
-    if first != null && first!.kind is SyntaxKind.TypeParameters {
-        return first
-    }
-    return null
 }
 
 // Contributions may be in different files. Compare names, not source offsets.
 func semantic_same_parameters(previous: SemanticSymbol, file: SourceFile, root: SyntaxNode) -> bool {
-    let earlier = semantic_nominal_parameters(previous.declaration.first!)
-    let later = semantic_nominal_parameters(root)
+    let earlier = previous.declaration.first!.nominal_parameters()
+    let later = root.nominal_parameters()
     if earlier == null || later == null {
         return earlier == null && later == null
     }
@@ -341,17 +345,19 @@ func semantic_same_parameters(previous: SemanticSymbol, file: SourceFile, root: 
     return left == null && right == null
 }
 
-func semantic_binders(template: SemanticSymbol) -> SyntaxNode {
-    let root = template.declaration.first!
-    if template.kind is SymbolKind.Template {
-        let name: SyntaxNode = root.children.first!
-        return name.parent.next!
+class SemanticSymbol {
+    func binder_list(self) -> SyntaxNode {
+        let root = self.declaration.first!
+        if self.kind is SymbolKind.Template {
+            let name: SyntaxNode = root.children.first!
+            return name.parent.next!
+        }
+        return root.nominal_parameters()!
     }
-    return semantic_nominal_parameters(root)!
 }
 
 func semantic_bind_arguments(concrete: GenericSpecialization, source: SourceFile, inputs: SemanticScope) {
-    var binder = semantic_binders(concrete.template.parent!).children.first
+    var binder = concrete.template.parent!.binder_list().children.first
     for argument in concrete.arguments {
         let name = semantic_name(source, binder!)
         let bound = SemanticSymbol(inputs, null, name, SymbolKind.Type, argument, false)
@@ -443,7 +449,7 @@ func semantic_instance_declaration(analysis: SemanticAnalysis, source: SourceFil
     }
     if (template.scope.parent!.logical_package.parent == null ||
         template.scope.parent!.analysis.parent != analysis ||
-        len(key.parts) != semantic_binders(template).children.get_count()) {
+        len(key.parts) != template.binder_list().children.get_count()) {
         return Result<SyntaxNode>.Err(semantic_error(analysis, source, callee.span.start,
             303u32, "Incorrect generic argument count."))
     }
@@ -676,7 +682,7 @@ func semantic_finish_inference(analysis: SemanticAnalysis, source: SourceFile,
     variant_name: Sym?, argument: SyntaxNode?) -> Result<unit> {
     // Collect in declaration order and clear even a partially matched shape.
     var key = TypeKey { tag: 0u64, element: null, nominal: null, parts: [] }
-    for node in semantic_binders(template).children() {
+    for node in template.binder_list().children() {
         let binder = node.declared_symbol.parent!
         if binder.semantic_type != null {
             key.parts.push(binder.semantic_type!)
@@ -687,7 +693,7 @@ func semantic_finish_inference(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_error(analysis, source, argument!.span.start,
             304u32, "Argument conflicts with generic parameter shape."))
     }
-    if variant_name != null && len(key.parts) != semantic_binders(template).children.get_count() {
+    if variant_name != null && len(key.parts) != template.binder_list().children.get_count() {
         return Result<unit>.Err(semantic_error(analysis, source, callee.span.start,
             304u32, "Cannot infer all enum type arguments."))
     }
@@ -769,7 +775,7 @@ func semantic_match_type(analysis: SemanticAnalysis, source: SourceFile,
             if !(block.kind is SyntaxKind.Block) {
                 return Result<bool>.Err(semantic_unsupported(analysis, source, arm))
             }
-            let function = semantic_enclosing_function(scope)
+            let function = scope.enclosing_function()
             let continues = semantic_block(analysis, source, parent, function, block, expected, value_mode)?
             let table = analysis.compilation.parent!.types.parent!
             var result = canonical_type(table, ScalarKind.Unit)

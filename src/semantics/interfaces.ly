@@ -137,7 +137,7 @@ func semantic_participant_block(analysis: SemanticAnalysis, source: SourceFile,
         return Result<unit>.Err(semantic_unsupported(analysis, source, block))
     }
     let role = roles.symbols.get(semantic_name(source, block))
-    if role == null || (maintained && semantic_participant_role(role!) is ParticipantRole.Plain) {
+    if role == null || (maintained && role!.participant_role() is ParticipantRole.Plain) {
         return Result<unit>.Err(semantic_error(analysis, source, block.span.start,
             301u32, "Unknown interface participant."))
     }
@@ -280,7 +280,7 @@ func semantic_participant_slot(symbol: SemanticSymbol, function: SemanticSymbol)
             symbol.scope.parent == function.function_scope.child)
     }
     return (symbol.kind is Local && symbol.acquisition is Value &&
-        semantic_enclosing_function(symbol.scope.parent!) == function)
+        symbol.scope.parent!.enclosing_function() == function)
 }
 
 // A relationship owns the allocation, but not a reference per slot.
@@ -330,17 +330,19 @@ func semantic_observe_view(fact: SemanticFact, endpoint: ParticipantBinding?) {
     }
 }
 
-func semantic_annotation_view(annotation: SyntaxNode) -> ParticipantBinding? {
-    var node = annotation
-    while node.kind is SyntaxKind.OptionalType || (node.kind is SyntaxKind.TypeGroup &&
-        !node.has_text && node.children.get_count() == 1) {
-        node = node.children.first!
+value class SyntaxNode {
+    func annotation_view(self) -> ParticipantBinding? {
+        var node = self
+        while node.kind is SyntaxKind.OptionalType || (node.kind is SyntaxKind.TypeGroup &&
+            !node.has_text && node.children.get_count() == 1) {
+            node = node.children.first!
+        }
+        let binding = node.binding.child
+        if binding == null {
+            return null
+        }
+        return binding!.symbol.parent!.bound_role.parent
     }
-    let binding = node.binding.child
-    if binding == null {
-        return null
-    }
-    return binding!.symbol.parent!.bound_role.parent
 }
 
 // Only type arguments can determine a variable. A nominal head with the
@@ -445,7 +447,7 @@ func semantic_relation_patterns(analysis: SemanticAnalysis, source: SourceFile,
     for argument in arguments.children() {
         let parameter = cursor!
         preserve parameter
-        if marked && semantic_participant_role(parameter) is ParticipantRole.Plain {
+        if marked && parameter.participant_role() is ParticipantRole.Plain {
             if argument.kind is SyntaxKind.RoleBinding {
                 return Result<unit>.Err(semantic_error(analysis, source, argument.span.start,
                     303u32, "An ordinary type argument cannot have a role label."))
@@ -470,7 +472,7 @@ func semantic_relation_patterns(analysis: SemanticAnalysis, source: SourceFile,
                 return Result<unit>.Err(semantic_error(analysis, source, pattern.span.start,
                     303u32, "Expected a generic class endpoint."))
             }
-            let count = semantic_binders(owner!).children.get_count()
+            let count = owner!.binder_list().children.get_count()
             if count != pattern.children.last!.children.get_count() {
                 return Result<unit>.Err(semantic_error(analysis, source, pattern.span.start,
                     303u32, "Wrong number of endpoint arguments."))
@@ -496,7 +498,7 @@ func semantic_match_relation(analysis: SemanticAnalysis, source: SourceFile, inp
         semantic_constraints(analysis, source, inputs, root)?
         // Concrete type resolution records bindings on syntax. Never share
         // those bindings with another specialization of the same pattern.
-        let copy_root = semantic_copy_template(root)
+        let copy_root = root.copy_template()
         semantic_bind_interface(analysis, source, copy_root, root, inputs)?
     }
     return Result<unit>.Ok(())
@@ -607,7 +609,7 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
         preserve parameter
         let concrete = semantic_read_type(analysis, source, inputs, annotation)?
         parameter_cursor = parameter.parameter_function.next
-        if marked && semantic_participant_role(parameter) is ParticipantRole.Plain {
+        if marked && parameter.participant_role() is ParticipantRole.Plain {
             if label != null {
                 return Result<unit>.Err(semantic_error(analysis, source, argument.span.start,
                     303u32, "An ordinary type argument cannot have a role label."))
@@ -629,7 +631,7 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
     var role = template.parameters.first
     var position = 0u64
     for part in key.parts {
-        if (policy is RelationshipPolicy.Owns && semantic_participant_role(role!) is ParticipantRole.Child &&
+        if (policy is RelationshipPolicy.Owns && role!.participant_role() is ParticipantRole.Child &&
             (part.concrete.class_symbol.child!.counted_class ||
                 part.concrete.class_symbol.child!.permanent_class)) {
             return Result<unit>.Err(semantic_error(analysis, source, name.span.start,
@@ -667,16 +669,18 @@ func semantic_bind_interface(analysis: SemanticAnalysis, source: SourceFile,
     }
 }
 
-func semantic_participant_role(parameter: SemanticSymbol) -> ParticipantRole {
-    let node = parameter.declaration.first!
-    let marker = node.children.first
-    if marker == null {
-        return ParticipantRole.Plain
+class SemanticSymbol {
+    func participant_role(self) -> ParticipantRole {
+        let node = self.declaration.first!
+        let marker = node.children.first
+        if marker == null {
+            return ParticipantRole.Plain
+        }
+        if semantic_text(self.parameter_function.parent!.declaring_source.parent!, marker!, ROLE_PARENT) {
+            return ParticipantRole.Parent
+        }
+        return ParticipantRole.Child
     }
-    if semantic_text(parameter.parameter_function.parent!.declaring_source.parent!, marker!, ROLE_PARENT) {
-        return ParticipantRole.Parent
-    }
-    return ParticipantRole.Child
 }
 
 func semantic_fragment(endpoint: ParticipantBinding) -> SemanticSymbol? {
@@ -724,7 +728,7 @@ func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
         }
     }
     // As in function specialization the private aliases replace the binders.
-    let root = semantic_copy_template(template.declaration.first!)
+    let root = template.declaration.first!.copy_template()
     application.syntax.insert(root)
     let table = analysis.compilation.parent!.types.parent!
     preserve application
@@ -761,7 +765,7 @@ func semantic_contribute(analysis: SemanticAnalysis, source: SourceFile,
                 if semantic_body(field) != null {
                     return Result<unit>.Err(semantic_unsupported(analysis, source, node))
                 }
-                semantic_declare_view(field, semantic_annotation_view(annotation))
+                semantic_declare_view(field, annotation.annotation_view())
                 layout.fields.append(field)
             } else if node.kind is SyntaxKind.Function {
                 let identifier: SyntaxNode = node.children.first!
@@ -880,7 +884,7 @@ func MultiClassInstantiation.MultiClassInstantiation(self, analysis: SemanticAna
     var role = template.parameters.first
     for part in key.parts {
         let argument = MultiClassArgument(self, part.concrete)
-        let kind = semantic_participant_role(role!)
+        let kind = role!.participant_role()
         if key.policy is RelationshipPolicy.None || !(kind is ParticipantRole.Plain) {
             let participant: SemanticSymbol = part.concrete.class_symbol.child!
             if key.policy is RelationshipPolicy.Owns && kind is ParticipantRole.Child {

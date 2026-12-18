@@ -307,14 +307,16 @@ enum ContentQuery { Owned; Ordinary; Counted; Releases; CallsUser; MissingDefaul
 
 // Layout has already rejected inline cycles. Check every distinct field
 // type, including unit placeholders for prohibited stored references.
-func semantic_native_value(t: SemanticType) -> bool {
-    if t.kind is NativePointer {
-        return true
+create_only class SemanticType {
+    func is_native_value(self) -> bool {
+        if self.kind is NativePointer {
+            return true
+        }
+        if self.kind is Struct {
+            return !semantic_contents(self, ContentQuery.NonNative, null, [])
+        }
+        return semantic_numeric_scalar(self.kind)
     }
-    if t.kind is Struct {
-        return !semantic_contents(t, ContentQuery.NonNative, null, [])
-    }
-    return semantic_numeric_scalar(t.kind)
 }
 
 // A tuple lacks a default if any inline component lacks one. Walk distinct
@@ -643,9 +645,11 @@ func semantic_union_storage(domain: SemanticType) -> bool {
     return semantic_union_problem(domain, true) == null
 }
 
-func semantic_variant_arity(declaration: SyntaxNode) -> u64 {
-    let payload = declaration.children.first
-    return if payload == null { 0u64 } else { payload!.children.get_count() }
+value class SyntaxNode {
+    func variant_arity(self) -> u64 {
+        let payload = self.children.first
+        return if payload == null { 0u64 } else { payload!.children.get_count() }
+    }
 }
 
 func semantic_injection_variant(actual: SemanticType, expected: SemanticType) -> SemanticSymbol? {
@@ -656,7 +660,7 @@ func semantic_injection_variant(actual: SemanticType, expected: SemanticType) ->
     var selected: SemanticSymbol? = null
     let declaration: SyntaxNode = owner.declaration.first!
     for syntax in declaration.children() {
-        if syntax.kind is SyntaxKind.Variant && semantic_variant_arity(syntax) == 1u64 {
+        if syntax.kind is SyntaxKind.Variant && syntax.variant_arity() == 1u64 {
             // During typeof even a later candidate may still be unresolved.
             // Until every eligible type is known we cannot establish uniqueness.
             let resolved = syntax.declared_symbol.parent

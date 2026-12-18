@@ -98,7 +98,7 @@ func semantic_preview_branch(source: SourceFile, parent: SemanticScope,
                     }
                     while hint != null && depth != 0u64 {
                         let element = hint!
-                        if semantic_array_element(element) {
+                        if element.can_be_array_element() {
                             hint = canonical_array(element)
                         } else {
                             hint = null

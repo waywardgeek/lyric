@@ -228,7 +228,7 @@ func semantic_field(analysis: SemanticAnalysis, source: SourceFile,
     semantic_observe_view(fact, field!.participant_view.parent)
     fact.read_only_storage = receiver_fact.read_only_storage
     if semantic_managed_link(field!) {
-        let function = semantic_enclosing_function(scope)
+        let function = scope.enclosing_function()
         if function == null || semantic_authority(function!).application.parent != field!.application.parent {
             fact.read_only_storage = true
         }
