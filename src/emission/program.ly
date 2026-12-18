@@ -222,15 +222,20 @@ func emission_static_value(var backing: [u8], var serial: u64,
         if members.fields.get_length() == 0u64 {
             append_text(output, "0")
         }
+        let name: SyntaxNode = node.children.first!
+        var candidate: SyntaxNode? = name.parent.next
         for field in members.fields() {
-            // Explicit fields are complete and unique, but source order
-            // need not match the record's physical layout.
-            let name: SyntaxNode = node.children.first!
-            var input: SyntaxNode = name.parent.next!
-            while input.binding.child!.symbol.parent! != field {
-                input = input.parent.next!
+            // Follow written order while it agrees with layout. Static records
+            // supply every field exactly once, so a restart must find it.
+            if candidate == null || candidate!.binding.child!.symbol.parent! != field {
+                candidate = name.parent.next
+                while candidate!.binding.child!.symbol.parent! != field {
+                    candidate = candidate!.parent.next
+                }
             }
+            let input: SyntaxNode = candidate!
             emission_static_value(backing, serial, output, input.children.first!)?
+            candidate = input.parent.next
             append_text(output, ",")
         }
         append_text(output, "}")

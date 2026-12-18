@@ -1442,6 +1442,27 @@ allocation. Three native generations agreed on C and headers. The O2 rebuild
 passed 365 enum, 50 formatting, 11 Chapter 19 and 18 constant checks. We did
 not measure speed.
 
+## Can we follow the next written field?
+
+Declare `count` before `bytes`, then write a static `Row` with `bytes`
+first. C needs `count` first. The archived `StaticInitializer` in
+`Compilation.cs` at `246171d` starts at the first written field for every
+declaration. In `src/emission/program.ly`, let `emission_static_value`
+start just after the type name and keep a candidate between declarations.
+
+Check the candidate's bound symbol against the field being emitted. If
+the candidate is absent or wrong, search from the first written field.
+Static checking requires every field exactly once. Emit its value, then
+try its next sibling for the next declaration. In the example we find
+`count` last, so the candidate is absent and we restart to find `bytes`.
+An empty record still emits `0` without reading a field.
+
+Five additional source lines reduce binding comparisons for a hundred
+fields in declaration order from 5,050 to 100. Reordered fields can still
+take quadratic work. Three native generations agreed on C and headers.
+The O2 rebuild passed 365 enum, 50 formatting, 11 Chapter 19 and 18 constant
+checks. The comparison count is a calculation, not a timing result.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
