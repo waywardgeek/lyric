@@ -2680,16 +2680,14 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     ir_call_input(region, consumer, node, parameter, value, owners)?
                     formal = parameter.parameter_function.next
                 } else if consumer.kind is NewStruct || consumer.kind is NewTuple || consumer.kind is EnumValue {
-                    let record = consumer.semantic_type.parent!
-                    var index: u64 = task.depth
-                    if consumer.kind is NewStruct {
+                    let component = if consumer.kind is NewStruct {
                         let field = node.binding.child!.symbol.parent!
-                        index = field.field_scope.get_index()
-                    }
-                    let component = if consumer.kind is EnumValue {
-                        consumer.symbol.parent!.member_scope.child!.fields.get_at(index).semantic_type!
+                        field.semantic_type!
+                    } else if consumer.kind is EnumValue {
+                        let members = consumer.symbol.parent!.member_scope.child!
+                        members.fields.get_at(task.depth).semantic_type!
                     } else {
-                        semantic_part(record, index)
+                        semantic_part(consumer.semantic_type.parent!, task.depth)
                     }
                     ir_wrap(region, component, value, owners)?
                     ir_capture_input(region, component, node, value, owners)?

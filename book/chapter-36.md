@@ -575,7 +575,7 @@ Start `schedule_input` at zero. Save the position in `LowerTask.depth`:
 adds one operand to its consumer. Widening can add a conversion, but that
 node has its own operands. Schedule the next sibling at position plus one.
 A nested construction gets separate tasks. For a named struct field, use
-its binding's declared index instead of its position in written order.
+the bound field itself instead of its position in written order.
 
 The shared scheduler now passes a position even where it isn't needed.
 No task grew and no node needs a count field. Native C and headers matched
@@ -681,6 +681,26 @@ operand if its definition is an address. Only after this succeeds does the
 Native C and headers matched. The O2 rebuild passed the foreign record and
 buffer drivers in four configurations, including five separate buffer
 rejections, plus 112 Chapter 7, 76 struct-value and 65 generator checks.
+
+## When does a field need an index?
+
+Declare `count: i32` before `label: [u8]`, but supply `label` first.
+Position zero tells us which expression runs first, not which type to use.
+In `src/semantics/expressions.ly`, the checker finds the field in the
+resolved record's member scope and binds the input to that symbol. For a
+generic record, the important part is **which scope**: the field belongs
+to the concrete record, not the unspecialized template.
+
+At `9140607`, the archived C# `FunctionLowering.cs` uses field identity to
+arrange evaluated inputs. In Lyric we can use it earlier. In the `Input`
+step of `src/ir/lowering.ly`, read `field.semantic_type!` directly. Getting
+the field's index and asking `semantic_part` to fetch that same field was
+an unnecessary constant-time lookup. Keep the task position for tuples
+and for fields of the selected enum variant. Arrangement still happens
+only after all explicit expressions have run.
+
+Native C and headers matched. The O2 rebuild passed 48 tuple, 76 struct-value,
+365 enum and 31 nominal generic cases. We did not measure elapsed time.
 
 ## A question for multithreading
 
