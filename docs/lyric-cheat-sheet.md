@@ -33,24 +33,20 @@ peak memory alongside speed.
 
 ## Compile and Run
 
-Build the compiler first, then compile and run Lyric programs:
+Keep `stdlib/` beside the native compiler. Compile, then run:
 
 ```sh
-make                         # build the lyric compiler (once)
-lyric hello.ly               # compile and run
-lyric hello.ly -o hello      # compile to a named executable
+/path/to/lyric hello.ly -o hello && ./hello
 ```
 
-The `lyric` binary emits C, compiles it with `cc`, and produces a native
-executable. The default output strips the `.ly` extension (or is `a.out` for
-directory inputs). Build messages go to stderr; stdout is your program's output.
-
-Override tools when needed:
+To rebuild from the repository root, use a compatible native compiler:
 
 ```sh
-DOTNET=/path/to/dotnet make  # build with a specific .NET SDK
-CC=clang lyric hello.ly      # compile with a specific C compiler
+LYRIC_BOOTSTRAP=/path/to/lyric OPT=2 sh build.sh
 ```
+
+Use `build/O2/lyric` with `build/O2/stdlib/`. For a machine without a native
+compiler, see the [generated C and header route](../README.md#try-lyric).
 
 ### Flags
 

@@ -238,3 +238,18 @@ the computed receiver cleanup could not finalize the immutable argument while
 its caller held it. Correct that effect without skipping the actual decrement.
 The counted visit emitted C; direct ordinary child destruction still failed
 with LYC330. See Chapter 35 for the last-membership experiment.
+
+### Building after the crossover
+
+The old build used Edition 1 twice: to translate the compiler and to supply
+library files. Replacing the translator alone would still leave a dependency
+on the old installation. Edition 2 now carries `stdlib/errors.ly` and links
+its own file, directory and write adapters. The incoming compiler uses its
+own adjacent library; the new compiler gets the checkout’s deployed library.
+
+We tested [both bootstrap paths](../README.md#try-lyric) in an export without
+Edition 1. A native compiler built the first compiler. Its generated C and
+header built the second. We asked the second to translate the same source
+again and compared C and headers separately. Both matched byte for byte.
+The second compiler also built the graph example, whose output matched the
+README. Comparing the copied seed alone would never test the second compiler.

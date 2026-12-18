@@ -83,11 +83,25 @@ We build the [codebook](book/README.md) alongside the compiler. The [specificati
 
 ## Try Lyric
 
-From the repository root, with the .NET 10 SDK, a C11 compiler, Python 3 and a POSIX shell, use the [Edition 1 C# compiler](edition-1/compiler) to build the current **Edition 2** compiler:
+To build from source, use a compatible native Lyric compiler with its `stdlib/` beside it, a C11 compiler, Python 3 and a POSIX shell. From the repository root:
 
 ```sh
-dotnet build edition-1/compiler/Lyric.csproj -c Release
-LYRIC_BOOTSTRAP="$PWD/edition-1/compiler/bin/Release/net10.0/Lyric.dll" OPT=2 sh build.sh
+LYRIC_BOOTSTRAP=/path/to/lyric OPT=2 sh build.sh
+```
+
+**Starting without a native binary for your machine?** On a supported machine with a working compiler, generate a pair from the same revision. Keep the compiler, library and sources unchanged between commands. Transfer the directory only if both commands succeed.
+
+```sh
+mkdir -p build && mkdir build/seed &&
+  /path/to/lyric --emit-c "$PWD/src/main.ly" > build/seed/compiler.c &&
+  /path/to/lyric --emit-c-header "$PWD/src/main.ly" > build/seed/lyric_native.h
+```
+
+On the target, use a compatible C toolchain and matching checkout. The first command builds the **snapshot**; the second uses it to compile the **local source**. Keep generated files out of Git.
+
+```sh
+LYRIC_BOOTSTRAP=/path/to/seed OPT=0 sh build.sh &&
+  LYRIC_BOOTSTRAP="$PWD/build/O0/lyric" OPT=2 sh build.sh
 ```
 
 Keep `build/O2/stdlib` beside the native executable. Save this [Chapter 31](book/chapter-31.md) example as `graph.ly`:
@@ -155,7 +169,7 @@ The Lyric compiler has **32,829 lines of Lyric** in 73 files under `src/`, plus 
 <details>
 <summary>How to repeat the benchmark and compare future versions</summary>
 
-We used an Apple M5 Pro running macOS 27.0 and .NET 10.0.14. Use a self-hosted O2 compiler from [Chapter 35](book/chapter-35.md#the-native-fixed-point) and the Release bootstrap built above, each with its own deployed library. From the repository root, set `LYRIC` to the self-hosted executable and run:
+We used an Apple M5 Pro running macOS 27.0 and .NET 10.0.14. Use a self-hosted O2 compiler from [Chapter 35](book/chapter-35.md#the-native-fixed-point) and the historical C# bootstrap (build with `dotnet build edition-1/compiler/Lyric.csproj -c Release` at the benchmark revision), each with its own deployed library. From the repository root, set `LYRIC` to the self-hosted executable and run:
 
 ```sh
 "$LYRIC" --emit-c "$PWD/src/main.ly" > build/native.c
