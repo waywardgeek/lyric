@@ -26,6 +26,11 @@ value class Number {
         return self.digits + pair(tens, ones)
     }
 }
+func choose<T>(value: T = 0) -> T { return value }
+func pick<T>(count: i32 = 3, value: T) -> T {
+    println(count)
+    return value
+}
 func first<X, Y>(x: X, y: Y) -> X {
     return x
 }
@@ -63,6 +68,9 @@ func main() {
     println(number.add(ones: 1, tens: 2))
     println(pair(6, y: 7))
     println(first(y: true, x: 7))
+    println(choose<i64>())
+    println(choose(42))
+    println(pick(value: true))
     println(total())
     println(total(p: Point(3, 4)))
     show(Point())
@@ -88,7 +96,7 @@ func main() {
     }
 }
 '''
-expected = b'2\n1\n12\n84\n1\n9\n[7, 9]\n64\n67\n7\n2\n6\n0\n34\n34\n34\n4\n8\n1\n3\n9\n1\n3\n183\n193\n2\n1\n1\n2\n5\n6\n5\n8\n3\n4\n'
+expected = b'2\n1\n12\n84\n1\n9\n[7, 9]\n64\n67\n7\n0\n42\n3\ntrue\n2\n6\n0\n34\n34\n34\n4\n8\n1\n3\n9\n1\n3\n183\n193\n2\n1\n1\n2\n5\n6\n5\n8\n3\n4\n'
 
 # Mark the offending label, or the selection invalidated by a later argument.
 def pair_call(call):
@@ -111,7 +119,11 @@ func main() {
     store(slot: @items[1], value: grow(items))
 }
 """
+uninferred = """func choose<T>(value: T = 0) -> T { return value }
+func main() { println(@choose()) }
+"""
 rejections = [
+    (uninferred, 303),
     (pair_call('pair(x: 1, @x: 2)'), 302),
     (pair_call('pair(1, @x: 2)'), 302),
     (pair_call('pair(1, @missing: 2)'), 303),
@@ -155,6 +167,8 @@ with tempfile.TemporaryDirectory() as directory:
         column = offset - source.rindex('\n', 0, offset)
         path.write_bytes(source.replace('@', '').encode())
         result = run(sys.argv[1], '--emit-c', path)
+        if source == uninferred and b'infer' not in result.stderr.lower():
+            sys.exit(f'expected missing type inference, not a value-count error: {result}')
         prefix = f'{json.dumps(str(path))}:{line}:{column}: error LYC{code}: '
         diagnostic = re.escape(prefix) + rf'[^\n]+ \(byte {offset}\)\n'
         if result.returncode != 1 or result.stdout or not re.fullmatch(diagnostic, result.stderr.decode()):

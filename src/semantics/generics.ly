@@ -605,7 +605,9 @@ func semantic_match_shape(source: SourceFile, scope: SemanticScope,
 func semantic_infer(analysis: SemanticAnalysis, source: SourceFile, scope: SemanticScope,
     callee: SyntaxNode, template: SemanticSymbol) -> Result<unit> {
     let call = callee.parent.parent!
-    if call.children.get_count() - 1u64 != template.parameters.get_count() {
+    // Infer only from written values. The concrete signature decides
+    // which remaining parameters may be omitted.
+    if call.children.get_count() - 1u64 > template.parameters.get_count() {
         return Result<unit>.Err(semantic_error(analysis, source, callee.span.start,
             303u32, "Incorrect argument count."))
     }
@@ -728,6 +730,10 @@ func semantic_finish_inference(analysis: SemanticAnalysis, source: SourceFile,
     if variant_name != null && missing {
         return Result<unit>.Err(semantic_error(analysis, source, callee.span.start,
             304u32, "Cannot infer all enum type arguments."))
+    }
+    if missing {
+        return Result<unit>.Err(semantic_error(analysis, source, callee.span.start,
+            303u32, "Cannot infer all function type arguments. Supply explicit type arguments."))
     }
     return semantic_specialize(analysis, source, scope, callee, template, key, variant_name)
 }

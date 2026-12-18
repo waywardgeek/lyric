@@ -1198,6 +1198,8 @@ identity<i32>(42)
 identity(42)
 ```
 
+Only written arguments contribute to generic function inference. An omitted parameter default supplies a value after specialization, never evidence for a type variable. For `func choose<T>(value: T = 0) -> T`, `choose(42)` infers `i32`, `choose<i64>()` supplies the type explicitly, and `choose()` cannot infer `T`.
+
 Inference matches parameter and argument type structure, including arrays, optionals, tuples, functions, and generic class or enum arguments. A nominal application such as `Box<T>` matches only a specialization of that same declared template; match its ordered type arguments recursively. A different template with identical fields is not a match. Repeated occurrences of a variable must agree; the first match cannot silently override a conflicting later match. Ambiguity or an uninferred variable is a diagnostic. Implicit conversions must not be used as arbitrary guesses between implementations.
 
 Nested generic closing brackets must parse correctly, including `Outer<Inner<T>>`, without confusing them with a shift in expression context.
