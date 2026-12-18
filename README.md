@@ -94,7 +94,37 @@ build/O2/lyric --emit-c "$PWD/src/main.ly" > build/O2/self.c
 
 That gives you the C for the compiler with lifetime checking enabled. [Chapter 35](book/chapter-35.md) shows how to build the next generation and compare the outputs.
 
-On an Apple M5 Pro, the self-hosted compiler took **18.8% less time** to emit C for its own source than the Release C# bootstrap: 6.897 seconds versus 8.492 seconds at the median across six pairs. The bootstrap used `--fast` to skip final lifetime checking. The two compilers produced different amounts of C. The [measurement](book/chapter-35.md#time-the-complete-emission) includes startup and output, not C compilation or linking.
+## Compiler baseline · [287f8eb](https://github.com/waywardgeek/lyric/tree/287f8eb87661b11b6d76484d7befab16fa4a5c1e)
+
+**Lyric took 21.0% less time to compile its own source to C** than the Release C# bootstrap. It finished first in all six pairs, with lifetime checking on. The bootstrap ran with `--fast`, which skips its final lifetime-effects pass.
+
+| Compiler | Source lines | Excluding generated Unicode tables | Median time to emit C |
+| --- | ---: | ---: | ---: |
+| Self-hosted Lyric, O2 | 33,238 | 27,075 | 6.777 s |
+| C# bootstrap, Release `--fast` | 36,904 | 30,738 | 8.583 s |
+
+The Lyric compiler has **32,829 lines of Lyric** in 73 files under `src/`, plus 409 lines of C in `src/native.c`. Even including that support code, it uses **9.9% fewer lines** than the 62 C# files under `edition-1/compiler/`. Counts include comments and blank lines, not standard libraries or build products. The second count omits `src/unicode/tables.ly` and `edition-1/compiler/Common/IdentifierRules.Data.cs` respectively.
+
+<details>
+<summary>How to repeat the benchmark and compare future versions</summary>
+
+We used an Apple M5 Pro running macOS 27.0 and .NET 10.0.14. Use a self-hosted O2 compiler from [Chapter 35](book/chapter-35.md#the-native-fixed-point) and the Release bootstrap built above, each with its own deployed library. From the repository root, set `LYRIC` to the self-hosted executable and run:
+
+```sh
+"$LYRIC" --emit-c "$PWD/src/main.ly" > build/native.c
+dotnet edition-1/compiler/bin/Release/net10.0/Lyric.dll --emit-c --fast "$PWD/src/main.ly" > build/bootstrap.c
+```
+
+Discard one warmup per compiler. Time six pairs in fresh processes, alternating which compiler starts each pair, C# first in pair one. Measure wall time from process launch to exit, including startup, JIT and file output. Compare the two medians. Here are the times in seconds, in pair order:
+
+| Compiler | 1 | 2 | 3 | 4 | 5 | 6 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Lyric | 6.696 | 6.867 | 6.745 | 6.761 | 6.792 | 6.847 |
+| C# | 8.702 | 7.768 | 8.755 | 8.759 | 8.465 | 8.235 |
+
+All 14 runs succeeded with empty stderr. All outputs passed `cc -std=c11 -fsyntax-only` outside the timer. Lyric reproduced the same 10.99 MB of C every time; C# produced about 23.34 MB. This measures the complete emission commands, not an individual compiler pass, C compilation, linking or the speed of the resulting programs.
+
+</details>
 
 Lyric is under active development. Its [memory-safety design](book/chapter-00.md) assumes single-threaded execution and trusted relationship implementations. [Chapter 36](book/chapter-36.md) opens the next question: how should workers share data safely?
 
