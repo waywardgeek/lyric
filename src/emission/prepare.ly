@@ -394,7 +394,7 @@ func emission_classes(program: IrProgram) -> gen SemanticSymbol {
 
 func emission_prepare(compilation: Compilation) {
     // Rebuild from the current graph, including literals introduced by edits.
-    while compilation.constants.get_first() != null {
+    while compilation.constants.get_length() != 0u64 {
         compilation.constants.get_first()!.destroy()
     }
     let program = compilation.analysis.child!.ir.child!

@@ -864,7 +864,7 @@ func ir_match_slots(region: IrNode, arm: SyntaxNode, var owners: [IrNode]) -> Re
 
 func ir_match_bind(region: IrNode, arm: SyntaxNode, subject: IrNode, var owners: [IrNode],
     boolean: SemanticType, unit_type: SemanticType) -> Result<unit> {
-    if arm.block_scope.parent!.symbols.get_first() == null {
+    if arm.block_scope.parent!.symbols.get_length() == 0u64 {
         return Result<unit>.Ok(())
     }
     let first: SyntaxNode = arm.children.first!.children.first!

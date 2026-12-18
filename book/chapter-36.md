@@ -1398,6 +1398,33 @@ at the cost of checking the result type for owned contents.
 Three native generations agreed on C and headers. The O2 rebuild passed
 365 enum cases, 50 formatting checks and 11 Chapter 19 executions.
 
+## Does the first entry cost a search?
+
+A linked list stores its first link. In `stdlib/relations-hash-index.ly`,
+`HashIndex.get_first()` searches from slot zero. After the last removal it
+can scan the whole empty table. Insertion and removal already maintain the
+live length. In `src/ir/lowering.ly`, let `ir_match_bind` return immediately
+when the arm scope's `symbols.get_length()` is zero. We need no symbol to
+answer that question. With bindings, a successful Boolean pattern test alone
+may not tell us which alternative supplies their values.
+
+In `src/emission/prepare.ly`, `emission_prepare` needs an actual constant:
+
+```lyric
+while compilation.constants.get_length() != 0u64 {
+    compilation.constants.get_first()!.destroy()
+}
+```
+
+Destruction detaches the entry. Ask the surviving compilation for a fresh
+one each time rather than resuming a traversal across deletion. This removes
+one search per deletion and the final empty search. The remaining searches
+still start at zero, so clearing the table can still take quadratic work.
+
+Three native generations agreed on C and headers. The O2 rebuild passed
+365 enum, 50 formatting, 11 Chapter 19 and 18 constant checks. These runs
+did not establish repeated preparation of one compilation or measure speed.
+
 ## A question for multithreading
 
 Suppose two workers lower the same expression for different outputs.
