@@ -55,6 +55,11 @@ no remaining half of `>>` and no diagnostic may the source acquire its
 root. That is also where the expression wrapper belongs. Failure leaves
 no published tree, and normal cleanup releases the local draft.
 
+Use `parse_is_end` here just as in the file grammar. Like `Kind("end")`
+in the archived parser at `7416d34`, it asks about the logical cursor:
+a pending second `>` rules out end before we inspect the physical token.
+Keep that rule in `cursor.ly`, not in a second match at publication.
+
 The rebuilt O2 compiler passed 165 recognition, 74 tree and seven boundary
 cases. Native C and header emissions matched the predecessor on this source.
 

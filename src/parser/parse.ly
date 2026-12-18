@@ -40,15 +40,7 @@ func parse_input(source: SourceFile, expression: bool, checking: bool) -> ParseR
     }
     while parse_take(source, state, PARSE_NEWLINE) {
     }
-    var at_end = false
-    let token = parse_current(source, state)
-    match token.kind {
-        TokenKind.End => {
-            at_end = !state.half_close
-        }
-        _ => {}
-    }
-    if !at_end {
+    if !parse_is_end(source, state) {
         parse_fail(source, state)
     }
     if state.code == 0u32 && root != null {
