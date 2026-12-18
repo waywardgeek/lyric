@@ -1634,8 +1634,7 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
     // can supply a missing value; never let an empty builtin reach that path.
     var complete = count == required
     if (count < required && function!.builtin is BuiltinKind.None &&
-        function!.declaration.first != null && !semantic_foreign(function!) &&
-        !semantic_generator(function!.declaring_source.parent!, function!.declaration.first!)) {
+        function!.declaration.first != null && !semantic_foreign(function!)) {
         var explicit = function!.parameters.first
         if semantic_has_receiver(function!) {
             explicit = explicit!.parameter_function.next

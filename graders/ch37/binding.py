@@ -44,7 +44,7 @@ struct Triple {
 func show(point: Point) {
     println(pair(point.x, point.y))
 }
-func digits(x: i32, y: i32) -> gen i32 {
+func digits(x: i32 = 5, y: i32 = 6) -> gen i32 {
     let values = [x, y]
     for digit in values {
         yield digit
@@ -77,12 +77,18 @@ func main() {
     for digit in digits(y: mark(2), x: mark(1)) {
         println(digit)
     }
+    for digit in digits() {
+        println(digit)
+    }
+    for digit in digits(y: 8) {
+        println(digit)
+    }
     for digit in array_pair(y: 4, x: 3) {
         println(digit)
     }
 }
 '''
-expected = b'2\n1\n12\n84\n1\n9\n[7, 9]\n64\n67\n7\n2\n6\n0\n34\n34\n34\n4\n8\n1\n3\n9\n1\n3\n183\n193\n2\n1\n1\n2\n3\n4\n'
+expected = b'2\n1\n12\n84\n1\n9\n[7, 9]\n64\n67\n7\n2\n6\n0\n34\n34\n34\n4\n8\n1\n3\n9\n1\n3\n183\n193\n2\n1\n1\n2\n5\n6\n5\n8\n3\n4\n'
 
 # Mark the offending label, or the selection invalidated by a later argument.
 def pair_call(call):

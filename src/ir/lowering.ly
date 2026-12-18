@@ -2012,7 +2012,20 @@ func schedule_block_exit(var work: [LowerTask], const task: LowerTask, body: IrN
     }
 }
 
-// Push in reverse execution order so arguments still see the caller's source.
+func schedule_producer_input(var work: [LowerTask], region: IrNode, formal: SemanticSymbol,
+    actual: SyntaxNode, var owners: [IrNode]) -> Result<unit> {
+    if ir_borrowed_storage(formal) {
+        work.push(LowerTask { step: LowerStep.FinishParameter, region: region,
+            syntax: actual, consumer: null, parameter: formal, depth: 0u64 })
+        schedule_actual(work, region, actual, formal)
+    } else {
+        schedule_initialization(work, region, formal, actual, owners)?
+    }
+    return Result<unit>.Ok(())
+}
+
+// Push in reverse execution order: written inputs use the caller's file,
+// defaults the declaration's file, and the producer body the implementation's.
 func schedule_generation(var work: [LowerTask], region: IrNode, node: SyntaxNode,
         depth: u64) -> Result<unit> {
     let function = region.function.parent!
@@ -2024,7 +2037,6 @@ func schedule_generation(var work: [LowerTask], region: IrNode, node: SyntaxNode
     schedule_exit(work, LowerStep.Generation, inside, node, depth)
     let body = semantic_body(producer)!
     schedule_statements(work, inside, body)
-    // Arguments run first, in the caller. Switch only for the body.
     schedule(work, LowerStep.Source, inside, body)
     let first = producer.parameters.first
     if first != null {
@@ -2033,9 +2045,20 @@ func schedule_generation(var work: [LowerTask], region: IrNode, node: SyntaxNode
         let call: SyntaxNode = iterable.children.first!
         let callee: SyntaxNode = call.children.first!
         let original = semantic_authority(producer)
-        work.push(LowerTask { step: LowerStep.InitializeParameter, region: inside,
-            syntax: if semantic_has_receiver(original) { callee } else { callee.parent.next! },
-            consumer: null, parameter: first, depth: 0u64 })
+        var written = call.children.get_count() - 1u64
+        var start: SyntaxNode? = callee.parent.next
+        if semantic_has_receiver(original) {
+            written += 1u64
+            start = callee
+        }
+        let count = producer.parameters.get_count() as u64
+        if written < count {
+            schedule_defaults(work, inside, null, producer, call.children.last!, count - written)?
+        }
+        if start != null {
+            work.push(LowerTask { step: LowerStep.InitializeParameter, region: inside,
+                syntax: start!, consumer: null, parameter: first, depth: 0u64 })
+        }
     }
     return Result<unit>.Ok(())
 }
@@ -2233,7 +2256,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 // The first label could name the last parameter.
                 var formal = task.parameter!
                 let next = formal.parameter_function.next
-                if next != null {
+                if next != null && node.parent.next != null {
                     work.push(LowerTask { step: LowerStep.InitializeParameter, region: region,
                         syntax: node.parent.next!, consumer: null, parameter: next, depth: 0u64 })
                 }
@@ -2249,13 +2272,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     formal = formal.scope.parent!.symbols.get(name)!
                     actual = node.children.first!
                 }
-                if ir_borrowed_storage(formal) {
-                    work.push(LowerTask { step: LowerStep.FinishParameter, region: region,
-                        syntax: actual, consumer: null, parameter: formal, depth: 0u64 })
-                    schedule_actual(work, region, actual, formal)
-                } else {
-                    schedule_initialization(work, region, formal, actual, owners)?
-                }
+                schedule_producer_input(work, region, formal, actual, owners)?
             }
             FinishParameter => {
                 let formal = task.parameter!
@@ -2738,14 +2755,20 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 source = task.parameter!.declaring_source.parent!
             }
             DefaultInput => {
-                ir_call_input(region, task.consumer!, node, task.parameter!, value, owners)?
+                if task.consumer == null {
+                    schedule_producer_input(work, region, task.parameter!, node, owners)?
+                } else {
+                    ir_call_input(region, task.consumer!, node, task.parameter!, value, owners)?
+                }
             }
             FinishDefaults => {
-                let call = task.consumer!
                 source = caller_source!
                 caller_source = null
-                ir_arrange_arguments(call, node, task.depth)?
-                ir_finish_operation(region, call, owners, value)?
+                if task.consumer != null {
+                    let call = task.consumer!
+                    ir_arrange_arguments(call, node, task.depth)?
+                    ir_finish_operation(region, call, owners, value)?
+                }
             }
             Input => {
                 let consumer: IrNode = task.consumer!
@@ -2789,7 +2812,7 @@ func ir_finish_inputs(var work: [LowerTask], region: IrNode, operation: IrNode,
         let site: SyntaxNode = operation.origin!
         let last: SyntaxNode = site.children.last!
         if written < count {
-            return schedule_defaults(work, region, operation, last, count - written)
+            return schedule_defaults(work, region, operation, target, last, count - written)
         }
         if last.kind is NamedArgument {
             ir_arrange_arguments(operation, last, 0u64)?
@@ -2801,9 +2824,9 @@ func ir_finish_inputs(var work: [LowerTask], region: IrNode, operation: IrNode,
 // The stack runs backwards. Push the missing tail from the last parameter
 // toward the positional prefix. A label marks its destination only until
 // scheduling ends; no expression runs with marks installed.
-func schedule_defaults(var work: [LowerTask], region: IrNode, call: IrNode,
-    last: SyntaxNode, missing: u64) -> Result<unit> {
-    let target = call.symbol.parent!
+func schedule_defaults(var work: [LowerTask], region: IrNode, call: IrNode?,
+    destination: SemanticSymbol, last: SyntaxNode, missing: u64) -> Result<unit> {
+    let target = semantic_authority(destination)
     let declaration: SyntaxNode = target.declaration.first!
     var part: SyntaxNode? = declaration.children.first
     while part != null && !(part!.kind is SyntaxKind.Parameters) {
@@ -2829,9 +2852,16 @@ func schedule_defaults(var work: [LowerTask], region: IrNode, call: IrNode,
         let formal = target.function_scope.child!.symbols.get(name)!
         if formal.saved_argument_origin == null {
             let expression: SyntaxNode = parameter.children.last!
-            work.push(LowerTask { step: LowerStep.DefaultInput, region: region,
-                syntax: expression, consumer: call, parameter: formal, depth: 0u64 })
-            schedule_actual(work, region, expression, formal)
+            if call == null {
+                // The declaration supplies the expression, the loop owns the slot.
+                let local = destination.function_scope.child!.symbols.get(name)!
+                work.push(LowerTask { step: LowerStep.DefaultInput, region: region,
+                    syntax: expression, consumer: null, parameter: local, depth: 0u64 })
+            } else {
+                work.push(LowerTask { step: LowerStep.DefaultInput, region: region,
+                    syntax: expression, consumer: call, parameter: formal, depth: 0u64 })
+                schedule_actual(work, region, expression, formal)
+            }
         } else {
             formal.saved_argument_origin = null
         }
