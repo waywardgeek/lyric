@@ -799,3 +799,74 @@ LYC330 at `generics.ly:407:19`, byte 17837, with native lifetime checks on.
 `exprchecks.Jta6cVVI` passed 547 focused cases: capabilities 79, typeof 26,
 enums 365, generics 27, formatting execution 13 and formatting semantics 37.
 This is not a full regression run or a fixed point.
+
+### Read the successor late, but keep the current position
+
+Discovery can append another specialization while processing the old tail.
+Preserve the current instance through expansion and read `discovery.next`
+**after** success. An early read would miss the append. In inference, by
+contrast, the template variant and concrete variant are different objects.
+Keep their common permanent name, then look up the concrete variant. Finish
+checking arguments before writing inferred binder types: a nested call can
+use the same template. Keep lexical and binder scopes distinct in `matchtype`;
+validate all arms and recover the enclosing function only at block entry.
+
+In relationship matching protect the current formal through the successor
+read. Protect the temporary inputs during checking, then leave the block
+before destroying them. Do the same for the draft application on rollback.
+`placement.pOjVi5dn` failed at the contribution append, not the layout append.
+Keep four roles distinct: aliases resolve annotations, the participant's
+member scope handles lookup, the layout orders fields and the application
+records who contributed them. A label changes lookup, not physical order.
+
+Keep the counted result of `semantic_storage_root` while reading its binding.
+In `ir_capture_object`, preserve the current formatter piece through its use
+and successor read. In `ir_format_captured` the root doesn't advance: read it
+from the site after assembling parts. `rootformat` still used the old selection
+after constructing the unit literal; refresh that path too. These were source
+checks with the preceding executable. `unitformat.FVx7Lgsm` reached LYC330
+at `src/ir/lowering.ly:1226:39`, byte 56826, on `piece!` in `ir_tagged_parts`.
+
+### Explain a refusal without changing the decision
+
+Bill asked for the call path. Start with the rejected read, but don't guess
+that the last call we visited caused the problem. A branch may destroy an
+object and return. That branch cannot explain a read after the conditional.
+
+In `ir_export_mutation`, when first discovering a destruction summary,
+link the effect to its instruction and, if imported, to the callee's existing
+effect. Use the nonowning `explained_effects` and `explanations` relationships.
+Never replace this first derivation. Each step goes to an older fact even
+when calls are recursive. This is one possible reason, not the shortest path.
+
+In `ir_walk_storage` keep a local array of `IrDeath` events. The graph is
+fixed during the walk. Record the instruction, affected class and optional
+imported fact once when the class effect first invalidates any live holder.
+Share that event among those holders. Zero means live; a nonzero `death_event`
+is the one-based position of its explanation. Save and restore it in the same
+frames as the old Boolean. At joins keep one contributing reason. A backedge
+changes the loop header only from live to possibly dead, not when a second
+explanation arrives. Fresh acquisition clears the event. A prohibited ordinary
+visit reports immediately rather than waiting for another use.
+
+In `ir_object_error` render the explanation into the analysis's byte buffer
+before retiring the temporary summaries. Resolve each instruction in its own
+body and site source, quote paths, and name implicit cleanup. Print the notes
+below the unchanged primary. The log costs space per invalidating event and
+the frames now carry positions instead of bits; only failures format text.
+
+`deathnotes.uKyZ51WC` built with the isolated Release seed `ownunwrap.BD8JFAHj`
+(`--fast`) and C O2. Full native emission exited 1 with the same primary line
+byte for byte. The first witness began **64 lines earlier**, at the child loop
+at 1162:13. A possible last release of `SyntaxNode` reaches its generated
+teardown (`syntax.ly:136:13`), then the owning OneToOne `destroy` fragment
+(`relations-one-to-one.ly:31:29`) which may destroy a `FormattingFact`.
+This does not establish that the saved piece itself was destroyed.
+
+`deathpaths.v4Gkh5Zh` checked direct destruction, a two-call chain, continuing
+versus returning arms, a backedge, fresh assignment and an ordinary visit.
+`deathchecks.3O6yQiHZ` passed the six preceding suites (547 cases) and both
+cleanup refusals. Chapter 9 passed 152 of 154. The two expected LYC334 refusals
+for copying or passing counted final-hook `self` were accepted. The previous
+`exprbuild` produced identical driver output (`finalbase.HfGYfQBa`). This
+contract question remains open. No cumulative pass or fixed point yet.

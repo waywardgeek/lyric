@@ -50,9 +50,9 @@ struct IrStorageFrame {
     occupied: bool,
     joined_occupied: bool,
     back_occupied: bool,
-    dead: bool,
-    joined_dead: bool,
-    back_dead: bool,
+    dead: u64,
+    joined_dead: u64,
+    back_dead: u64,
     unavailable: bool,
     joined_unavailable: bool,
     back_unavailable: bool,
@@ -87,7 +87,8 @@ class IrNode {
     elide_count: bool
     // Temporary lifetime fact: an ordinary handle or saved field
     // receiver may have died, independently of address relocation.
-    object_dead: bool
+    // Zero means live; otherwise one-based position in this walk’s death log.
+    death_event: u64
     // Temporary local-check extension: active assertions for this exact binding
     // or saved preservation capture, never ownership or class-wide permission.
     preservation_depth: u64

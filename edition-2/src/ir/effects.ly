@@ -105,7 +105,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                     preservation_depth: node.preservation_depth,
                     active: node.storage_active, incoming: node.storage_invalid, joined: false, backedge: false,
                     occupied: node.occupied, joined_occupied: false, back_occupied: false,
-                    dead: node.object_dead, joined_dead: false, back_dead: false,
+                    dead: node.death_event, joined_dead: 0u64, back_dead: 0u64,
                     local_backing: node.local_backing, joined_local_backing: false, back_local_backing: false,
                     global_backing: node.global_backing, joined_global_backing: false, back_global_backing: false,
                     unavailable: node.unavailable, joined_unavailable: false, back_unavailable: false
@@ -120,13 +120,13 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                     preservation_depth: hit.preservation_depth,
                     active: hit.active, incoming: node.storage_invalid || hit.joined, joined: false, backedge: false,
                     occupied: node.occupied || hit.joined_occupied, joined_occupied: false, back_occupied: false,
-                    dead: node.object_dead || hit.joined_dead, joined_dead: false, back_dead: false,
+                    dead: if node.death_event != 0u64 { node.death_event } else { hit.joined_dead }, joined_dead: 0u64, back_dead: 0u64,
                     local_backing: node.local_backing || hit.joined_local_backing, joined_local_backing: false, back_local_backing: false,
                     global_backing: node.global_backing || hit.joined_global_backing, joined_global_backing: false, back_global_backing: false,
                     unavailable: node.unavailable || hit.joined_unavailable, joined_unavailable: false, back_unavailable: false
                 }
                 node.preservation_depth = hit.preservation_depth
-                node.object_dead = hit.joined_dead
+                node.death_event = hit.joined_dead
                 node.local_backing = hit.joined_local_backing
                 node.global_backing = hit.joined_global_backing
                 node.unavailable = hit.joined_unavailable
@@ -136,7 +136,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
             }
             ElseArm => {
                 node.preservation_depth = node.storage_frames[index].preservation_depth
-                node.object_dead = node.storage_frames[index].dead
+                node.death_event = node.storage_frames[index].dead
                 node.local_backing = node.storage_frames[index].local_backing
                 node.global_backing = node.storage_frames[index].global_backing
                 node.unavailable = node.storage_frames[index].unavailable
@@ -145,7 +145,9 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                 ir_restore_selection(node, node.storage_frames[index].incoming)
             }
             Join => {
-                if node.object_dead { node.storage_frames[index].joined_dead = true }
+                if node.death_event != 0u64 && node.storage_frames[index].joined_dead == 0u64 {
+                    node.storage_frames[index].joined_dead = node.death_event
+                }
                 if node.local_backing { node.storage_frames[index].joined_local_backing = true }
                 if node.global_backing { node.storage_frames[index].joined_global_backing = true }
                 if node.unavailable { node.storage_frames[index].joined_unavailable = true }
@@ -153,7 +155,9 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                 if node.storage_invalid { node.storage_frames[index].joined = true }
             }
             Backedge => {
-                if node.object_dead { node.storage_frames[index].back_dead = true }
+                if node.death_event != 0u64 && node.storage_frames[index].back_dead == 0u64 {
+                    node.storage_frames[index].back_dead = node.death_event
+                }
                 if node.local_backing { node.storage_frames[index].back_local_backing = true }
                 if node.global_backing { node.storage_frames[index].back_global_backing = true }
                 if node.unavailable { node.storage_frames[index].back_unavailable = true }
@@ -162,8 +166,8 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
             }
             Repeat => {
                 node.preservation_depth = node.storage_frames[index].preservation_depth
-                if node.storage_frames[index].back_dead && !node.storage_frames[index].dead {
-                    node.storage_frames[index].dead = true
+                if node.storage_frames[index].back_dead != 0u64 && node.storage_frames[index].dead == 0u64 {
+                    node.storage_frames[index].dead = node.storage_frames[index].back_dead
                     changed = true
                 }
                 if node.storage_frames[index].back_local_backing && !node.storage_frames[index].local_backing {
@@ -178,7 +182,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                     node.storage_frames[index].unavailable = true
                     changed = true
                 }
-                node.object_dead = node.storage_frames[index].dead
+                node.death_event = node.storage_frames[index].dead
                 node.local_backing = node.storage_frames[index].local_backing
                 node.global_backing = node.storage_frames[index].global_backing
                 node.unavailable = node.storage_frames[index].unavailable
@@ -198,7 +202,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
                 // Preservation is lexically balanced by generated cleanup. A
                 // terminal arm must not clear the enclosing assertion elsewhere.
                 node.preservation_depth = node.storage_frames[index].preservation_depth
-                node.object_dead = node.storage_frames[index].joined_dead
+                node.death_event = node.storage_frames[index].joined_dead
                 node.local_backing = node.storage_frames[index].joined_local_backing
                 node.global_backing = node.storage_frames[index].joined_global_backing
                 node.unavailable = node.storage_frames[index].joined_unavailable
@@ -216,7 +220,7 @@ func ir_storage_step(function: IrFunction, step: IrStorageStep, index: u64) -> b
             }
             Clear => {
                 node.preservation_depth = 0u64
-                node.object_dead = false
+                node.death_event = 0u64
                 node.local_backing = false
                 node.global_backing = false
                 node.unavailable = false
@@ -268,7 +272,15 @@ func ir_mutation(function: IrFunction, address: IrNode, offset: u64,
 func ir_export_mutation(function: IrFunction, parameter: SemanticSymbol, depth: u64, cause: LifetimeCause,
     focus: LifetimeEffect?, call: IrNode?, imported: LifetimeEffect?) {
     if focus == null {
-        lifetime_effect(function.declaration.parent!, parameter, depth, cause)
+        let effect = lifetime_effect(function.declaration.parent!, parameter, depth, cause)
+        // Keep the first derivation. Replacing it on rediscovery could
+        // introduce a cycle through a recursive caller.
+        if cause is Destruction && effect.instruction.parent == null {
+            call!.explained_effects.append(effect)
+            if imported != null {
+                imported!.explanations.append(effect)
+            }
+        }
         return
     }
     if parameter != focus!.storage_root.parent! || depth != focus!.depth || !same_cause(cause, focus!.cause) { return }
@@ -590,22 +602,33 @@ func ir_visiting(node: IrNode, affected: SemanticType?) -> bool {
 
 // A Place captures a receiver, not a field address. Allocation can
 // move the field without killing the receiver. Destruction cannot.
+// Scratch for one non-destructive walk, like IrLifetimeFrame. Share an
+// event among all the holders first invalidated by that class effect.
+struct IrDeath {
+    instruction: IrNode,
+    affected: SemanticSymbol,
+    via: LifetimeEffect?,
+}
+
 func ir_class_effect(function: IrFunction, node: IrNode, affected: SemanticSymbol,
-    cause: LifetimeCause) -> Result<unit> {
+    cause: LifetimeCause, via: LifetimeEffect?, deaths: [IrDeath]) -> Result<unit> {
     let destroys = cause is Destruction
     if destroys && !affected.counted_class && ir_visiting(node, affected.semantic_type) {
-        return ir_object_error(function, node)
+        let event = IrDeath { instruction: node, affected: affected, via: via }
+        return ir_object_error(function, node, event, true)
     }
+    var event_index = 0u64
     let ends_instance = destroys && !affected.counted_class
     let receiver = ir_teardown_slot(function)
     var current = function.captures.first
     while current != null {
         let holder: IrNode = current!
         current = holder.tracking_function.next
+        var invalidated = false
         if holder.kind is SelectField {
             let owner = holder.symbol.parent!.field_scope.parent!.class_owner.parent
             if owner == affected {
-                if ends_instance { holder.object_dead = true }
+                if ends_instance { invalidated = true }
                 // Growth can move a descriptor, not its separately allocated
                 // payload. Only follow selections made on an executed path.
                 var selected = holder.selections.first
@@ -621,13 +644,74 @@ func ir_class_effect(function: IrFunction, node: IrNode, affected: SemanticSymbo
             }
         } else if (ends_instance && holder.preservation_depth == 0u64 && !ir_active_receiver(receiver, holder) &&
             semantic_ordinary_handle(holder.semantic_type.parent!, affected)) {
-            holder.object_dead = true
+            invalidated = true
+        }
+        if invalidated && holder.death_event == 0u64 {
+            if event_index == 0u64 {
+                deaths.push(IrDeath { instruction: node, affected: affected, via: via })
+                event_index = len(deaths)
+            }
+            holder.death_event = event_index
         }
     }
     return Result<unit>.Ok(())
 }
 
-func ir_object_error(function: IrFunction, node: IrNode) -> Result<unit> {
+// Render before ir_check retires the summaries. Generated instructions may
+// lack a source span; identify the enclosing teardown even in that case.
+func ir_death_step(var text: [u8], step: IrNode, target: SemanticSymbol) {
+    let owner = step.function.parent!.declaration.parent!
+    append_text(text, "  note: ")
+    if step.origin != null {
+        let source = semantic_site_source(semantic_body_source(owner), step.origin!)
+        let position = semantic_position(source, step.origin!)
+        append_json(text, source.path)
+        append_text(text, ":")
+        append_number(text, position.line)
+        append_text(text, ":")
+        append_number(text, position.column)
+        append_text(text, ": ")
+    }
+    if owner.kind is Class {
+        append_text(text, "generated teardown of ")
+    }
+    append_text(text, owner.name.get_name())
+    if step.kind is DestroyObject {
+        append_text(text, " may destroy ")
+    } else if step.kind is Call || step.kind is CallInitializer {
+        append_text(text, " calls ")
+    } else if step.kind is MembershipRelease {
+        append_text(text, " releases a membership of ")
+    } else if step.kind is Unref {
+        append_text(text, " may release the last reference to ")
+    } else {
+        append_text(text, " may release during aggregate cleanup: ")
+    }
+    append_text(text, target.name.get_name())
+    append_text(text, "\n")
+}
+
+func ir_death_notes(var text: [u8], event: IrDeath, visiting: bool) {
+    text.truncate(0u64)
+    append_text(text, "  note: possible destruction of an instance of ")
+    append_text(text, event.affected.name.get_name())
+    if visiting {
+        append_text(text, " during an active visit\n")
+    } else {
+        append_text(text, " may invalidate this saved reference\n")
+    }
+    var step = event.instruction
+    var cursor = event.via
+    while cursor != null {
+        let effect: LifetimeEffect = cursor!
+        ir_death_step(text, step, effect.function.parent!)
+        step = effect.instruction.parent!
+        cursor = effect.via.parent
+    }
+    ir_death_step(text, step, event.affected)
+}
+
+func ir_object_error(function: IrFunction, node: IrNode, event: IrDeath, visiting: bool) -> Result<unit> {
     if node.origin == null {
         return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing object diagnostic origin"))
     }
@@ -635,11 +719,12 @@ func ir_object_error(function: IrFunction, node: IrNode) -> Result<unit> {
     let source = semantic_site_source(body, node.origin!)
     let analysis = function.program.parent!.analysis.parent!
     let position = semantic_position(source, node.origin!)
+    ir_death_notes(analysis.lifetime_notes, event, visiting)
     return Result<unit>.Err(semantic_error(analysis, source, position, 330u32,
         "Object reference may have been invalidated."))
 }
 
-func ir_object_input(function: IrFunction, node: IrNode, input: IrOperand) -> Result<unit> {
+func ir_object_input(function: IrFunction, node: IrNode, input: IrOperand, deaths: [IrDeath]) -> Result<unit> {
     let value = input.definition.parent!
     let kind = value.semantic_type.parent!.kind
     // A later argument can destroy a captured object even if its handle is optional.
@@ -657,7 +742,7 @@ func ir_object_input(function: IrFunction, node: IrNode, input: IrOperand) -> Re
         }
         if node.kind is Store && input == node.operands.first {
             root.unavailable = false
-            root.object_dead = false
+            root.death_event = 0u64
             return Result<unit>.Ok(())
         }
     }
@@ -683,7 +768,9 @@ func ir_object_input(function: IrFunction, node: IrNode, input: IrOperand) -> Re
         return Result<unit>.Err(semantic_error(analysis, source, position, 334u32,
             "A teardown fragment may not destroy its active receiver."))
     }
-    if root.object_dead { return ir_object_error(function, node) }
+    if root.death_event != 0u64 {
+        return ir_object_error(function, node, deaths[root.death_event - 1u64], false)
+    }
     if node.kind is Move {
         root.unavailable = true
         // Restoring the holder later must not revive its old descriptor aliases.
@@ -701,15 +788,17 @@ func ir_object_input(function: IrFunction, node: IrNode, input: IrOperand) -> Re
     return Result<unit>.Ok(())
 }
 
-func ir_object_inputs(function: IrFunction, node: IrNode) -> Result<unit> {
+func ir_object_inputs(function: IrFunction, node: IrNode, deaths: [IrDeath]) -> Result<unit> {
     for input in node.operands() {
-        ir_object_input(function, node, input)?
+        ir_object_input(function, node, input, deaths)?
     }
     if node.kind is Return {
         let declaration = function.declaration.parent!
         if declaration.kind is Function && semantic_constructor(declaration) != null {
             let receiver = function.body.child!.children.first!
-            if receiver.object_dead { return ir_object_error(function, node) }
+            if receiver.death_event != 0u64 {
+                return ir_object_error(function, node, deaths[receiver.death_event - 1u64], false)
+            }
         }
     }
     return Result<unit>.Ok(())
@@ -742,7 +831,7 @@ func ir_link_write(function: IrFunction, node: IrNode, local: bool) -> Result<un
 }
 
 func ir_import_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect?,
-    local: bool, callee: SemanticSymbol?) -> Result<unit> {
+    local: bool, callee: SemanticSymbol?, deaths: [IrDeath]) -> Result<unit> {
     // Even a hookless destructor ends an instance. Recording the effect
     // first also subscribes this caller to later changes in that body.
     if node.kind is NewObject || (callee != null && callee!.kind is Class) {
@@ -753,9 +842,9 @@ func ir_import_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect
             cause = LifetimeCause.Growth
         }
         if local {
-            ir_class_effect(function, node, affected!, cause)?
+            ir_class_effect(function, node, affected!, cause, null, deaths)?
         } else {
-            ir_export_mutation(function, affected!, 0u64, cause, focus, null, null)
+            ir_export_mutation(function, affected!, 0u64, cause, focus, node, null)
         }
     }
     if callee != null {
@@ -769,7 +858,7 @@ func ir_import_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect
             let changed = effect.storage_root.parent!
             if changed.kind is Class {
                 if local {
-                    ir_class_effect(function, node, changed, effect.cause)?
+                    ir_class_effect(function, node, changed, effect.cause, effect, deaths)?
                 } else {
                     ir_export_mutation(function, changed, 0u64, effect.cause, focus, node, effect)
                 }
@@ -803,7 +892,7 @@ func ir_import_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect
 }
 
 func ir_release_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect?,
-    local: bool, t: SemanticType) -> Result<unit> {
+    local: bool, t: SemanticType, deaths: [IrDeath]) -> Result<unit> {
     // Importing effects can ask another contents question. Finish the
     // type walk first; no symbol can retire during this IR pass.
     var classes: [SemanticSymbol] = []
@@ -811,7 +900,7 @@ func ir_release_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
     var index = 0u64
     while index < len(classes) {
         let owner: SemanticSymbol = classes[index]
-        ir_import_effects(function, node, focus, local, owner)?
+        ir_import_effects(function, node, focus, local, owner, deaths)?
         index += 1u64
     }
     return Result<unit>.Ok(())
@@ -856,7 +945,7 @@ func ir_grants_link_write(node: IrNode) -> bool {
     return false
 }
 
-func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect?, local: bool) -> Result<unit> {
+func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect?, local: bool, deaths: [IrDeath]) -> Result<unit> {
     if focus != null || local {
         for operand in node.operands() {
             let address = operand.definition.parent!
@@ -887,7 +976,7 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
         }
     }
     if local {
-        ir_object_inputs(function, node)?
+        ir_object_inputs(function, node, deaths)?
         // Entry checks the existing value before asserting anything. Restore
         // consumes the saved identity at its exact reverse-cleanup position.
         if node.kind is Preserve {
@@ -937,13 +1026,13 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
         ir_link_write(function, node, local)?
     }
     if node.kind is Call || node.kind is CallInitializer || node.kind is DestroyObject {
-        ir_import_effects(function, node, focus, local, node.symbol.parent)?
+        ir_import_effects(function, node, focus, local, node.symbol.parent, deaths)?
     } else if node.kind is NewObject {
-        ir_import_effects(function, node, focus, local, null)?
+        ir_import_effects(function, node, focus, local, null, deaths)?
     } else if node.kind is MembershipRelease {
         // The attachment, not the parameter slot, can be the last owner.
         let child = node.operands.first!.definition.parent!
-        ir_release_effects(function, node, focus, local, child.semantic_type.parent!)?
+        ir_release_effects(function, node, focus, local, child.semantic_type.parent!, deaths)?
     } else if (node.kind is Unref || node.kind is DropRecord || node.kind is DropEnum || node.kind is DropUnion || node.kind is FreeArray ||
         node.kind is ArrayResize || node.kind is ArrayTruncate) {
         let holder = node.operands.first!.definition.parent!
@@ -955,12 +1044,12 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
                 root.occupied = false
             }
             if !(node.kind is Unref && node.nonfinal_release) {
-                ir_release_effects(function, node, focus, local, holder.semantic_type.parent!)?
+                ir_release_effects(function, node, focus, local, holder.semantic_type.parent!, deaths)?
             }
         }
     }
     // Establish the result after applying effects to earlier values.
-    if local { node.object_dead = false }
+    if local { node.death_event = 0u64 }
     if (node.kind is DropRecord || node.kind is DropEnum || node.kind is DropUnion || node.kind is FreeArray || node.kind is ArrayReserve || node.kind is ArrayResize ||
         node.kind is ArrayTruncate || node.kind is ArrayPush) {
         let address = node.operands.first!.definition.parent!
@@ -1029,7 +1118,7 @@ func ir_finish_region(function: IrFunction, tracking: bool, var frames: [IrLifet
         ir_storage_step(function, IrStorageStep.Leave, top)
     }
     if control.kind is If {
-        control.object_dead = false
+        control.death_event = 0u64
         control.unavailable = false
         ir_occupancy(control)
     }
@@ -1065,6 +1154,7 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) 
         candidate = address.function.next
     }
     let tracking = function.captures.first != null
+    var deaths: [IrDeath] = []
     var frames: [IrLifetimeFrame] = []
     var region = function.body.child!
     var cursor = region.children.first
@@ -1094,11 +1184,11 @@ func ir_walk_storage(function: IrFunction, focus: LifetimeEffect?, local: bool) 
                 cursor = null
             } else if node.kind is Return || node.kind is Yield {
                 // Transfers consume saved operands after cleanup, including addresses.
-                ir_storage_effects(function, node, focus, local)?
+                ir_storage_effects(function, node, focus, local, deaths)?
                 continuing = node.kind is Yield
                 cursor = null
             } else {
-                ir_storage_effects(function, node, focus, local)?
+                ir_storage_effects(function, node, focus, local, deaths)?
                 cursor = node.parent.next
             }
         }
