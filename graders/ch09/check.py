@@ -42,8 +42,8 @@ CASES = [
     ('counted-short-and-cleanup', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { b:bool; func V(self) { self.b=true }; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool)->i32 { let d=D(); let result=b && V().b; return d.x }', 'LYC330: Object reference may have been invalidated.'),
     ('counted-short-or-cleanup', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { b:bool; func V(self) { self.b=true }; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool)->i32 { let d=D(); let result=b || V().b; return d.x }', 'LYC330: Object reference may have been invalidated.'),
     ('counted-short-named-borrow', 'class D { x:i32; func D(self) { self.x=1 } }; value class V { b:bool; func V(self) { self.b=true }; final func finish(self) { let dead=D(); dead.destroy() } }; func use(b:bool) { let d=D(); let v=V(); let result=b && v.b; let x=d.x }', None),
-    ('counted-final-self-copy', 'value class V { func V(self) {}; final func finish(self) { let alias=self } }', 'LYC334: A final hook may not transitively destroy its own class.'),
-    ('counted-final-self-argument', 'value class V { func V(self) {}; final func finish(self) { consume(self) } }; func consume(v:V) {}', 'LYC334: A final hook may not transitively destroy its own class.'),
+    ('counted-final-self-copy', 'value class V { func V(self) {}; final func finish(self) { let alias=self } }', None),
+    ('counted-final-self-argument', 'value class V { func V(self) {}; final func finish(self) { consume(self) } }; func consume(v:V) {}', None),
     ('counted-final-field-read', 'value class V { x:i32; func V(self) { self.x=7 }; final func finish(self) { let x=self.x } }', None),
     (
         "counted-conditional-transfer",

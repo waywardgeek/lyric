@@ -86,6 +86,11 @@ destruction of the hook's own class reports LYC334, including cycles through
 other classes' hooks. Permitted other-class destruction effects also invalidate
 caller handles; generated invocation is not invisible to analysis.
 
+`counted-final-self-copy` and `counted-final-self-argument` require acceptance.
+The destruction hold survives the local copy's cleanup and the helper call.
+Neither use publishes `self`. In contrast, `release-final-same-class` must
+report LYC334: the fresh object can lose its last owner inside the hook.
+
 Runtime layout cases verify that fields remain usable during the hook, bare return
 continues teardown, and allocation during a hook does not leave stale backing or
 metadata pointers. Slots become reusable only after generated cleanup completes.
