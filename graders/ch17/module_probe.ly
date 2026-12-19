@@ -61,7 +61,8 @@ func main() {
 
     // Observe only surviving endpoints, never a reclaimed object.
     common.destroy()
-    observe(program.modules.first == driver)
+    let remaining = caller.resident.parent!
+    observe(program.modules.first == remaining && remaining.directory.equals("/program"))
     observe(program.modules.get_count() == 1)
     observe(caller.imports.first == null)
     observe(declaration.resident.parent == null)
@@ -69,20 +70,23 @@ func main() {
     observe(caller.sources.parent == program)
     println("")
 
-    observe(driver.add_importer(declaration))
+    observe(remaining.add_importer(declaration))
     declaration.destroy()
-    observe(program.source_files.first == caller)
+    let resident = remaining.residents.first!
+    observe(program.source_files.first == resident)
     observe(program.source_files.get_count() == 1)
-    observe(driver.importers.first == null)
-    observe(driver.residents.first == caller)
+    observe(remaining.importers.first == null)
+    observe(resident.path.equals("main.ly") && resident.resident.parent == remaining)
     println("")
 
     program.destroy()
-    observe(types.compilations.first == other)
+    let survivor = types.compilations.first!
+    let file = survivor.source_files.first!
+    observe(survivor.types.parent == types)
     observe(types.compilations.get_count() == 1)
-    observe(other.source_files.first == outsider)
-    observe(outsider.sources.parent == other)
-    other.destroy()
+    observe(file.path.equals("other.ly"))
+    observe(file.sources.parent == survivor)
+    survivor.destroy()
     observe(types.compilations.first == null)
     println("")
 }

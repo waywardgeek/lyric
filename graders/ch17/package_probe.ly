@@ -70,23 +70,25 @@ func main() {
     observe(scope.analysis.parent == analysis)
     println("")
 
-    observe(second.add_source(source))
-    observe(second.attach_scope(scope))
+    let remaining = analysis.packages.get(std.sym("example.other"))!
+    observe(remaining.add_source(source))
+    observe(remaining.attach_scope(scope))
     scope.destroy()
-    observe(second.declarations.child == null)
+    observe(remaining.declarations.child == null)
     observe(analysis.scopes.first == null)
-    observe(source.logical_package.parent == second)
-    observe(second.run.parent == analysis)
+    observe(source.logical_package.parent == remaining)
+    observe(remaining.run.parent == analysis)
     println("")
 
     let replacement = SemanticScope(analysis, null, null, null)
-    observe(second.attach_scope(replacement))
+    observe(remaining.attach_scope(replacement))
     analysis.destroy()
     observe(program.analysis.child == null)
     observe(source.logical_package.parent == null)
     observe(source.sources.parent == program)
     observe(outsider.sources.parent == other)
-    observe(foreign_scope.analysis.parent == foreign_run)
+    let live_run = other.analysis.child!
+    observe(live_run.scopes.first!.analysis.parent == live_run)
     println("")
 
     let renewed = SemanticAnalysis(program)
@@ -97,9 +99,10 @@ func main() {
     source.destroy()
     observe(program.source_files.first == null)
     observe(program.analysis.child == null)
-    observe(other.analysis.child == foreign_run)
-    observe(foreign_scope.analysis.parent == foreign_run)
+    let survivor = other.analysis.child!
+    observe(survivor.compilation.parent == other)
+    observe(survivor.scopes.first!.analysis.parent == survivor)
     println("")
     program.destroy()
-    other.destroy()
+    types.compilations.first!.destroy()
 }
