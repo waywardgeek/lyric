@@ -118,34 +118,29 @@ or aggregate managed storage.
 
 The participant-return control requires an ordinary caller to own the returned
 child independently of its attachment: remove, use the saved child, then finalize
-once when that holder leaves scope. This guards the ownership boundary while
-scalar participant borrowing is used inside relationship implementations.
+once when that holder leaves scope. The parameter itself stays caller-protected.
 
-### Borrowed scalar participant IR (retained)
+### Participant ownership IR (retained)
 
-From `edition-2`, run:
+From the repository root, repeat for each native compiler build:
 
 ```sh
 python3 graders/ch13/participant_ir.py "$compiler"
 ```
 
-Repeat with the other native compiler build.
-The runner uses the public list fixture and `--inspect-ir`, requires successful
-inspection with empty stderr, then checks that `remove` has exactly one attachment
-release and no owning transfer/release of its borrowed child parameter. Success is
-exit 0 and the reported 2/2 pass. The helper also checks initialized nullable
-participant-local storage, nested reassignment, and reads through a writable
-alias. No Ref, Move or Unref may treat that local as an owner. This is not
-certification of aggregate borrowing or general debug use-after-free detection.
+Require successful `--inspect-ir` with empty stderr. The driver must exit
+zero and report 2/2. It checks one retain on append and one release on
+remove for the designated child, without moving or dropping the borrowed
+parameter. Structural stores do not take ownership. Temporary protection
+through nullable conversions is permitted and must be balanced.
 
-The participant IR inspection also follows borrowed child reads through nullable
-wrapping and checks nullable-parameter unwrapping. These conversions must not
-create or release an owner. Ordinary application-return execution remains a
-separate control proving ownership acquisition at the outward boundary. This is
-also coverage of scalar managed field reads and the local paths above, not all
-aggregate or container paths. The additional `refs-counted-participant-locals`
-execution requires `liveNdone` through inferred and annotated locals, an
-uninitialized-then-assigned nullable local, and its writable alias.
+The helper checks both an owning nullable local and a writable alias.
+Initialization and replacement transfer independent counts into the local;
+the replacement acquisition must be live before the old value is dropped.
+Check both unwrap sources and final local cleanup. The former prohibition
+on all temporary retains and counted local cleanup contradicted Chapter 35.
+These are fixture-specific IR checks, not general lifetime verification.
+The separate `refs-counted-participant-locals` execution requires `liveNdone`.
 
 ### Persistent ordinary-field admission
 

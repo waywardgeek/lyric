@@ -89,8 +89,8 @@ But we are making one of its most important pieces work.
 
 - Declare exactly one parent and one child role; choose `owns` or `refs` at binding.
 - Check refusal conditions in `prepare`, before changing links or attachment counts.
-- Let one counted `refs` attachment own one reference. Structural links and scalar
-  participant values inside that relationship borrow; ordinary owners still count.
+- Let one counted `refs` attachment own one reference. Structural links
+  add no counts. A counted local owns its copy, even inside maintenance.
 - Emit teardown as final hook, all parent detachments, child cleanup, ordinary
   field cleanup, then reclamation. Reread maintained endpoints after cascades.
 - Keep nullable checking, definite initialization, ownership, and write permission
@@ -325,15 +325,15 @@ links. Mandatory relationships and a nonnullable construction path are deferred
 beyond this book. Preserve the explicit rejection; do not claim that cleanup-safe
 storage initializes a required parent, or weaken read-before-initialization checks.
 
-## Borrow participant handles; own the attachment
+## Separate the membership from the local
 
-A counted child attached through `refs` has one reference for that attachment.
-The list's `first`, `last`, `previous`, and `next` fields describe it together;
-they do not each own another reference. Backlinks do not retain the parent.
-The same rule applies to scalar participant parameters and locals inside that
-relationship implementation: they observe participants, rather than prolonging
-an object's life merely because the algorithm names it. Unrelated counted
-objects still use ordinary ownership.
+Suppose the only count on a child belongs to its membership. The list's
+`first`, `last`, `previous` and `next` links describe that membership; they
+add no counts. A backlink does not retain the parent either.
+
+Now save the child in a counted local. There are two owners. Unlink the
+child and release the membership: the local still protects the child, but
+its old links are gone. Keeping an object alive does not preserve a traversal.
 
 ### Decide from the semantic relationships, not the class name
 
@@ -342,12 +342,9 @@ initializer's view; explicit participant annotations select that role. An explic
 concrete annotation drops the role view. Two roles can name the same concrete
 class, so comparing class names cannot establish this contract.
 
-For a borrowed parameter, require its participant view to belong to the enclosing
-function's relationship instance, its type to match that view, and its scope to
-be the function's parameter scope. For a borrowed value local, require the same
-instance and type agreement, then follow lexical scopes to its owning function.
-Stop at the first function boundary. Exclude reference locals from this value-local
-query: their storage policy comes from the actual address they alias.
+A counted value parameter borrows under the caller's protection. A counted
+local owns its value regardless of the role through which it was obtained.
+A writable alias introduces no new holder: follow it to the slot it names.
 
 For a contributed field, distinguish permission from ownership. `IsManagedLink`
 protects handle-containing fields against outside writes. `IsManagedHandle`
@@ -366,53 +363,33 @@ is not a maintained relationship and does not gain this exception.
 
 ### Lower storage and cleanup together
 
-A borrowed scalar local still needs a `Local` address, definite initialization,
-and ordinary assignment. Do not register it as an owning cleanup holder. Reading
-it produces `Load`, not `Ref`. Storing into it neither consumes a `Move` nor
-releases the previous handle. The algorithm is changing which participant it
-observes, not changing the attachment count.
+Give a counted local a `Local` slot and register its cleanup. Trace the two
+stores in `same_child`. Initialization acquires a reference to `child` and
+moves it into `saved`. For `saved = child`, secure the incoming count first,
+release the old contents, then transfer the new value. Release `saved` again
+at scope exit. The caller protects `child`; neither store consumes that
+parameter. In general the incoming and outgoing objects can be identical.
+Releasing first can destroy the very object we intended to keep.
 
-Use one storage query for both reads and writes. Follow `Borrow` and `AddressOf`
-operands to the original field or local; recognize writable participant parameters
-through their declared relationship identity. Reject malformed or cyclic address
-chains as evidence of borrowing. This preserves the rule through local writable
-aliases without guessing from their names or suppressing ordinary reference-slot
-accounting. Permissions to acquire and write these addresses remain the checker's
-responsibility; this query does not grant access to another relationship's links.
-
-Nullable conversion changes the type, not ownership. A counted scalar `Load`
-remains borrowed through `WrapNullable` and `UnwrapNullable`. Such conversions
-neither consume an owner nor register cleanup. Preserve safe-mode null checking
-when unwrapping. At an owning boundary, explicitly acquire `Ref` before `Move`:
-for example, an ordinary caller must own a returned child independently of its
-attachment. Keep caller-owned argument temporaries alive through borrowed calls,
-then release them immediately afterward, not at the end of an unrelated block.
-
-Validate both directions of this contract. A borrowed local or value cannot be
-an `Unref` target or an owning `Move` source. A borrowed store does not consume a
-transfer; an ordinary owning store still requires one. C emission follows these
-IR operations rather than rediscovering ownership from source names.
+A structural store has a different destination. For example, assigning
+`child` to the nullable `last` link may acquire a temporary count. Follow
+that count through `Move` and `WrapNullable`: the move empties the source,
+the store copies the handle, and cleanup drops the temporary. The link does
+not take the count. Keep null checks when unwrapping. Eliminating a redundant
+retain and decrement is an optimization, not a condition of correctness.
 
 ### Check the distinction, not just balanced counts
 
-The public `graders/ch13/participant_ir.py` inspects the actual list implementation
-and a nullable-local helper. It requires the attachment release, rejects ordinary
-parameter/local cleanup, checks borrowed field reads and nullable conversions,
-and exercises local reassignment plus an address alias. The execution suite also
-routes insertion through inferred and annotated locals, nested assignment and an
-alias, requiring `liveNdone`. An ordinary returned-child control requires
-`heldNdone`: removal must not destroy a child still owned by application code.
-An unrelated counted-slot control ensures the exception is not applied to every
-counted value inside a relationship function. Commands and exact comparison
-contracts are in [the public grader guide](../graders/ch13/README.md).
+In `graders/ch13/participant_ir.py`, follow each region's ordered children,
+not the numeric order of node IDs. Track which acquisition feeds each holder.
+At the nested release of `saved`, the acquisition that feeds its replacement
+must already be live. Moving that release before acquisition leaves identical
+final totals and still violates the ordering rule.
 
-Do not infer safety from a borrowed handle surviving in a local. If the trusted
-algorithm removes the last attachment and then uses that handle without another
-owner, the local must not conceal the bug by secretly retaining it. Static
-lifetime checks and the required debug diagnostics address mistakes; implicit
-ownership is not a substitute for the relationship algorithm's lifetime contract.
-The checks above cover scalar participants, not general aggregate/container
-borrowing or complete single-threaded memory safety.
+Check `MembershipRetain` in `append` and `MembershipRelease` in `remove`
+separately from temporary cleanup. The execution controls require `liveNdone`
+for participant locals and `heldNdone` for a returned child. See the
+[grader guide](../graders/ch13/README.md) for the commands and limits.
 
 ### Simplify ownership without depending on the optimization
 
@@ -627,7 +604,7 @@ subjects of the graders.
 1. Extend parsing and specialization for endpoint roles, binding policy, designated
    add/remove methods, preparation blocks and policy-selected teardown fragments.
    Preserve atomic refusal and the existing two-way compiler-model relationships.
-2. Implement protected scalar links and borrowed participant values. Make accounting
+2. Implement protected scalar links and owning counted locals. Make accounting
    explicit in IR, including caller-owned argument cleanup and owning return
    boundaries. Validate before and after ownership simplification.
 3. Generate the teardown phases and preserve the last-release destruction hold.

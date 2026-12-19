@@ -63,8 +63,7 @@ architecture that brought us this far.
 - A counted `refs` attachment owns one reference, accounted for by add/remove.
 - Ordinary containers own their counted elements, even when those elements were
   copied from structural links inside relationship maintenance.
-- Scalar participant borrowing inside maintenance remains unchanged. It does not
-  propagate into ordinary array or tuple elements.
+- A counted local owns its copy. A writable alias follows the original slot.
 - No new canonical types, per-element runtime ownership tags or mixed-view
   restriction are required for this increment.
 
@@ -75,12 +74,9 @@ contributes one reference. `first`, `last`, `next`, `previous` and the parent
 backlink are structural links; assigning those links does not add independent
 counts. The relationship's add/remove operations account for attachment instead.
 
-Inside maintenance, an inferred scalar participant local can borrow a handle.
-Ordinary application copies, however, acquire ownership. An ordinary container
-also acquires ownership, even when constructed inside maintenance:
-
-A scalar participant binding used to maintain a relationship borrows its handle.
-That fact does not make a containing array or tuple borrowed element storage.
+Copy the child into a local and it has a second owner. Write through an
+alias of `first` instead and the destination is still a structural link.
+An ordinary array or tuple is different again, even inside maintenance.
 The container owns its counted elements. An ordinary aggregate parameter borrows
 the container storage; an explicit recursive copy creates a separate owner, and
 an eligible whole-local return transfers the existing owner before cleanup.

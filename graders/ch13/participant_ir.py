@@ -12,6 +12,81 @@ import tempfile
 from relationships import CASES
 
 
+def check_method(function, membership):
+    """Check this fixture's straight-line transfers within each region."""
+    nodes = function['nodes']
+    by_id = {n['id']: n for n in nodes}
+    child, = [n['id'] for n in nodes if n['kind'] == 'Local' and n['symbol'] == 'child']
+    events = [(n['kind'], n['operands']) for n in nodes
+              if n['kind'] in ('MembershipRetain', 'MembershipRelease')]
+    assert events == ([(membership, [child])] if membership else [])
+    saved = None
+    if not membership:
+        saved, = [n['id'] for n in nodes if n['kind'] == 'Local' and n['symbol'] == 'saved']
+        slot, = [n['id'] for n in nodes if n['kind'] == 'Borrow' and n['symbol'] == 'slot']
+        # A missing or detached replacement must not pass vacuously.
+        regions = [n for n in nodes if n['kind'] == 'Region']
+        assert sorted(n['role'] for n in regions) == ['Body', 'Else', 'Then'], 'missing or duplicate helper region'
+        body = by_id[function['body']]
+        assert body['role'] == 'Body'
+        branch, = [by_id[i] for i in body['children'] if by_id[i]['kind'] == 'If']
+        assert branch['children'] == [n['id'] for role in ('Then', 'Else')
+                                      for n in regions if n['role'] == role], 'detached branch'
+    unwraps = []
+    for region in nodes:
+        if region['kind'] != 'Region':
+            continue
+        # A temporary count follows its handle through a move. Cleanup of
+        # the emptied source is harmless but cannot discharge the destination.
+        owners = {}
+        emptied = set()
+        actions = []
+        live_at_drop = set()
+        for index in region['children']:
+            node = by_id[index]
+            kind = node['kind']
+            args = node['operands']
+            if kind == 'Ref':
+                owners[index] = index
+            elif kind == 'Move':
+                source, = args
+                owners[index] = owners.pop(source)
+                emptied.add(source)
+            elif kind in ('WrapNullable', 'UnwrapNullable'):
+                source, = args
+                if source in owners:
+                    owners[index] = owners.pop(source)
+                if kind == 'UnwrapNullable':
+                    origin = owners.get(index, source)
+                    assert by_id[origin]['kind'] in ('Ref', 'Load')
+                    unwraps.append(by_id[origin]['operands'][0])
+            elif kind == 'Store':
+                target, value = args
+                if target == saved:
+                    acquisition = owners.pop(value)
+                    assert by_id[acquisition]['operands'] == [child]
+                    if region['role'] == 'Then':
+                        assert acquisition in live_at_drop, 'replacement acquired too late'
+                    actions.append('store')
+                else:
+                    assert by_id[target]['kind'] == 'SelectField'
+            elif kind == 'Unref':
+                source, = args
+                if source == saved:
+                    live_at_drop = set(owners.values())
+                    actions.append('drop')
+                elif source in owners:
+                    del owners[source]
+                elif source not in emptied:
+                    assert by_id[source]['kind'] == 'NullHandle'
+        assert not owners, (function['name'], 'unreleased temporaries', owners)
+        if not membership:
+            expected = {'Body': ['store', 'drop'], 'Then': ['drop', 'store'], 'Else': []}
+            assert actions == expected[region['role']]
+    if not membership:
+        assert sorted(unwraps) == sorted([saved, slot])
+
+
 def main():
     compiler = sys.argv[1:]
     if not compiler:
@@ -39,79 +114,11 @@ def main():
         methods = [function for function in functions if function["ownerClass"] == owner]
         removes = [function for function in methods if function["name"] == "remove"]
         assert len(removes) == 1
-        nodes = removes[0]["nodes"]
-        parameters = [node for node in nodes
-                      if node["kind"] == "Local" and node["symbol"] == "child"]
-        assert len(parameters) == 1
-        child = parameters[0]["id"]
-        releases = [node for node in nodes if node["kind"] == "MembershipRelease"]
-        assert len(releases) == 1 and releases[0]["operands"] == [child]
-        if any(node["kind"] in ("Unref", "Move") and child in node["operands"]
-               for node in nodes):
-            print("FAIL participant parameter still released/transferred as an owner")
-            return 1
-        appends = [function for function in methods if function["name"] == "append"]
-        assert len(appends) == 1
-        append_nodes = appends[0]["nodes"]
-        append_children = [node for node in append_nodes
-                           if node["kind"] == "Local" and node["symbol"] == "child"]
-        assert len(append_children) == 1
-        append_child = append_children[0]["id"]
-        if (any(node["kind"] == "Ref" and node["operands"] == [child]
-                for node in nodes)
-                or any(node["kind"] == "Ref" and node["operands"] == [append_child]
-                       for node in append_nodes)):
-            print("FAIL borrowed participant read creates an owning copy")
-            return 1
-        structural_fields = {node["id"] for node in append_nodes
-                             if node["kind"] == "SelectField"}
-        if any(node["kind"] == "Ref"
-               and any(operand in structural_fields for operand in node["operands"])
-               for node in append_nodes):
-            print("FAIL relationship structural field read creates an owner")
-            return 1
-        borrowed = {node["id"] for node in append_nodes
-                    if node["kind"] == "Load" and node["operands"] == [append_child]}
-        for _ in range(len(append_nodes)):
-            for node in append_nodes:
-                if (node["kind"] in ("WrapNullable", "UnwrapNullable")
-                        and len(node["operands"]) == 1
-                        and node["operands"][0] in borrowed):
-                    borrowed.add(node["id"])
-        if any(node["kind"] in ("Ref", "Move", "Unref")
-               and any(operand in borrowed for operand in node["operands"])
-               for node in append_nodes):
-            print("FAIL structural nullable conversion creates or releases ownership")
-            return 1
-        helper_nodes = helpers[0]["nodes"]
-        locals_ = [node for node in helper_nodes
-                   if node["kind"] == "Local" and node["symbol"] == "saved"]
-        assert len(locals_) == 1
-        saved = locals_[0]["id"]
-        if any(node["kind"] in ("Ref", "Move", "Unref")
-               and saved in node["operands"] for node in helper_nodes):
-            print("FAIL participant local acquires or releases ownership")
-            return 1
-        stores = [node for node in helper_nodes
-                  if node["kind"] == "Store" and node["operands"][0] == saved]
-        assert len(stores) == 2
-        definitions = {node["id"]: node for node in helper_nodes}
-        if any(definitions[node["operands"][1]]["kind"] == "Move" for node in stores):
-            print("FAIL participant local store consumes ownership")
-            return 1
-        unwraps = [node for node in helper_nodes if node["kind"] == "UnwrapNullable"]
-        assert len(unwraps) == 2
-        definitions = {node["id"]: node for node in helper_nodes}
-        if any(definitions[node["operands"][0]]["kind"] != "Load" for node in unwraps):
-            print("FAIL nullable participant unwrap consumes an owner")
-            return 1
-        borrowed_unwraps = {node["id"] for node in unwraps}
-        if any(node["kind"] in ("Ref", "Move", "Unref")
-               and any(operand in borrowed_unwraps for operand in node["operands"])
-               for node in helper_nodes):
-            print("FAIL borrowed nullable unwrap gains ownership or cleanup")
-            return 1
-        print("PASS borrowed participant wrapping and unwrapping (2/2)")
+        append, = [f for f in methods if f['name'] == 'append']
+        check_method(append, 'MembershipRetain')
+        check_method(removes[0], 'MembershipRelease')
+        check_method(helpers[0], None)
+        print('PASS membership and counted participant storage (2/2)')
         return 0
 
 
