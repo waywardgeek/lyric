@@ -19,7 +19,7 @@ func pointer_report(name: [u8], flag: bool) {
     }
 }
 
-func pointer_fixture(program: Compilation) -> SemanticAnalysis {
+func pointer_fixture(program: Compilation) {
     let loaded = load_program(program, "fixture.ly")
     if loaded.code != 0u32 {
         println(loaded.path)
@@ -29,7 +29,6 @@ func pointer_fixture(program: Compilation) -> SemanticAnalysis {
         Err(error) => { println(error.message()) }
         Ok(_) => {}
     }
-    return analysis
 }
 
 func pointer_resource(analysis: SemanticAnalysis) -> SemanticType {
@@ -42,8 +41,11 @@ ffi func main() {
     let types = CanonicalTypes()
     let first = Compilation(types, false, false, ClassLayout.Aos)
     let second = Compilation(types, false, false, ClassLayout.Aos)
-    let a = pointer_fixture(first)
-    let b = pointer_fixture(second)
+    // Loading can retire an analysis. Read both links after the last load.
+    pointer_fixture(first)
+    pointer_fixture(second)
+    let a = first.analysis.child!
+    let b = second.analysis.child!
     let scalar = canonical_type(types, ScalarKind.I32)
     let pointer = canonical_pointer(a, scalar)!
     pointer_report("shared", canonical_pointer(b, scalar) == pointer)
@@ -72,10 +74,13 @@ ffi func main() {
 
     // Retire the declaring analysis, never the permanent components.
     first.destroy()
+    assert(types.compilations.get_count() == 1)
+    let survivor = types.compilations.first!
+    let live = survivor.analysis.child!
     pointer_report("attached", resource.class_symbol.child != null)
-    pointer_report("retired", canonical_pointer(b, resource) != null)
+    pointer_report("retired", canonical_pointer(live, resource) != null)
     pointer_report("chain", array.element.parent == native && native.element.parent == resource)
-    pointer_report("survivor", canonical_pointer(b, other) == replacement)
-    second.destroy()
+    pointer_report("survivor", canonical_pointer(live, other) == replacement)
+    survivor.destroy()
     pointer_report("second-attached", other.class_symbol.child != null)
 }
