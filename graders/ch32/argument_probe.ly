@@ -52,13 +52,18 @@ ffi func main() {
         return
     }
     let b = argument_fixture(second)
+    // Checking another program can retire arguments. Read both through
+    // their owners before comparing the independent type-side links.
+    let older = first.analysis.child!.applications.first!.arguments.get_at(2u32)
     let newer = b.applications.first!.arguments.get_at(2u32)
-    let both = (newer != original && scalar.dependencies.first == newer &&
-        newer.argument_type.next == original && original.argument_type.next == null)
+    let both = (newer != older && scalar.dependencies.first == newer &&
+        newer.argument_type.next == older && older.argument_type.next == null)
     // The older dependency is not the head. Inspect only surviving objects.
     first.destroy()
-    let survivor = argument_intact(b, scalar)
-    second.destroy()
+    let remaining = types.compilations.first!
+    let survivor = (remaining.types.next == null &&
+        argument_intact(remaining.analysis.child!, scalar))
+    remaining.destroy()
     let retired = both && survivor && scalar.dependencies.first == null
     print("{\"live-type-dependency-detach-refused-without-mutation\":")
     print(f"{unchanged}")
