@@ -219,7 +219,7 @@ for mode in O0 O2; do
     args=(--dotnet /usr/bin/env --compiler "$compiler" --candidate "$evidence/port/src")
     python3 "$g/environment.py" "${args[@]}"
     python3 graders/ch22/semantics.py "$compiler"
-    for layout in '' '--soa' '--debug' '--soa --debug'; do
+    for layout in '--aos' '--soa' '--aos --debug' '--soa --debug'; do
         python3 graders/ch22/formatting.py $layout "$compiler"
         python3 graders/ch22/formatting.py --unsafe $layout "$compiler"
     done
