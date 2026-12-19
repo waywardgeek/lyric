@@ -92,8 +92,9 @@ func exercise(compilation: Compilation, cascade: bool) -> Result<unit> {
     if clone.declared_symbol.parent == null && one.expansion.child == null && two.expansion.child != null {
         println("rollback")
     }
+    let remaining_scope = analysis.packages.get(std.sym("main"))!.declarations.child!
     if (analysis.scopes.get_count() == baseline + 2u64 && analysis.expansions.get_count() == 1u64 &&
-        scope_lookup(global, std.sym("producer"))!.expansions.first == two.expansion.child) {
+        scope_lookup(remaining_scope, std.sym("producer"))!.expansions.first == two.expansion.child) {
         println("sibling")
     }
     analysis.destroy()
@@ -109,7 +110,7 @@ func fixture(cascade: bool) {
     if probe_parse(compilation, text) {
         match exercise(compilation, cascade) {
             Ok(_) => {}
-            Err(status) => { println((const ref status).message()) }
+            Err(status) => { println(status.message()) }
         }
     }
     compilation.destroy()
@@ -176,12 +177,12 @@ func probe_boundary(draft: bool) {
     if probe_parse(compilation, text) {
         match probe_lifetime(compilation, draft) {
             Ok(_) => {}
-            Err(status) => { println((const ref status).message()) }
+            Err(status) => { println(status.message()) }
         }
         if !draft {
             match probe_lifetime(compilation, false) {
                 Ok(_) => { println("rechecked") }
-                Err(status) => { println((const ref status).message()) }
+                Err(status) => { println(status.message()) }
             }
         }
     }
