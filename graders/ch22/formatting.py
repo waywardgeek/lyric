@@ -110,7 +110,7 @@ if __name__ == "__main__":
         cases = [case for case in CASES if not case[0].startswith("float-")]
         assert len(cases) == 9
     emission_options = []
-    for option in ("--soa", "--debug", "--unsafe"):
+    for option in ("--aos", "--soa", "--debug", "--unsafe"):
         if option in sys.argv:
             sys.argv.remove(option)
             emission_options.append(option)

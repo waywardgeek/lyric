@@ -401,7 +401,7 @@ for test in stdlib_io syntax library_boundary formatted_file; do
     python3 "graders/ch22/$test.py" "$COMPILER"
 done
 python3 graders/ch22/semantics.py --chapter=23 "$COMPILER"
-for layout in '' '--soa' '--debug' '--soa --debug'; do
+for layout in '--aos' '--soa' '--aos --debug' '--soa --debug'; do
     python3 graders/ch22/integer_digits.py "$COMPILER" $layout
     python3 graders/ch22/formatting.py --chapter=23 "$COMPILER" $layout
 done

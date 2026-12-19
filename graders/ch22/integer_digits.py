@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Retained integer digit core checks against the candidate's installed library.
 
-Usage: integer_digits.py COMPILER [ARG ...] [--soa] [--debug]
+Usage: integer_digits.py COMPILER [ARG ...] [--aos | --soa] [--debug]
 A temporary candidate installation receives a test-only library forwarding
 function. The application cannot claim the reserved std namespace. The forwarding
 function contains no digit algorithm; public integration is checked separately.
