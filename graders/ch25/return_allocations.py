@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Retained differential allocation check for named-owner returns.
 
-Use DOTNET COMPILER_DLL with optional --soa/--debug. Count real generated-TU
+Use COMPILER [--aos | --soa] [--debug]. Count real generated-TU
 allocator/release calls, not process RSS. Both C -O0 and -O2 must preserve the
 fresh-return baseline; an explicit copy must add allocation and release work.
 """
@@ -33,7 +33,7 @@ func main() {
 
 
 def main():
-    options = [arg for arg in sys.argv[1:] if arg in ('--soa', '--debug')]
+    options = [arg for arg in sys.argv[1:] if arg in ('--aos', '--soa', '--debug')]
     compiler = [arg for arg in sys.argv[1:] if arg not in options]
     if not compiler:
         raise SystemExit('supply compiler command')

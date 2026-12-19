@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Retained Chapter 19 ownership-transfer execution checks.
 
-Supply the candidate compiler command; optional --soa/--debug select generated layouts.
+Supply the candidate compiler command; choose --aos or --soa and optionally --debug.
 The public Chapter 5 harness requires exit zero and exact stdout at C -O0/-O2.
 These checks establish behavior, not allocation counts or lifetime soundness.
 """
@@ -210,7 +210,7 @@ func main() {
 
 if __name__ == "__main__":
     emission_options = []
-    for option in ("--soa", "--debug"):
+    for option in ("--aos", "--soa", "--debug"):
         if option in sys.argv:
             sys.argv.remove(option)
             emission_options.append(option)

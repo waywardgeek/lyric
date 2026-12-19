@@ -28,7 +28,7 @@ CASES = {
 
 
 def main() -> int:
-    options = [arg for arg in sys.argv[1:] if arg in ("--soa", "--debug")]
+    options = [arg for arg in sys.argv[1:] if arg in ("--aos", "--soa", "--debug")]
     compiler = [arg for arg in sys.argv[1:] if arg not in options]
     if not compiler:
         raise SystemExit("usage: global_allocations.py COMPILER [ARG ...]")

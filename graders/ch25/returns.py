@@ -63,7 +63,7 @@ func main() {
 
 if __name__ == '__main__':
     options = []
-    for option in ('--soa', '--debug'):
+    for option in ('--aos', '--soa', '--debug'):
         if option in sys.argv:
             sys.argv.remove(option)
             options.append(option)

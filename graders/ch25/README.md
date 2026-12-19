@@ -46,12 +46,12 @@ for compiler in /absolute/path/O0/lyric /absolute/path/O2/lyric; do
     for grader in return_rejections cleanup_rejections; do
         python3 "$PUBLIC/graders/ch25/$grader.py" "$compiler"
     done
-    for layout in default soa debug combined; do
-        set --
+    for layout in aos soa aos-debug soa-debug; do
         case "$layout" in
+            aos) set -- --aos ;;
             soa) set -- --soa ;;
-            debug) set -- --debug ;;
-            combined) set -- --soa --debug ;;
+            aos-debug) set -- --aos --debug ;;
+            soa-debug) set -- --soa --debug ;;
         esac
         for grader in transfers global_allocations; do
             python3 "$PUBLIC/graders/ch18/$grader.py" "$compiler" "$@"
@@ -65,7 +65,7 @@ for compiler in /absolute/path/O0/lyric /absolute/path/O2/lyric; do
 done
 ```
 
-Every command must exit zero. `--debug` here selects the generated runtime layout;
+Every command must exit zero. `--debug` enables runtime checks for either layout;
 it is distinct from the optimization level used to build the compiler. The original block, before relocation of the global cases and borrow spelling changes, passed against
 the Chapter 25 reference in both compiler configurations and all four runtime
 layouts. The allocation checks ran at C `-O0` and `-O2`; campaign source hashes
