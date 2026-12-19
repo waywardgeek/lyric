@@ -37,8 +37,11 @@ ffi func main() {
     let foreign_site = SyntaxNode(SyntaxKind.String, span, 0u64, 0u64, false)
     let options = FormattingOptions { width: 0u32, precision: 0u32,
         has_precision: false, left: false, sign: 0u8, zero: false, presentation: 0u8 }
-    let fact = FormattingFact(analysis, site, options)
-    let foreign_fact = FormattingFact(other, foreign_site, options)
+    // Read the maintained links after both calls have cleaned up their inputs.
+    FormattingFact(analysis, site, options)
+    FormattingFact(other, foreign_site, options)
+    let fact = site.formatting.child!
+    let foreign_fact = foreign_site.formatting.child!
     let attached = formatter.add_formatter_use(fact)
     let stranded = analysis.remove_formatting_fact(fact)
     report_use("attached", attached && !stranded && fact.analysis.parent == analysis &&
@@ -59,11 +62,15 @@ ffi func main() {
     fact.destroy()
     report_use("fact_destroy_detaches", restored && formatter.formatter_uses.get_count() == 0 &&
         site.formatting.child == null && analysis.formatting_facts.get_count() == 0)
-    let replacement = FormattingFact(analysis, site, options)
+    FormattingFact(analysis, site, options)
+    let replacement = site.formatting.child!
     let selected = formatter.add_formatter_use(replacement)
     formatter.destroy()
-    report_use("formatter_destroy_invalidates", selected && scope.symbols.get(name) == null &&
+    // A symbol can own a function scope. Reacquire the sole enclosing scope.
+    report_use("formatter_destroy_invalidates", selected && analysis.scopes.get_count() == 1 &&
+        analysis.scopes.first!.symbols.get(name) == null &&
         site.formatting.child == null && analysis.formatting_facts.get_count() == 0)
     second.destroy()
-    first.destroy()
+    assert(types.compilations.get_count() == 1)
+    types.compilations.first!.destroy()
 }
