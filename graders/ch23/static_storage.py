@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Retained static-backing allocation checks: DOTNET DLL [--soa] [--debug].
+"""Retained static-backing allocation checks: [--aos | --soa] [--debug] COMPILER.
 
 Intercept allocation calls in emitted C, not libc internals. Real allocation
 wrappers count calls; a value-copy control proves instrumentation is active.
@@ -74,7 +74,7 @@ def checked(command):
 
 def main():
     arguments = sys.argv[1:]
-    options = [arg for arg in arguments if arg in ('--soa', '--debug')]
+    options = [arg for arg in arguments if arg in ('--aos', '--soa', '--debug')]
     compiler = [arg for arg in arguments if arg not in options]
     if not compiler:
         raise SystemExit('supply compiler command')

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Chapter 23 one-way IEEE bit extraction; exact output at C O0 and O2.
 
-Usage: python3 graders/ch23/float_bits.py [--soa] [--debug] [--unsafe] COMPILER [ARG ...]
+Usage: python3 graders/ch23/float_bits.py [--aos | --soa] [--debug] [--unsafe] COMPILER [ARG ...]
 Expected representations are explicit IEEE binary32/binary64 constants, not
 computed with the candidate's numeric conversions. No reverse bit cast is used.
 Explicit mismatch output keeps operations observable when unsafe erases assertions.
@@ -59,7 +59,7 @@ func main() {
 
 if __name__ == '__main__':
     options = []
-    for option in ('--soa', '--debug', '--unsafe'):
+    for option in ('--aos', '--soa', '--debug', '--unsafe'):
         if option in sys.argv:
             sys.argv.remove(option)
             options.append(option)

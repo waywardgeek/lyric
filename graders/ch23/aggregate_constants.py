@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Retained recursive constant behavior; DOTNET DLL [--soa] [--debug].
+"""Retained recursive constant behavior; [--aos | --soa] [--debug] COMPILER.
 
 The shared runner requires exact binary stdout and exit zero at C -O0 and -O2.
 These are behavioral checks, not allocation or static-storage inspection.
@@ -105,7 +105,7 @@ func main() {
 
 if __name__ == '__main__':
     options = []
-    for option in ('--soa', '--debug'):
+    for option in ('--aos', '--soa', '--debug'):
         if option in sys.argv:
             sys.argv.remove(option)
             options.append(option)

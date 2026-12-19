@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Retained imported-constant execution; DOTNET DLL [--soa] [--debug].
+"""Retained imported-constant execution; /usr/bin/env COMPILER [--aos | --soa] [--debug].
 
 Requires cc. Compilation and execution each have a 60-second bound. Compilation
 must exit zero with empty streams; execution must exit zero with exact bytes and
@@ -19,8 +19,8 @@ CASES = [
 
 
 def main():
-    if len(sys.argv) < 3 or any(arg not in ('--soa', '--debug') for arg in sys.argv[3:]):
-        raise SystemExit('usage: module_execution.py DOTNET CANDIDATE_DLL [--soa] [--debug]')
+    if len(sys.argv) < 3 or any(arg not in ('--aos', '--soa', '--debug') for arg in sys.argv[3:]):
+        raise SystemExit('usage: module_execution.py /usr/bin/env COMPILER [--aos | --soa] [--debug]')
     command = [str(pathlib.Path(arg).resolve()) for arg in sys.argv[1:3]]
     options = sys.argv[3:]
     failures = 0

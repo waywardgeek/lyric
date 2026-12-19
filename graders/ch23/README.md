@@ -23,7 +23,7 @@ node tools/peg/test.mjs graders/ch23/syntax.json
 for test in scalar_rejections module_constants; do
     python3 "graders/ch23/$test.py" /usr/bin/env "$COMPILER"
 done
-for flags in '' '--debug' '--soa' '--soa --debug'; do
+for flags in '--aos' '--aos --debug' '--soa' '--soa --debug'; do
     # Split only these fixed flag lists.
     python3 graders/ch23/module_execution.py /usr/bin/env "$COMPILER" $flags
     for test in scalar_constants aggregate_constants float_bits static_storage; do
