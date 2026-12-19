@@ -1,5 +1,6 @@
 """Stage the supplied Ryu sources and graders for a native Edition 2 compiler."""
 from pathlib import Path
+import ast
 import shutil
 import sys
 
@@ -12,6 +13,27 @@ def main(root):
     root.mkdir()
     deploy(root / 'src')
     shutil.copytree(base / 'graders', root / 'graders', ignore=shutil.ignore_patterns('__pycache__'))
+    # The port's runner uses absence of --soa to request AoS. Lyric now
+    # defaults to SoA, so make that choice explicit in each staged client.
+    graders = root / 'graders'
+    runner = ast.parse((graders / 'run_all.py').read_text())
+    suites, = [ast.literal_eval(node.value) for node in runner.body
+               if isinstance(node, ast.Assign) and any(
+                   isinstance(target, ast.Name) and target.id == 'SUITES'
+                   for target in node.targets)]
+    patterns = (
+        ("if args.soa:\n            command.append('--soa')",
+         "command.append('--soa' if args.soa else '--aos')"),
+        ("(['--soa'] if args.soa else [])", "['--soa' if args.soa else '--aos']"),
+    )
+    for suite in suites:
+        client = graders / (suite + '.py')
+        text = client.read_text()
+        if sum(text.count(old) for old, _ in patterns) != 1:
+            raise ValueError(f'Expected one layout choice in {client}')
+        for old, new in patterns:
+            text = text.replace(old, new)
+        client.write_text(text)
     # These input rows are aggregate borrows, not copies. Stage timing clients
     # before the numerical campaign: its receipt pins the entire grader tree.
     for name in ('precision_vectors.py', 'benchmark_core.py', 'benchmark_text.py'):
