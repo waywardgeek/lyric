@@ -134,21 +134,36 @@ func observe_operation(name: [u8], program: IrProgram) {
     match ir_validate(program) {
         Ok(_) => { observe(name, false) }
         Err(status) => {
-            let internal = (const ref status).code() is Internal
+            let internal = status.code() is Internal
             observe(name, internal)
             print("{\"name\":\"")
             print(name)
             print(" message\",\"value\":\"")
-            print((const ref status).message())
+            print(status.message())
             println("\"}")
         }
     }
 }
 
-func probe_invalid(program: IrProgram, value: IrNode, name: [u8], kind: IrKind,
-        negative: bool, index: u64, output: SemanticType?, input: IrNode) -> Result<unit> {
+func probe_invalid(program: IrProgram, function: IrFunction, name: [u8], kind: IrKind,
+        negative: bool, index: u64, output: SemanticType?) -> Result<unit> {
+    // Each trial destroys an instruction. Find the fixture's sole construction
+    // afresh before inserting another, without using the simplifier's worklist.
+    var construction: IrNode? = null
+    for node in function.nodes() {
+        if node.kind is UnionValue {
+            assert(construction == null)
+            construction = node
+        }
+    }
+    let value = construction!
+    let input = if kind is UnionValue {
+        value.operands.first!.definition.parent!
+    } else {
+        value
+    }
     let result = if kind is DropUnion { IrResult.None } else { IrResult.Value }
-    let invalid = IrNode(value.function.parent!, kind, IrRole.None, result, output, value.origin)
+    let invalid = IrNode(function, kind, IrRole.None, result, output, value.origin)
     if !(kind is DropUnion) {
         invalid.literal = IrLiteral.Integer(negative, index)
     }
@@ -160,24 +175,24 @@ func probe_invalid(program: IrProgram, value: IrNode, name: [u8], kind: IrKind,
 }
 
 func probe_scalar(table: CanonicalTypes, program: IrProgram, value: IrNode) -> Result<unit> {
+    let function = value.function.parent!
     let domain = value.semantic_type.parent!
     let integer = canonical_type(table, ScalarKind.I32)
     let boolean = canonical_type(table, ScalarKind.Bool)
     let index = semantic_union_index(domain, integer)
     let other = semantic_union_index(domain, boolean)
-    probe_invalid(program, value, "Negative union index must reject.",
-        IrKind.UnionPayload, true, 1u64, integer, value)?
-    probe_invalid(program, value, "Past-end union index must reject.",
-        IrKind.UnionPayload, false, domain.components.get_length(), integer, value)?
-    probe_invalid(program, value, "Extraction type must match alternative.",
-        IrKind.UnionPayload, false, index, boolean, value)?
-    probe_invalid(program, value, "Tag test must return bool.",
-        IrKind.UnionIs, false, index, integer, value)?
-    let input = value.operands.first!.definition.parent!
-    probe_invalid(program, value, "Construction payload must match alternative.",
-        IrKind.UnionValue, false, other, domain, input)?
-    return probe_invalid(program, value, "Scalar union drop must reject.",
-        IrKind.DropUnion, false, 0u64, null, value)
+    probe_invalid(program, function, "Negative union index must reject.",
+        IrKind.UnionPayload, true, 1u64, integer)?
+    probe_invalid(program, function, "Past-end union index must reject.",
+        IrKind.UnionPayload, false, domain.components.get_length(), integer)?
+    probe_invalid(program, function, "Extraction type must match alternative.",
+        IrKind.UnionPayload, false, index, boolean)?
+    probe_invalid(program, function, "Tag test must return bool.",
+        IrKind.UnionIs, false, index, integer)?
+    probe_invalid(program, function, "Construction payload must match alternative.",
+        IrKind.UnionValue, false, other, domain)?
+    return probe_invalid(program, function, "Scalar union drop must reject.",
+        IrKind.DropUnion, false, 0u64, null)
 }
 
 func probe_owned(program: IrProgram, value: IrNode) -> Result<unit> {
