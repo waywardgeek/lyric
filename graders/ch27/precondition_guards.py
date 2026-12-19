@@ -37,7 +37,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="lyric-precondition-guards-") as directory:
         source = Path(directory) / "main.ly"
         source.write_text(SOURCE)
-        for layout in [[], ["--soa"]]:
+        for layout in [["--aos"], ["--soa"]]:
             for unsafe in [False, True]:
                 options = ["--unsafe"] if unsafe else []
                 result = subprocess.run(

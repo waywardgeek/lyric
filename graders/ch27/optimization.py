@@ -44,8 +44,7 @@ def main():
                         options = [f'-O{level}']
                         if unsafe:
                             options.append('--unsafe')
-                        if soa:
-                            options.append('--soa')
+                        options.append('--soa' if soa else '--aos')
                         if debug:
                             options.append('--debug')
                         emitted = run(compiler + ['--emit-c', *options, str(source)])

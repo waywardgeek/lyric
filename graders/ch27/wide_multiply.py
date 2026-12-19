@@ -66,8 +66,7 @@ func main() {
                     options = [f"-O{optimization}"]
                     if unsafe:
                         options.append("--unsafe")
-                    if soa:
-                        options.append("--soa")
+                    options.append("--soa" if soa else "--aos")
                     emitted = run(compiler + ["--emit-c", *options, str(fixture)])
                     c_file = root / "wide.c"
                     c_file.write_text(emitted.stdout)

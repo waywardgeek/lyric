@@ -32,7 +32,7 @@ def main():
         generated = root / "generated.c"
         harness = root / "harness.c"
         executable = root / "probe"
-        for layout in [[], ["--soa"]]:
+        for layout in [["--aos"], ["--soa"]]:
             for unsafe in [False, True]:
                 options = ["--unsafe"] if unsafe else []
                 emission = run(compiler + ["--emit-c"] + options + layout + [str(source)])
