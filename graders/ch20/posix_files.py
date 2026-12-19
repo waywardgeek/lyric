@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-LAYOUTS = ((), ("--soa",), ("--debug",), ("--soa", "--debug"))
+LAYOUTS = (("--aos",), ("--soa",), ("--aos", "--debug"), ("--soa", "--debug"))
 
 OBSERVER = '''#include "lyric_native.h"
 #include <fcntl.h>

@@ -133,7 +133,7 @@ def main():
         source.write_text(EXECUTION, encoding="utf-8")
         adapter = pathlib.Path(directory) / "native.c"
         adapter.write_text(NATIVE, encoding="utf-8")
-        for index, flags in enumerate([[], ["--soa"], ["--debug"], ["--soa", "--debug"]]):
+        for index, flags in enumerate([["--aos"], ["--soa"], ["--aos", "--debug"], ["--soa", "--debug"]]):
             executable = pathlib.Path(directory) / ("execution-" + str(index))
             build = subprocess.run(
                 [*compiler, str(source), *flags, "--c-source", str(adapter), "-o", str(executable)],

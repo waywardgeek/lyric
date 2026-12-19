@@ -59,7 +59,7 @@ int32_t packet_verify(ly_native_main__Packet *resource) {
 ''', encoding="utf-8")
         for order, text in (("before", structures + body), ("after", body + structures)):
             source.write_text(text, encoding="utf-8")
-            for flags in ([], ["--soa"], ["--debug"], ["--soa", "--debug"]):
+            for flags in (["--aos"], ["--soa"], ["--aos", "--debug"], ["--soa", "--debug"]):
                 output = root / "program"
                 success(compiler + [str(source), *flags, "--c-source", str(adapter), "-o", str(output)])
                 success([str(output)], "struct pointers\n", timeout=15)
@@ -72,7 +72,7 @@ func main() {
     println("struct pointers");
 }
 """, encoding="utf-8")
-        for flags in ([], ["--soa"], ["--debug"], ["--soa", "--debug"]):
+        for flags in (["--aos"], ["--soa"], ["--aos", "--debug"], ["--soa", "--debug"]):
             output = root / "program"
             success(compiler + [str(source), *flags, "-o", str(output)])
             success([str(output)], "struct pointers\n", timeout=15)

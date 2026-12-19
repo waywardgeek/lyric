@@ -93,8 +93,8 @@ def main():
             'header layout control')
         # Native builds must supply their own header, not accidentally reuse this one.
         (root / 'lyric_native.h').unlink()
-        for name, flags in [('aos', []), ('soa', ['--soa']),
-                            ('debug', ['--debug']),
+        for name, flags in [('aos', ['--aos']), ('soa', ['--soa']),
+                            ('debug', ['--aos', '--debug']),
                             ('soa-debug', ['--soa', '--debug'])]:
             executable = root / name
             run(compiler + [str(program)] + flags + ['--c-source', str(adapter),

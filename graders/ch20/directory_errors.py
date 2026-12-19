@@ -92,7 +92,7 @@ static struct dirent *test_readdir(DIR *stream) {
 }
 #define readdir test_readdir
 ''' + "\n#include " + json.dumps(str(native_source)) + "\n")
-        for flags in ([], ["--soa"], ["--debug"], ["--soa", "--debug"]):
+        for flags in (["--aos"], ["--soa"], ["--aos", "--debug"], ["--soa", "--debug"]):
             executable = root / "program"
             if promoted:
                 # Emit-only builds let the harness replace this one native

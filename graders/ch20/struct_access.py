@@ -69,7 +69,7 @@ int32_t verify_packets(void) {
         && storage[1].item1.item1 == UINT64_C(18446744073709551600);
 }
 ''', encoding="utf-8")
-        for flags in ([], ["--soa"], ["--debug"], ["--soa", "--debug"]):
+        for flags in (["--aos"], ["--soa"], ["--aos", "--debug"], ["--soa", "--debug"]):
             output = root / "program"
             success(compiler + [str(source), *flags, "--c-source", str(adapter), "-o", str(output)])
             success([str(output)], "struct access\n", timeout=15)

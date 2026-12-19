@@ -86,7 +86,7 @@ int32_t verify_selection(void) {
         source.write_text("\n".join(declarations) + "\nfunc main() {\n" +
                           "\n".join(calls) + '\n    println("native access")\n}\n', encoding="utf-8")
         adapter.write_text("\n".join(native) + "\n", encoding="utf-8")
-        for modes in ([], ["--soa"], ["--debug"], ["--soa", "--debug"]):
+        for modes in (["--aos"], ["--soa"], ["--aos", "--debug"], ["--soa", "--debug"]):
             output = root / "program"
             run(compiler + [str(source)] + modes + ["--c-source", str(adapter), "-o", str(output)])
             run([str(output)], "native access\n", 15)

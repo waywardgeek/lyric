@@ -119,7 +119,7 @@ def main():
                 raise AssertionError(f"{name}: expected {code} {message}: "
                                      f"{result.returncode}: {result.stdout!r} {result.stderr!r}")
             print("PASS borrowed buffer rejection", name)
-        for flags in ([], ["--soa"], ["--debug"], ["--soa", "--debug"]):
+        for flags in (["--aos"], ["--soa"], ["--aos", "--debug"], ["--soa", "--debug"]):
             output = root / "program"
             built = run(compiler + [str(source), *flags, "--c-source", str(adapter),
                                     "-o", str(output)], root)

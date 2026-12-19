@@ -84,7 +84,7 @@ int32_t native_directory_value(ly_native_main__Directory *value)
     return value->value;
 }
 ''', encoding="utf-8")
-        for flags in ([], ["--soa"], ["--debug"], ["--soa", "--debug"]):
+        for flags in (["--aos"], ["--soa"], ["--aos", "--debug"], ["--soa", "--debug"]):
             compilation = run(
                 compiler + [str(source)] + flags
                 + ["--c-source", str(native), "-o", str(output)], root,

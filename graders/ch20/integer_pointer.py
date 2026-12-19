@@ -87,7 +87,7 @@ int32_t verify_{tag}({ctype} *resource) {{
         source.write_text("\n".join(declarations) + "\nfunc main() {\n" +
                           "\n".join(statements) + '\n    println("integer pointers")\n}\n')
         adapter.write_text("\n".join(native) + "\n")
-        for modes in ([], ["--soa"], ["--debug"], ["--soa", "--debug"]):
+        for modes in (["--aos"], ["--soa"], ["--aos", "--debug"], ["--soa", "--debug"]):
             output = root / "program"
             run(compiler + [str(source)] + modes +
                 ["--c-source", str(adapter), "-o", str(output)])

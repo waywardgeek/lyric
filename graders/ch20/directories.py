@@ -163,7 +163,7 @@ def main():
         (tree / "link").symlink_to("sub", target_is_directory=True)
         (tree / "dangling").symlink_to("missing")
         expected = sorted([b"F:plain", b"F:space name", b"D:sub", b"L:link", b"L:dangling"])
-        for flags in ([], ["--soa"], ["--debug"], ["--soa", "--debug"]):
+        for flags in (["--aos"], ["--soa"], ["--aos", "--debug"], ["--soa", "--debug"]):
             output = root / "program"
             command = compiler + [str(source), *native_arguments, "--c-source", str(observer), "-o", str(output)] + flags
             built = subprocess.run(command, cwd=root, capture_output=True, timeout=90)

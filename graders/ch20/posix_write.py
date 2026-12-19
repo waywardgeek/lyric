@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-LAYOUTS = ((), ("--soa",), ("--debug",), ("--soa", "--debug"))
+LAYOUTS = (("--aos",), ("--soa",), ("--aos", "--debug"), ("--soa", "--debug"))
 
 
 def compile_case(compiler, example, root, name, main, flags, promoted):

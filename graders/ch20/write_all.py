@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 
-LAYOUTS = ((), ("--soa",), ("--debug",), ("--soa", "--debug"))
+LAYOUTS = (("--aos",), ("--soa",), ("--aos", "--debug"), ("--soa", "--debug"))
 
 SINK = r'''#include "lyric_native.h"
 #include <stdint.h>
