@@ -30,7 +30,7 @@ func report(name: [u8], result: Result<unit>) {
     print(":")
     match result {
         Ok(_) => { println("ok") }
-        Err(status) => { println((const ref status).message()) }
+        Err(status) => { println(status.message()) }
     }
 }
 
@@ -55,15 +55,30 @@ func make_scope(body: IrNode) -> Result<unit> {
         cursor = current.parent.next
     }
     let scope = cursor!
+    let function = scope.function.parent!
+    assert(function.in_flight.first == null)
     let condition = scope.children.first!
+    // Queue users before definitions. Finish the rewrite before deleting
+    // any instruction so no saved region crosses a destruction boundary.
     while condition.children.last != null {
-        condition.children.last!.destroy()
+        let instruction = condition.children.last!
+        condition.children.remove(instruction)
+        function.in_flight.append(instruction)
     }
-    condition.destroy()
+    scope.children.remove(condition)
+    function.in_flight.append(condition)
     scope.kind = IrKind.Scope
-    let leave = IrNode(scope.function.parent!, IrKind.Leave, IrRole.None, IrResult.None, null, scope.origin)
-    ir_append(scope.children.first!, leave)?
-    return ir_target(leave, scope)
+    let leave = IrNode(function, IrKind.Leave, IrRole.None, IrResult.None, null, scope.origin)
+    var result = ir_append(scope.children.first!, leave)
+    if result is Ok {
+        result = ir_target(leave, scope)
+    }
+    while function.in_flight.first != null {
+        let pending = function.in_flight.first!
+        function.in_flight.remove(pending)
+        pending.destroy()
+    }
+    return result
 }
 
 func find_instruction(body: IrNode, kind: IrKind) -> IrNode {
@@ -84,36 +99,42 @@ func exercise(compilation: Compilation) -> Result<unit> {
     semantic_check(analysis, true)?
     let program = analysis.ir.child!
     let function = program.functions.first!
-    let root = function.body.child!
-    make_scope(root)?
-    let outer = find_instruction(root, IrKind.Scope)
-    let middle = outer.children.first!
-    make_scope(middle)?
-    let inner = find_instruction(middle, IrKind.Scope)
-    let body = inner.children.first!
+    // Each rewrite destroys the old condition. Start again at the function.
+    make_scope(function.body.child!)?
+    make_scope(find_instruction(function.body.child!, IrKind.Scope).children.first!)?
+    let outer = find_instruction(function.body.child!, IrKind.Scope)
+    let inner = find_instruction(outer.children.first!, IrKind.Scope)
     emit_case(compilation, program, "nested")?
     let leave = inner.transfers.first!
     inner.transfers.remove(leave)
     ir_target(leave, outer)?
     emit_case(compilation, program, "outer-exit")?
     leave.destroy()
-    outer.transfers.first!.destroy()
+    find_instruction(function.body.child!, IrKind.Scope).transfers.first!.destroy()
     emit_case(compilation, program, "fallthrough")?
 
-    let invalid = IrNode(function, IrKind.Return, IrRole.None, IrResult.None, null, inner.origin)
-    report("refused-return", ir_target(invalid, inner))
-    if invalid.target.parent == null && inner.transfers.first == null {
+    let enclosing = find_instruction(function.body.child!, IrKind.Scope)
+    let target = find_instruction(enclosing.children.first!, IrKind.Scope)
+    let invalid = IrNode(function, IrKind.Return, IrRole.None, IrResult.None, null, target.origin)
+    report("refused-return", ir_target(invalid, target))
+    if invalid.target.parent == null && target.transfers.first == null {
         println("refusal-unchanged:true")
     }
     invalid.destroy()
-    let bad = IrNode(function, IrKind.Leave, IrRole.None, IrResult.None, null, outer.origin)
+    let parent = find_instruction(function.body.child!, IrKind.Scope)
+    let middle = parent.children.first!
+    let bad = IrNode(function, IrKind.Leave, IrRole.None, IrResult.None, null, parent.origin)
     ir_append(middle, bad)?
-    ir_target(bad, inner)?
+    ir_target(bad, find_instruction(middle, IrKind.Scope))?
     report("nonancestor", ir_validate(program))
     bad.destroy()
     report("restored", ir_validate(program))
 
     // Substitute the private 3u32 for a comparison operand outside the scope.
+    let root = function.body.child!
+    let outside = find_instruction(root, IrKind.Scope)
+    let inside = find_instruction(outside.children.first!, IrKind.Scope)
+    let body = inside.children.first!
     let hidden = find_instruction(body, IrKind.Constant)
     let use = find_instruction(root, IrKind.Binary).operands.first!
     let saved = use.definition.parent!
@@ -127,31 +148,37 @@ func exercise(compilation: Compilation) -> Result<unit> {
     let transfer = find_instruction(root, IrKind.Move)
     let store = transfer.parent.next!
     let previous = transfer.parent.previous!
-    let early = IrNode(function, IrKind.Leave, IrRole.None, IrResult.None, null, inner.origin)
+    let early = IrNode(function, IrKind.Leave, IrRole.None, IrResult.None, null, inside.origin)
     root.children.remove(transfer)
     root.children.remove(store)
     ir_append(body, transfer)?
     ir_append(body, early)?
     ir_append(body, store)?
-    ir_target(early, inner)?
+    ir_target(early, inside)?
     report("pending-structure", ir_validate_structure(function))
     report("pending-operations", ir_validate_operations(function))
     report("pending-transfer", ir_validate_execution(function))
-    early.destroy()
     body.children.remove(transfer)
     body.children.remove(store)
     root.children.insert_after(transfer, previous)
     root.children.insert_after(store, transfer)
+    early.destroy()
     report("pending-restored", ir_check(program))
 
-    let doomed = IrNode(function, IrKind.Scope, IrRole.None, IrResult.None, null, outer.origin)
-    let incoming = IrNode(function, IrKind.Leave, IrRole.None, IrResult.None, null, outer.origin)
+    let origin = find_instruction(function.body.child!, IrKind.Scope).origin
+    let doomed = IrNode(function, IrKind.Scope, IrRole.None, IrResult.None, null, origin)
+    let incoming = IrNode(function, IrKind.Leave, IrRole.None, IrResult.None, null, origin)
     ir_target(incoming, doomed)?
+    // Observe the surviving leave through a link independent of its target.
+    assert(function.in_flight.first == null)
+    function.in_flight.append(incoming)
     doomed.destroy()
-    if incoming.target.parent == null {
+    let survivor = function.in_flight.first!
+    function.in_flight.remove(survivor)
+    if survivor.target.parent == null {
         println("destroy-detaches:true")
     }
-    incoming.destroy()
+    survivor.destroy()
     return Result<unit>.Ok(())
 }
 
@@ -161,7 +188,7 @@ func main() {
     if probe_parse(compilation, text) {
         match exercise(compilation) {
             Ok(_) => {}
-            Err(status) => { println((const ref status).message()) }
+            Err(status) => { println(status.message()) }
         }
     }
     compilation.destroy()
