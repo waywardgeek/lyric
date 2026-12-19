@@ -82,6 +82,7 @@ enum SyntaxKind {
     Postfix,
     Prepare,
     Preserve,
+    Spawn,
     Record,
     Relation,
     RelationBinding,

@@ -525,6 +525,14 @@ func source_adapters(library: [u8], var arguments: [u8]) -> bool {
         return false
     }
     var names: [[u8]] = []
+    // Fiber programs include the private runtime from the installed library.
+    for byte in "-I" {
+        arguments.push(byte)
+    }
+    for byte in directory {
+        arguments.push(byte)
+    }
+    arguments.push(0u8)
     let status = source_names(directory, ".c", names)
     if !status.is_ok() {
         return false

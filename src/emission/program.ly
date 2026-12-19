@@ -253,13 +253,23 @@ func emission_static_value(var backing: [u8], var serial: u64,
 func emission_translation_unit(compilation: Compilation, var output: [u8], header: [u8]) -> Result<unit> {
     let shared = compilation.analysis.child!.ir.child!.output_types.get_length()
     append_text(output, header)
-    emission_prepare(compilation)
+    let needs_worker = emission_prepare(compilation)
     if compilation.optimization == 0 || compilation.debug_mode {
         append_text(output, "#define LY_TRACE 1\n")
     } else {
         append_text(output, "#define LY_TRACE 0\n")
     }
     emission_runtime(output, compilation.unsafe_mode)
+    // A tag first introduced inside a C prototype belongs to that prototype.
+    // Give private opaque types file scope even without a public ABI declaration.
+    for source in compilation.source_files() {
+        for owner in source.body_owners() {
+            if owner.declaration.first!.kind is SyntaxKind.Opaque {
+                let name = owner.semantic_type!.c_native_type()
+                append_text(output, f"struct {name};\n")
+            }
+        }
+    }
     for item in compilation.constants() {
         let bytes = item.spelling.get_name()
         append_text(output, f"static const unsigned char c{item.ordinal}[] = ")
@@ -301,6 +311,32 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
         emission_class_lifetime(output, owner, compilation)
     }
     emission_record_helpers(program, output)
+    if needs_worker {
+        let group = analysis.packages.get(std.sym("std.fibers"))
+        if group == null {
+            return Result<unit>.Err(Status.error(StatusCode.NotFound, "Missing std.fibers"))
+        }
+        let scope = group!.declarations.child!
+        let start = scope.symbols.get(`start_worker`)
+        let enqueue = scope.symbols.get(`enqueue`)
+        let take = scope.symbols.get(`take_context`)
+        let advance = scope.symbols.get(`next_entry`)
+        let descriptor = scope.symbols.get(`FiberEntry`)
+        if start == null || enqueue == null || take == null || advance == null || descriptor == null {
+            return Result<unit>.Err(Status.error(StatusCode.NotFound, "Incomplete std.fibers"))
+        }
+        let worker_type = emission_storage_type(start!.semantic_type!)
+        let tag = descriptor!.semantic_type!.c_native_type()
+        append_text(output, f"typedef struct {tag} ly_fiber_entry;\n")
+        append_text(output, f"struct {tag} ")
+        append_text(output, "{ ly_unit (*run)(void); size_t stack_bytes; };\n")
+        append_text(output, "#define LYRIC_FIBER_ENTRY 1\n#include \"lyric_fiber.h\"\n")
+        append_text(output, f"static {worker_type} ly_worker;\n")
+        append_text(output, f"#define ly_start_worker f{start!.output_id}\n")
+        append_text(output, f"#define ly_enqueue f{enqueue!.output_id}\n")
+        append_text(output, f"#define ly_take_context f{take!.output_id}\n")
+        append_text(output, f"#define ly_next_entry f{advance!.output_id}\n")
+    }
     var pass = 0u64
     while pass < 2u64 {
         for body_ir in program.functions() {
@@ -317,8 +353,23 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
             append_text(output, f"    g{binding.output_id} = {initial};\n")
         }
     }
-    append_text(output, f"    f{entry.output_id}(")
-    append_text(output, ");\n    return 0;\n}\n")
+    if needs_worker {
+        // Keep the scheduler on the OS stack. Only the initial invocation
+        // gets the larger stack, even if a program also spawns main.
+        append_text(output, "    static ly_fiber_entry initial = { ")
+        append_text(output, f"f{entry.output_id}")
+        append_text(output, ", 8 * 1024 * 1024 };\n")
+        append_text(output, "    ly_fiber_entry *current = &initial;\n")
+        append_text(output, "    ly_worker = ly_start_worker(current);\n")
+        append_text(output, "    do {\n")
+        append_text(output, "        void *saved = ly_take_context(ly_worker);\n")
+        append_text(output, "        void *suspended = ly_run_fiber(current, saved, ly_entry_site);\n")
+        append_text(output, "        current = ly_next_entry(ly_worker, suspended);\n")
+        append_text(output, "    } while (current != NULL);\n")
+    } else {
+        append_text(output, f"    f{entry.output_id}();\n")
+    }
+    append_text(output, "    return 0;\n}\n")
     return Result<unit>.Ok(())
 }
 
@@ -631,6 +682,11 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
             append_text(output, f"t{id}.item{index} = t{item.output_id};\n")
             index += 1u64
         }
+    } else if kind is Spawn {
+        let target = node.symbol.parent!
+        append_text(output, "{ static ly_fiber_entry job = { ")
+        append_text(output, f"f{target.output_id}")
+        append_text(output, ", 1024 * 1024 }; ly_enqueue(ly_worker, &job); }\n")
     } else if kind is Call || kind is CallInitializer {
         let target = node.symbol.parent!
         if target.builtin is MulWideU64 {

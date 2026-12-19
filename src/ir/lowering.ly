@@ -2315,6 +2315,15 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 match node.kind {
                     Block => { schedule(work, LowerStep.InlineBlock, region, node) }
                     DiscardResult => {}
+                    Spawn => {
+                        // Enqueue the resolved target, not the result of calling it.
+                        let call: SyntaxNode = node.children.first!
+                        let callee: SyntaxNode = call.children.first!
+                        let enqueue = IrNode(function, IrKind.Spawn, IrRole.None,
+                            IrResult.None, null, node)
+                        ir_select(enqueue, callee.binding.child!.symbol.parent!)?
+                        ir_append(region, enqueue)?
+                    }
                     Preserve => {
                         schedule(work, LowerStep.Preserve, region, node)
                         schedule(work, LowerStep.Expression, region, node.children.first!)

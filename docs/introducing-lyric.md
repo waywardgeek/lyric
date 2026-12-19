@@ -653,6 +653,84 @@ loop body returns from the *calling* function.
 
 ---
 
+## Cooperative fibers (Chapter 38, in development)
+
+**What runs now:** `spawn work()` queues a direct Lyric free function with
+no parameters and a `unit` result. It does not call `work` on the spot.
+The worker owns the fibers. Returning from `main` cleans up its locals and
+finishes just that fiber. The worker keeps taking work in first-in, first-out
+order, including jobs added after `main` returns.
+
+```lyric
+func work() {
+    println("child")
+}
+
+func main() {
+    spawn work()
+    println("main")
+}
+```
+
+This prints `main` before `child`. One worker runs one fiber at a time on
+one OS thread. Queuing work does not start another thread.
+
+**Design, not yet available in source:** `cooperate()` puts the running
+fiber at the tail of the runnable queue. When its turn comes, it continues
+just after the call, with its callers and locals intact. It may be the only
+runnable fiber. Loops do not switch fibers automatically. Generator `yield`
+supplies a value to a loop; it does not give another fiber a turn.
+
+Here is the intended behavior once `cooperate()` is available:
+
+```lyric
+func count(name: [u8]) {
+    var i = 1
+    while i <= 3 {
+        println(f"{name}: {i}")
+        cooperate()
+        i += 1
+    }
+}
+
+func first() { count("A") }
+func second() { count("B") }
+
+func main() {
+    spawn first()
+    spawn second()
+}
+```
+
+Expect `A: 1`, `B: 1`, `A: 2`, `B: 2`, `A: 3`, `B: 3`, one per line.
+When A pauses, B is already waiting ahead of it. Each call to `count` has
+its own `i`. Neither caller needs `async` or `await`. Remove the call to
+`cooperate()` and A prints all three lines before B prints its first.
+
+The scheduler keeps the OS stack. Each fiber gets a guarded stack on its
+first turn, not when queued. The initial invocation of `main` gets more
+room for recursion. A pause keeps the stack; only after the body returns
+can the scheduler safely release it. Sequential programs still call `main`
+directly.
+
+**Which calls can pause?** The compiler must infer suspension through
+ordinary calls. Calling `work()` inherits its effects; `spawn work()` does
+not inherit the deferred body's suspension. With arguments (planned), only
+the outer call waits. Nested calls and defaults run now and can pause the
+caller. A queued input must outlive the caller: use `copy` for an existing
+array, or transfer a fresh array. No hidden deep copy or `var` write-back.
+
+A private counter survives a pause. A borrow of a shared array element may
+not: a sibling can grow the array before you resume. Finish using the
+borrow first and reacquire the element afterward from still-live storage.
+
+**Finalizers must never suspend**, even through helpers. If a logger starts
+calling `cooperate()` or a future blocking channel operation, a finalizer
+calling that logger must be rejected. Otherwise an assignment releasing
+the last counted reference could pause midway through destruction.
+
+---
+
 ## Structs, Methods, and Tuples
 
 **Planned call syntax.** For the current native compiler use `Point { x: 3, y: 4 }`
@@ -1401,8 +1479,8 @@ local owner's lifetime before the next statement. A borrow must still have
 stable live storage through its last use.
 
 The current compiler also lacks variadics, fallible constructors, general
-method generators and ordered hash collections. Concurrency remains a
-[design proposal](multithreading.md), not executable syntax.
+method generators and ordered hash collections. See Cooperative fibers for the executable
+subset and the [concurrency design](multithreading.md) for later work.
 
 ---
 

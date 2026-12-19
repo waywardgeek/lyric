@@ -504,6 +504,20 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         let body = symbol!.ir_body.child
         return body != null && body!.program.parent == node.function.parent!.program.parent
     }
+    if kind is Spawn {
+        // The first executable form queues a Lyric body with no captures.
+        if (!empty || !(node.result is None) || selected != null || symbol == null) {
+            return false
+        }
+        let target: SemanticSymbol = symbol!
+        if (!(target.kind is Function) || target.semantic_type == null ||
+            !(target.semantic_type!.kind is ScalarKind.Unit) || target.parameters.first != null ||
+            target.ir_body.child == null || target.finalizer_owner.parent != null) {
+            return false
+        }
+        return (target.ir_body.child!.program.parent == node.function.parent!.program.parent &&
+            semantic_fragment_owner(target) == null && semantic_constructor(target) == null)
+    }
     if kind is Call || kind is Local || kind is Borrow {
         if symbol == null || symbol!.semantic_type != selected {
             return false

@@ -36,7 +36,7 @@ func emission_integer(var output: [u8], value: IntegerConstant, kind: ScalarKind
 func emission_runtime(var output: [u8], unsafe_mode: bool)
 
 // Collect interned literal payloads from checked IR before writing declarations.
-func emission_prepare(compilation: Compilation)
+func emission_prepare(compilation: Compilation) -> bool
 
 // Recheck editable IR before publication. The driver can use emission_checked
 // directly after semantic_check with no intervening edits. Both leave empty

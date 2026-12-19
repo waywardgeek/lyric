@@ -16,6 +16,7 @@ const ST_IN: [u8] = "in"
 const ST_RETURN: [u8] = "return"
 const ST_YIELD: [u8] = "yield"
 const ST_PRESERVE: [u8] = "preserve"
+const ST_SPAWN: [u8] = "spawn"
 const ST_ASSIGNMENTS: [[u8]] = ["=", "+=", "-=", "*=", "/=", "!+=", "!-=", "!*="]
 const ST_DISCARD: [u8] = "_"
 
@@ -197,13 +198,24 @@ func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<S
         loop.children.append(body)
         return Result<SyntaxNode>.Ok(loop)
     }
-    // Contextual statement: a call named preserve remains an ordinary call.
+    // Calls named preserve or spawn remain ordinary calls.
     // Looking at the next token also prevents crossing a newline boundary.
-    if state.at(source, ST_PRESERVE) {
+    let spawning = state.at(source, ST_SPAWN)
+    if spawning || state.at(source, ST_PRESERVE) {
         let saved = state.index
         let keyword = state.current(source)
         state.index = saved + 1u64
         if parse_identifier(source, state) {
+            if spawning {
+                let call = parse_expression(source, state, 1u64)?
+                if !(call.kind is SyntaxKind.Call) {
+                    parse_fail_message(source, state, "expected a call after spawn")
+                    return Result<SyntaxNode>.Err(state.error_status())
+                }
+                let result = parse_leaf(keyword, SyntaxKind.Spawn)
+                result.children.append(call)
+                return Result<SyntaxNode>.Ok(result)
+            }
             let target = state.current(source)
             parse_require_identifier(source, state, PARSE_UNEXPECTED_MESSAGE)?
             let statement = parse_leaf(keyword, SyntaxKind.Preserve)

@@ -1767,6 +1767,12 @@ func semantic_call_arguments(analysis: SemanticAnalysis, source: SourceFile,
     preserve function
     preserve scope
     var argument: SyntaxNode? = first
+    // Only the outer call is deferred. Nested calls finish in the caller.
+    var spawning = false
+    if first != null {
+        let parent = first!.parent.parent!.parent.parent
+        spawning = parent != null && parent!.kind is SyntaxKind.Spawn
+    }
     // Constructor self names fresh storage. A method receiver comes from
     // the callee. Neither consumes a written argument.
     var parameter: SemanticSymbol? = function.parameters.first
@@ -1784,6 +1790,15 @@ func semantic_call_arguments(analysis: SemanticAnalysis, source: SourceFile,
         let formal = if named { input.binding.child!.symbol.parent! } else { parameter! }
         preserve formal
         let fact = semantic_call_input(analysis, source, scope, value, formal, inferred)?
+        if spawning && !(formal.acquisition is Acquisition.Value) {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                value.span.start, 306u32, "A spawned call cannot borrow a caller's slot."))
+        }
+        if (spawning && semantic_aggregate(formal.semantic_type!.kind) &&
+            !semantic_whole_aggregate(source, semantic_unwrap(value))) {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                value.span.start, 306u32, "A spawned call needs an owned aggregate. Use copy."))
+        }
         // Ordinary aggregate parameters borrow mutably, unlike byte output builtins.
         if (formal.acquisition is Acquisition.Value && !formal.read_only_storage &&
             semantic_aggregate(formal.semantic_type!.kind) && function.builtin is BuiltinKind.None) {

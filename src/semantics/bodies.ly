@@ -991,6 +991,26 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
             }
             Binding => { semantic_binding(analysis, source, scope, statement)? }
             Assignment => { semantic_assignment(analysis, source, scope, statement)? }
+            Spawn => {
+                let call: SyntaxNode = statement.children.first!
+                let fact = semantic_expression(analysis, source, scope, call, null)?
+                // No caller receives the result, including any error it might carry.
+                if !(fact.semantic_type.kind is ScalarKind.Unit) {
+                    return Result<bool>.Err(semantic_error(analysis, source,
+                        call.span.start, 306u32, "A spawned function must return unit."))
+                }
+                // Empty parentheses do not exclude defaults or an implicit receiver.
+                let callee: SyntaxNode = call.children.first!
+                if (!(callee.kind is SyntaxKind.Name) || callee.binding.child == null ||
+                    callee.parent.next != null) {
+                    return Result<bool>.Err(semantic_unsupported(analysis, source, statement))
+                }
+                let target = callee.binding.child!.symbol.parent!
+                if (!(target.kind is SymbolKind.Function) || target.parameters.first != null ||
+                    !(target.builtin is BuiltinKind.None) || semantic_foreign(target)) {
+                    return Result<bool>.Err(semantic_unsupported(analysis, source, statement))
+                }
+            }
             Preserve => {
                 let operand: SyntaxNode = statement.children.first!
                 let fact = semantic_expression(analysis, source, scope, operand, null)?

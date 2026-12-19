@@ -173,6 +173,11 @@ func semantic_fresh_aggregate(source: SourceFile, node: SyntaxNode) -> bool {
         }
         plain = semantic_unwrap(base)
     }
+    return semantic_whole_aggregate(source, plain)
+}
+
+// A projection can borrow temporary backing without owning the selected value.
+func semantic_whole_aggregate(source: SourceFile, plain: SyntaxNode) -> bool {
     if (plain.kind is SyntaxKind.Array || plain.kind is SyntaxKind.String
         || plain.kind is SyntaxKind.InterpolatedString
         || plain.kind is SyntaxKind.Tuple || plain.kind is SyntaxKind.Record

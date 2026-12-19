@@ -272,6 +272,7 @@ func ir_write_node(var output: [u8], program: IrProgram, source: SourceFile, nod
         Store => { append_text(output, "\"Store\"") }
         CallInitializer => { append_text(output, "\"CallInitializer\"") }
         Call => { append_text(output, "\"Call\"") }
+        Spawn => { append_text(output, "\"Spawn\"") }
         Unary => { append_text(output, "\"Unary\"") }
         Binary => { append_text(output, "\"Binary\"") }
         Convert => { append_text(output, "\"Convert\"") }

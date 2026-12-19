@@ -392,7 +392,8 @@ func emission_classes(program: IrProgram) -> gen SemanticSymbol {
     }
 }
 
-func emission_prepare(compilation: Compilation) {
+func emission_prepare(compilation: Compilation) -> bool {
+    var needs_worker = false
     // Rebuild from the current graph, including literals introduced by edits.
     while compilation.constants.get_length() != 0u64 {
         compilation.constants.get_first()!.destroy()
@@ -417,6 +418,9 @@ func emission_prepare(compilation: Compilation) {
     }
     for function in program.functions() {
         for node in function.nodes() {
+            if node.kind is IrKind.Spawn {
+                needs_worker = true
+            }
             let selected = node.semantic_type.parent
             if selected != null && (semantic_aggregate(selected!.kind) || selected!.kind is Enum || selected!.kind is Union) {
                 emission_record(program, selected!)
@@ -429,4 +433,5 @@ func emission_prepare(compilation: Compilation) {
             }
         }
     }
+    return needs_worker
 }

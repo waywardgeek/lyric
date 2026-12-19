@@ -35,6 +35,7 @@ fi
 # Source-only model observers omit the library and use a deployed compiler.
 if [ -d "$ROOT/stdlib" ]; then
     cp -R "$ROOT/stdlib" "$D/stdlib"
+    cp "$ROOT/third_party/minicoro/minicoro.h" "$D/stdlib/native/"
     python3 "$ROOT/tools/deploy_ryu.py" "$D/stdlib/ryu"
 elif [ -f "$BOOT" ]; then
     cp -R "$(dirname -- "$BOOT")/stdlib" "$D/stdlib"
