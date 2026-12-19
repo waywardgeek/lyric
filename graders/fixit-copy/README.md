@@ -48,9 +48,9 @@ set -e
 for grader in explicit_copy local_borrow local_borrow_safety parameters generator_borrow owned_boundaries; do
     python3 "graders/fixit-copy/$grader.py" /usr/bin/env "$COMPILER"
 done
-python3 graders/fixit-copy/local_allocations.py /usr/bin/env "$COMPILER"
+python3 graders/fixit-copy/local_allocations.py /usr/bin/env "$COMPILER" --aos
 python3 graders/fixit-copy/local_allocations.py /usr/bin/env "$COMPILER" --soa
-python3 graders/fixit-copy/local_allocations.py /usr/bin/env "$COMPILER" --debug
+python3 graders/fixit-copy/local_allocations.py /usr/bin/env "$COMPILER" --aos --debug
 python3 graders/fixit-copy/local_allocations.py /usr/bin/env "$COMPILER" --soa --debug
 python3 graders/ch03/recognition.py --fixtures graders/fixit-copy/syntax.json -- /usr/bin/env "$COMPILER"
 node tools/peg/test.mjs graders/fixit-copy/syntax.json

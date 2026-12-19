@@ -256,7 +256,7 @@ rejections, owned-return/global boundaries, and generated allocation/release
 observations. Their fixture identifiers are retained regression identifiers.
 
 The allocation checks compare real generated-C allocator calls at both C
-optimization levels and all four runtime layouts. They distinguish borrowing from
+optimization levels and both layouts, AoS and SoA, each with runtime debugging off and on. They distinguish borrowing from
 an explicit-copy control and check cleanup balance. They do not measure whole
 process memory, prove universal leak freedom, or establish a speed ratio.
 

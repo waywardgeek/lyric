@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Retained local alias allocation differential: DOTNET DLL [--soa] [--debug].
+"""Retained local alias allocation differential: /usr/bin/env COMPILER [--aos | --soa] [--debug].
 
 Real generated-C allocator calls only, not process-wide memory or speed.
 At both C -O0 and -O2, alias counts must equal owner-only counts; explicit
@@ -151,7 +151,7 @@ func main() {
 
 
 def main():
-    options = [arg for arg in sys.argv[1:] if arg in ('--soa', '--debug')]
+    options = [arg for arg in sys.argv[1:] if arg in ('--aos', '--soa', '--debug')]
     compiler = [arg for arg in sys.argv[1:] if arg not in options]
     if not compiler:
         raise SystemExit('supply compiler command')
