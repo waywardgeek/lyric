@@ -10,15 +10,18 @@ import "semantics"
 import "ir"
 import "emission"
 
-func probe_address(owner: Compilation, path: [u8]) -> IrNode? {
+func prepare_globals(owner: Compilation, path: [u8]) {
     let loaded = load_program(owner, path)
-    if loaded.code != 0u32 { return null }
+    assert(loaded.code == 0u32)
     let analysis = SemanticAnalysis(owner)
     match semantic_check(analysis, true) {
-        Err(error) => { return null }
+        Err(error) => { println(error.message()) }
         Ok(_) => {}
     }
-    let program = analysis.ir.child!
+}
+
+func probe_address(owner: Compilation) -> IrNode? {
+    let program = owner.analysis.child!.ir.child!
     var function = program.functions.first
     while function != null {
         var node = function!.nodes.first
@@ -76,12 +79,16 @@ ffi func main() {
     let types = CanonicalTypes()
     let left = Compilation(types, false, false, ClassLayout.Aos)
     let right = Compilation(types, false, false, ClassLayout.Aos)
-    let address = probe_address(left, "globals.ly")!
-    let other = probe_address(right, "globals.ly")!
+    // Simplification can delete IR nodes. Finish both builds before lookup.
+    prepare_globals(left, "globals.ly")
+    prepare_globals(right, "globals.ly")
+    let address = probe_address(left)!
+    let other = probe_address(right)!
     match probe_globals(address, other) {
         Err(error) => { println(error.message()) }
         Ok(_) => {}
     }
     right.destroy()
-    left.destroy()
+    assert(types.compilations.get_count() == 1)
+    types.compilations.first!.destroy()
 }
