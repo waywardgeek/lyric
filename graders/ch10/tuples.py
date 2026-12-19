@@ -394,7 +394,7 @@ def main(cases=CASES, negative_cases=NEGATIVE_CASES, label="tuple",
             try:
                 lyric = root / (identifier + '.ly')
                 lyric.write_text(source, encoding='utf-8')
-                result = run(compiler + ['--emit-c', str(lyric)])
+                result = run(compiler + ['--emit-c', *emission_options, str(lyric)])
                 assert result.returncode == 1, (result.returncode, result.stderr)
                 assert result.stdout == b'', result.stdout
                 assert re.search(rb':\d+:\d+: error ' + diagnostic.encode() + rb':', result.stderr), result.stderr
