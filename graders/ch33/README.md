@@ -30,7 +30,9 @@ The older harness takes two launcher arguments. `/usr/bin/env` runs the supplied
   growth, Dict use, Result and nullable enum payloads, constructor/field privacy
   and prepare effects.
 - `symbol_layouts.py`: reuses every Symbol case unchanged in default, debug, SoA,
-  and SoA-debug representations. Layout name plus fixture name is the case ID.
+  and SoA-debug configurations. Layout name plus fixture name is the case ID.
+  In both layout matrices the historical default and debug IDs explicitly
+  select AoS. Omitting the layout flag now selects SoA.
 - Both program suites use `graders/ch10/tuples.py`: compile with `--emit-c`, require
   exit 0 and empty compiler stderr; compile generated C at O0 and O2, require
   native compiler exit 0; execute with exit 0, byte-exact fixture stdout and empty

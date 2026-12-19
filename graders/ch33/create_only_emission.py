@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Retained Chapter 33 lifetime-helper and representation checks.
 
-Usage: python3 graders/ch33/create_only_emission.py DOTNET LYRIC_DLL
-Four public --soa/--debug combinations, native O0/O2. Compiler stderr must
+Usage: python3 graders/ch33/create_only_emission.py /usr/bin/env COMPILER
+AoS and SoA with and without --debug, native O0/O2. Compiler stderr must
 be empty; executables must exit zero with exact stdout and empty stderr.
 The counted control proves the helper detector recognizes the emitted ABI.
 This checks generated code, not process-exit reclamation by the OS.
@@ -39,9 +39,11 @@ def main():
     passed = 0
     with tempfile.TemporaryDirectory(prefix='lyric-create-only-emission-') as directory:
         root = Path(directory)
-        for flags in ([], ['--debug'], ['--soa'], ['--soa', '--debug']):
+        # Preserve historical case IDs, but never infer AoS from the compiler default.
+        for case_flags in ([], ['--debug'], ['--soa'], ['--soa', '--debug']):
+            flags = case_flags if '--soa' in case_flags else ['--aos', *case_flags]
             for policy in ('create_only', 'value'):
-                label = policy + '-' + ('-'.join(flags) or 'default')
+                label = policy + '-' + ('-'.join(case_flags) or 'default')
                 try:
                     source = root / (label + '.ly')
                     source.write_text(SOURCE.replace('POLICY', policy), encoding='utf-8')

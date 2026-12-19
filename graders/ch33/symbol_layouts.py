@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the public Sym contract in all supported object representations.
 
-Usage: python3 graders/ch33/symbol_layouts.py DOTNET LYRIC_DLL
+Usage: python3 graders/ch33/symbol_layouts.py /usr/bin/env COMPILER
 The shared execution harness still checks native O0/O2 and exact diagnostics.
 Compiler switches belong after --emit-c, supplied via emission_options rather
 than appended to the compiler command prefix.
@@ -13,8 +13,8 @@ import sys
 HERE = Path(__file__).resolve().parent
 SUITE = runpy.run_path(str(HERE / "symbols.py"))
 LAYOUTS = (
-    ("default", []),
-    ("debug", ["--debug"]),
+    ("default", ["--aos"]),
+    ("debug", ["--aos", "--debug"]),
     ("soa", ["--soa"]),
     ("soa-debug", ["--soa", "--debug"]),
 )
