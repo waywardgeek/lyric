@@ -7,11 +7,11 @@
 
 <p>By Bill Cox</p>
 <p>Developed with Cadence inside Ensemble</p>
-<p>Second Edition — Preparation Draft</p>
-<p>Chapters 0–33</p>
+<p>Edition 2, Revision 1</p>
+<p>Chapters 0–37</p>
 <p>© 2026 Bill Cox</p>
 
-<p>This edition prepares the construction of a Lyric compiler in Lyric, carrying forward the accepted lessons of the C# first edition. The teaching revision is not a claim of completed reconstruction.</p>
+<p>In the first edition, we built a Lyric compiler in C#. In this edition, we build it in Lyric and use it to compile itself.</p>
 
 </div>
 

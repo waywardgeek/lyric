@@ -102,7 +102,7 @@ def main():
             '--lua-filter=' + str(BOOK.parent / 'scripts/epub-sections.lua'),
             '--lua-filter=' + str(BOOK.parent / 'scripts/publication-links.lua'),
             '--metadata=title:Lyric',
-            '--metadata=subtitle:An Evolving Programming Language for Superintelligence',
+            '--metadata=subtitle:An Evolving Programming Language for Superintelligence — Edition 2, Revision 1',
             '--metadata=author:Bill Cox', '--metadata=lang:en-US',
             '--metadata=publication-revision:main',
             '--metadata=description:An Agentic Construction Codebook. Book 7 in The Singularity as It Happened.',
