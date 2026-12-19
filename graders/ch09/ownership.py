@@ -92,7 +92,7 @@ def main():
  while i < {cycles} {{ let c = Counter(i); c.replace(); {array_work} {destruction} i = i + 1 }}
 }}
 ''')
-                        options = ['--emit-c'] + (['--soa'] if layout == 'soa' else [])
+                        options = ['--emit-c', '--' + layout]
                         emitted = run(compiler + options + [str(source)])
                         assert (emitted.returncode, emitted.stderr) == (0, b''), emitted
                         cfile = root / 'input.c'

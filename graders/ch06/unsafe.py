@@ -18,7 +18,7 @@ if arguments and arguments[0].startswith('--chapter='):
 if chapter not in (6, 7, 8, 9) or not arguments:
     raise SystemExit('Usage: unsafe.py --chapter=6|7|8|9 COMPILER [ARG ...]')
 compiler = arguments
-layouts = ([], ['--soa']) if chapter >= 9 else ([],)
+layouts = (['--aos'], ['--soa']) if chapter >= 9 else ([],)
 cc = shlex.split(os.environ.get('CC', 'cc'))
 valid = [
     ('arithmetic', 'func calc(a:i32,b:i32)->i32 { var n=a+b; n*=b; n-=a; n/=b; return -n }; func main() { if calc(6,3)==-7 { print("ok") } }'),

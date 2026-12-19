@@ -99,16 +99,16 @@ def main(*, columns=False):
         functions = json.loads(inspected.stdout)["functions"]
         check_receivers(functions)
         print("PASS borrowed receivers and owned self result")
-        for layout in ([], ["--soa"]):
+        for soa in (False, True):
             for debug in (False, True):
-                options = layout + (["--debug"] if debug else [])
-                label = ("soa" if layout else "aos") + ("-debug" if debug else "-default")
+                options = ["--soa" if soa else "--aos"] + (["--debug"] if debug else [])
+                label = ("soa" if soa else "aos") + ("-debug" if debug else "-default")
                 try:
                     emitted = run(compiler + ["--emit-c", *options, str(source)])
                     assert emitted.returncode == 0 and not emitted.stderr, emitted.stderr
                     text = emitted.stdout.decode()
                     state = ("unsigned char state;", "state = 2;")
-                    if layout and columns:
+                    if soa and columns:
                         state = ("_states;", "_states.data)[position] = 2;")
                     for marker in (*state, "invalid object retain",
                                    "invalid object release", "invalid object destruction",
@@ -141,9 +141,9 @@ def main(*, columns=False):
                     match = matches[0]
                     name, handle = match.groups()
                     position = (f'{name}_resolve({handle}, site, "probe")' if debug else handle)
-                    if layout and columns:
+                    if soa and columns:
                         count = f'((uint64_t *){name}_references.data)[{position}]'
-                    elif layout:
+                    elif soa:
                         count = f'(({name}_meta *){name}_slots.data)[{position}].refs'
                     elif debug:
                         count = f'{name}_at({position})->refs'

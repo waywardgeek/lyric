@@ -17,7 +17,7 @@ if __name__ == "__main__":
         NEGATIVE_CASES = [MANAGED_BUFFER_CASE if case[1] == field_source else case
                           for case in NEGATIVE_CASES]
     options = []
-    while len(sys.argv) > 1 and sys.argv[1] in ("--soa", "--runtime-debug"):
+    while len(sys.argv) > 1 and sys.argv[1] in ("--aos", "--soa", "--runtime-debug"):
         option = sys.argv.pop(1)
         options.append("--debug" if option == "--runtime-debug" else option)
     sys.exit(main(CASES, NEGATIVE_CASES, "aggregate-participants",

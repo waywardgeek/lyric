@@ -43,7 +43,7 @@ def main():
         for soa in (False, True):
             label = "soa" if soa else "aos"
             try:
-                emitted = run(compiler + ["--emit-c"] + (["--soa"] if soa else []) + [str(source)])
+                emitted = run(compiler + ["--emit-c", "--" + label] + [str(source)])
                 assert emitted.returncode == 0 and not emitted.stderr, emitted.stderr
                 text = emitted.stdout.decode()
                 # This single-class fixture has one allocator. Check its actual

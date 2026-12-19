@@ -149,7 +149,7 @@ def main():
             source = root / (name + '.ly')
             source.write_text(text + '\n')
             for layout in ('aos', 'soa'):
-                options = ['--emit-c'] + (['--soa'] if layout == 'soa' else [])
+                options = ['--emit-c', '--' + layout]
                 options += ['--unsafe'] if unsafe else []
                 compiled = run(command + options + [str(source)])
                 assert compiled.returncode == 0 and not compiled.stderr, (name, layout, compiled.stderr)
