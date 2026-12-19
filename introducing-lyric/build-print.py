@@ -14,6 +14,12 @@ spec.loader.exec_module(shared)
 import pymupdf
 
 
+def table_cells(row):
+    """Split before unescaping: a Lyric union's pipe belongs inside its cell."""
+    cells = re.split(r'(?<!\\)\|', row.strip().removeprefix('|').removesuffix('|'))
+    return [cell.strip().replace(r'\|', '|') for cell in cells]
+
+
 def stack_tables(text):
     """Keep all table cells, but label them vertically for a narrow paperback."""
     lines = text.splitlines()
@@ -21,10 +27,10 @@ def stack_tables(text):
     i = 0
     while i < len(lines):
         if lines[i].startswith('|') and i + 1 < len(lines) and re.match(r'^\|[\s:|\-]+$', lines[i + 1]):
-            headers = [s.strip() for s in lines[i].strip('|').split('|')]
+            headers = table_cells(lines[i])
             i += 2
             while i < len(lines) and lines[i].startswith('|'):
-                cells = [s.strip() for s in lines[i].strip('|').split('|')]
+                cells = table_cells(lines[i])
                 if len(cells) != len(headers):
                     raise ValueError('Unexpected table shape: ' + lines[i])
                 result.extend(['', '::: reference-entry', ''])
