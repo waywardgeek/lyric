@@ -10,7 +10,7 @@ python3 graders/ch21/target.py "$compiler"
 ```
 
 Build first. [Chapter 22](../../book/chapter-22.md) publishes the required
-O0/O2 four-layout matrix, cumulative obligations, prerequisites, and
+O0/O2 matrix (AoS and SoA, each with debug off and on), cumulative obligations, prerequisites, and
 walkthrough. These sample commands do not replace that matrix. Supply the candidate
 compiler explicitly. Graders may reside in a separate read-only checkout;
 `floats.py` imports the public Chapter 5 runner from that public grader tree.
@@ -34,7 +34,7 @@ narrowing, and boolean-only conditions.
 
 ## Comparison contract
 
-`floats.py` uses the Chapter 5 runner's `--emit-c` interface. Its own `--soa` and
+`floats.py` uses the Chapter 5 runner's `--emit-c` interface. Its own `--aos`, `--soa`, and
 `--debug` switches become emission options, not executable-command arguments.
 The runner compiles C11 at `-O0` and `-O2`. Successful programs require exit 0,
 exact stdout bytes and empty stderr. Markers follow numerical assertions or checked

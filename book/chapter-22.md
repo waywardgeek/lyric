@@ -148,9 +148,9 @@ set -eu
 for opt in 0 2; do
     OPT=$opt bash build.sh
     compiler="$PWD/build/O$opt/lyric"
-    python3 graders/ch21/floats.py "$compiler"
+    python3 graders/ch21/floats.py --aos "$compiler"
     python3 graders/ch21/floats.py --soa "$compiler"
-    python3 graders/ch21/floats.py --debug "$compiler"
+    python3 graders/ch21/floats.py --aos --debug "$compiler"
     python3 graders/ch21/floats.py --soa --debug "$compiler"
     for test in target unsafe foreign_float; do
         python3 "graders/ch21/$test.py" "$compiler"
@@ -158,7 +158,7 @@ for opt in 0 2; do
 done
 ```
 
-The float runner separates layout switches from the compiler executable command and supplies them to emission in the CLI's supported position. It compiles native fixtures at `-O0` and `-O2`; exact marker bytes, expected compile-time diagnostics, and located runtime failures are part of the contract. The target runner accepts `CC` to select its C compiler. Read both graders and their shared runner before diagnosing a failure.
+Name both layouts explicitly: omitting the layout selects the compiler default, now SoA. The float runner separates layout switches from the compiler executable command and supplies them to emission in the CLI's supported position. It compiles native fixtures at `-O0` and `-O2`; exact marker bytes, expected compile-time diagnostics, and located runtime failures are part of the contract. The target runner accepts `CC` to select its C compiler. Read both graders and their shared runner before diagnosing a failure.
 
 ### Cumulative completion
 

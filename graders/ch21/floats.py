@@ -350,7 +350,7 @@ REJECTIONS.extend([
 if __name__ == '__main__':
     # Layout switches belong after --emit-c, not in the compiler command.
     emission_options = []
-    for option in ('--soa', '--debug'):
+    for option in ('--aos', '--soa', '--debug'):
         if option in sys.argv:
             sys.argv.remove(option)
             emission_options.append(option)
