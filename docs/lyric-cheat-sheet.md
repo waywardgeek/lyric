@@ -216,7 +216,8 @@ A few things to note:
 - `resize` changes the initialized length (and may release storage at zero).
   `truncate` only shortens and keeps its capacity.
 - An untyped empty `[]` needs a type annotation.
-- Byte arrays support equality and lexicographic ordering. Don't assume
+- Compare byte contents with `path.equals("main.ly")`, not `path == "main.ly"`.
+  Byte arrays also support lexicographic ordering. Don't assume
   elementwise operators for every aggregate.
 - Array/string `+` is unavailable. Array slices such as `items[:]` are planned.
 

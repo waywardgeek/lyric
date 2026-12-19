@@ -150,6 +150,18 @@ select it at different sites. Link the definition to its destination through
 both on every path. A failed redirect stops further writes, not the cleanup
 walk. The lifetime checker and the C emitter now see the same formal order.
 
+An argument can be optional in the source. No operand is optional in the
+completed call. In `src/ir/operations.ly`, walk the operands and formals
+side by side. Check each type and require a fixed `Address` for a borrow,
+not a `Place` that would select storage at use time. Require a `Value` for
+a value input. Both lists must end together. If `total()` reaches this
+check with no operands, the compiler forgot two defaults.
+
+The paired walk makes one visit per formal. For ten formals, restarting at
+the first formal to find each successive one takes 55 visits. Neither walk
+can detect a swap of two `i32` values in `pair`. That's why the opening
+example checks the answer as well as the order of the prints.
+
 Keep computed inputs alive in the caller. Secure a borrowed result that needs
 an owner before unwinding those temporaries in reverse order. A generator
 uses the same default scheduler but initializes a fresh local in the loop's
