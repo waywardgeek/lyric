@@ -454,10 +454,11 @@ def check_reading_pdf(interior_pdf: Path, output: Path) -> None:
 
 def main() -> None:
     OUTPUT.mkdir(parents=True, exist_ok=True)
-    chapters = sorted(BOOK.glob("chapter-[0-9][0-9].md"))
-    if not chapters or chapters[0].name != "chapter-00.md":
-        sys.exit("FATAL: manuscript must start with Chapter 0")
-    parts = [BOOK / "preface.md", *chapters]
+    names = (BOOK / 'print-contents.txt').read_text().splitlines()
+    chapters = [f'chapter-{i:02d}.md' for i in range(len(names) - 2)]
+    if not chapters or names != ['preface.md', *chapters, 'epilogue.md']:
+        sys.exit('FATAL: expected Preface, consecutive chapters from zero, then Epilogue')
+    parts = [BOOK / name for name in names]
     manuscript = "\n\n---\n\n".join(path.read_text().rstrip() for path in parts) + "\n"
     (OUTPUT / "building-lyric.md").write_text(manuscript)
     shutil.copytree(BOOK / "figures", OUTPUT / "figures", dirs_exist_ok=True)

@@ -196,7 +196,7 @@ python3 edition-2/graders/ch04/check.py --chapter=5 "$CANDIDATE" || exit 1
 python3 edition-2/graders/ch05/run.py "$CANDIDATE" || exit 1
 ```
 
-The six earlier compiler runners use `--`; the semantic and emission runners accept the compiler command directly, without that separator. The Chapter 5 runner compiles emitted programs at both `-O0` and `-O2` independently of the candidate build configuration. `CC` defaults to `cc` and may include required flags. Retain the independent PEG comparison using [Chapter 3's explicit candidate lexer command](chapter-03.md#exercises); never substitute the reference compiler. These migrated instructions are not a reported Chapter 5 candidate pass.
+The six earlier compiler runners use `--`; the semantic and emission runners accept the compiler command directly, without that separator. The Chapter 5 runner compiles emitted programs at both `-O0` and `-O2` independently of the candidate build configuration. `CC` defaults to `cc` and may include required flags. Retain the independent PEG comparison using [Chapter 3's explicit candidate lexer command](chapter-03.md#exercises-and-completion); never substitute the reference compiler. These migrated instructions are not a reported Chapter 5 candidate pass.
 
 Completion requires every applicable retained check, clean builds, and adherence to the model and architecture—not just the newest execution cases. The tests cover real generated behavior but are not exhaustive arithmetic proof. Review the sign-dependent guards and both sides of each activation link/unlink yourself. On a toolchain supporting it, the supplementary sanitizer command is:
 

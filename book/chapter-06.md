@@ -222,7 +222,7 @@ python3 edition-2/graders/ch06/run.py "$CANDIDATE" || exit 1
 python3 edition-2/graders/ch06/unsafe.py --chapter=6 "$CANDIDATE" || exit 1
 ```
 
-The six earlier compiler runners use `--`; the semantic, emission, control-flow and unsafe runners accept the compiler command directly, without that separator. Emission runners independently compile generated programs at both `-O0` and `-O2`. Retain the separate required PEG comparison using [Chapter 3's explicit candidate lexer command](chapter-03.md#exercises); never substitute the reference compiler. These migrated commands are not a reported Chapter 6 candidate pass.
+The six earlier compiler runners use `--`; the semantic, emission, control-flow and unsafe runners accept the compiler command directly, without that separator. Emission runners independently compile generated programs at both `-O0` and `-O2`. Retain the separate required PEG comparison using [Chapter 3's explicit candidate lexer command](chapter-03.md#exercises-and-completion); never substitute the reference compiler. These migrated commands are not a reported Chapter 6 candidate pass.
 
 The Chapter 4 value-if rejection is explicitly milestone-only for Chapters 4–5. `--chapter=6` requires that same source to succeed; the other semantic checks are unchanged. The selector defaults to Chapter 4, so do not omit it when grading this increment. This approved feature transition is not permission to remove other regressions.
 

@@ -282,21 +282,29 @@ Pair-program each solution and independent graders first, explaining decisions, 
 
 No future chapter, compiler implementation, external dependency installation, or public release is authorized merely by its appearance in this planning sketch.
 
-## Build the PDF locally
+## Build the PDFs and Kindle EPUB locally
 
-From the repository root:
+From the repository root, `make book` builds both PDFs and the EPUB. To build
+one format or run the publication checks separately:
 
 ```sh
-make book
-make book-print-test
+make book-pdf        # reading PDF and print interior
+make book-epub       # reflowable EPUB only
+make book-print-test # print regression tests
+make book-epub-test  # rebuild and check the packaged EPUB
 ```
 
-The PDF is written to `book/build/An Evolving Programming Language for Superintelligence.pdf`. `make book-pdf` is an
-alias for the same build. Each build assembles the current Preface and numbered
-chapters afresh and copies their SVG figures; no stale assembled manuscript is
-used. `book/build/` contains disposable local publication output, not source.
+Both builders read `book/print-contents.txt` in order: Preface, numbered
+chapters, then Epilogue. Add new chapters before the Epilogue and update the
+release selection in `book/test_epub.py`. Find the files under `book/build/`
+with the title `An Evolving Programming Language for Superintelligence`.
+This directory contains disposable output, not source.
 
-The local pipeline is adapted from Ensemble's book scripts. It requires existing
+The EPUB uses Python, Pandoc and `rsvg-convert` to package diagrams as PNGs.
+It does not need Chrome. Preview wide diagrams and code in Kindle Previewer
+before publication; archive checks cannot establish readability.
+
+The PDF pipeline is adapted from Ensemble's book scripts. It requires existing
 Pandoc, Google Chrome (the macOS application), Poppler (`pdftotext` and `pdfinfo`),
 and Python with PyMuPDF. `BOOK_PYTHON` defaults to `python3.13`, the installed Python
 with PyMuPDF on the development machine; override it for another environment:
