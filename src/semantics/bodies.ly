@@ -999,16 +999,21 @@ func semantic_block(analysis: SemanticAnalysis, source: SourceFile, parent: Sema
                     return Result<bool>.Err(semantic_error(analysis, source,
                         call.span.start, 306u32, "A spawned function must return unit."))
                 }
-                // Empty parentheses do not exclude defaults or an implicit receiver.
                 let callee: SyntaxNode = call.children.first!
-                if (!(callee.kind is SyntaxKind.Name) || callee.binding.child == null ||
-                    callee.parent.next != null) {
+                if !(callee.kind is SyntaxKind.Name) || callee.binding.child == null {
                     return Result<bool>.Err(semantic_unsupported(analysis, source, statement))
                 }
                 let target = callee.binding.child!.symbol.parent!
-                if (!(target.kind is SymbolKind.Function) || target.parameters.first != null ||
+                if (!(target.kind is SymbolKind.Function) || semantic_has_receiver(target) ||
                     !(target.builtin is BuiltinKind.None) || semantic_foreign(target)) {
                     return Result<bool>.Err(semantic_unsupported(analysis, source, statement))
+                }
+                // Check the whole signature, including omitted defaults.
+                for formal in target.parameters() {
+                    if semantic_contents(formal.semantic_type!, ContentQuery.UnsafeCapture, null, []) {
+                        return Result<bool>.Err(semantic_error(analysis, source, call.span.start,
+                            306u32, "A spawned argument cannot contain a nonowning handle or native pointer."))
+                    }
                 }
             }
             Preserve => {

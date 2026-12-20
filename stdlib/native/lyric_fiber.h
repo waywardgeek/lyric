@@ -37,7 +37,11 @@ static mco_coro *ly_fiber_create(void (*body)(mco_coro *), void *data, size_t us
 #ifdef LYRIC_FIBER_ENTRY
 static void ly_fiber_body(mco_coro *co) {
     ly_fiber_entry *entry = mco_get_user_data(co);
-    entry->run();
+    if (entry->invoke) {
+        entry->invoke(entry);
+    } else {
+        entry->run();
+    }
 }
 
 // The saved trace head lives on the same stack as the frames it links.

@@ -303,7 +303,7 @@ func semantic_array_leaf(t: SemanticType) -> SemanticType {
     return leaf
 }
 
-enum ContentQuery { Owned; Ordinary; Counted; Releases; CallsUser; MissingDefault; NonNative; NonStatic }
+enum ContentQuery { Owned; Ordinary; UnsafeCapture; Counted; Releases; CallsUser; MissingDefault; NonNative; NonStatic }
 
 // Layout has already rejected inline cycles. Check every distinct field
 // type, including unit placeholders for prohibited stored references.
@@ -330,6 +330,9 @@ func semantic_has_default(t: SemanticType) -> bool {
 func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticSymbol?,
     classes: [SemanticSymbol]) -> bool {
     if !(t.kind is Class || t.kind is Nullable || t.kind is Enum || t.kind is Union) && !semantic_aggregate(t.kind) {
+        if query is UnsafeCapture {
+            return t.kind is NativePointer
+        }
         return query is NonStatic && !semantic_numeric_scalar(t.kind) && !(t.kind is Bool)
     }
     let table = t.table.parent!
@@ -339,7 +342,10 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
     while cursor < table.query_types.get_length() && !found {
         let current = table.query_types.get_at(cursor)
         cursor += 1u64
-        if query is NonStatic && !semantic_aggregate(current.kind) {
+        // Owning the container cannot extend a borrowed pointer's lifetime.
+        if query is UnsafeCapture && current.kind is NativePointer {
+            found = true
+        } else if query is NonStatic && !semantic_aggregate(current.kind) {
             found = !semantic_numeric_scalar(current.kind) && !(current.kind is Bool)
         } else if query is NonNative && !(current.kind is Struct) {
             found = !semantic_numeric_scalar(current.kind)
@@ -382,7 +388,7 @@ func semantic_contents(t: SemanticType, query: ContentQuery, affected: SemanticS
             }
         } else if current.kind is Class {
             let owner: SemanticSymbol = current.class_symbol.child!
-            if query is Ordinary {
+            if query is Ordinary || query is UnsafeCapture {
                 found = !owner.counted_class && !owner.permanent_class && (affected == null || affected == owner)
             } else if query is CallsUser {
                 // Follow generated destruction, not every class reachable by a link.

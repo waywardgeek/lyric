@@ -655,8 +655,9 @@ loop body returns from the *calling* function.
 
 ## Cooperative fibers (Chapter 38, in development)
 
-**What runs now:** `spawn work()` queues a direct Lyric free function with
-no parameters and a `unit` result. It does not call `work` on the spot.
+**What runs now:** `spawn work()` queues a direct Lyric free function that
+returns `unit`. Arguments, including named and defaulted ones, are prepared
+now. Only the outer call runs later.
 The worker owns the fibers. Returning from `main` cleans up its locals and
 finishes just that fiber. The worker keeps taking work in first-in, first-out
 order, including jobs added after `main` returns.
@@ -684,28 +685,24 @@ supplies a value to a loop; it does not give another fiber a turn.
 Two ordinary calls can take turns inside the same loop:
 
 ```lyric
-func count(name: [u8]) {
+func count(name: [u8], limit: i32 = 3) {
     var i = 1
-    while i <= 3 {
+    while i <= limit {
         println(f"{name}: {i}")
         cooperate()
         i += 1
     }
 }
-
-func first() { count("A") }
-func second() { count("B") }
-
 func main() {
-    spawn first()
-    spawn second()
+    spawn count("A")
+    spawn count("B", limit: 5)
 }
 ```
 
-Expect `A: 1`, `B: 1`, `A: 2`, `B: 2`, `A: 3`, `B: 3`, one per line.
-When A pauses, B is already waiting ahead of it. Each call to `count` has
-its own `i`. Neither caller needs `async` or `await`. Remove the call to
-`cooperate()` and A prints all three lines before B prints its first.
+A and B alternate through 3. Then B prints `B: 4` and `B: 5` on its own.
+The first job gets the default limit; the second overrides it. Both call the
+same function, but each invocation owns its own arguments. When A pauses,
+B is already ahead of it in the queue. Each counter resumes with its own `i`.
 
 The scheduler keeps the OS stack. Each fiber gets a guarded stack on its
 first turn, not when queued. The initial invocation of `main` gets more
@@ -715,10 +712,12 @@ directly.
 
 **Which calls can pause?** The compiler infers suspension through
 ordinary calls. Calling `work()` inherits its effects; `spawn work()` does
-not inherit the deferred body's suspension. With arguments (planned), only
+not inherit the deferred body's suspension. With arguments, only
 the outer call waits. Nested calls and defaults run now and can pause the
 caller. A queued input must outlive the caller: use `copy` for an existing
 array, or transfer a fresh array. No hidden deep copy or `var` write-back.
+A counted handle keeps its object alive, not private. Ordinary nonowning
+handles and native pointers cannot be queued, even inside an array or record.
 
 A private counter survives a pause. A borrow of a shared array element may
 not: a sibling can grow the array before you resume. Finish using the

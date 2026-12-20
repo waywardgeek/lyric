@@ -297,7 +297,9 @@ func ir_export_mutation(function: IrFunction, parameter: SemanticSymbol, depth: 
                 if parameter.kind is Parameter {
                     lifetime_require(focus!, used, requirement.depth)
                 }
-            } else {
+            } else if !(call!.kind is Call && call!.symbol.parent!.builtin is Cooperate) {
+                // The shared mutation still applies, but a sibling's private
+                // formal has no corresponding operand at the suspension site.
                 ir_require_path(focus!, ir_actual(call!, used), requirement.depth)
             }
             cursor = requirement.effect.next
@@ -882,7 +884,9 @@ func ir_import_effects(function: IrFunction, node: IrNode, focus: LifetimeEffect
                 } else {
                     ir_export_mutation(function, changed, effect.depth, effect.cause, focus, node, effect)
                 }
-            } else {
+            } else if !(node.kind is Call && node.symbol.parent!.builtin is Cooperate) {
+                // A sibling's formal belongs to its own argument record. Only
+                // ordinary calls map formal effects back to caller storage.
                 let actual = ir_actual(node, changed)
                 if semantic_has_counted(actual.semantic_type.parent!) {
                     var depth = 0u64
@@ -1509,7 +1513,7 @@ func ir_check_suspension(program: IrProgram) -> Result<unit> {
     if root.ir_users.first == null {
         return Result<unit>.Ok(())
     }
-    // All executable spawn targets currently have zero formals. Only shared
+    // Spawned inputs have independent storage. Only shared
     // effects cross this boundary; there is no argument mapping at a yield.
     for function in program.functions() {
         for use in function.declaration.parent!.ir_users() {

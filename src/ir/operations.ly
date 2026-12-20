@@ -505,17 +505,35 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         return body != null && body!.program.parent == node.function.parent!.program.parent
     }
     if kind is Spawn {
-        // The first executable form queues a Lyric body with no captures.
-        if (!empty || !(node.result is None) || selected != null || symbol == null) {
+        if (!(node.result is None) || selected != null || symbol == null) {
             return false
         }
         let target: SemanticSymbol = symbol!
         if (!(target.kind is Function) || target.semantic_type == null ||
-            !(target.semantic_type!.kind is ScalarKind.Unit) || target.parameters.first != null ||
+            !(target.semantic_type!.kind is ScalarKind.Unit) ||
             target.ir_body.child == null || target.finalizer_owner.parent != null) {
             return false
         }
-        return (target.ir_body.child!.program.parent == node.function.parent!.program.parent &&
+        // A queued invocation takes values, never a caller's address.
+        // Managed values cross this boundary exactly once by move.
+        var parameter = target.parameters.first
+        for slot in node.operands() {
+            if parameter == null {
+                return false
+            }
+            let formal: SemanticSymbol = parameter!
+            let argument: IrNode = slot.definition.parent!
+            if (formal.acquisition is Ref || !(argument.result is Value) ||
+                argument.semantic_type.parent != formal.semantic_type) {
+                return false
+            }
+            let moved = argument.kind is Move
+            if moved != semantic_owned_contents(formal.semantic_type!) {
+                return false
+            }
+            parameter = formal.parameter_function.next
+        }
+        return (parameter == null && target.ir_body.child!.program.parent == node.function.parent!.program.parent &&
             semantic_fragment_owner(target) == null && semantic_constructor(target) == null)
     }
     if kind is Call || kind is Local || kind is Borrow {
@@ -970,8 +988,10 @@ class IrOperand {
         if sink.kind is Store || sink.kind is ArrayPush {
             return sink.operands.last == self
         }
-        // Keep call checking at the consumer: ir_valid_call rejects moved arguments.
-        return (sink.kind is Call || sink.kind is EnumValue || sink.kind is UnionValue ||
+        // The consumer checks the contract: ordinary calls reject moved
+        // arguments, while spawn requires a move for each owned value.
+        return (sink.kind is Call || sink.kind is Spawn ||
+            sink.kind is EnumValue || sink.kind is UnionValue ||
             sink.kind is NewTuple || sink.kind is NewStruct || sink.kind is NewArray ||
             sink.kind is Return || sink.kind is Yield)
     }

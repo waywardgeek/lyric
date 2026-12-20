@@ -329,7 +329,7 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
         let tag = descriptor!.semantic_type!.c_native_type()
         append_text(output, f"typedef struct {tag} ly_fiber_entry;\n")
         append_text(output, f"struct {tag} ")
-        append_text(output, "{ ly_unit (*run)(void); size_t stack_bytes; };\n")
+        append_text(output, "{ ly_unit (*run)(void); size_t stack_bytes; void (*invoke)(ly_fiber_entry *); };\n")
         append_text(output, "#define LYRIC_FIBER_ENTRY 1\n#include \"lyric_fiber.h\"\n")
         append_text(output, f"static {worker_type} ly_worker;\n")
         append_text(output, f"#define ly_start_worker f{start!.output_id}\n")
@@ -341,6 +341,21 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
     while pass < 2u64 {
         for body_ir in program.functions() {
             emission_function(output, body_ir, entry, pass == 0u64)?
+        }
+        if needs_worker && pass == 0u64 {
+            // All callees are declared. Emit once per target, not per use.
+            for body_ir in program.functions() {
+                let target = body_ir.declaration.parent!
+                if target.parameters.first != null {
+                    var use = target.ir_users.first
+                    while use != null && !(use!.kind is Spawn) {
+                        use = use!.symbol.next
+                    }
+                    if use != null {
+                        emission_spawn_record(output, target)
+                    }
+                }
+            }
         }
         pass += 1u64
     }
@@ -358,7 +373,7 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
         // gets the larger stack, even if a program also spawns main.
         append_text(output, "    static ly_fiber_entry initial = { ")
         append_text(output, f"f{entry.output_id}")
-        append_text(output, ", 8 * 1024 * 1024 };\n")
+        append_text(output, ", 8 * 1024 * 1024, NULL };\n")
         append_text(output, "    ly_fiber_entry *current = &initial;\n")
         append_text(output, "    ly_worker = ly_start_worker(current);\n")
         append_text(output, "    do {\n")
@@ -371,6 +386,48 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
     }
     append_text(output, "    return 0;\n}\n")
     return Result<unit>.Ok(())
+}
+
+// The descriptor is the first member, so its address also identifies the
+// enclosing record. Only this typed runner interprets the remaining fields.
+func emission_spawn_record(var output: [u8], target: SemanticSymbol) {
+    let id = target.output_id
+    append_text(output, f"typedef struct ly_job{id} {{\n")
+    append_text(output, "    ly_fiber_entry entry;\n    ly_site site;\n")
+    var parts: [SemanticType] = []
+    var index = 0u64
+    for formal in target.parameters() {
+        parts.push(formal.semantic_type!)
+        let storage = emission_storage_type(formal.semantic_type!)
+        append_text(output, f"    {storage} arg{index};\n")
+        index += 1u64
+    }
+    append_text(output, f"}} ly_job{id};\n")
+    append_text(output, f"static void ly_invoke{id}(ly_fiber_entry *entry) {{\n")
+    append_text(output, f"    ly_job{id} *job = (ly_job{id} *)entry;\n")
+    append_text(output, "    ly_site site = job->site;\n    (void)site;\n")
+    append_text(output, f"    f{id}(")
+    index = 0u64
+    for formal in target.parameters() {
+        if index != 0u64 {
+            append_text(output, ", ")
+        }
+        if formal.ir_users.first!.kind is Borrow {
+            output.push(38u8)
+        }
+        append_text(output, f"job->arg{index}")
+        index += 1u64
+    }
+    append_text(output, ");\n")
+    // Drop the current contents, including any replacement made by the body.
+    while index != 0u64 {
+        index -= 1u64
+        let part = parts[index]
+        if part.needs_managed_copy() {
+            emission_drop_managed_part(output, part, f"job->arg{index}")
+        }
+    }
+    append_text(output, "    free(job);\n}\n")
 }
 
 func emission_function(var output: [u8], body_ir: IrFunction, entry: SemanticSymbol,
@@ -684,9 +741,26 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         }
     } else if kind is Spawn {
         let target = node.symbol.parent!
-        append_text(output, "{ static ly_fiber_entry job = { ")
-        append_text(output, f"f{target.output_id}")
-        append_text(output, ", 1024 * 1024 }; ly_enqueue(ly_worker, &job); }\n")
+        if node.operands.first == null {
+            append_text(output, "{ static ly_fiber_entry job = { ")
+            append_text(output, f"f{target.output_id}")
+            append_text(output, ", 1024 * 1024, NULL }; ly_enqueue(ly_worker, &job); }\n")
+        } else {
+            let code = target.output_id
+            append_text(output, "{ ly_site site = ")
+            emission_site(output, source, node.origin!)
+            append_text(output, f";\n    ly_job{code} *job = malloc(sizeof *job);\n")
+            append_text(output, "    if (!job) ly_fail(\"LYR008\", site, \"cannot allocate fiber arguments\");\n")
+            append_text(output, f"    job->entry = (ly_fiber_entry){{NULL, 1024 * 1024, ly_invoke{code}}};\n")
+            append_text(output, "    job->site = site;\n")
+            var index = 0u64
+            for slot in node.operands() {
+                let argument = slot.definition.parent!
+                append_text(output, f"    job->arg{index} = t{argument.output_id};\n")
+                index += 1u64
+            }
+            append_text(output, "    ly_enqueue(ly_worker, &job->entry);\n}\n")
+        }
     } else if kind is Call || kind is CallInitializer {
         let target = node.symbol.parent!
         if target.builtin is Cooperate {

@@ -2677,7 +2677,7 @@ Exclusive class access does not authorize invalidating an active traversal. Ordi
 
 ### Cooperative fibers on one worker
 
-These are language requirements for the single-worker design. The Chapter 38 implementation currently runs direct, zero-parameter Lyric free functions returning `unit` via `spawn`. Source-level `cooperate()` (provisional spelling) now suspends and resumes ordinary calls. Parameterized spawn and channels remain planned.
+These are language requirements for the single-worker design. The Chapter 38 implementation currently runs direct Lyric free functions with or without arguments returning `unit` via `spawn`. Source-level `cooperate()` (provisional spelling) now suspends and resumes ordinary calls. Channels remain planned.
 
 The current checker follows resolved synchronous calls backward from `cooperate()`, recording one call per affected body. Following those calls explains a finalizer refusal (`LYC343`) without looping through recursive groups. A spawn instruction is not a synchronous call. At suspension, the lifetime checker considers the shared effects of possible fiber entries (the initial body and spawned targets when there is a spawn). A newly discovered entry effect causes suspension sites to be reconsidered. This approximation can reject a borrow even when the particular queue at run time would be harmless. A preserved stack does not stabilize shared backing (`LYC326`).
 
@@ -2686,6 +2686,10 @@ A worker runs on one OS thread and owns all its live fibers. A fiber does not mi
 `spawn` is contextual. The statement takes one outer call, as in `spawn work()`. `spawn(f())` is an ordinary call to a function named `spawn`. Resolve the call normally, including labels and defaults. The target must return exactly `unit`; neither `Status` nor `Result<unit>` may be discarded. Only the outer invocation is deferred. Evaluate written arguments once in source order and then omitted defaults in declaration order. Secure all inputs before publishing the new fiber at the runnable tail. Failure before publication leaves cleanup with the caller. Enqueueing does not yield.
 
 For parameterized spawn, snapshot scalars, acquire counted references and transfer fresh whole aggregates. Existing aggregate storage requires explicit `copy`; a projection into temporary backing is not a fresh whole value. Reject `var` slots and nonowning captures without a lifetime proof. The caller may return before the body starts. Owning a copy of a container does not grant exclusive access to its referents.
+
+The current implementation rejects ordinary nonowning handles and native pointers even in nested aggregate components. For a target with parameters, one allocation per invocation holds the entry descriptor and typed argument fields. This excludes storage for the values themselves and the separately allocated stack. A zero-parameter target uses a static descriptor. Prepare arguments like a call, but consume owned inputs by move like aggregate construction. Both the move and the receiving instruction must validate this transfer. The wrapper borrows from the record, not the spawning frame. After return it releases the current field contents in reverse parameter order and frees the record.
+
+At suspension, import shared mutations and their explanations from possible sibling bodies. Do not map sibling parameter mutations or parameter requirements to operands of `cooperate()`: those parameters belong to the sibling's record. Ordinary synchronous calls still map formals to actuals.
 
 `cooperate()` takes no arguments and returns `unit`. Move the current fiber to the runnable tail and dispatch the head, possibly the same fiber. Resume at the suspended call with the ordinary call chain and locals intact. Neither loop iteration nor generator `yield` introduces an implicit scheduling point.
 

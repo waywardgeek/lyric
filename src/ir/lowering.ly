@@ -231,7 +231,7 @@ func schedule_input(var work: [LowerTask], region: IrNode, argument: SyntaxNode,
     consumer: IrNode, formal: SemanticSymbol?, position: u64) {
     var actual: SyntaxNode = argument
     var destination = formal
-    if consumer.kind is Call && argument.kind is NamedArgument {
+    if (consumer.kind is Call || consumer.kind is Spawn) && argument.kind is NamedArgument {
         actual = argument.children.first!
         destination = argument.binding.child!.symbol.parent!
     }
@@ -302,7 +302,9 @@ func ir_call_input(region: IrNode, consumer: IrNode, node: SyntaxNode,
         ir_operand(consumer, value!)?
     } else if !(parameter.acquisition is Value) {
         ir_operand(consumer, value!)?
-    } else if parameter.semantic_type != null && semantic_aggregate(parameter.semantic_type!.kind) {
+    } else if (!(consumer.kind is Spawn) && parameter.semantic_type != null &&
+        semantic_aggregate(parameter.semantic_type!.kind)) {
+        // Only synchronous calls may borrow the caller's aggregate holder.
         ir_argument_address(region, node, value)?
         ir_operand(consumer, value!)?
     } else if parameter.semantic_type != null {
@@ -2320,9 +2322,15 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                         let call: SyntaxNode = node.children.first!
                         let callee: SyntaxNode = call.children.first!
                         let enqueue = IrNode(function, IrKind.Spawn, IrRole.None,
-                            IrResult.None, null, node)
-                        ir_select(enqueue, callee.binding.child!.symbol.parent!)?
-                        ir_append(region, enqueue)?
+                            IrResult.None, null, call)
+                        let target = callee.binding.child!.symbol.parent!
+                        ir_select(enqueue, target)?
+                        let first = callee.parent.next
+                        if first == null {
+                            ir_finish_inputs(work, region, enqueue, owners, value)?
+                        } else {
+                            schedule_input(work, region, first!, enqueue, target.parameters.first, 0u64)
+                        }
                     }
                     Preserve => {
                         schedule(work, LowerStep.Preserve, region, node)
@@ -2786,7 +2794,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                     ir_move(region, value!, node)?
                     value = region.children.last!
                 }
-                if consumer.kind is IrKind.Call {
+                if consumer.kind is IrKind.Call || consumer.kind is IrKind.Spawn {
                     let parameter: SemanticSymbol = formal!
                     let actual: SyntaxNode = if node.kind is NamedArgument { node.children.first! } else { node }
                     ir_call_input(region, consumer, actual, parameter, value, owners)?
@@ -2814,7 +2822,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
 // if present, already contributes one formal and one operand.
 func ir_finish_inputs(var work: [LowerTask], region: IrNode, operation: IrNode,
     var owners: [IrNode], var value: IrNode?) -> Result<unit> {
-    if operation.kind is IrKind.Call {
+    if operation.kind is IrKind.Call || operation.kind is IrKind.Spawn {
         let target = operation.symbol.parent!
         let count = target.parameters.get_count() as u64
         let written = operation.operands.get_count()
@@ -3011,6 +3019,11 @@ func ir_complete_aggregate(region: IrNode, consumer: IrNode, var owners: [IrNode
 // constructor receives a still-detached allocation as its first operand.
 func ir_finish_operation(region: IrNode, operation: IrNode, var owners: [IrNode],
     var value: IrNode?) -> Result<unit> {
+    // A queued call consumes prepared inputs only after every default succeeds.
+    if operation.kind is Spawn {
+        value = null
+        return ir_complete_aggregate(region, operation, owners)
+    }
     if operation.kind is NewStruct {
         ir_arrange_fields(region, operation, owners)?
     }
