@@ -115,7 +115,8 @@ class IrNode {
         if !(self.result is Value) {
             return false
         }
-        if self.kind is EnumPayload || self.kind is UnionPayload {
+        // A value-producing store transfers the previous contents to its result.
+        if self.kind is Store || self.kind is EnumPayload || self.kind is UnionPayload {
             return semantic_owned_contents(self.semantic_type.parent!)
         }
         if ir_counted(self.semantic_type.parent!) {
@@ -147,7 +148,7 @@ class IrNode {
     func is_array_temporary(self) -> bool {
         let kind = self.kind
         return (self.result is Value && self.semantic_type.parent!.kind is Array &&
-            (kind is NewArray || kind is EnumPayload || kind is UnionPayload || kind is Copy || kind is Call || kind is CallInitializer || kind is If))
+            (kind is Store || kind is NewArray || kind is EnumPayload || kind is UnionPayload || kind is Copy || kind is Call || kind is CallInitializer || kind is If))
     }
 }
 
@@ -735,7 +736,11 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
         return selected != null && selected == node.indexed_component(source)
     }
     if kind is AddressOf {
-        return node.result is Address && selected == source && (input.result is Place || input.is_array_temporary() || ((source.kind is Tuple || source.kind is Struct) && input.result is Value))
+        // Channel sends lend the freshly constructed delivery, not its payload.
+        let delivery = input.kind is EnumValue && source.kind is Enum
+        return (node.result is Address && selected == source &&
+            (input.result is Place || input.is_array_temporary() ||
+            ((source.kind is Tuple || source.kind is Struct || delivery) && input.result is Value)))
     }
     // Resolve a deferred field slot at the operation, not across intervening calls.
     let slot = input.result is Address || (input.kind is SelectField && input.result is Place)
@@ -835,7 +840,8 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
                 selected == source.element.parent && semantic_integer_width(other.kind) != 0u64)
         }
         if kind is Store {
-            return (node.result is None && (input.result is Address || input.result is Place) && source == other &&
+            let exchange = (node.result is Value && selected == source && !input.is_participant_slot())
+            return ((node.result is None || exchange) && (input.result is Address || input.result is Place) && source == other &&
                 (input.kind is Local || input.is_writable()) &&
                 ((semantic_owned_contents(source) && !input.is_participant_slot()) == (right.kind is Move)))
         }

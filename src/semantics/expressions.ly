@@ -1535,6 +1535,16 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
                 semantic_signature(analysis, declaration)?
                 member = declaration.declared_symbol.parent!
                 member!.check_instance_receiver(analysis, source, callee, receiver, receiver_fact, record)?
+                if member_name == `send` {
+                    let instance = receiver_fact.semantic_type.class_symbol.child!.specialization.parent
+                    let fibers = analysis.packages.get(std.sym("std.fibers"))
+                    if instance != null && fibers != null {
+                        let channel = fibers!.declarations.child!.symbols.get(`Channel`)
+                        if channel != null && instance!.template.parent == channel {
+                            member!.parameters.last!.channel_input = true
+                        }
+                    }
+                }
                 selected_method = member
             }
         }
@@ -1662,6 +1672,15 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
             sink_type = function!.parameters.first!.semantic_type
         }
         semantic_display_value(analysis, source, scope, node, argument, sink_type)?
+    } else if function!.builtin is BuiltinKind.Replace {
+        // Read an existing writable slot; unlike assignment this cannot initialize it.
+        let destination: SyntaxNode = callee.parent.next!
+        let slot = semantic_reference(analysis, source, scope, destination, Acquisition.Ref)?
+        let incoming: SyntaxNode = destination.parent.next!
+        let replacement = semantic_expression(analysis, source, scope, incoming, slot.semantic_type)?
+        semantic_require_type(analysis, source, incoming, slot.semantic_type, replacement.semantic_type)?
+        let unknown = IntegerConstant { present: false, negative: false, magnitude: 0u64 }
+        return Result<SemanticFact>.Ok(SemanticFact(slot.semantic_type, ValueCategory.Value, unknown))
     } else if function!.builtin is BuiltinKind.Length || function!.builtin is BuiltinKind.Capacity {
         let argument: SyntaxNode = callee.parent.next!
         let fact = semantic_expression(analysis, source, scope, argument, null)?
@@ -1821,6 +1840,22 @@ func semantic_input(analysis: SemanticAnalysis, source: SourceFile,
 
 func semantic_call_input(analysis: SemanticAnalysis, source: SourceFile,
     scope: SemanticScope, value: SyntaxNode, target: SemanticSymbol, checked: bool) -> Result<SemanticFact> {
+    // Only the private delivery holder is writable, never the sender's slot.
+    if target.channel_input {
+        let delivery = target.semantic_type!.class_symbol.child!
+        let payload = delivery.specialization.parent!.arguments[0]
+        let supplied = semantic_expression(analysis, source, scope, value, payload)?
+        semantic_require_type(analysis, source, value, payload, supplied.semantic_type)?
+        if semantic_contents(payload, ContentQuery.UnsafeCapture, null, []) {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                value.span.start, 306u32, "A channel cannot carry a nonowning handle or native pointer."))
+        }
+        if semantic_aggregate(payload.kind) && !semantic_whole_aggregate(source, semantic_unwrap(value)) {
+            return Result<SemanticFact>.Err(semantic_error(analysis, source,
+                value.span.start, 306u32, "A channel needs an owned aggregate. Use copy."))
+        }
+        return Result<SemanticFact>.Ok(supplied)
+    }
     let mode = target.acquisition
     let expected = target.semantic_type!
     var fact: SemanticFact? = null

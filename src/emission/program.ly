@@ -321,21 +321,21 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
         let enqueue = scope.symbols.get(`enqueue`)
         let take = scope.symbols.get(`take_context`)
         let advance = scope.symbols.get(`next_entry`)
+        let finish = scope.symbols.get(`finish_worker`)
         let descriptor = scope.symbols.get(`FiberEntry`)
-        if start == null || enqueue == null || take == null || advance == null || descriptor == null {
+        if start == null || enqueue == null || take == null || advance == null || finish == null || descriptor == null {
             return Result<unit>.Err(Status.error(StatusCode.NotFound, "Incomplete std.fibers"))
         }
-        let worker_type = emission_storage_type(start!.semantic_type!)
         let tag = descriptor!.semantic_type!.c_native_type()
         append_text(output, f"typedef struct {tag} ly_fiber_entry;\n")
         append_text(output, f"struct {tag} ")
         append_text(output, "{ ly_unit (*run)(void); size_t stack_bytes; void (*invoke)(ly_fiber_entry *); };\n")
         append_text(output, "#define LYRIC_FIBER_ENTRY 1\n#include \"lyric_fiber.h\"\n")
-        append_text(output, f"static {worker_type} ly_worker;\n")
         append_text(output, f"#define ly_start_worker f{start!.output_id}\n")
         append_text(output, f"#define ly_enqueue f{enqueue!.output_id}\n")
         append_text(output, f"#define ly_take_context f{take!.output_id}\n")
         append_text(output, f"#define ly_next_entry f{advance!.output_id}\n")
+        append_text(output, f"#define ly_finish_worker f{finish!.output_id}\n")
     }
     var pass = 0u64
     while pass < 2u64 {
@@ -375,12 +375,15 @@ func emission_translation_unit(compilation: Compilation, var output: [u8], heade
         append_text(output, f"f{entry.output_id}")
         append_text(output, ", 8 * 1024 * 1024, NULL };\n")
         append_text(output, "    ly_fiber_entry *current = &initial;\n")
-        append_text(output, "    ly_worker = ly_start_worker(current);\n")
+        append_text(output, "    ly_start_worker(current);\n")
         append_text(output, "    do {\n")
-        append_text(output, "        void *saved = ly_take_context(ly_worker);\n")
+        append_text(output, "        void *saved = ly_take_context();\n")
         append_text(output, "        void *suspended = ly_run_fiber(current, saved, ly_entry_site);\n")
-        append_text(output, "        current = ly_next_entry(ly_worker, suspended);\n")
+        append_text(output, "        current = ly_next_entry(suspended);\n")
         append_text(output, "    } while (current != NULL);\n")
+        append_text(output, "    if (!ly_finish_worker()) {\n")
+        append_text(output, "        ly_fail(\"LYR018\", ly_entry_site, \"deadlock: all remaining fibers are waiting\");\n")
+        append_text(output, "    }\n")
     } else {
         append_text(output, f"    f{entry.output_id}();\n")
     }
@@ -587,7 +590,13 @@ func emission_payload(var output: [u8], source: SourceFile, node: IrNode,
         }
         append_text(output, f"t{id} = t{subject.output_id}.payload.f{index};\n")
     }
-    if managed {
+    // Preserve copy capacity. Managed elements need recursive normalization
+    // or retain/release timing, so leave them on the ordinary copy path.
+    if node.can_take_payload && payload.kind is Array && !payload.element.parent!.needs_managed_copy() {
+        append_text(output, f"t{id}.capacity = t{id}.length;\n")
+        append_text(output, f"t{subject.output_id}.payload.v{tag}.f{index} = (ly_array)")
+        append_text(output, "{0};\n")
+    } else if managed {
         emission_copy_managed_part(output, payload, f"t{id}", site)
     }
 }
@@ -744,7 +753,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         if node.operands.first == null {
             append_text(output, "{ static ly_fiber_entry job = { ")
             append_text(output, f"f{target.output_id}")
-            append_text(output, ", 1024 * 1024, NULL }; ly_enqueue(ly_worker, &job); }\n")
+            append_text(output, ", 1024 * 1024, NULL }; ly_enqueue(&job); }\n")
         } else {
             let code = target.output_id
             append_text(output, "{ ly_site site = ")
@@ -759,7 +768,7 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
                 append_text(output, f"    job->arg{index} = t{argument.output_id};\n")
                 index += 1u64
             }
-            append_text(output, "    ly_enqueue(ly_worker, &job->entry);\n}\n")
+            append_text(output, "    ly_enqueue(&job->entry);\n}\n")
         }
     } else if kind is Call || kind is CallInitializer {
         let target = node.symbol.parent!
@@ -882,6 +891,10 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         } else {
             let selected = emission_place(source, input)
             if kind is Store {
+                // The incoming value is secure. Transfer the old owner without a drop.
+                if node.result is Value {
+                    append_text(output, f"t{id} = {selected};\n")
+                }
                 let right = node.operands.last!.definition.parent!.output_id
                 append_text(output, f"{selected} = t{right};\n")
             } else {

@@ -83,6 +83,8 @@ class IrNode {
     occupied: bool
     // Recomputed after validation. This Unref leaves another live owner.
     nonfinal_release: bool
+    // Direct binding on a committed path from a fresh enum temporary.
+    can_take_payload: bool
     // Recomputed by ir_check on both ends of a redundant count pair.
     elide_count: bool
     // Temporary lifetime fact: an ordinary handle or saved field

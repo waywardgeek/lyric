@@ -95,7 +95,7 @@ func semantic_writable(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode, fact: SemanticFact) -> Result<unit>
 
 // Installed identity, independent of user spelling or declaration storage.
-enum BuiltinKind { None; Cooperate; Print; Println; Assert; Length; Capacity; ToString; F32Bits; F64Bits; MulWideU64; Equals; Less; GetHash; Zero; One; Add; Mul; }
+enum BuiltinKind { None; Cooperate; Replace; Print; Println; Assert; Length; Capacity; ToString; F32Bits; F64Bits; MulWideU64; Equals; Less; GetHash; Zero; One; Add; Mul; }
 
 // Value-only branch snapshot: no object handles or independent model lifetime.
 // Each active conditional frames all prepared locals in its enclosing scopes,
@@ -154,6 +154,8 @@ class SemanticSymbol {
     permanent_class: bool
     // Safe runtime tracking is needed only for classes targeted by preserve.
     needs_preservation: bool
+    // Only the installed channel sender receives a prepared delivery slot.
+    channel_input: bool
     acquisition: Acquisition
     // Borrowed aggregate locals preserve access permission from their initializer.
     // A fresh copy owns writable storage even when its input is read-only.

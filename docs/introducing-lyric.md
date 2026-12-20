@@ -528,6 +528,21 @@ The target of a borrow is fixed. `view = [7]` would replace the contents of
 last use. A later argument cannot resize the array behind a selected element.
 The compiler checks this even though you never write an address operator.
 
+Use `replace` to take a value from an initialized writable slot while leaving
+another valid value there. For example:
+
+```lyric
+var buffer = [7, 8]
+buffer.reserve(64)
+let old = replace(buffer, [])
+assert(capacity(old) >= 64u64)
+assert(len(buffer) == 0u64)
+```
+
+The old buffer keeps its allocation. The compiler selects the slot once,
+prepares the new value, then transfers the slot's previous contents to the
+result instead of destroying them. This is not an atomic thread operation.
+
 Fresh aggregates own their storage. To return an independent value from a
 borrowed parameter, use `return copy items`. A record stores values, not
 borrowed slots. For persistent links to ordinary objects, use a maintained
@@ -725,8 +740,60 @@ borrow first and reacquire the element afterward from still-live storage.
 The compiler considers possible sibling effects, not the exact queue at
 each call. Preserving the stack does not preserve shared array backing.
 
+**Channels.** Use `alias std.fibers as fibers` and share a counted channel.
+`fibers.Channel<i32>()` has no buffer: a send waits for a receiver.
+`fibers.Channel<i32>(2u64)` can accept two messages before a sender must
+wait for space. A waiting receiver can take a message directly.
+
+`send(value)` returns `true` on acceptance or `false` if the channel closes
+first. `receive()` returns `Message(value)` in FIFO order. After `close()`,
+receivers drain accepted messages before getting `Closed`. Closing twice is
+harmless. A sender can wake after close and still report success: what matters
+is when its message was accepted, not when the sender resumed.
+
+If all remaining fibers are waiting, no one can wake them. The single worker
+reports `LYR018` (deadlock) and exits unsuccessfully, even with `--unsafe`.
+An empty runnable queue means success only when no live fibers remain.
+
+Message preparation follows `spawn` capture rules. Snapshot scalars, retain
+counted handles and transfer fresh aggregates. Use `messages.send(copy items)`
+for an existing array; `messages.send(items)` cannot queue a borrow. Reject
+ordinary nonowning handles and native pointers even inside aggregates.
+A pending send keeps the prepared value alive. Failure releases it; acceptance
+transfers it to the buffer or directly to the receiving `Message` result.
+`messages.send(replace(items, []))` empties `items` before the send begins.
+Even if the send returns `false`, it does not restore the array.
+
+```lyric
+alias std.fibers as fibers
+func reader(c: fibers.Channel<[i32]>) {
+    match c.receive() {
+        Message(values) => { println(values[0]) }
+        Closed => { println("unexpected") }
+    }
+}
+func main() {
+    let c = fibers.Channel<[i32]>()
+    spawn reader(c)
+    cooperate()
+    var items = [7, 8]
+    println(c.send(replace(items, [])))
+    println(len(items))
+    c.close()
+}
+```
+
+This prints `true`, `0`, then `7`. The reader parks first. Delivery makes it
+runnable, but the sender continues until it returns. Closing before the
+reader resumes cannot retract the message.
+
+Imagine sending the last page of a book. A reader takes the page and closes
+the channel before the sender gets another turn. The send still succeeded:
+the reader has the page. The next receive reports normal end of input, not
+an error. A waiting fiber stays alive without repeatedly checking for work.
+
 **Finalizers must never suspend**, even through helpers. If a logger starts
-calling `cooperate()` or a future blocking channel operation, a finalizer
+calling `cooperate()` or a blocking channel operation, a finalizer
 calling that logger must be rejected. Otherwise an assignment releasing
 the last counted reference could pause midway through destruction.
 
@@ -775,6 +842,11 @@ projected places.
 
 Tuples use positional fields (`pair.0`). Destructuring and match bindings
 **copy** payloads — they don't create borrowed aliases.
+A copy need not allocate. In a single-pattern arm without a guard, the compiler
+can transfer a flat array of unmanaged elements directly from a fresh enum
+call result into its binding. The binding still starts with capacity equal to
+length. Matching a named value or trying a guard still copies: a failed guard
+must leave the original payload available to the next arm.
 
 ---
 

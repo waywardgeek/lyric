@@ -67,6 +67,7 @@ func IrNode.IrNode(self, function: IrFunction, kind: IrKind, role: IrRole,
     self.storage_invalid = false
     self.occupied = false
     self.nonfinal_release = false
+    self.can_take_payload = false
     self.elide_count = false
     self.death_event = 0u64
     self.preservation_depth = 0u64

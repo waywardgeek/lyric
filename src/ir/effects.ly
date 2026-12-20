@@ -508,6 +508,10 @@ class IrNode {
             var depth = 0u64
             let root = ir_storage_root(target, depth)
             let value = self.operands.last!.definition.parent!
+            // An exchange owns the previous contents, even when installing null.
+            if self.kind is Store && self.result is Value {
+                self.occupied = root.occupied
+            }
             if self.kind is Store && ir_whole_slot(root, target, depth) {
                 root.occupied = value.storage_is_occupied()
             } else if value.storage_is_occupied() {

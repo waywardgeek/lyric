@@ -259,7 +259,7 @@ func schedule_input(var work: [LowerTask], region: IrNode, argument: SyntaxNode,
 
 func schedule_actual(var work: [LowerTask], region: IrNode, argument: SyntaxNode,
     formal: SemanticSymbol?) {
-    let address = formal != null && (!(formal!.acquisition is Value) ||
+    let address = formal != null && !formal!.channel_input && (!(formal!.acquisition is Value) ||
         (formal!.semantic_type != null && (formal!.semantic_type!.kind is Tuple || formal!.semantic_type!.kind is Struct) && argument.fact!.category is Place))
     let step = if address { LowerStep.Address } else { LowerStep.Expression }
     schedule(work, step, region, argument)
@@ -283,7 +283,19 @@ func ir_argument_address(region: IrNode, node: SyntaxNode, var value: IrNode?) -
 // keeps its temporary owners through the call.
 func ir_call_input(region: IrNode, consumer: IrNode, node: SyntaxNode,
     parameter: SemanticSymbol, var value: IrNode?, var owners: [IrNode]) -> Result<unit> {
-    if (parameter.semantic_type != null && parameter.semantic_type!.kind is ScalarKind.Array &&
+    if parameter.channel_input {
+        // The channel may take this delivery, never the caller's original slot.
+        let delivery = parameter.semantic_type!
+        let payload = delivery.class_symbol.child!.specialization.parent!.arguments[0]
+        ir_wrap(region, payload, value, owners)?
+        let variant = semantic_injection_variant(payload, delivery)
+        if variant == null {
+            return Result<unit>.Err(Status.error(StatusCode.Internal, "Missing channel message variant"))
+        }
+        ir_inject_variant(region, delivery, variant!, node, value, owners)?
+        ir_argument_address(region, node, value)?
+        ir_operand(consumer, value!)?
+    } else if (parameter.semantic_type != null && parameter.semantic_type!.kind is ScalarKind.Array &&
         semantic_foreign(consumer.symbol.parent!)) {
         // Capture backing before the next argument. Keep one operand
         // per formal; the caller still owns any computed temporary.
@@ -858,7 +870,8 @@ func ir_match_typed(region: IrNode, pattern: SyntaxNode, subject: IrNode,
     return ir_complete(region, node, owners)
 }
 
-func ir_match_copy(region: IrNode, pattern: SyntaxNode, subject: IrNode, var owners: [IrNode]) -> Result<unit> {
+func ir_match_copy(region: IrNode, pattern: SyntaxNode, subject: IrNode, var owners: [IrNode],
+    committed: bool = false) -> Result<unit> {
     if pattern.kind is SyntaxKind.PatternTyped {
         ir_match_typed(region, pattern, subject, owners, null)?
         return ir_match_store(region, pattern, region.children.last!)
@@ -888,6 +901,9 @@ func ir_match_copy(region: IrNode, pattern: SyntaxNode, subject: IrNode, var own
             ir_match_component(region, subject, pattern, part, index, owners)?
             let payload = region.children.last!
             if ir_whole_pattern(part) {
+                if committed && payload.kind is EnumPayload {
+                    payload.can_take_payload = true
+                }
                 ir_match_store(region, part, payload)?
             } else {
                 ir_match_copy(region, part, payload, owners)?
@@ -911,11 +927,15 @@ func ir_match_slots(region: IrNode, arm: SyntaxNode, var owners: [IrNode]) -> Re
 }
 
 func ir_match_bind(region: IrNode, arm: SyntaxNode, subject: IrNode, var owners: [IrNode],
-    boolean: SemanticType, unit_type: SemanticType) -> Result<unit> {
+    boolean: SemanticType, unit_type: SemanticType, committed: bool) -> Result<unit> {
     if arm.block_scope.parent!.symbols.get_length() == 0u64 {
         return Result<unit>.Ok(())
     }
     let first: SyntaxNode = arm.children.first!.children.first!
+    // A guard can fail after binding. Keep the subject intact for later arms.
+    if committed && first.parent.next == null && subject.kind is Call && subject.is_owner() {
+        return ir_match_copy(region, first, subject, owners, true)
+    }
     return ir_match_select(region, first, subject, owners, boolean, unit_type)
 }
 
@@ -1924,6 +1944,11 @@ func ir_lower_expression(function: IrFunction, source: SourceFile, region: IrNod
         }
         target = callee.binding.child!.symbol.parent!
         argument = callee.parent.next
+        if target!.builtin is Replace {
+            schedule(work, LowerStep.BeginStore, region, expression)
+            schedule(work, LowerStep.Address, region, semantic_unwrap(argument!))
+            return
+        }
         if target!.builtin is Length || target!.builtin is Capacity {
             kind = if target!.builtin is Length { IrKind.ArrayLength } else { IrKind.ArrayCapacity }
             target = null
@@ -2097,8 +2122,12 @@ func ir_finish_store(region: IrNode, node: SyntaxNode, store: IrNode,
     } else {
         ir_value_input(region, store, value!, expected)?
     }
-    ir_append(region, store)?
-    return Result<unit>.Ok(())
+    if store.result is Value {
+        ir_complete(region, store, owners)?
+        value = store
+        return Result<unit>.Ok(())
+    }
+    return ir_append(region, store)
 }
 
 func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<unit> {
@@ -2166,7 +2195,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 schedule_block_exit(work, task, body, len(owners), inline_arm, tail)
                 if task.consumer != null && (inline_arm || parent!.children.get_count() == 2u32) {
                     ir_match_slots(region, parent!, owners)?
-                    ir_match_bind(region, parent!, task.consumer!, owners, boolean, unit_type)?
+                    ir_match_bind(region, parent!, task.consumer!, owners, boolean, unit_type, true)?
                 }
                 // LIFO: removal runs after structural work, before final cleanup.
                 if membership is Remove && node == block {
@@ -2466,14 +2495,20 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
             }
             BeginStore => {
                 // An index is fixed now. A field keeps its saved receiver, not a pointer.
-                let target: SyntaxNode = node.children.first!
+                let exchange = node.kind is SyntaxKind.Call
+                var target: SyntaxNode = node.children.first!
+                if exchange {
+                    target = semantic_unwrap(target.parent.next!)
+                }
                 let address: IrNode = value!
-                let store = IrNode(function, IrKind.Store, IrRole.None, IrResult.None, null, node)
+                let result = if exchange { IrResult.Value } else { IrResult.None }
+                let output: SemanticType? = if exchange { address.semantic_type.parent } else { null }
+                let store = IrNode(function, IrKind.Store, IrRole.None, result, output, node)
                 ir_destination(region, store, address, target)?
                 work.push(LowerTask { step: LowerStep.FinishStore, region: region,
                     syntax: node, consumer: store, parameter: null, depth: 0u64 })
                 let rhs: SyntaxNode = node.children.last!
-                if !semantic_text(source, node, "=") {
+                if !exchange && !semantic_text(source, node, "=") {
                     ir_load(region, target, address)?
                     let combined = IrNode(function, IrKind.Binary, IrRole.None,
                         IrResult.Value, address.semantic_type.parent, node)
@@ -2624,7 +2659,7 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                         let miss = gate.children.last!
                         ir_end(miss, guard, IrKind.Yield, matched, boolean)?
                         schedule_exit(work, LowerStep.YieldValue, hit, guard, len(owners))
-                        ir_match_bind(hit, node, subject, owners, boolean, unit_type)?
+                        ir_match_bind(hit, node, subject, owners, boolean, unit_type, false)?
                         schedule(work, LowerStep.Expression, hit, guard.children.first!)
                     }
                 }

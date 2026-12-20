@@ -2353,6 +2353,17 @@ Section 3 contains the precedence table. Operands and call arguments evaluate le
 
 Compound assignment evaluates its destination once. If that destination is an array slot, its storage borrow remains needed across right-hand evaluation; an operation that could relocate, free, or invalidate it is rejected. A lowering must preserve that stable-storage guarantee.
 
+`replace(destination, value)` selects an initialized writable slot once,
+then evaluates the incoming expression with the slot type as its expected
+type. The selected storage must remain valid throughout evaluation. If
+evaluation exits early, the exchange does not occur. Prior side effects are
+not rolled back. After securing the incoming value under assignment rules,
+transfer the contents then in the slot to the result and install the new
+value without an intervening release or suspension. The result has the slot
+type and owns the transferred contents, including any array reservation or
+counted reference. Normal result cleanup applies even if discarded. This
+operation does not provide inter-thread synchronization.
+
 ### Integer arithmetic and explicit wrapping
 
 In safe builds, ordinary integer addition, subtraction, multiplication, and negation are checked against the result type's representable range. Statically known overflow is a compile-time error; dynamic overflow produces a checked programming failure under Section 8. Signed and unsigned arithmetic follow this rule. Debug and optimized safe builds have the same semantics. The compiler may remove checks proved redundant, but may not assume overflow cannot occur merely because the C backend would otherwise give it undefined behavior.
@@ -2659,6 +2670,14 @@ The planned object-reference representation reserves index zero for null and doe
 
 **Observable capacity:** `capacity(array) -> u64` reads the selected descriptor. Independent value copies have initial capacity equal to length at every nested level; references observe the original reservation. Copy-elision must preserve those observations. Compact representations do not change the public query type.
 
+A committed match binding may take storage from an exclusively owned temporary
+if the transfer preserves independent-copy observations, including capacity,
+cleanup and finalizer timing. A guard can fail after binding; its provisional
+bindings must not consume the subject. The current optimization takes direct
+flat array fields with unmanaged elements from owned enum call results in
+single-pattern unguarded arms. It resets visible capacity to length and clears
+the source descriptor so only the binding frees the allocation.
+
 ### Cross-class requirements and acquisition proposal
 
 The compiler infers conservative transitive class-access requirements from object use, creation, destruction, generated cleanup, callbacks, and final hooks. A class used without creation/destruction requires shared access; a class that may be created or destroyed requires exclusive access. Exclusive mode wins when requirements combine. Access requirements must cover all reachable calls in recursive groups, and generic specialization must carry all participant/role bindings. Unknown external effects cannot be treated as no effects.
@@ -2677,11 +2696,11 @@ Exclusive class access does not authorize invalidating an active traversal. Ordi
 
 ### Cooperative fibers on one worker
 
-These are language requirements for the single-worker design. The Chapter 38 implementation currently runs direct Lyric free functions with or without arguments returning `unit` via `spawn`. Source-level `cooperate()` (provisional spelling) now suspends and resumes ordinary calls. Channels remain planned.
+These are language requirements for the single-worker design. The Chapter 38 implementation currently runs direct Lyric free functions with or without arguments returning `unit` via `spawn`. Source-level `cooperate()` (provisional spelling) now suspends and resumes ordinary calls. One worker supports both rendezvous and bounded FIFO channels.
 
 The current checker follows resolved synchronous calls backward from `cooperate()`, recording one call per affected body. Following those calls explains a finalizer refusal (`LYC343`) without looping through recursive groups. A spawn instruction is not a synchronous call. At suspension, the lifetime checker considers the shared effects of possible fiber entries (the initial body and spawned targets when there is a spawn). A newly discovered entry effect causes suspension sites to be reconsidered. This approximation can reject a borrow even when the particular queue at run time would be harmless. A preserved stack does not stabilize shared backing (`LYC326`).
 
-A worker runs on one OS thread and owns all its live fibers. A fiber does not migrate. The initial fiber invokes `main`. At most one fiber runs on the worker. The runnable queue is FIFO; dispatch removes its head without changing ownership. Returning cleans up that fiber's locals and owned inputs, not its siblings or program-lived storage. The worker must consult the live queue after every completion, including `main`'s. Success requires no live fibers. Once blocking is supported, unfinished work with no possible progress is deadlock, not successful completion.
+A worker runs on one OS thread and owns all its live fibers. A fiber does not migrate. The initial fiber invokes `main`. At most one fiber runs on the worker. The runnable queue is FIFO; dispatch removes its head without changing ownership. Returning cleans up that fiber's locals and owned inputs, not its siblings or program-lived storage. The worker must consult the live queue after every completion, including `main`'s. Success requires no live fibers. After dispatch runs out of work, the single worker checks whether it still owns any fibers. If so, all remaining fibers are waiting and no fiber can wake them. This is fatal deadlock (`LYR018`), even with assertions disabled.
 
 `spawn` is contextual. The statement takes one outer call, as in `spawn work()`. `spawn(f())` is an ordinary call to a function named `spawn`. Resolve the call normally, including labels and defaults. The target must return exactly `unit`; neither `Status` nor `Result<unit>` may be discarded. Only the outer invocation is deferred. Evaluate written arguments once in source order and then omitted defaults in declaration order. Secure all inputs before publishing the new fiber at the runnable tail. Failure before publication leaves cleanup with the caller. Enqueueing does not yield.
 
@@ -2692,6 +2711,38 @@ The current implementation rejects ordinary nonowning handles and native pointer
 At suspension, import shared mutations and their explanations from possible sibling bodies. Do not map sibling parameter mutations or parameter requirements to operands of `cooperate()`: those parameters belong to the sibling's record. Ordinary synchronous calls still map formals to actuals.
 
 `cooperate()` takes no arguments and returns `unit`. Move the current fiber to the runnable tail and dispatch the head, possibly the same fiber. Resume at the suspended call with the ordinary call chain and locals intact. Neither loop iteration nor generator `yield` introduces an implicit scheduling point.
+
+### Channels
+
+`std.fibers.Channel<T>()` implements the unbuffered case. The optional
+`buffer_size: u64` defaults to zero. A positive size bounds the number of
+accepted messages awaiting delivery. When a receive frees space in a full
+buffer, the oldest waiting sender takes that space before it resumes. A later
+send cannot pass it, and a later close cannot reverse that acceptance.
+
+The buffer is an array of enum values, `[Delivery<T>]`. Each slot starts as
+`Closed`, so constructing the buffer needs no default value of `T`. The
+channel owns the payload of each occupied slot until delivery or teardown.
+The public sender takes
+`T`, not a writable argument. The compiler prepares a private `Delivery<T>`
+holder for the library. Argument effects, including `replace`, are not rolled
+back if the send fails. A pending send retains its message until acceptance;
+a pending receive starts empty. Opposite operations match immediately, so
+only one side can be waiting in the unbuffered FIFO at any time.
+
+A counted `Channel<T>` carries typed messages in FIFO order. At capacity zero (the default), acceptance requires a rendezvous with a receiver. At positive capacity, admission to the bounded FIFO also counts as acceptance. Match the oldest eligible waiter first. A pending sender is not an accepted message.
+
+`send(value)` returns `true` for acceptance and `false` if closure prevents acceptance. `receive()` returns `Message(value)` for a delivery or `Closed` once closed and drained. `close()` is idempotent. Stop accepting sends, preserve accepted messages, and wake blocked operations with their determined outcomes. A match is final before wakeup: closing before a matched fiber resumes cannot retract its message or change its success to failure.
+
+Message preparation follows `spawn` capture rules. Snapshot scalars, retain
+counted handles and transfer fresh aggregates. Use `messages.send(copy items)`
+for an existing array; `messages.send(items)` cannot queue a borrow. Reject
+ordinary nonowning handles and native pointers even inside aggregates.
+A pending send keeps the prepared value alive. Failure releases it; acceptance
+transfers it to the buffer or directly to the receiving `Message` result.
+Delivery from a buffer transfers ownership to that result without a deep copy.
+
+The worker owns blocked fibers. A blocked fiber waits in one nonowning queue instead of joining the runnable tail. On wake, detach it from the wait queue before appending it once to the runnable tail. Neither waiting nor waking transfers fiber ownership.
 
 ### Suspension effects and finalizers
 

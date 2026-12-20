@@ -109,6 +109,7 @@ func SemanticSymbol.SemanticSymbol(self, scope: SemanticScope, declaration: Synt
     self.permanent_class = false
     self.needs_preservation = false
     self.acquisition = Acquisition.Value
+    self.channel_input = false
     self.read_only_storage = false
     self.owns_aggregate = false
     self.backing_focus = false
