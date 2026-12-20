@@ -689,6 +689,12 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
         append_text(output, ", 1024 * 1024 }; ly_enqueue(ly_worker, &job); }\n")
     } else if kind is Call || kind is CallInitializer {
         let target = node.symbol.parent!
+        if target.builtin is Cooperate {
+            append_text(output, "ly_cooperate(")
+            emission_site(output, source, node.origin!)
+            append_text(output, f");\n    t{id} = (ly_unit){{0}};\n")
+            return Result<unit>.Ok(())
+        }
         if target.builtin is MulWideU64 {
             // Argument instructions already ran in source order. Fill the tuple in place.
             let first = node.operands.first!

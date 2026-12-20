@@ -38,6 +38,15 @@ func lifetime_schedule_callers(function: SemanticSymbol) {
         }
         return
     }
+    // A suspended caller can observe a later-discovered sibling effect.
+    let body = function.ir_body.child
+    if body != null && body!.fiber_program.parent != null {
+        let analysis = body!.fiber_program.parent!.analysis.parent!
+        let pause = analysis.global_scope.child!.symbols.get(`cooperate`)!
+        for site in pause.ir_users() {
+            lifetime_schedule(site.function.parent!.declaration.parent!)
+        }
+    }
     // IR calls are authoritative even after a redirect. No source caller list.
     var current = function.ir_users.first
     while current != null {

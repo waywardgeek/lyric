@@ -338,13 +338,13 @@ func main() {
 This prints `main` before `child`. One worker runs one fiber at a time on
 one OS thread. Queuing work does not start another thread.
 
-**Design, not yet available in source:** `cooperate()` puts the running
+**Giving another fiber a turn:** `cooperate()` puts the running
 fiber at the tail of the runnable queue. When its turn comes, it continues
 just after the call, with its callers and locals intact. It may be the only
 runnable fiber. Loops do not switch fibers automatically. Generator `yield`
 supplies a value to a loop; it does not give another fiber a turn.
 
-**Which calls can pause?** The compiler must infer suspension through
+**Which calls can pause?** The compiler infers suspension through
 ordinary calls. Calling `work()` inherits its effects; `spawn work()` does
 not inherit the deferred body's suspension. With arguments (planned), only
 the outer call waits. Nested calls and defaults run now and can pause the
@@ -354,6 +354,8 @@ array, or transfer a fresh array. No hidden deep copy or `var` write-back.
 A private counter survives a pause. A borrow of a shared array element may
 not: a sibling can grow the array before you resume. Finish using the
 borrow first and reacquire the element afterward from still-live storage.
+The compiler considers possible sibling effects, not the exact queue at
+each call. Preserving the stack does not preserve shared array backing.
 
 **Finalizers must never suspend**, even through helpers. If a logger starts
 calling `cooperate()` or a future blocking channel operation, a finalizer

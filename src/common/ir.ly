@@ -117,6 +117,8 @@ class IrOperand {
 // Either owner can retire a body. A detached draft stays in the function arena.
 relation relations.OneToOne<SemanticAnalysis:ir, IrProgram:analysis> owns
 relation relations.DoublyLinkedList<IrProgram:functions, IrFunction:program> owns
+// Possible sibling bodies for suspension checking. Empty without spawn.
+relation relations.LinkedList<IrProgram:fiber_entries, IrFunction:fiber_program> refs
 // Temporary type worklist for validation, inspection or C, never overlapping.
 // Append until the pass ends. Output indices are not permanent identities.
 relation relations.ArrayList<IrProgram:output_types, SemanticType:type_output> refs
@@ -125,6 +127,8 @@ relation relations.DoublyLinkedList<IrFunction:nodes, IrNode:function> owns
 // Temporary ownership pass: destruction cancels a pending visit.
 relation relations.DoublyLinkedList<IrFunction:in_flight, IrNode:pending_pass> refs
 relation relations.OneToOne<IrFunction:body, IrNode:body_owner> refs
+// First synchronous step toward suspension. The function already owns the instruction.
+relation relations.OneToOne<IrFunction:suspension, IrNode:suspending_body> refs
 relation relations.DoublyLinkedList<IrNode:children, IrNode:parent> refs
 // A Leave exits its enclosing Scope. The function owns both endpoints.
 relation relations.LinkedList<IrNode:transfers, IrNode:target> refs

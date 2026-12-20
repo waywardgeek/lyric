@@ -259,7 +259,7 @@ func semantic_builtin_function(analysis: SemanticAnalysis, scope: SemanticScope,
         function.semantic_type = canonical_tuple(table, key)!
         semantic_builtin_parameter(function, parameters, `left`, word)
         semantic_builtin_parameter(function, parameters, `right`, word)
-    } else {
+    } else if !(builtin is BuiltinKind.Cooperate) {
         semantic_builtin_parameter(function, parameters, `value`, parameter_type)
     }
 }
@@ -298,6 +298,7 @@ func semantic_builtins(analysis: SemanticAnalysis) {
     semantic_primitive_members(table, bytes)
     semantic_builtin_function(analysis, scope, table, `print`, bytes, BuiltinKind.Print)
     semantic_builtin_function(analysis, scope, table, `println`, bytes, BuiltinKind.Println)
+    semantic_builtin_function(analysis, scope, table, `cooperate`, null, BuiltinKind.Cooperate)
     semantic_builtin_function(analysis, scope, table, `assert`, canonical_type(table, ScalarKind.Bool), BuiltinKind.Assert)
     semantic_builtin_function(analysis, scope, table, `f32_bits`, canonical_type(table, ScalarKind.F32), BuiltinKind.F32Bits)
     semantic_builtin_function(analysis, scope, table, `f64_bits`, canonical_type(table, ScalarKind.F64), BuiltinKind.F64Bits)

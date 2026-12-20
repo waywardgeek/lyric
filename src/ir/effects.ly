@@ -1040,7 +1040,13 @@ func ir_storage_effects(function: IrFunction, node: IrNode, focus: LifetimeEffec
         ir_link_write(function, node, local)?
     }
     if node.kind is Call || node.kind is CallInitializer || node.kind is DestroyObject {
-        ir_import_effects(function, node, focus, local, node.symbol.parent, deaths)?
+        if node.symbol.parent!.builtin is Cooperate {
+            for sibling in function.program.parent!.fiber_entries() {
+                ir_import_effects(function, node, focus, local, sibling.declaration.parent, deaths)?
+            }
+        } else {
+            ir_import_effects(function, node, focus, local, node.symbol.parent, deaths)?
+        }
     } else if node.kind is NewObject {
         ir_import_effects(function, node, focus, local, null, deaths)?
     } else if node.kind is MembershipRelease {
@@ -1495,7 +1501,64 @@ func ir_check(program: IrProgram) -> Result<unit> {
     return result
 }
 
+// Walk backwards only along synchronous uses. Each first witness points
+// toward an earlier discovery, even inside a recursive group.
+func ir_check_suspension(program: IrProgram) -> Result<unit> {
+    let analysis = program.analysis.parent!
+    let root = analysis.global_scope.child!.symbols.get(`cooperate`)!
+    if root.ir_users.first == null {
+        return Result<unit>.Ok(())
+    }
+    // All executable spawn targets currently have zero formals. Only shared
+    // effects cross this boundary; there is no argument mapping at a yield.
+    for function in program.functions() {
+        for use in function.declaration.parent!.ir_users() {
+            if use.kind is Spawn && function.fiber_program.parent == null {
+                program.fiber_entries.prepend(function)
+            }
+        }
+    }
+    if program.fiber_entries.first != null && analysis.entry.child != null {
+        let initial = analysis.entry.child!.ir_body.child!
+        if initial.fiber_program.parent == null {
+            program.fiber_entries.prepend(initial)
+        }
+    }
+    var pending: [SemanticSymbol] = [root]
+    var index = 0u64
+    while index < len(pending) {
+        let target = pending[index]
+        index += 1u64
+        for call in target.ir_users() {
+            let caller = call.function.parent!
+            if (call.kind is Call || call.kind is CallInitializer) && caller.suspension.child == null {
+                caller.suspension.insert(call)
+                pending.push(caller.declaration.parent!)
+            }
+        }
+    }
+    for function in program.functions() {
+        let hook = function.declaration.parent!.finalizer.child
+        if hook != null && hook!.ir_body.child != null && hook!.ir_body.child!.suspension.child != null {
+            let declaration = hook!
+            var path = "A final hook cannot suspend: final"
+            var step = declaration
+            while step != root {
+                let witness = step.ir_body.child!.suspension.child!
+                step = witness.symbol.parent!
+                append_text(path, " -> ")
+                append_text(path, step.name.get_name())
+            }
+            let source = declaration.declaring_source.parent!
+            let position = semantic_position(source, declaration.declaration.first!)
+            return Result<unit>.Err(semantic_error(analysis, source, position, 343u32, path))
+        }
+    }
+    return Result<unit>.Ok(())
+}
+
 func ir_check_storage(program: IrProgram) -> Result<unit> {
+    ir_check_suspension(program)?
     ir_discover_storage(program)?
     var cursor = program.functions.first
     while cursor != null {

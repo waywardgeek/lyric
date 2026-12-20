@@ -418,7 +418,7 @@ func emission_prepare(compilation: Compilation) -> bool {
     }
     for function in program.functions() {
         for node in function.nodes() {
-            if node.kind is IrKind.Spawn {
+            if node.kind is IrKind.Spawn || (node.kind is IrKind.Call && node.symbol.parent!.builtin is Cooperate) {
                 needs_worker = true
             }
             let selected = node.semantic_type.parent

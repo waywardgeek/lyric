@@ -2677,7 +2677,9 @@ Exclusive class access does not authorize invalidating an active traversal. Ordi
 
 ### Cooperative fibers on one worker
 
-These are language requirements for the single-worker design. The Chapter 38 implementation currently runs direct, zero-parameter Lyric free functions returning `unit` via `spawn`. Native suspension has been exercised internally; source-level `cooperate()` (provisional spelling), suspension checking, parameterized execution and channels are not yet available.
+These are language requirements for the single-worker design. The Chapter 38 implementation currently runs direct, zero-parameter Lyric free functions returning `unit` via `spawn`. Source-level `cooperate()` (provisional spelling) now suspends and resumes ordinary calls. Parameterized spawn and channels remain planned.
+
+The current checker follows resolved synchronous calls backward from `cooperate()`, recording one call per affected body. Following those calls explains a finalizer refusal (`LYC343`) without looping through recursive groups. A spawn instruction is not a synchronous call. At suspension, the lifetime checker considers the shared effects of possible fiber entries (the initial body and spawned targets when there is a spawn). A newly discovered entry effect causes suspension sites to be reconsidered. This approximation can reject a borrow even when the particular queue at run time would be harmless. A preserved stack does not stabilize shared backing (`LYC326`).
 
 A worker runs on one OS thread and owns all its live fibers. A fiber does not migrate. The initial fiber invokes `main`. At most one fiber runs on the worker. The runnable queue is FIFO; dispatch removes its head without changing ownership. Returning cleans up that fiber's locals and owned inputs, not its siblings or program-lived storage. The worker must consult the live queue after every completion, including `main`'s. Success requires no live fibers. Once blocking is supported, unfinished work with no possible progress is deadlock, not successful completion.
 
