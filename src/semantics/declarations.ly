@@ -974,6 +974,8 @@ func semantic_complete_signature(analysis: SemanticAnalysis, source: SourceFile,
         } else if (part.kind is SyntaxKind.Modifier &&
             (semantic_text(source, part, "ffi") || declaration.is_external())) {
             // Authority belongs to the body, not the parameter list.
+        } else if part.kind is SyntaxKind.Modifier && semantic_text(source, part, "nosuspend") {
+            // Check the resolved body after suspension inference, including separate bodies.
         } else if (instance_required && part.kind is SyntaxKind.Modifier
             && semantic_text(source, part, "final")) {
             if function.contributor.parent != null {

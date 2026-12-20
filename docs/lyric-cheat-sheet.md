@@ -399,6 +399,13 @@ transfers it to the buffer or directly to the receiving `Message` result.
 `messages.send(replace(items, []))` empties `items` before the send begins.
 Even if the send returns `false`, it does not restore the array.
 
+**Checking a promise.** Write `nosuspend func work() { ... }` for a whole
+function or `nosuspend { ... }` for one block. Helpers need no annotation:
+the compiler follows synchronous calls and reports a path to suspension
+(`LYC343`). You can queue `spawn child(7)` even if `child` pauses. But
+`spawn child(input())` is rejected if `input()` can pause, because it runs now.
+This check adds no lock and does not prevent ordinary synchronous mutation.
+
 **Finalizers must never suspend**, even through helpers. If a logger starts
 calling `cooperate()` or a blocking channel operation, a finalizer
 calling that logger must be rejected. Otherwise an assignment releasing

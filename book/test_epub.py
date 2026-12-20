@@ -19,7 +19,7 @@ spec.loader.exec_module(ebook)
 class EpubTests(unittest.TestCase):
     def test_release_selection(self):
         names = [p.name for p in ebook.sources()]
-        expected = ['preface.md', *(f'chapter-{i:02d}.md' for i in range(38)), 'epilogue.md']
+        expected = ['preface.md', *(f'chapter-{i:02d}.md' for i in range(39)), 'epilogue.md']
         self.assertEqual(names, expected)
 
     def test_archive(self):

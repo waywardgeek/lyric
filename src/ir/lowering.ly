@@ -91,7 +91,7 @@ func ir_declare_bodies(program: IrProgram) -> Result<unit> {
 // before the next task consumes its value. Earlier inputs already belong to
 // their consumer. The function arena outlives this non-destructive walk.
 enum LowerStep {
-    Block, InlineBlock, ArrayLoop, AdvanceArray, Generation, InitializeParameter, FinishParameter, Statement, Expression, Capture, Assemble, Address, Input, BeginDefaults, DefaultInput, FinishDefaults, Choice, MatchStart, MatchArm, MatchBranch, ResultValue, FinishResult, FinishBinding,
+    Block, InlineBlock, LeaveRestricted, ArrayLoop, AdvanceArray, Generation, InitializeParameter, FinishParameter, Statement, Expression, Capture, Assemble, Address, Input, BeginDefaults, DefaultInput, FinishDefaults, Choice, MatchStart, MatchArm, MatchBranch, ResultValue, FinishResult, FinishBinding,
     Source, Membership, Preserve, BeginStore, Receiver, FieldReceiver, SelectField, SelectInline, FieldAddress, LoadSelection, FinishStore, FinishStatement, Propagate, ReturnValue, YieldValue, Fallthrough, FinishLoop, Condition, Restore
 }
 class IrNode {
@@ -2177,7 +2177,15 @@ func ir_lower_function(function: IrFunction, var owners: [IrNode]) -> Result<uni
                 ir_operand(account, child.ir_users.first!)?
                 ir_append(region, account)?
             }
+            LeaveRestricted => {
+                function.restricted_depth = function.restricted_depth - 1u64
+            }
             Block | InlineBlock => {
+                // Push first so even block exit work runs under the promise.
+                if node.has_text && semantic_text(source, node, "nosuspend") {
+                    function.restricted_depth = function.restricted_depth + 1u64
+                    schedule(work, LowerStep.LeaveRestricted, region, node)
+                }
                 // Only a continuing block gets a fallthrough. A value tail
                 // schedules its own Yield; a loop body just repeats.
                 let last = node.children.last

@@ -1,0 +1,20 @@
+digraph Common {
+graph [rankdir=TB, bgcolor="white", pad=0.15, nodesep=0.3, ranksep=1.1, splines=spline, outputorder=edgesfirst];
+node [shape=box, style="rounded,filled", fontname="Helvetica", fontsize=17, margin="0.12,0.08", color="#415466"];
+edge [fontname="Helvetica", fontsize=13, arrowsize=1.05];
+node [fillcolor="#edf4fb"];
+Channel [label="Channel<T>\n(value)"];
+Pending [label="Pending<T>\n(value)"];
+WaitQueue [label="WaitQueue\n(value)"];
+Delivery [label="Delivery<T>"];
+Worker:sw -> Fiber:nw [label="fibers", color="#164f86", penwidth=2, arrowhead=normal];
+edge [color="#a74b00", style=dashed, penwidth=1.2];
+Worker -> Fiber [label="    runnable    ", arrowhead=normal];
+Worker:se -> Fiber:ne [label="current", arrowhead=onormal];
+WaitQueue -> Fiber [label="sleepers", arrowhead=normal];
+Channel -> Pending [label="pending", arrowhead=normal];
+edge [color="#687682", style=dotted, arrowhead=onormal];
+Pending -> WaitQueue [label="wait"];
+Pending -> Delivery [label="slot"];
+Channel -> Delivery [label="buffer", arrowhead=normal];
+}

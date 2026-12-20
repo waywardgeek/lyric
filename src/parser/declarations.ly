@@ -39,6 +39,7 @@ func parse_declaration(source: SourceFile, var state: ParseState) -> Result<Synt
     }
     if (state.at(source, FUN_WORD)
         || state.at(source, FUN_SAFE)
+        || state.at(source, "nosuspend")
         || state.at(source, FUN_FFI)
         || state.at(source, FUN_EXTERN)
         || state.at(source, FUN_FINAL)) {

@@ -127,6 +127,15 @@ func parse_statement(source: SourceFile, var state: ParseState) -> Result<Syntax
 }
 
 func parse_statement_body(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+    if state.at(source, "nosuspend") && state.followed_by(source, ST_OPEN) {
+        let token = state.current(source)
+        state.index = state.index + 1u64
+        let block = parse_block(source, state)?
+        block.has_text = true
+        block.text_offset = token.span.start.offset
+        block.text_length = token.span.byte_length
+        return Result<SyntaxNode>.Ok(block)
+    }
     if state.at(source, RELATION_PREPARE) && state.followed_by(source, ST_OPEN) {
         let preparation = parse_wrapper(source, state, SyntaxKind.Prepare)
         state.index = state.index + 1u64

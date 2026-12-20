@@ -35,6 +35,8 @@ class IrProgram {
 // The declaration owner is a function for a source body and a class for its
 // generated destruction body. The latter has a borrowed receiver and returns unit.
 class IrFunction {
+    // Active only while lowering nested nosuspend blocks.
+    restricted_depth: u64
     // Temporary lifetime summary. Set once during discovery, cleared on every ir_check exit.
     writes_links: bool
     func IrFunction(self, program: IrProgram, declaration: SemanticSymbol)
@@ -85,6 +87,8 @@ class IrNode {
     nonfinal_release: bool
     // Direct binding on a committed path from a fresh enum temporary.
     can_take_payload: bool
+    // Execution context, not the lexical parent of an expanded initializer.
+    restricted_call: bool
     // Recomputed by ir_check on both ends of a redundant count pair.
     elide_count: bool
     // Temporary lifetime fact: an ordinary handle or saved field

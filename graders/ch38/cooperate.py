@@ -77,6 +77,61 @@ func main() {
 '''
 
 
+# Spawn defers the outer call only. The caller evaluates input now.
+helpers = '''func pause() {
+    cooperate()
+}
+func child(n: i32) {
+    pause()
+    println(n)
+}
+func input() -> i32 {
+    pause()
+    return 7
+}
+'''
+
+# The caller already has a suspension witness outside the protected block.
+restricted = helpers + '''func main() {
+    cooperate()
+    nosuspend { @pause() }
+}
+'''
+whole = helpers + '''nosuspend func work() { @pause() }
+func main() { work() }
+'''
+argument = helpers + '''func main() {
+    nosuspend { spawn child(@input()) }
+}
+'''
+# Nested scopes must restore the enclosing permission on exit.
+enqueue = helpers + '''nosuspend func enqueue() { spawn child(7) }
+func main() {
+    nosuspend {
+        nosuspend { enqueue() }
+        println(1)
+    }
+    cooperate()
+}
+'''
+
+# Check the initializer when executed, not merely because its text exists.
+reading = '''func sample() -> i32 {
+    cooperate()
+    return 5
+}
+struct Reading {
+    n: i32 = sample()
+}
+func main() {
+    nosuspend {
+        let reading = @Reading()
+        println(reading.n)
+    }
+}
+'''
+
+
 def execute(path, source, expected):
     path.write_bytes(source.encode())
     for opt, layout in [('-O0', '--aos'), ('-O2', '--soa')]:
@@ -124,4 +179,11 @@ with tempfile.TemporaryDirectory() as directory:
     inspect(root / 'grow.ly', sibling.replace('ACTION', 'shared.push([2])'),
             'LYC326: Borrowed storage may have been invalidated.')
     execute(root / 'private.ly', private_row, b'1\n2\n')
-print('Chapter 38: 6 native runs, quiet sibling and 3 exact suspension refusals passed')
+    promise = 'LYC343: Cannot suspend in nosuspend: '
+    inspect(root / 'restricted.ly', restricted, promise + 'main -> pause -> cooperate')
+    inspect(root / 'whole.ly', whole, promise + 'work -> pause -> cooperate')
+    inspect(root / 'argument.ly', argument, promise + 'main -> input -> pause -> cooperate')
+    execute(root / 'enqueue.ly', enqueue, b'1\n7\n')
+    inspect(root / 'omitted.ly', reading, promise + 'main -> n -> sample -> cooperate')
+    execute(root / 'explicit.ly', reading.replace('@Reading()', 'Reading(7)'), b'7\n')
+print('Chapter 38: 10 native runs, quiet sibling and 7 exact suspension refusals passed')

@@ -49,6 +49,7 @@ func parse_function(source: SourceFile, var state: ParseState,
     if (operation || safe_function
         || state.at(source, FUN_FFI)
         || external
+        || state.at(source, "nosuspend")
         || state.at(source, FUN_FINAL)) {
         let token = state.current(source)
         modifier = parse_leaf(token, SyntaxKind.Modifier)
@@ -195,6 +196,7 @@ func parse_function_ahead(source: SourceFile, var state: ParseState) -> bool {
     }
     if (!state.at(source, FUN_SAFE)
         && !state.at(source, FUN_FFI)
+        && !state.at(source, "nosuspend")
         && !state.at(source, FUN_FINAL)) {
         return false
     }

@@ -1511,6 +1511,24 @@ func ir_check(program: IrProgram) -> Result<unit> {
 
 // Walk backwards only along synchronous uses. Each first witness points
 // toward an earlier discovery, even inside a recursive group.
+func ir_restricted_error(function: IrFunction, call: IrNode, root: SemanticSymbol) -> Result<unit> {
+    let declaration = function.declaration.parent!
+    var path = "Cannot suspend in nosuspend: "
+    append_text(path, declaration.name.get_name())
+    var step = call.symbol.parent!
+    append_text(path, " -> ")
+    append_text(path, step.name.get_name())
+    while step != root {
+        step = step.ir_body.child!.suspension.child!.symbol.parent!
+        append_text(path, " -> ")
+        append_text(path, step.name.get_name())
+    }
+    let origin = call.origin!
+    let source = semantic_site_source(semantic_body_source(declaration), origin)
+    let analysis = function.program.parent!.analysis.parent!
+    return Result<unit>.Err(semantic_error(analysis, source, semantic_position(source, origin), 343u32, path))
+}
+
 func ir_check_suspension(program: IrProgram) -> Result<unit> {
     let analysis = program.analysis.parent!
     let root = analysis.global_scope.child!.symbols.get(`cooperate`)!
@@ -1539,13 +1557,29 @@ func ir_check_suspension(program: IrProgram) -> Result<unit> {
         index += 1u64
         for call in target.ir_users() {
             let caller = call.function.parent!
-            if (call.kind is Call || call.kind is CallInitializer) && caller.suspension.child == null {
-                caller.suspension.insert(call)
-                pending.push(caller.declaration.parent!)
+            if call.kind is Call || call.kind is CallInitializer {
+                // Every restricted site matters, even when another call already
+                // established this caller's suspension effect.
+                if call.restricted_call {
+                    return ir_restricted_error(caller, call, root)
+                }
+                if caller.suspension.child == null {
+                    caller.suspension.insert(call)
+                    pending.push(caller.declaration.parent!)
+                }
             }
         }
     }
     for function in program.functions() {
+        if function.suspension.child != null {
+            let symbol = function.declaration.parent!
+            for part in symbol.declaration.first!.children() {
+                if (part.kind is SyntaxKind.Modifier &&
+                    semantic_text(symbol.declaring_source.parent!, part, "nosuspend")) {
+                    return ir_restricted_error(function, function.suspension.child!, root)
+                }
+            }
+        }
         let hook = function.declaration.parent!.finalizer.child
         if hook != null && hook!.ir_body.child != null && hook!.ir_body.child!.suspension.child != null {
             let declaration = hook!

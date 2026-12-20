@@ -49,6 +49,7 @@ func ir_function(program: IrProgram, declaration: SemanticSymbol) -> Result<unit
 }
 
 func IrFunction.IrFunction(self, program: IrProgram, declaration: SemanticSymbol) {
+    self.restricted_depth = 0u64
     self.writes_links = false
     program.functions.append(self)
     declaration.ir_body.insert(self)
@@ -68,6 +69,7 @@ func IrNode.IrNode(self, function: IrFunction, kind: IrKind, role: IrRole,
     self.occupied = false
     self.nonfinal_release = false
     self.can_take_payload = false
+    self.restricted_call = false
     self.elide_count = false
     self.death_event = 0u64
     self.preservation_depth = 0u64
@@ -132,6 +134,9 @@ func ir_select(node: IrNode, symbol: SemanticSymbol) -> Result<unit> {
     let program = node.function.parent!.program.parent!
     if node.symbol.parent != null || !ir_local_or_primitive(program, symbol) {
         return Result<unit>.Err(Status.error(StatusCode.InvalidArgument, "Invalid IR symbol"))
+    }
+    if node.kind is Call || node.kind is CallInitializer {
+        node.restricted_call = node.function.parent!.restricted_depth != 0u64
     }
     symbol.ir_users.append(node)
     return Result<unit>.Ok(())
