@@ -13,6 +13,15 @@ spec = importlib.util.spec_from_file_location("execution", ROOT / "graders/ch05/
 runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 runner.CASES = [
+    ("constant-byte-literal", r"""
+const zero: u8 = '0'
+func main() {
+    println(zero)
+    println('\n')
+    println(zero >= '0' && zero <= '9')
+    println('0' == 48u8)
+}
+""", b'48\n10\ntrue\ntrue\n'),
     ("constant-floating-representation", '''
 const rounded: f32 = 16777217f32
 const negative: f64 = -0.0f64

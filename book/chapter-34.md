@@ -239,6 +239,16 @@ its caller held it. Correct that effect without skipping the actual decrement.
 The counted visit emitted C; direct ordinary child destruction still failed
 with LYC330. See Chapter 35 for the last-membership experiment.
 
+### Byte literals in the website digest reader
+
+The compiler at `e291055` recognized `'0'` but reported `LYC306` even for
+`println('0')`. The lexer and parser had done their jobs. Restore the fixed
+`u8` hint and decoded integer fact from Chapter 4 and admit byte literals
+in Chapter 24's static-data walk. The rebuilt compiler ran the original
+digest comparisons. A named zero digit printed 48, an escaped newline printed
+10 and `'0' == 48u8` printed true. Keep numeric bounds in clients that still
+need to build with the earlier compiler.
+
 ### Building after the crossover
 
 The old build used Edition 1 twice: to translate the compiler and to supply

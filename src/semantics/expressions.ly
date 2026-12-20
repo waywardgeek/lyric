@@ -405,6 +405,8 @@ func semantic_hint_step(source: SourceFile, scope: SemanticScope,
         }
     } else if node.kind is SyntaxKind.Float {
         node.semantic_hint = canonical_type(table, semantic_float_kind(source, node))
+    } else if node.kind is SyntaxKind.Byte {
+        node.semantic_hint = canonical_type(table, ScalarKind.U8)
     } else if node.kind is SyntaxKind.Integer {
         node.semantic_hint = semantic_integer_hint(table, source, node)
     } else if (node.kind is SyntaxKind.Unary) && semantic_text(source, node, "-") {
@@ -965,6 +967,13 @@ func semantic_leaf(analysis: SemanticAnalysis, source: SourceFile,
     if node.kind is SyntaxKind.Float {
         let selected = canonical_type(table, semantic_float_kind(source, node))
         return semantic_float_literal(analysis, source, node, selected)
+    }
+    if node.kind is SyntaxKind.Byte {
+        // Lexing already decoded escapes and required exactly one byte.
+        let token = semantic_literal_token(source, node)
+        let value = IntegerConstant { present: true, negative: false, magnitude: token.value[0] as u64 }
+        let selected = canonical_type(table, ScalarKind.U8)
+        return Result<SemanticFact>.Ok(SemanticFact(selected, ValueCategory.Value, value))
     }
     if node.kind is SyntaxKind.Integer {
         return semantic_integer(analysis, source, node, node, false, expected)

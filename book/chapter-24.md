@@ -63,6 +63,11 @@ The symbol is immutable and has its declared type, not a special runtime wrapper
 
 ## Check static data without building an interpreter
 
+Include `SyntaxKind.Byte` among the direct static literals. The expression
+checker already supplies a typed constant, but the static-data walk must
+also admit the syntax. `const ZERO: u8 = '0'` should give the same 48 as
+`48u8`; it needs neither a startup call nor a string backing store.
+
 After aggregate declarations have their fields, resolve constant types. Then
 check each initializer in its own file scope before following references across
 files. Keep temporary `initializer_state` on each declaration symbol. Push its

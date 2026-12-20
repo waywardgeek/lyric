@@ -99,7 +99,7 @@ rules are public and may be inspected, but not modified by the builder.
 - `syntax.json`: ten declaration/context recognition cases, through the ordinary
   Chapter 3 recognizer and the PEG harness. Positive recognition requires valid
   syntax output; rejection requires a located compiler diagnostic and exit 1.
-- `scalar_constants.py`: five execution cases, including integer endpoints,
+- `scalar_constants.py`: six execution cases, including byte literals and escapes, integer endpoints,
   boolean values, references, borrowing, floating rounding, and negative zero.
 - `aggregate_constants.py`: nine execution cases for byte strings, arrays,
   tuples, explicit structs, empty backing, declaration-order field placement,

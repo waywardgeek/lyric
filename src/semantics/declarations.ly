@@ -662,7 +662,8 @@ value class SyntaxNode {
             let operand = self.children.first!
             return (operand.kind is SyntaxKind.Integer || operand.kind is SyntaxKind.Float) && semantic_text(semantic_data_source(self, source), self, "-")
         }
-        return self.kind is SyntaxKind.Integer || self.kind is SyntaxKind.Float || self.kind is SyntaxKind.String || self.kind is SyntaxKind.Literal
+        return (self.kind is SyntaxKind.Integer || self.kind is SyntaxKind.Byte
+            || self.kind is SyntaxKind.Float || self.kind is SyntaxKind.String || self.kind is SyntaxKind.Literal)
     }
 }
 

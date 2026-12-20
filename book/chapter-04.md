@@ -135,6 +135,13 @@ For arithmetic, select an existing operand type that contains the other operand'
 
 ### Give unsuffixed literals their context
 
+A byte literal already has a type. Give `SyntaxKind.Byte` the `u8` hint and
+use that same canonical type when checking the leaf. Read the one decoded
+byte from the source token, not the spelling: `'0'` means 48, and `'\n'`
+means 10. Store it as a present nonnegative integer constant on the value
+fact. That lets ordinary integer lowering do the work without a second
+escape decoder.
+
 The lexer recognized the spelling but deliberately did not convert it to a machine integer. Accumulate decimal digits into an exact magnitude, skipping already-validated underscores. Then choose the type and check its range.
 
 An explicit suffix fixes the literal type. Otherwise, use an expected integer type when available, or default to `i32`. For a directly negated integer token, apply the sign before checking range: `-128i8` is valid even though positive `128i8` is not. General unary negation is outside this increment.
