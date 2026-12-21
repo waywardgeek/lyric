@@ -10,10 +10,11 @@ Outputs:
 - `build/introducing-lyric-interior.pdf`: print interior without the cover.
 - `build/introducing-lyric.html`: interior HTML preview.
 
-The front cover is 1984 × 3172 pixels (about 397 DPI at 5 × 8 inches),
-upscaled 2× with Lanczos resampling from the preserved `cover-original.png`
-(992 × 1586 pixels). Upscaling smooths sampling but does not restore missing
-original detail. It is embedded proportionally without cropping.
+The reading PDF and EPUB use `cover.png`, resized from the supplied
+`cover-original.png` (992 × 1586) to 1600 × 2560 sRGB for the 5 × 8 front.
+Enlargement does not restore missing original detail. `cover-kindle.jpg`
+is the sRGB upload version. `cover-paperback.jpg` is the supplied 400 ppi
+front (2050 × 3300), with extra area for bleed. Check the printer template.
 These files are not a claim of KDP acceptance. A paperback wraparound cover
 (back, spine, front, and bleed) remains a separate publishing artifact.
 
