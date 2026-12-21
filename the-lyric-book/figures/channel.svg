@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="220" viewBox="0 0 560 220" font-family="Helvetica,Arial,sans-serif" font-size="20" text-anchor="middle" fill="#111">
+<title>Just before close, the receiver is running. Message 2 is buffered, sender 2 is runnable and sender 3 is blocked.</title>
+<rect width="560" height="220" fill="white"/>
+<rect x="8" y="8" width="232" height="44" stroke="#111" stroke-width="2" fill="#eee"/><text x="124" y="37">Running</text>
+<rect x="240" y="8" width="312" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="396" y="37">Receiver, just took 1</text>
+<rect x="8" y="61" width="232" height="44" stroke="#111" stroke-width="2" fill="#eee"/><text x="124" y="90">Buffer, capacity 1</text>
+<rect x="240" y="61" width="312" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="396" y="90">Message 2</text>
+<rect x="8" y="114" width="232" height="44" stroke="#111" stroke-width="2" fill="#eee"/><text x="124" y="143">Runnable queue</text>
+<rect x="240" y="114" width="312" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="396" y="143">Sender 2</text>
+<rect x="8" y="167" width="232" height="44" stroke="#111" stroke-width="2" fill="#eee"/><text x="124" y="196">Waiting to send</text>
+<rect x="240" y="167" width="312" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="396" y="196">Sender 3</text>
+</svg>

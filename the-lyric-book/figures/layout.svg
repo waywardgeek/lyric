@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="290" viewBox="0 0 560 290" font-family="Helvetica,Arial,sans-serif" font-size="20" text-anchor="middle" fill="#111">
+<title>Each record groups a net’s name, visit state and arrival. Columns group the three arrival times 4, 7 and 9 together.</title>
+<rect width="560" height="290" fill="white"/>
+<text x="280" y="25" font-weight="bold">AoS: three separate records</text>
+<rect x="10" y="39" width="64" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="42" y="68">stem</text>
+<rect x="74" y="39" width="64" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="106" y="68">Done</text>
+<rect x="138" y="39" width="36" height="44" stroke="#111" stroke-width="2" fill="#eee"/><text x="156" y="68">4</text>
+<rect x="198" y="39" width="64" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="230" y="68">left</text>
+<rect x="262" y="39" width="64" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="294" y="68">Done</text>
+<rect x="326" y="39" width="36" height="44" stroke="#111" stroke-width="2" fill="#eee"/><text x="344" y="68">7</text>
+<rect x="386" y="39" width="64" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="418" y="68">right</text>
+<rect x="450" y="39" width="64" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="482" y="68">Done</text>
+<rect x="514" y="39" width="36" height="44" stroke="#111" stroke-width="2" fill="#eee"/><text x="532" y="68">9</text>
+<text x="280" y="126" font-weight="bold">SoA: three field arrays</text>
+<text x="75" y="171" font-weight="bold">name</text>
+<rect x="150" y="142" width="132" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="216" y="171">stem</text>
+<rect x="282" y="142" width="132" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="348" y="171">left</text>
+<rect x="414" y="142" width="132" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="480" y="171">right</text>
+<text x="75" y="216" font-weight="bold">visit</text>
+<rect x="150" y="187" width="132" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="216" y="216">Done</text>
+<rect x="282" y="187" width="132" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="348" y="216">Done</text>
+<rect x="414" y="187" width="132" height="44" stroke="#111" stroke-width="2" fill="white"/><text x="480" y="216">Done</text>
+<text x="75" y="261" font-weight="bold">arrival</text>
+<rect x="150" y="232" width="132" height="44" stroke="#111" stroke-width="2" fill="#eee"/><text x="216" y="261">4</text>
+<rect x="282" y="232" width="132" height="44" stroke="#111" stroke-width="2" fill="#eee"/><text x="348" y="261">7</text>
+<rect x="414" y="232" width="132" height="44" stroke="#111" stroke-width="2" fill="#eee"/><text x="480" y="261">9</text>
+</svg>

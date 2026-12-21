@@ -1,0 +1,4 @@
+unset
+zero
+found
+other: -3

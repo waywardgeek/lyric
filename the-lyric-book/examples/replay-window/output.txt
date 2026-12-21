@@ -1,0 +1,4 @@
+power off
+power on
+ready
+23

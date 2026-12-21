@@ -4,6 +4,10 @@ Bill Cox with Cadence
 
 ## Preface
 
+Lyric is a memory-safe systems programming language. I've been designing it with Cadence, my AI programming partner. We think the innovations each of us has brought to Lyric could, together, make it the fastest language for memory-intensive applications.
+
+Consider two questions. How many objects do I have to visit to get my answer? When I fetch a field of one of those objects, what else comes along for the ride? In Lyric I can declare the links I want to follow and, without changing a line of my program, try storing the fields of each object together or storing the same field of many objects together.
+
 I didn't start designing Lyric because I wanted another way to spell a loop.
 
 Suppose we move one input pin of a gate from wire A to wire B. Ask the pin which wire it's on. B. Ask B which pins it drives. There's our pin. So far, so good.
@@ -12,15 +16,17 @@ Now ask A.
 
 If the pin is still on A's list, we have a bug. We can have this bug in a program that has never leaked a byte, followed a bad pointer or gone off the end of an array. In fact we haven't freed anything. We still need the gate, the pin and both wires.
 
+I spent years writing software to design integrated circuits. In a big circuit, computing the delay of a gate can be the easy part. Try finding every gate whose delay you have to recompute after moving that pin. How long that takes depends a great deal on which way you can follow a wire.
+
 I want to say *once* what it means to connect a pin to a wire. I want to go from the wire to its pins and from a pin to its wire. I don't want the fellow who writes the timing analyzer to have to know how many lists to fix. Particularly since there's a good chance that fellow will be me.
 
-Lyric is a statically typed programming language. Its compiler generates C, which your C compiler turns into a native program. In Lyric we can declare a relationship, say who owns whom, and have the compiler generate the bookkeeping for both ends. The compiler also checks lifetimes. If a call might have destroyed the pin, it can object to our use of a handle we saved before the call.
+Lyric is statically typed. Its compiler generates C, which your C compiler turns into a native program. In Lyric we can declare a relationship, say who owns whom, and have the compiler generate the bookkeeping for both ends. The compiler also checks lifetimes. If a call might have destroyed the pin, it can object to our use of a handle we saved before the call.
 
 It won't tell us we picked the wrong wire.
 
 Deciding what to represent is still our job. That's the part of programming I like best. **Data structures are destiny.** At one point in this book we'll make a program do 8,256 next-link reads to get through a list of 128 items. We'll get it down to 128 without changing the list.
 
-I've been designing Lyric with Cadence, my AI programming partner. When the two of us keep making the same mistake, we have an interesting choice. We can try to get better at spotting it in a review. Or we can change the language so the compiler catches it. Sometimes we can arrange things so there's no longer any code to write in which to make the mistake.
+When Cadence and I keep making the same mistake, we have an interesting choice. We can try to get better at spotting it in a review. Or we can change the language so the compiler catches it. Sometimes we can arrange things so there's no longer any code to write in which to make the mistake.
 
 Our bet is that Lyric, our coding agent Ensemble, and the model behind it can evolve together. One way we keep what we learn is to write a rather unusual book. It tells an agent how to build the Lyric compiler. When we fix a bug, we can go back to the chapter where we taught the agent to put it in, explain what we missed, and give it a program that distinguishes the repair from the bug. The second edition builds the compiler in Lyric. It compiles itself.
 
@@ -72,16 +78,11 @@ If you're impatient to see what happens to that pin, take the quick tour and ski
 
 
 # 1. A Quick Tour
-
 A team folds. What happens to the players?
 
-If the team owns its players, we have a rather severe rule for a recreational league. Before we get to the two lines of Lyric that express a more sporting arrangement, let's get a program running.
-
+If the team owns its players, we have a rather severe rule for a recreational league. Before we get to the two lines of Lyric that express a more sporting arrangement, let’s get a program running.
 ## 1.1 Hello, Lyers!
-
-Get the compiler and its accompanying library from [lyriclang.org](https://lyriclang.org/). Keep them together. We'll use `lyric` for the path to the compiler. Give each program a fresh directory. Occasionally the result we want is a complaint. In that case check what the compiler objected to, and where. A misspelled name won't do for a lifetime error.
-
-Save this as `main.ly`:
+Get the compiler from [lyriclang.org](https://lyriclang.org/). Keep `stdlib` beside `lyric`, put the directory containing `lyric` on your search path, and make sure you have a C compiler. On a Mac the Xcode Command Line Tools supply one.
 
 ```lyric tour-hello main.ly
 package greeting
@@ -91,19 +92,16 @@ func main() {
 }
 ```
 
-Get the compiler distribution from [lyriclang.org](https://lyriclang.org/). Keep `stdlib` beside the `lyric` executable. You'll also need a C compiler; Lyric generates C and calls the native toolchain. On a Mac, the Xcode Command Line Tools supply it.
-
-With the directory containing `lyric` on your search path, run `lyric main.ly -o hello && ./hello` in the directory containing `main.ly`. The `&&` is worth keeping. Otherwise, on a bad day, you can spend half an hour debugging yesterday's executable.
-
 ```output tour-hello
 Hello, Lyers!
 ```
 
-The package names a home for declarations. Execution starts in `main`. `println` supplies the newline. For each program below, replace the contents of `main.ly` and use the same command.
+Save the program as `main.ly` in an empty directory and run `lyric main.ly -o hello && ./hello`. Keep the `&&`. Otherwise, on a bad day, you can spend half an hour debugging yesterday’s executable.
+
+Use the same command for the other single-file programs. When we want a complaint instead of an answer, check what the compiler objected to and where. A misspelled name won’t do for a lifetime error.
 
 ## 1.2 The lead
-
-The scorekeeper has a wonderfully economical notation. A goal for the home team is `1`, a goal for the visitors is `-1`. How big a lead did the home team squander?
+A goal for the home team is 1, a goal for the visitors −1. How big a lead did the home team squander?
 
 ```lyric tour-lead main.ly
 package game
@@ -130,19 +128,12 @@ func main() {
 Biggest home lead: 2
 ```
 
-The running lead ends at minus one. Starting `best` at zero counts the opening tie, so we get a sensible answer even if the visitors score every goal. We needn't put the whole history of the lead in a second array.
+Starting `best` at zero counts the opening tie. Even if the visitors score every goal we’ll have something to report.
 
-`[i32]` is a growable array of signed 32-bit integers. `const` on the parameter gives the function read-only access to the caller's array, without copying it. The arrow introduces the result type.
-
-The compiler infers the local types. `var` allows reassignment; `let` fixes a binding. A newline usually ends a statement.
-
-Conditions must be Boolean; the parentheses are optional, the braces aren't. The `f` on the string lets us put an expression between braces and print its value.
-
-Now the scorekeeper discovers that a goal went to the wrong team.
+`[i32]` is a growable array of signed 32-bit integers. `const` lets us read the caller’s array without copying it. The arrow gives the result type. Locally, `var` allows reassignment and `let` fixes a binding. Conditions are Boolean; the parentheses are optional, the braces aren’t. The `f` invites us to put an expression inside a string.
 
 ## 1.3 Correcting a row
-
-We have one row per game. Before changing the first goal, save it three ways. Which of the three will make a good audit record?
+The scorekeeper credited a goal to the wrong side. We have one row per game. Save the first game three ways before correcting it. Which would you take to the audit?
 
 ```lyric tour-row main.ly
 package game
@@ -170,13 +161,10 @@ func main() {
 
 All three declarations say `let`. The difference is on the right.
 
-`goal` saves an integer. `row` **borrows** the existing array at `games[0]`—we can write through that name, and that's how we corrected the score. `record` owns an independent copy of the row.
-
-If we need the old goal, saving one integer is enough. If we need to reconstruct the entire original game after many corrections, copying the row may be worth the cost. It copies every goal in that game, none in the others.
-
-There is a tempting fourth interpretation of `row`: every time we use it, evaluate `games[0]` again. Here's how to tell.
+`goal` saved an integer. `row` borrowed the array at `games[0]`; that’s how we corrected the score. Only `record` can tell us how the whole game went before the correction. We paid for a copy of one game, not the season.
 
 ## 1.4 A borrow isn't a recipe
+You might suppose `row` was an abbreviation for `games[0]`. Here’s how to tell.
 
 ```lyric tour-stale main.ly
 package game
@@ -189,42 +177,18 @@ func main() {
 }
 ```
 
-The compiler refuses this program. Here's the diagnostic number and position, omitting the path and explanatory text:
-
 ```reject tour-stale
 LYC326 at main.ly:7:5
 ```
 
-Line 7 is the `println`. The trouble is one line back. Game zero still exists, but appending another game may move the outer array's elements, even if not a single goal moves in memory. The borrow selected a particular slot. It can't follow the move.
+Line 7 is the print. The trouble is one line back. Appending a game may move the slot that describes game zero without moving a single goal. The borrow selected that slot.
 
-If we want the current score, we can afford to subscript the array twice:
-
-```lyric tour-again main.ly
-package game
-
-func main() {
-    var games = [[-1, 1, 1]]
-    let row = games[0]
-    println(row)
-    games.push([1, -1])
-    games[0][0] = 1
-    let current = games[0]
-    println(current)
-}
-```
-
-```output tour-again
-[-1, 1, 1]
-[1, 1, 1]
-```
-
-`row` is still in scope at the end of `main`, but its last use precedes the `push`. We didn't need a shorter scope or a copy. We needed a fresh look. An index works here because appending a game leaves the others in order. Sorting the games would be another matter.
+Print the row before the append and select `games[0]` again afterward. We don’t need a copy or a shorter scope. We need a fresh look. An index works because appending leaves the old games in order. Sorting them would be another matter.
 
 ## 1.5 Who owns a player?
+A player can wear 12 on one team and 4 on another. What disappears when the team folds is the player’s **registration**. We’ve found a third class and a place to put the shirt number.
 
-Read the two relationship declarations first. Then look for the message printed by the finalizer. An empty list would tell us the registration was gone from the list. It wouldn't tell us the registration was dead.
-
-A player can play for several teams. A team can have several players. What we lose when the team folds is the player's **registration** with that team. That gives us a third class, and a use for it right away: a player can wear number 12 on one team and 4 on another.
+Read the two `relation` lines first. How many owners must we lose to destroy a registration?
 
 ```lyric tour-shirt main.ly
 package league
@@ -278,19 +242,16 @@ Sam
 true
 ```
 
-A function named for its class constructs an object. `self` is that object. The team needs no initialization of our own; the player gets a private copy of the name. A string in Lyric is an array of bytes, `[u8]`.
+One. Both declarations say `owns`. Destroy either parent while the registration is attached and it goes too. Neither Sam nor the local handle `entry` keeps it alive.
 
-Read the first `relation` from left to right. `relations` abbreviates `std.relations`. The list lives on a `Team` under the name `roster`; on a `Registration` the link back is called `team`. The second declaration gives the player a list called `entries` and the registration a second way home. The constructor puts **the same object** in both lists. The assertions check that it's there. `first` can be `null`, meaning the list is empty.
+The function named for a class constructs an object. `self` is that object. A player gets a private copy of the name. Strings are byte arrays, `[u8]`.
 
-Now read the last word on each line. Both say `owns`. How many owners must we lose to destroy the registration? **One.** Destroy either parent while the registration is attached and the registration goes too. Unhook it first and you've changed the bargain (§8.2). Neither the surviving player nor the local handle `entry` keeps it alive.
+The first declaration gives a team a list called `roster` and a registration a way back called `team`. The second gives the player `entries` and the registration a second way home. The constructor puts **the same object** in both lists. The assertions check our work.
 
-`finish` is a finalizer: it runs just before teardown and announces the registration's destruction. We could omit it and the registration would still be destroyed and removed from Sam's list. Conversely, if we had only printed the last `true`, we'd know the list was empty, but not whether the registration had been destroyed or merely unlinked.
-
-Notice the code we didn't write in `Team`: no search for Sam, no special treatment of players who still play elsewhere. And we didn't put a list of old scores on the team. The league may well insist on keeping the evidence.
+The finalizer `finish` tells us something the last `true` can’t. An empty list would be just as empty if we’d merely unhooked the registration. We heard the shirt being retired.
 
 ## 1.6 Whose turn is it?
-
-The scorekeeper hands a result to an announcer, then corrects it. Which score gets announced? And which voice do we hear first?
+The scorekeeper hands a result to an announcer, then corrects it. Which score gets announced? Which voice do we hear first?
 
 ```lyric tour-radio main.ly
 package radio
@@ -318,11 +279,11 @@ Desk closed
 Off air
 ```
 
-`spawn` prepares the argument now and queues the call for later. The announcer got the integer 2. The desk still has the floor.
+`spawn` prepares the argument now and queues the call for later. The announcer got 2. The desk still has the floor.
 
-These are *fibers*: separate threads of control taking turns on one operating system thread. `cooperate()` puts the current fiber at the back of the runnable queue and runs the one at the front. At the desk's first pause the announcer goes on air. At the announcer's pause the desk closes. Returning from `main` ends its fiber; the worker still has an announcer to take off the air.
+These are fibers taking turns on one operating system thread. `cooperate()` puts the current fiber at the back of the runnable queue and runs the one at the front. Returning from `main` ends its fiber. The worker still has an announcer to take off the air.
 
-If the desk must retract a story before broadcast, it needs a better protocol. No amount of fiddling with the placement of `cooperate()` will change the integer we already sent. We'll build a pipeline with channels in Chapter 15.
+If the desk must retract a story before broadcast, we need a better protocol. Moving `cooperate()` around won’t change the integer we already sent.
 
 ## Exercises
 
@@ -331,17 +292,13 @@ If the desk must retract a story before broadcast, it needs a better protocol. N
 **1.2** Give Sam a second team and shirt number 4. Fold the first team. Show that Sam is still on the second roster, wearing the right shirt, without using either saved registration handle. For a link you know is present, `player.entries.first!.number` reads the shirt number; the `!` fails at run time if the link is null. Now retire Sam. What should the second team see?
 
 **1.3** Queue two announcements, one before the correction and one after it. Remove the desk's call to `cooperate()` but leave the announcer's in place. Predict all six lines before running the program. Which part of the answer depends on the queue being first-in, first-out?
-
-
 # 2. A Small Calculator
+The estimate says `12 + 3 * 4`. The invoice says 60. Somewhere in the accounting department there’s an adding machine with a multiplication key.
 
-The estimate says `12 + 3 * 4`. The invoice says 60. Somewhere in the accounting department there's an adding machine with a multiplication key.
-
-Start with the adding machine. Then give multiplication its proper standing, put parentheses on the keyboard and add a row of memory keys. The interesting part turns out to be what the machine does **after** it has an answer.
+Let’s start with that machine. On the first trip through, follow where it stops reading and what it does with the answer. The language details can wait until Chapters 3 through 7.
 
 ## 2.1 The adding machine
-
-Our first machine accepts a sum of unsigned decimal numbers separated by plus signs. Spaces are optional. Supply the tape as a string in `main.ly`, and run `lyric main.ly -o add && ./add`. Keep the numbers and their sum small enough to fit in a signed 64-bit integer.
+Give it unsigned decimal numbers separated by plus signs and as many spaces as you like between tokens. For now keep the sum within a signed 64-bit integer.
 
 ```lyric calc-add main.ly
 package adding
@@ -410,27 +367,20 @@ error at byte 8
 error at byte 4
 ```
 
-`scan` takes two arguments and changes just one. The `var` in its declaration makes `i` the caller's writable slot — no decoration needed at the call site. If the scanner advanced only a local copy, the adding machine would see 12 twice. The suffixes on `0u64` and `0i64` make the index unsigned and the sum signed, both 64 bits wide.
+The `var` in `scan` gives us the caller’s cursor. Advancing a local copy would let us read 12 indefinitely. `0u64` and `0i64` settle the widths and signs. Single quotes give a byte; subtracting `'0'` converts a digit to its value. Test the bound first. `&&` won’t ask for a byte beyond the line.
 
-Single quotes in `'0'` give a byte, not a one-element array. The digits run consecutively from `'0'` to `'9'`, so subtracting `'0'` gives a value from 0 through 9. We test the bound first: `&&` skips its right operand when the left is false. A number can end right at the end of the line; no spare byte needed.
-
-An `enum` gives a choice of shapes. A `Token` is a number carrying an integer, a mark carrying the byte we saw, or an end carrying nothing. `match` tries the arms in order. In `Number(n) if need_number`, the pattern supplies a local name for the integer and the guard decides whether we can use it here. A second number in succession falls through to `_`, which accepts anything left over. So does a multiplication sign. At least the machine won't send out that invoice.
+A `Token` carries an integer, a punctuation byte or nothing. `match` tries the alternatives in order. In `Number(n) if need_number`, the pattern supplies the integer and the guard decides whether we’re ready for one. A second number falls through to `_`. So does a multiplication sign. At least the machine won’t send out that invoice.
 
 ## 2.2 There is no byte 8
-
 Number the bytes from zero. In `12  0034`, byte 7 is the last `4`. The machine has pointed just past it. That's a reasonable place to report trouble in `12 +`, but in the second line the problem starts at byte 4.
 
 Can we back up by the number of digits in the offending number? We have 34. We'd back up two bytes. The scanner has quietly thrown away two zeroes.
 
 The scanner knows the right position for a remarkably short time: **after skipping spaces and before reading the first digit**. Save it then. Every kind of token needs the position, so put it alongside the choice of shapes, not inside each alternative.
-
 ## 2.3 A tape we can read twice
+A letter at the front might begin `a * 4` or be the destination in `a = 4`. We’ll want to look ahead. For desk arithmetic we can afford to keep the whole tape.
 
-Put the next three files together in a new directory. Run `lyric . -o calc && ./calc` there. The dot asks for the directory's Lyric files. For a directory build, use `package main`; unlike the single-file build, the compiler looks for the entry point in that package. Don't include the adding machine; it has a `main` of its own.
-
-Files for calc-desk: scan.ly, reader.ly, main.ly
-
-One-letter variables, `a` through `z`. A letter at the front of a line might begin `a * 4` or be the destination in `a = 4`. Looking one token ahead will help. For short lines, keep the whole tape.
+Put `scan.ly`, `reader.ly` and `main.ly` together in a fresh directory. After the third file, run `lyric . -o calc && ./calc`. A directory build looks for `main` in package `main`. Leave the adding machine in its own directory.
 
 ```lyric calc-desk scan.ly
 package main
@@ -485,27 +435,16 @@ func scan(const line: [u8]) -> [Token] {
 }
 ```
 
-A `struct` gives both fields at once. `Token(start, Kind.Number(n))` supplies them in declaration order. Each space gets a turn around the loop but no token. Every other non-digit byte outside `a` through `z` becomes a mark, whether or not we know what to do with it. Silently skipping `$` would give `2$` a perfectly good value.
+A `struct` gives us both fields at once. Now `12  0034` gives a 12 at byte 0, a 34 at byte 4 and an end at byte 8. Spaces cost no tokens. An unfamiliar byte gets a mark; quietly skipping `$` would give `2$` a perfectly good value.
 
-The machine has a ten-digit display with a rather cheap leading digit. More precisely, it accepts values from −2,147,483,647 through 2,147,483,647. The work happens in `i64`. Even one more decimal digit on the largest legal number is safe. Once we go over, we stop doing arithmetic but keep eating digits. A thousand nines make **one** bad token, and the error points to the first nine.
-
-For `12  0034` the tape now holds a 12 at byte 0, a 34 at byte 4 and an end at byte 8. We can throw the original spelling away and still point to it in the caller's line.
+The display accepts −2,147,483,647 through 2,147,483,647. One more decimal digit on the largest legal number still fits in our `i64`. Once over the limit, stop multiplying but keep eating digits. A thousand nines make **one** bad token.
 
 ## 2.4 Who gets the asterisk?
+Let addition add two products. Each reader leaves the first token it doesn’t want for its caller.
 
-Suppose we've read `12 + 3` and the next mark is `*`. Add now and you get the accounting department's answer. Instead, let the addition routine ask for a **product** on each side of a plus. The routine that reads the 3 sees the asterisk and takes the 4 as well. By the time addition gets its second operand, it's 12.
+Follow `12 + 3 * 4`. The first `product` gets 12 from `atom` and stops at the plus. `expression` eats the plus and asks for another product. This time `product` sees the star after the 3 and keeps going. By the time `expression` gets its second number it’s 12. It never saw the star.
 
-Three readers. Each starts at the first token it wants and leaves the first token it doesn't want for its caller.
-
-* `atom` reads a number, a variable or an expression in parentheses.
-* `product` reads an atom and as many `*` or `/` continuations as it can.
-* `expression` does the same for products joined by `+` or `-`.
-
-A minus sign here needs a left operand. Write `0-3` for negative three. Division truncates toward zero.
-
-Follow `12 + 3 * 4`. The first `product` gets 12 from `atom` and stops at the plus. It leaves the plus for `expression`, which eats it and asks for another product. This time `product` sees the star after the 3 and keeps going. By the time `expression` gets its second number it's 12. It never saw the star.
-
-The readers return `Result<i64>`. Think of it as another enum: `Ok` carries the answer, `Err` carries a `Status`. The `?` on `self.atom(memory)?` unwraps the answer or returns the failure immediately from the enclosing function. We'll use that early return to protect the memory keys.
+`Result<i64>` offers either `Ok` with an answer or `Err` with a `Status`. The `?` takes the answer or returns the failure immediately from the enclosing function.
 
 ```lyric calc-desk reader.ly
 package main
@@ -620,19 +559,16 @@ struct Reader {
 }
 ```
 
-`Reader` owns the tape. Its methods borrow the same record as `self`, so advancing `self.pos` in a deeply nested call advances it for everybody. `take` is a bargain: if it says no, it hasn't moved. No reader steps over `End`. Even a line ending with an open parenthesis has a token there to examine.
+`take` is a bargain: if it says no, it hasn’t moved. All the methods borrow the same reader. `pos` counts tokens; `at` counts bytes. Save the slash’s position **before** reading the divisor in `12 / (3-3)`.
 
-Don't use `pos` to point into the original line. In `12  0034` the second number is at token 1 and byte 4. Put a space in front of the line. Only one of those numbers changes.
+Why call `atom` for the divisor? Calling `product` would turn `20 / 5 / 2` into 20 divided by the integer quotient of 5 and 2. We’d get 10 instead of 2. Division truncates toward zero. A minus needs a left operand; write `0-3` for negative three.
 
-Two different sorts of position here. `pos` counts tokens. `at` counts bytes. A local `let at` saves the operator's byte position **before** we read the right operand. In `12 / (3-3)` we want the complaint on the slash, not somewhere after the closing parenthesis.
+Recursion enters only at an open parenthesis. Long sums cost iterations; deeply nested parentheses cost stack space. I wouldn’t offer this calculator as a service accepting arbitrary input from strangers.
 
-The loops give equal-ranking operators their turn from left to right. `20 / 5 / 2` divides 4 by 2. Calling `product` instead of `atom` to get the divisor would divide 20 by the integer quotient of 5 and 2, giving 10. Recursion enters only at an open parenthesis. Then `atom` calls `expression` and gets control back with the closing parenthesis still on the tape. Long sums cost iterations; deeply nested parentheses cost stack space. Use this machine for desk arithmetic, not as a service accepting arbitrary nesting from strangers.
-
-Why is it safe to test the product **after** multiplying? Both factors have already passed the display limit. Their product has magnitude less than 2 raised to the 62nd power. A signed 64-bit temporary will do. The same argument won't save us if we change `LIMIT` to the largest `i64`. Nor can a wide temporary cure division by zero; we ask about that before dividing.
+Both factors have passed the display limit. Their product has magnitude less than 2^62, so we can check it **after** multiplying in `i64`. Try that argument with the largest `i64` as the display limit.
 
 ## 2.5 An answer, but not yet a sale
-
-`expression` can't demand the end of the line. Sometimes it owes its caller a right parenthesis. `answer` can and does demand the end. Try to catch it out by following a perfectly good assignment with a dollar sign.
+`expression` can’t insist on the end of the line. Sometimes it owes its caller a right parenthesis. `answer` can and does insist. Try following a perfectly good assignment with a dollar sign.
 
 ```lyric calc-desk main.ly
 package main
@@ -684,11 +620,11 @@ a + z -> 61
 999999999999999999999 -> byte 0: out of range
 ```
 
-`resize(26)` gives 26 initialized integers, all zero. `a` names slot zero, `z` slot 25. No search. Each line gets a fresh reader, but the memory belongs to `main` and outlives every reader. `Reader(scan(line))` puts the new tape straight into the record and uses the field default of zero for `pos`.
+`resize(26)` supplies 26 zeroes. Each line gets a fresh reader. The memory belongs to `main`.
 
-Only `calculate` can write memory. It tries a leading name, backs up one token if there's no equals sign, and otherwise reads the entire right side with the old memory intact. If `answer` fails, `?` returns before the store. That's why `a + z` is 61. A machine that printed exactly the same two complaints but deposited the 2 before noticing the dollar sign would give 50.
+Only `calculate` can write memory. It tries a leading name, backs up one token if there’s no equals sign, and otherwise reads the entire right side with the old memory intact. If `answer` fails, `?` returns before the store. That’s why `a + z` is 61. A machine that printed the same complaints but deposited the 2 before noticing the dollar sign would give 50.
 
-We haven't taught `?` to undo anything. We've arranged that there's nothing to undo.
+We haven’t taught `?` to undo anything. We’ve arranged that there’s nothing to undo.
 
 ## Exercises
 
@@ -701,13 +637,15 @@ We haven't taught `?` to undo anything. We've arranged that there's nothing to u
 
 # 3. Types, Values and Expressions
 
-A clock ticks once a second. It has an eight-bit hand. Jobs start and finish on ticks. At the start of a job the hand reads 250. At the end it reads 4. How long did the job take?
+A job starts when the clock reads 250 and finishes when it reads 4. How long did it take?
 
 Ten seconds, says the programmer. Four minutes and twenty-six seconds, says the customer. Both have excellent evidence.
 
 ## 3.1 One turn of the clock
 
-We can settle the argument cheaply if we know that no job takes as long as 256 seconds.
+Our clock ticks once a second and has an eight-bit hand. Sit beside it for 256 seconds and you’ll see 250 again. If we’re going to settle this argument we need to know something about the job.
+
+Suppose no job lasts a whole turn.
 
 ```lyric clock-turn main.ly
 package clockwork
@@ -731,30 +669,15 @@ func main() {
 4 to 4: 0 seconds, ending at 4
 ```
 
-The subtraction wraps. The addition doesn't. `!-` computes the difference modulo the number of values in the operand type, here 256. Add one turn to −246 and we get 10. Add another and we get 266. All three move the hand to the same place. Of all these answers, exactly one is in the interval from 0 through 255. The time limit buys us that last sentence. Even a perfectly accurate clock needs it: a whole turn looks just like standing still.
+I like the two arithmetic signs in `report`. I want the subtraction to wrap. I’d be rather upset if the addition did.
 
-For the report we'd like to lay the dial out straight, starting at the original reading. The greatest possible end point is 255 + 255. Converting `start` to `u16` gives the addition room. Converting `ticks` instead would do just as well. Converting the sum would be too late.
+`finish !- start` gives us −246 modulo 256, or 10. Of all the possible answers, 10 is the only one less than a turn and at least zero. Had the readings been equal, we’d have been just as dependent on that time limit.
 
-Each program in this chapter stands alone. Save one at a time as `main.ly` and run `lyric main.ly -o demo && ./demo`. A diagnostic in place of output means the program is meant to be refused.
+For the report we’ve unrolled the dial. The latest possible end point is 255 + 255. Widen either operand to `u16` **before** adding. Widening the sum would be too late.
 
 ## 3.2 Where the width comes from
 
-Here's a rather generous destination for a rather small sum.
-
-```lyric clock-late main.ly
-package clockwork
-
-func main() {
-    let total: u16 = 255u8 + 1
-    println(total)
-}
-```
-
-```reject clock-late
-LYC311 at main.ly:4:28
-```
-
-The compiler complains at the plus sign. `255u8` fixes the left operand's type; the bare `1` takes its cue from its neighbor. Adding two bytes gives a byte. There isn't one with the value 256.
+Both `total` and `next` have sixteen bits. Which one is zero?
 
 ```lyric clock-wide main.ly
 package clockwork
@@ -777,112 +700,27 @@ func main() {
 0
 ```
 
-With neither operand committed, the annotation on `total` chooses `u16` for the literals. With `hand` already a byte, the annotation on `next` receives a perfectly good zero, widened to sixteen bits. No carry ever gets there. The last two lines put the width decision where we want it: widen before adding, or take just the low byte of the full answer.
+The `1` in the second addition is a byte because `hand` is a byte. The sum wraps at eight bits. By the time we get around to widening it, the carry is gone. In the first addition neither operand has a type yet, so the declaration of `total` gets to choose.
 
-### Integer types and literals
+An integer literal left to its own devices becomes an `i32`. A suffix settles the matter: `255u8`, `86_400u32`. The widths are 8, 16, 32 and 64; `i` means signed, `u` unsigned.
 
-There are four widths: 8, 16, 32 and 64 bits. Prefix the width with `u` for unsigned or `i` for signed. An unsigned N-bit integer runs from zero through 2^N − 1. A signed integer uses two's complement: `i8` runs from −128 through 127, `i16` from −32,768 through 32,767, and so on. There's one more negative value than positive. The calculator's symmetric display range deliberately left out the most negative `i32`.
+Here’s nearly the whole rule for mixing integers: Lyric will convert one operand to the other’s type if **every** value fits. A `u8` fits in an `i16`. Neither a `u32` nor an `i32` fits in the other. For their sum I’d convert one to `i64`. The compiler won’t go shopping for a third type.
 
-Decimal digits, with single underscores between digits if helpful: `86_400`, `86_400u32`. The suffix touches the last digit. The minus in `-128i8` is an operator; the compiler allows that spelling even though positive `128i8` would be out of range. A byte literal such as `'0'` is already a `u8`, with value 48. `"0"` is an array containing that byte.
+For a comparison, forget that paragraph. Minus one is less than unsigned zero. Even if the zero is a `u64`.
 
-Without other guidance an integer literal takes `i32`. A declaration, parameter or return type can supply context for uncommitted literals. Don't confuse a literal with a variable whose value you happen to know. `let n = 7` commits `n` to `i32`; passing `n` where a byte is wanted requires a conversion, although passing `7` does not.
+## 3.3 What the compiler knows
 
-### Two different integer types
+Ordinary integer overflow is an error, including unsigned subtraction below zero. If the compiler can see the overflow in a constant expression it can refuse the program. Otherwise a failing check stops a safe build at run time.
 
-An implicit integer conversion must work for every value of the source type. `u8` fits in `i16`. `i8` doesn't fit in `u16` — there's no place for −1.
+There’s a curious distinction here. The compiler can tell us that `255u8 + 1` is too big, but it won’t accept `const TICKS: u16 = 60 * 60`. A `const` declaration supplies static data: literals, directly negated numbers, other constants or aggregates of constant data with every field supplied. Write `3_600` for the constant. If you’d rather show the arithmetic, write `let ticks: u16 = 60 * 60` inside the function.
 
-Arithmetic uses the wider range if one operand type contains the other. The compiler won't go shopping for a third type.
+Use `!+`, `!-` and `!*` when you mean arithmetic modulo 2^N on N-bit operands. `as` checks that an integer fits; `!as` takes the low bits at the **destination** width. That last distinction makes `-1i8` a particularly instructive number to convert. Modulo 65,536 it’s 65,535. Use `!as u8` first and widen the result, and it’s 255.
 
-```lyric clock-mixed main.ly
-package clockwork
+I wouldn’t turn off checks to make a clock work. `--unsafe` doesn’t promise to wrap.
 
-func main() {
-    let total: i64 = 3u32 + 1i32
-    println(total)
-}
-```
+## 3.4 A better clock
 
-```reject clock-mixed
-LYC312 at main.ly:4:27
-```
-
-Neither operand type contains the other. The destination would, but we must enlist it in the arithmetic. A comparison, on the other hand, has no sum to accommodate.
-
-```lyric clock-offset main.ly
-package clockwork
-
-func adjust(ticks: u32, correction: i32) {
-    println(correction < ticks)
-    println(ticks + (correction as i64))
-}
-
-func main() {
-    adjust(0, -1)
-    adjust(4_294_967_295, 1)
-}
-```
-
-```output clock-offset
-true
--1
-true
-4294967296
-```
-
-All six integer comparisons compare mathematical values, even across `i64` and `u64`. A negative number is less than unsigned zero. No cast is necessary; a cast to unsigned here could do considerable damage.
-
-## 3.3 Constants, checks and deliberate overflow
-
-The compiler worked out that `255u8 + 1` was too large. Surely it can work out how many seconds there are in an hour.
-
-```lyric clock-constant main.ly
-package clockwork
-
-const TICKS: u16 = 60 * 60
-func main() { println(TICKS) }
-```
-
-```reject clock-constant
-LYC306 at main.ly:3:20
-```
-
-The compiler can check arithmetic without offering an evaluator for `const` declarations. A named constant supplies static data. Use `const TICKS: u16 = 3_600` or, if the derivation matters, write `let ticks: u16 = 60 * 60` inside the function.
-
-A `let` fixes a binding when execution reaches it; its initializer may call a function. A `const` initializer admits literals, including directly negated numbers, other constants and aggregates of constant data. It won't run a function or fill in missing struct fields. On a parameter, `const` means read-only access, not a demand that the caller know the value at compile time.
-
-Ordinary integer addition, subtraction, multiplication and negation are checked in a normal build. That includes unsigned subtraction. A known overflow like the one in §3.2 is a compile-time error. An overflow at run time stops the program — the operation doesn't return a `Result` for us to inspect. To reject a backwards reading and go on, compare the readings **before** subtracting. The calculator could afford to check its product afterward only because the multiplication itself was wide enough.
-
-`!+`, `!-` and `!*` do arithmetic modulo 2^N, where N is the operand width. Prefix `!-` negates the same way. The assignment forms are `!+=`, `!-=` and `!*=`. On integers, `as` preserves the value and checks that it fits; `!as` takes the residue at the destination width, interpreted with the destination's signedness.
-
-```lyric clock-bits main.ly
-package clockwork
-
-func main() {
-    var hand = 255u8
-    hand !+= 1
-    println(hand)
-    let least = -128i8
-    println(!-least)
-    let back = -1i8
-    println(back !as u16)
-    println((back !as u8) as u16)
-}
-```
-
-```output clock-bits
-0
--128
-65535
-255
-```
-
-The opposite of the least signed byte would be 128. Wrapping brings us right back to −128. More subtly, widening −1 by modular conversion gives −1 modulo 65,536. To widen the **byte pattern** instead, first take −1 modulo 256. The intermediate conversion changes the answer.
-
-Turning checks off with `--unsafe` is no substitute for the exclamation mark. Ordinary overflow then needn't wrap at all.
-
-## 3.4 Shifts, masks and division
-
-The next clock sends two bytes. Bit 7 of the first byte says the reading is valid. The other seven bits are the high end of a fifteen-bit counter. The second byte holds the low end. Number bits from zero at the right.
+The manufacturer offers us sixteen bits. We accept. Then we read the fine print. One bit tells us whether we can believe the other fifteen.
 
 ```lyric clock-wire main.ly
 package clockwork
@@ -912,73 +750,19 @@ no reading
 11111111 11111111: 32767
 ```
 
-`&` keeps the bits set in both operands. `|` keeps those set in either. `^` keeps those set in exactly one. They choose a common width like addition.
+The shift takes its width from the left operand alone. Even `top << 8u64` would try to shift a byte by eight places, one too many. Once the count is legal, bits may fall off the end without complaint. A signed right shift copies the sign bit. That makes `-7 >> 1` equal to −4, whereas `-7 / 2` is −3. I generally leave the job of speeding up division to the compiler.
 
-A shift takes its width from the left operand alone. Even `top << 8u64` would try to shift a byte by eight places. The count must be nonnegative and strictly less than the width. That's why the cast precedes the shift. The `08b` format shows eight binary digits; the source literals are decimal.
+## 3.5 Which comes first?
 
-Left shift fills with zeroes and throws away the bits that fall off the top. Losing a one is legal. Right shift fills with zeroes for unsigned values and copies the sign bit for signed values. Beware of improving division by replacing it with a shift.
+In Lyric, `high & VALID == 0` masks the byte and tests the result. C reads it as `high & (VALID == 0)`. Since it isn’t, the C expression gives zero for every byte, including every bad reading.
 
-```lyric clock-round main.ly
-package clockwork
+I’d write `(high & VALID) == 0` in either language.
 
-func main() {
-    let error = -7
-    println(error / 2)
-    println(error % 2)
-    println(error >> 1)
-    println(129u8 << 1)
-}
-```
-
-```output clock-round
--3
--1
--4
-2
-```
-
-Integer division truncates toward zero. The remainder, if nonzero, has the dividend's sign: twice −3 plus −1 puts us back at −7. The shift rounded down. Division and remainder both require a nonzero divisor. For the least signed value divided by −1, the quotient overflows, but the remainder alone is legitimate — it's zero.
-
-## 3.5 Grouping and evaluation order
-
-In Lyric, `high & VALID == 0` asks whether the masked bits are clear. In C it asks for `high & (VALID == 0)`. With a nonzero mask the C expression is always zero, even when `high` is zero. I'd write `(high & VALID) == 0` in either language. Appendix B.3 has the table.
-
-Binary arithmetic of equal rank groups from the left. Parentheses change grouping. Use them freely around casts and shifts — your readers may have several other precedence tables in their heads. Assignment is a statement. An `if` with an `else` can supply a value.
-
-Precedence says which values to combine. It doesn't say which to fetch first.
-
-```lyric clock-order main.ly
-package clockwork
-
-func sample(n: i32) -> i32 {
-    println(f"read {n}")
-    return n
-}
-
-func main() {
-    let total = sample(2) + sample(3) * sample(4)
-    println(total)
-    let ready = total > 0 || sample(5) > 0
-    let late = !ready && sample(6) > 0
-    println(if late { "late" } else { "on time" })
-}
-```
-
-```output clock-order
-read 2
-read 3
-read 4
-14
-on time
-```
-
-Operands evaluate left to right. We fetch the 2 first, although we use it last. `||` skips the right operand when the left is true; `&&` skips it when the left is false. There are no readings of 5 or 6. Both operators take Boolean operands, as does logical negation `!`. Neither a clock reading nor a bit mask is a `bool`. Test explicitly for zero, or for whatever value actually answers the question.
-
-This is why the scanner could use `i < len(line) && digit(line[i])` even on an empty line. Reversing the operands preserves the truth table and ruins the program.
+Precedence tells us which values to combine. It doesn’t tell us which to fetch first. Lyric evaluates operands from left to right. In `sample(2) + sample(3) * sample(4)` we fetch the 2 first and use it last. `&&` and `||` stop as soon as they know the answer. That’s how the calculator could test `i < len(line) && digit(line[i])` even on an empty line. Reverse the operands and we preserve the truth table and ruin the program.
 
 ## 3.6 The clock that lost a second
 
-We've bought a better clock. It counts seconds in a `u64`. A plotting routine wants the interval in minutes as an `f32`.
+We finally get a clock with a `u64` counter. At one tick a second I’m willing to forget about wraparound. The plotting routine wants minutes as an `f32`.
 
 ```lyric clock-precision main.ly
 package clockwork
@@ -1007,19 +791,15 @@ func main() {
 0.016667 minutes
 ```
 
-All six readings are within the range of `f32`. The difficulty is the distance between neighbors. IEEE binary32 has 24 significant binary digits, including the leading one in a normal number. At 2^24, or 16,777,216, the spacing between representable values becomes two. The odd reading rounds to its lower neighbor. The second job vanishes and the third gets paid double.
+Three one-second jobs. The second vanishes and the third gets paid double.
 
-`f64` (IEEE binary64) has 53 significant bits. Using `f64` postpones the problem. Subtracting the ordered integer readings first makes the accuracy depend on the duration of the job, not the age of the clock. We still need floating division: `seconds / 60` would discard the fraction before we ever plotted it.
+At 16,777,216 the spacing between neighboring `f32` values becomes two. The reading 16,777,217 rounds to 16,777,216. It ends one job and starts the next, so a single rounding error spoils both measurements. Converting both readings to `f64` postpones the trouble from 2^24 to 2^53 seconds. Subtracting the integers first makes the accuracy depend on the length of the job instead of the age of the clock.
 
-An unsuffixed floating literal such as `60.0` defaults to `f64`. `60.0f32` selects the smaller type. A finite `f32` widens exactly to `f64`; mixing the two selects `f64`. Widening a rounded reading won't bring the missing second back. Narrowing with `as f32` rounds and may turn a large finite value into infinity.
-
-Crossing between integers and floats requires `as` in either direction, even for comparison. An integer converted to float may round, as we've seen. In the other direction `as` truncates toward zero, then checks that the integer fits. Neither infinity nor a NaN converts to an integer. There is no floating `!as`.
-
-The six decimal places above are for the customer. Default float display gives enough digits to recover the stored value at its original precision. Neither format records the arithmetic that produced it. Don't count on identical last bits across targets; a multiply followed by an add may be fused, with one rounding instead of two.
+Crossing between integers and floating point takes an explicit `as`. Going back, the conversion truncates toward zero and checks the range. `60.0` is an `f64`; the suffix in `60.0f32` keeps the division in single precision. Dividing the integers first would be an extraordinarily effective way to lose every job under a minute.
 
 ## 3.7 A broken alarm
 
-An alarm should sound unless a measured fraction is between zero and one, inclusive. One programmer writes two tests for bad readings. A colleague writes two tests for good ones. They disagree.
+The alarm should sound unless a measured fraction lies between zero and one, inclusive. One programmer tests for bad readings. Another tests for good ones.
 
 ```lyric clock-alarm main.ly
 package clockwork
@@ -1046,11 +826,9 @@ inf: outside true, inside false, equal to itself true
 nan: outside false, inside false, equal to itself false
 ```
 
-Floating division doesn't stop at a zero divisor. Positive and negative zero compare equal, but their reciprocals have opposite signs. Floating overflow also gives a signed infinity. At the small end there are subnormal numbers with diminishing precision before rounding to zero.
+Zero divided by zero gives a NaN. All four order tests fail. I’d sound the alarm on `!inside`. The instrument that tests for bad readings misses the case where the instrument itself has failed.
 
-Zero divided by zero gives a NaN — *not a number*. Every ordered comparison with a NaN is false. Even equality with itself is false; inequality is true. Negating `x >= 0.0` is not the same as asking `x < 0.0`.
-
-Sound the alarm on `!inside`. That's exactly what the customer asked for. The first programmer built an instrument that can fail to raise the alarm when the instrument itself fails.
+Appendix B has the precedence, conversion and display tables, including what happens at the ends of the number line.
 
 ## Exercises
 
@@ -1062,11 +840,9 @@ Sound the alarm on `!inside`. That's exactly what the customer asked for. The fi
 
 
 # 4. Functions and Control Flow
-
 The units digit arrives first. The tens digit arrives second. The routine that puts them together was written by somebody who reads from left to right.
 
 ## 4.1 Argument order
-
 ```lyric digit-order main.ly
 package digits
 
@@ -1090,18 +866,13 @@ func main() {
 12
 ```
 
-The first two lines tell us **when** the arguments were evaluated. The third tells us **where** they went. If Lyric rearranged the expressions before evaluating them, we'd see 1, 2, 12. If it ignored the names, we'd see 2, 1, 21. Addition alone would have made a poor test.
+The first two lines tell us **when** the arguments were evaluated. The third tells us **where** they went. Addition would have made a poor test.
 
-A call evaluates its receiver, if any, then its written arguments once each, left to right. Positional arguments fill successive parameters. Once you name an argument, name all the rest. `pair(1, units: 2)` works; `pair(1, tens: 2)` supplies the tens digit twice. A label names a parameter; the expression after the colon uses names in the caller. In `pair(units: tens, tens: units)` the two occurrences of `tens` could quite reasonably mean different things.
+Evaluate the receiver first, then the written arguments once each from left to right. Positional arguments fill successive parameters. Once you name one, name the rest. `pair(1, units: 2)` works; `pair(1, tens: 2)` supplies the tens digit twice.
 
-A parameter name is part of the service you offer callers. Changing it can break a program without changing a single type.
-
-Each listing here is a separate `main.ly`. Compile and run with `lyric main.ly -o demo && ./demo`. For a listing followed by a diagnostic, stop at the compiler.
+A parameter name is part of the service you offer callers. You can break their programs by changing one without changing a single type.
 
 ## 4.2 Values and slots
-
-Suppose the two digits are packed into an integer. Taking a digit should leave the number ready for the next call. A `var` parameter does that.
-
 ```lyric digit-take main.ly
 package digits
 
@@ -1127,13 +898,11 @@ func main() {
 1 gives 1, leaving 0
 ```
 
-The first `number` saves 12. The second designates the place where 12 is stored. `take` writes 1 there. The third saves 1. The three arguments look remarkably alike for the work they do.
+The first `number` saves 12. The second designates the place where 12 is stored. `take` writes 1 there. The third saves 1. The arguments look remarkably alike for the work they do.
 
-Which call can change the caller's number? Look for `var` in the parameter list of `take` or `show`, not in the call. The arrow in `take` promises a `u32` result. The body must produce that result on every normal return. Omit the arrow and type, as in `report`, and the result is `unit`—not a type deduced from the body. A bare `return` or reaching the closing brace suffices. You can call a function defined farther down the file; there's no forward-declaration ceremony.
+Look for `var` on the parameter, not at the call. It requires an initialized writable slot of exactly the declared type. `take(12u32)` would give the right digit but leave the quotient in the wastebasket. It’s illegal.
 
-Write the types of ordinary parameters. Inside the function the compiler infers `u32` for `digit` from its initializer. `let` binds once; `var` lets us change `number`. `var` in a **parameter list** requires an already initialized, writable slot of exactly the stated type. There's no extra punctuation at the call. `take(12u32)` would give the right digit but leave the quotient in the wastebasket. It's illegal. So is passing a `u16` variable, even though its value would fit.
-
-A plain scalar parameter saves a value. A plain array, tuple or struct parameter borrows writable storage instead. `const` on a parameter restricts writes through that name. It doesn't turn a scalar into a reference or a borrow into a snapshot.
+A plain scalar parameter saves a value. A plain array, tuple or struct parameter borrows writable storage. `const` restricts writes through that name. It doesn’t take a photograph.
 
 ```lyric digit-view main.ly
 package digits
@@ -1160,14 +929,9 @@ func main() {
 12 12 1
 ```
 
-In the first call we select the array before dividing, but `show` reads its element after the division. In the second call we pay for an independent array before dividing. Both calls borrow their second argument. What differs is **whose storage** they borrow.
-
-The selected storage must stay put. A later argument may change a digit in place; it can't grow an array out from under an earlier argument that needs a slot in it. Chapter 5 takes up that distinction.
+Both calls borrow their second argument. What differs is whose storage they borrow. Only the second pays for a private array.
 
 ## 4.3 Defaults and inference
-
-A parameter default supplies a value when the caller omits the argument. Here the weight comes first so that an old positional call supplying both numbers can stay as it is.
-
 ```lyric digit-weight main.ly
 package digits
 
@@ -1190,108 +954,14 @@ func main() {
 0
 ```
 
-An omission is a hole, not a special value. Zero really means zero. `weighted(7)` would supply the weight and leave the required digit missing. For a new interface we'd put the required digit first.
+An omission is a hole, not a special value. Zero really means zero. `weighted(7)` would supply the weight and omit the required digit. For a new interface I’d put the digit first.
 
-Lyric supplies missing defaults after the written arguments, afresh, in declaration order. A default may use a constant visible at the declaration, not a caller's local or another parameter. When declaration and implementation live apart, put defaults only on the declaration; the implementation must agree on names, order, types and parameter modes. A `var` parameter can't have a default—whose slot would it be?
+After the written arguments come the defaults, afresh in declaration order. Use static data (§3.3) or `null` for a nullable handle. No calls, no other parameters, no missing struct fields and no `var` defaults. The compiler checks even the defaults nobody uses.
 
-```lyric digit-hidden main.ly
-package digits
-
-func next() -> i32 { return 7 }
-func emit(digit: i32 = next()) { println(digit) }
-func main() { emit(2) }
-```
-
-```reject digit-hidden
-LYC306 at main.ly:4:24
-```
-
-Nobody asked for the default. The compiler checks it anyway. Parameter defaults take the static data of §3.3, not calls, even to a function as innocent as `next`. A nullable class handle may also default to `null`. A struct used as a default must supply every field: an omitted field could run an initializer. **Field** initializers may call functions; we'll see that in Chapter 6.
-
-Static data needn't be free. A literal array can supply fresh working storage on each call.
-
-```lyric digit-fresh main.ly
-package digits
-
-func stamp(row: [u32] = [0]) {
-    row[0] = row[0] + 1
-    println(row[0])
-}
-
-func main() {
-    stamp()
-    stamp()
-    var saved = [5u32]
-    stamp(saved)
-    stamp(saved)
-    println(saved[0])
-}
-```
-
-```output digit-fresh
-1
-1
-6
-7
-7
-```
-
-The first two calls don't share a counter. The last two do. A named constant array in place of the literal wouldn't buy a permanent writable counter; its storage is read-only.
-
-One more question of order. A generic function stands for functions with different types. Which one runs when there's nothing in the parentheses?
-
-```lyric digit-pick main.ly
-package digits
-
-func pick<T>(digit: T = 0) -> T { return digit }
-
-func main() {
-    println(pick(7u8))
-    println(pick<u64>())
-}
-```
-
-```output digit-pick
-7
-0
-```
-
-```lyric digit-unknown main.ly
-package digits
-
-func pick<T>(digit: T = 0) -> T { return digit }
-func main() { println(pick()) }
-```
-
-```reject digit-unknown
-LYC303 at main.ly:4:23
-```
-
-In the first program the written argument tells us `T` is `u8`; on the next line we say `u64` explicitly. In the second there is no evidence. The compiler needs the type to interpret the default, not the default to guess the type. Chapter 13 develops the rule for less obliging types.
+A literal array default can give each call fresh writable storage. A named constant array is read-only. And if the compiler needs an argument to infer a type, the default gets no vote (§13.2).
 
 ## 4.4 The first digit of zero
-
-Dividing by ten gives us the digits backward. To find the leftmost digit we need only remember the last one we took.
-
-```lyric digit-missing main.ly
-package digits
-
-func main() {
-    var last: i32
-    var n = 0
-    while n > 0 {
-        last = n % 10
-        n /= 10
-    }
-    println(last)
-}
-```
-
-```reject digit-missing
-LYC307 at main.ly:10:13
-```
-
-The compiler wants `last` definitely assigned on every path to the print. `while` promises nothing of the sort. We could initialize `last` to zero. That gives the right digit, but it still leaves zero with no digits if we count them in the same loop.
+How many digits has zero? A loop starting with `while n > 0` has a rather unusual answer.
 
 ```lyric digit-leading main.ly
 package digits
@@ -1322,13 +992,12 @@ func main() {
 1002: 4 digits, first 1
 ```
 
-A `do` block runs before the test, even on the last trip, so we can read `last` after the loop. We need the type on its declaration because there's no initializer to infer it from.
+Since the `do` block runs at least once, `last` is initialized when we print it. With the test at the top the compiler would have good reason to object.
 
-An `if` used for its value must provide an `else`. Only the chosen branch runs. Its last expression supplies the value; a newline before the closing brace is harmless, but a semicolon discards it. The branches must agree on a result type, allowing safe conversions. A branch that returns from the function doesn't have to produce a value for the `if`. When all we want is a conditional action, `if` needs no `else`. The test must be a `bool`.
+Notice that `if` is an expression. Its value is the last expression in the selected branch. Don’t put a semicolon after it unless you’d like to throw the answer away.
 
 ## 4.5 A loop with the test in the middle
-
-The digits arrive on a wire, one byte apiece, units first. They're numeric digits, not the characters `'0'` through `'9'`. A byte of 255 ends a field. To decide whether to process the next byte, we must first read it. We'd like to write the read once, and above all to **do** it once.
+The digits arrive on a wire, units first. Each is a number from 0 to 9, not a printing character. A byte of 255 ends a field. We must read a byte before we know whether to add it. I’d like to write that read once, and above all to **do** it once.
 
 ```lyric digit-wire main.ly
 package digits
@@ -1373,29 +1042,12 @@ sum 0, next byte at 4
 sum 9, next byte at 6
 ```
 
-This reader handles well-formed data. Every field, even an empty one, has a terminator. `more()` guarantees a first byte, not a last separator. On a truncated field `read` would eventually fail a bounds check—a poor diagnostic for a bad transmission. Chapter 7 gives us a way to report the failure to our caller.
+The first block runs once more than the second. For the empty field we consumed one byte and added nothing. `b` lasts through the test and the second block, not past the loop. Each trip gets a new one. A nested declaration can’t hide a visible name.
 
-`Reader` keeps the bytes and the position together. It's the reader, not the summing loop, that knows how to advance. An instance method declares `self` first; `input.read()` supplies it implicitly. Don't supply it again by name. Plain `self` borrows the struct for writing. `const self: Reader` lets us call `more()` even on a read-only reader. The parentheses distinguish a call from a field selection like `input.pos`. A function declared in a type without `self` is static; call it on the type, not on an instance.
-
-The three conditional loops are variations on one sequence:
-
-* `while test { body }` tests first. The body may never run.
-* `do { first } while test` works first. True repeats the work.
-* `do { first } while test { body }` works first, tests, then on true runs the body and starts over.
-
-In the last form `first` runs once more than `body` on normal completion. The empty field demonstrates the difference perfectly: we consumed one byte and added nothing. Putting the read at both the top of `do` and the bottom of the body would skip a byte on every successful test.
-
-### Scope and exit
-
-`b` in `field_sum` is new on each attempt. A name declared in the first block lasts through the test and the second block, **not** past the loop. On repetition, locals of the second block go away before those of the first. Even a false test cleans up the first block's locals. A nested block has its own ordinary scope, as does a standalone pair of braces.
-
-Lyric doesn't let an inner declaration hide a visible name, even when you've finished using the old value. The two locals called `b` above are in different functions. Calling `read` doesn't import its locals into `field_sum`.
-
-There's no `break` or `continue`. To skip some work, put it inside an `if`. To end a search, give it a function and return the answer. This advice gets more interesting when two functions share a loop.
+`more` promises a first byte, not a final separator. On a truncated field we’d eventually fail a bounds check. Let’s allow end of input to end a field, too.
 
 ## 4.6 Who gets control after `yield`?
-
-Suppose we need several passes over fields: print some digits, sum others, search for a bad one. We can put the separator rule in one place without collecting the field into a second array. Keep `Reader` and replace `field_sum` with a free generator that borrows the reader. This time we also allow end of input to end the field.
+There’s no `break` or `continue`. I usually give a search a function and return the answer. But which function returns when two of them share the loop?
 
 ```lyric digit-search main.ly
 package digits
@@ -1464,25 +1116,16 @@ true
 5
 ```
 
-What happened to 'resumed after 17'? We got the 17. Nobody asked for another digit.
+What happened to “resumed after 17”? We got the 17. Nobody asked for another digit.
 
-The compiler used here rejects a separate `var pos: u64` parameter on a generator. We don't need one. The plain `Reader` parameter borrows the original struct, so `read` advances `wire.pos` all the way back in `main`.
+The compiler expands `field` at the consuming loop. Picture the body of that loop inserted at the one `yield`, with the names and the two destinations for `return` kept straight. Arguments run once per traversal. The plain `Reader` parameter borrows the original struct, so `read` advances `wire.pos` back in `main`.
 
-`-> gen u8` says that `field` supplies bytes to a `for` loop. Its arguments are evaluated once per traversal, not once per byte. At `yield b` the consumer gets the value in a new immutable binding called `digit`. If the body finishes normally, production continues at the very next statement. That's why we hear from the producer again after 2, 1 and 3.
+The producer’s `return` at 255 ends the loop. The consumer’s `return true` leaves `bad` itself. We’re pointing at 4, still inside the second field. If handing over a byte counts as consuming it, advance **before** handing it over. After `yield` is a terrible place to promise cleanup.
 
-The two `return`s go to different places. The producer's bare `return` at 255 ends production; the consumer continues after the loop, prints `end of field` and returns false. The consumer's `return true` at 17 leaves `bad` itself. No `resumed after 17`, no `end of field`, no inspection of 4.
-
-Where does this leave the cursor? Just past 17, pointing at 4. Move the advance from `read` to just below `yield` and we wouldn't even get past the bad byte—and we'd leave every separator unread. If a byte counts as consumed when we hand it over, record that **before** handing it over. A statement after `yield` is a fine place to prepare the next visit and a terrible place to promise cleanup. Lyric cleans up the scopes we leave; it doesn't finish our algorithm for us.
-
-### What a generator costs
-
-The compiler expands the generator at the consuming loop. Picture the body of `bad`'s loop inserted at the `yield`, with the names and the two destinations for `return` kept straight. One `yield` statement in the generator, though it can execute any number of times, including zero. No suspended iterator object, no call to fetch each next element, no switch to another fiber. Each use can add code.
-
-An ordinary generator supplies a copy of the yielded value. For a byte that's cheap; for an array it can dominate the loop. An array itself supports `for item in data` for copies and `for ref item in data` for access to the actual slots. `for ref` doesn't turn a generator into a source of writable slots. Relationship visits have their own lifetime rules (Chapters 8 and 9). Don't assume a producer that follows a link after `yield` will still find that link if you remove its owner in the loop body.
+There’s no suspended iterator object. Each use can add code, and each value handed over can cost a copy. For bytes I wouldn’t worry. For an array of arrays I would.
 
 ## 4.7 Recursion and the other end of the number
-
-A generator can't expand itself recursively. An ordinary function can call itself quite usefully. Suppose the customer wants the digits of a number in the usual order, with a dot between adjacent digits. Division still gives us the wrong end first.
+A generator can’t expand itself recursively. An ordinary function can use the stack to get the digits of a number out in the order we usually read them.
 
 ```lyric digit-dots main.ly
 package digits
@@ -1511,9 +1154,7 @@ func main() {
 1.8.4.4.6.7.4.4.0.7.3.7.0.9.5.5.1.6.1.5
 ```
 
-The call for 1002 waits for 100, which waits for 10, which waits for 1. The call for 1 prints a digit and returns. Each waiting call now has a nonempty prefix on the page. It prints a dot and its own last digit. No flag for the first digit, no special case for zero, no power of ten large enough to overflow.
-
-We did use storage for the digits. It's called the stack. Each unfinished call needs enough state to print its digit when the shorter number is done. The largest `u64` has twenty decimal digits, so at most twenty calls are active at once. We'd make a different bargain for a wire that might be a million digits long. If the first byte must come out last and the wire can be read only once, somebody has to remember it.
+The largest `u64` needs twenty calls at most. I’d make a different bargain for a wire a million digits long. If the first byte must come out last and the wire can be read only once, somebody has to remember it.
 
 ## Exercises
 
@@ -1525,16 +1166,12 @@ We did use storage for the digits. It's called the stack. Each unfinished call n
 
 
 # 5. Arrays, Strings and Storage
+The number is 12. The customer insists it isn’t 12. It’s 0012.
 
-The number is 12. The customer insists it isn't 12. It's 0012.
-
-Converting the digits on the wire to an integer has lost two perfectly good zeros. We could save the width separately. Then the customer sends a hundred digits.
-
-These are still the little numbers from the wire in Chapter 4. The digit two arrives as 2, not 50, the byte for the character `2`.
+We could keep the width along with the number. Then the customer sends a hundred digits.
 
 ## 5.1 Reading backwards
-
-Digits arrive units first, one byte apiece, with 255 between fields. Every field ends in 255, and we want one line per field, even an empty one. Assume good input for now.
+These are still the digits on the wire in Chapter 4. Two arrives as 2, not 50. Units first, 255 after every field, even an empty one.
 
 ```lyric tape-lines main.ly
 package tape
@@ -1567,15 +1204,10 @@ func main() {
 0
 ```
 
-`[u8]` is a growable array of unsigned bytes. The brackets do two jobs: `[u8]` names a type; `[2u8, 1]` supplies two elements. In `[]` there's no element to suggest a type, so we supply one on the left. Each program here goes in its own `main.ly`. Run `lyric main.ly -o demo && ./demo` except where we expect a compiler diagnostic.
-
-`len(line)` returns the number of initialized elements, a `u64`. Legal subscripts start at zero and stop **before** the length. So the first thing we do with the length is subtract one — and the first thing we do with an empty line is *not* subtract one. Starting at `len(line) - 1` and testing `i >= 0` gets both ends wrong. Safe Lyric checks arithmetic and subscripts; neither check will write the loop for us.
-
-We read the wire once. The only digits we keep are those in the current field. The sample wire happens to be in memory; a reader supplying one byte at a time would do just as well. If we have the entire wire, we can dispense with `line` altogether (Exercise 5.1).
+Starting at `len(line) - 1` and testing `i >= 0` gets both ends wrong. The length is unsigned, a `u64`. Start one past the end and subtract **after** the test. On the empty field we do exactly the right amount of arithmetic.
 
 ## 5.2 Length and capacity
-
-Where do the digits go after the newline? Their places are available for the next line. The digits themselves are gone.
+Where did the digits go after the newline? Their places are available for the next line. The digits themselves are gone.
 
 ```lyric tape-space main.ly
 package tape
@@ -1609,19 +1241,12 @@ true
 0 0
 ```
 
-We used integers rather than bytes so we could see the numbers. The 8 and 9 didn't come back when we restored the length. Shrinking releases the removed elements. Growing again initializes new ones, even if no allocation is necessary. This isn't a promise to scrub discarded data from memory.
+`reserve(16)` asks for room for at least sixteen elements in all, not sixteen more. Only `resize` and `push` here give us new elements to read. Growing by `resize` supplies the element type’s default. The 8 and 9 didn’t come back. That’s no promise to scrub discarded data from memory.
 
-* `capacity(a)` — how many elements fit in the present storage, as a `u64`. It says nothing about the legality of `a[i]`. Use `len(a)` for that.
-* `a.reserve(n)` — room for **at least** `n` elements in all, not `n` more. It neither shortens the array nor supplies any new elements. Don't count on a particular growth factor.
-* `a.push(x)` — append one element by value, growing the allocation if necessary. Works even when there's no sensible default element.
-* `a.resize(n)` — set the length to `n`. Growth requires a default for the element type: zero for integers, an empty array for arrays. `resize(0)` gives up the allocation even if the length is already zero.
-* `a.truncate(n)` — shorten to `n`, not grow. Keeps the capacity, even at zero length.
-
-For a long run of eighty-column cards, reserve 80 once and truncate between cards. For a service that just handled its one ten-megabyte line of the year, consider giving the space back. Giving it to the allocator doesn't mean the operating system sees it immediately.
+For eighty-column cards I’d reserve 80 once and truncate between cards. After the one ten-megabyte line of the year I might prefer `resize(0)`. It gives up the allocation even if the length is already zero.
 
 ## 5.3 Bytes and text
-
-`display` calls the integer printer once for every digit. We'd rather write a line. Suppose we know the field length. We can put the first digit straight into its final position, provided we put the right byte there.
+If we know the field length we can put the first digit straight into its final position. We’ll also save a call to the printer per digit.
 
 ```lyric tape-text main.ly
 package tape
@@ -1655,79 +1280,12 @@ false
 0
 ```
 
-`'0'` is a byte, 48. `"0"` is an array containing that byte. `0u8` is a different byte altogether. Lyric prints a single byte as a number and a byte array as the bytes themselves. That's why §5.1 can print `line[i]` directly but can't just print `line` to get digits in arrival order.
+`'0'` is 48. `"0"` is an array containing 48. `0u8` is quite another byte. A byte prints as a number; an array of bytes prints as the bytes themselves. That’s the entire difference between a string and a byte array in Lyric: what we intend to do with it.
 
-There is no second type for strings. `text` builds a fresh array and returns it. `label.equals("0012")` compares length and contents. The leading zeros count. Don't write `label == "0012"` — the compiler rejects it.
-
-The source is UTF-8. A subscript still counts bytes.
-
-```lyric tape-encoding main.ly
-package tape
-
-func main() {
-    let name = "é"
-    println(len(name))
-    for b in name { println(b) }
-    var key = [65u8, 0, 66]
-    println(len(key))
-    println(key.equals([65u8, 0, 67]))
-    println(key[2])
-}
-```
-
-```output tape-encoding
-2
-195
-169
-3
-false
-66
-```
-
-That single letter is U+00E9. One byte won't hold its UTF-8 encoding. Reversing those two bytes doesn't reverse a word; it produces bad UTF-8. The reversal in `text` works because each decimal digit has a one-byte encoding. Arbitrary byte arrays needn't be text at all. A zero byte neither ends the array nor stops comparison — worth remembering when calling C (Chapter 16).
-
-Use interpolation to assemble a short message from several values. For a growing line, append bytes to a buffer; don't repeatedly format the entire prefix to add one digit. Copying prefixes of lengths 1 through a million moves about half a trillion bytes. There's no string `+` in the compiler used here.
+Compare contents with `equals`, not `==`. A zero byte neither ends the array nor stops comparison. Source is UTF-8, but a subscript counts bytes. Reversing the two bytes of `é` gives bad UTF-8. The trick in `text` works because each decimal digit occupies one byte.
 
 ## 5.4 A value, a slot and a copy
-
-We'd like to stamp the first column of a card. Keep an unstamped version for the audit.
-
-```lyric tape-stamp main.ly
-package tape
-
-const MASTER: [u8] = "0012"
-
-func stamp(card: [u8]) {
-    card[0] = '*'
-}
-
-func main() {
-    let card = copy MASTER
-    let first = card[0]
-    let view = card
-    let audit = copy card
-    stamp(view)
-    println(first)
-    println(card)
-    println(view)
-    println(audit)
-    println(MASTER)
-}
-```
-
-```output tape-stamp
-48
-*012
-*012
-0012
-0012
-```
-
-The five `let` and `const` names in this program haven't changed their bindings. Two of them now print different contents.
-
-`first` saved a scalar. `view` borrowed the array's storage. `audit` got its own array. A literal like `"0012"` used directly to initialize a local also gives fresh writable storage. The named constant `MASTER` has permanent read-only storage instead. We copied it to get something we could stamp. We could have kept `MASTER` itself as the audit copy if every card started with those same four digits.
-
-Now replace the entire card, not just one column.
+We’ve changed a byte through a borrow. Can we replace the entire array?
 
 ```lyric tape-slot main.ly
 package tape
@@ -1759,31 +1317,14 @@ next
 0
 ```
 
-Read the equals sign twice. In the declaration it gives a place a name. In the assignment it puts a new value in that place. A fixed binding can still let us change the first byte: the byte is a different slot from the one holding the array. For the special case of binding a whole global, see C.2.
+`var slot = current` gives the same place another writable name. Assigning through that name replaces what the place holds. It doesn’t redirect the borrow.
 
-`var slot = current` didn't make a second owner. It gave us a writable name for the same place. Assigning through the borrow replaces what that place holds; it doesn't redirect the borrow. `issue` may replace the entire array, even without `var`. So why `var` on `reset`?
+Why put `var` on `reset` if `issue` can already replace the card? Look at the first call. We’ve just issued a new card to a temporary and thrown it away. `reset` insists on an existing writable slot of exactly the right type. Even a fresh writable string literal won’t do.
 
-```lyric tape-place main.ly
-package tape
-
-func reset(var line: [u8]) { line = [] }
-
-func main() {
-    reset("12")
-}
-```
-
-```reject tape-place
-LYC327 at main.ly:6:11
-```
-
-The literal is writable. It's just not an existing caller slot. `issue` will happily issue a new card to a temporary, as it did in the first call. `reset` insists on somewhere to leave the result. The distinction matters more when the operation reads several thousand bytes from a file and the caller expects to find them in a buffer afterward.
-
-For arrays: use a plain parameter for writable access, `var` to require an existing writable slot of the exact type, and `const` for reading. A `const` parameter accepts all three sources: writable storage, read-only storage and temporaries. It doesn't protect against writes through other names (§4.2). To return an independent array from a borrowed input `a`, write `return copy a`. To return the array you just built, do as `text` did.
+A named `const` array, on the other hand, has permanent read-only storage. Use `copy` to get something you can stamp. For the special rule on assignment to a whole global, see §C.2.
 
 ## 5.5 Rows, columns and the price of a visit
-
-The customer now wants the cards sorted into batches. A batch is `[[u8]]`, an array of byte arrays. The rows need not have equal lengths. The first row need not have a first column.
+Batch the cards. Reserve room for twelve rows, then for eighty bytes in just the first row. What did we buy for the second row?
 
 ```lyric tape-rows main.ly
 package tape
@@ -1816,42 +1357,13 @@ func main() {
 true
 ```
 
-`batch[0][1]` selects the second byte of the first row. `len(batch)` counts rows; `len(batch[0])` counts bytes. Reserving twelve rows doesn't reserve a single extra byte in any row. Reserving eighty bytes in the first row does nothing for the second.
+Nothing. The second row needn’t even have a first column.
 
-`copy batch` copies every row. At **each** level the new capacity equals the length, not the old capacity. Our copy has room for three rows and its first row has room for four bytes. The eighty-column reservation belongs to the original. This recursive rule copies arrays; it doesn't clone objects referred to by class handles (Chapter 9).
+`copy batch` copies every row. At each level capacity becomes length. The archive has room for three rows and the first has room for four bytes. Copying stops at a class handle; it doesn’t duplicate the object.
 
-The first loop is surprisingly expensive for a census. `for card in batch` takes each element **by value** in an immutable binding. The first visit sees a capacity of four, not eighty — we copied a row just to find out how long it was. With a million eighty-byte cards that's eighty million bytes of copying, quite apart from allocating rows. How much survives optimization is a separate question.
-
-`for ref card in batch` selects the actual slots. Use it to change rows in place. Keep the outer array stable throughout either walk. To count bytes without copies or writable access, index a read-only batch:
-
-```lyric tape-census main.ly
-package tape
-
-func bytes(const batch: [[u8]]) -> u64 {
-    var total = 0u64
-    var i = 0u64
-    while i < len(batch) {
-        total += len(batch[i])
-        i += 1
-    }
-    return total
-}
-
-func main() {
-    println(bytes(["0012", "", "0"]))
-    println(bytes([]))
-}
-```
-
-```output tape-census
-5
-0
-```
-
-For a rectangular table of numbers, one flat array may be a better bargain. With `width` columns, row `r`, column `c` lives at `r * width + c`. One allocation suffices, and a row-by-row pass hits consecutive elements. But a subscript check on the product plus offset won't tell you that column `width` is out of range on the first row — it may be a perfectly good address on the second. Check the coordinates separately and make sure the product of the dimensions fits. For our cards, padding every line to the longest one would bring back the very problem we started with: how long was the original field?
+Now look at the first loop. Four again! `for card in batch` copied a row just to find out how long it was. For a read-only census I’d use an index and add up `len(batch[i])`. To stamp the originals, `for ref` selects the actual slots. Keep the outer backing stable throughout either walk.
 
 ## 5.6 The batch is still there
-
 ```lyric tape-stale main.ly
 package tape
 
@@ -1868,40 +1380,11 @@ func main() {
 LYC326 at main.ly:8:13
 ```
 
-There's plenty of room. The append doesn't remove row zero. Even if the outer array moved, why would the two bytes of `"12"` have to move?
+There’s plenty of room. Even if the outer array moved, why would the bytes of `"12"` have to move?
 
-They wouldn't. What `first` borrows is the **row slot**, not just those two bytes. Picture the outer array as a row of descriptors, each recording where to find a line and how long it is. An append can relocate the descriptors without moving any text. `rows` still designates the same local variable. The address of a slot inside its backing array is another matter.
+![Before push, first borrows the slot for row zero. The slot locates two bytes in separate storage.](figures/row-slot.svg)
 
-The compiler checks for possible invalidation. It doesn't use our capacity arithmetic to excuse the `push`. A reservation is a performance decision, not permission to keep a borrow. Nor will it turn `first` back into `rows[0]` each time we mention it — that could silently select a different card.
-
-```lyric tape-again main.ly
-package tape
-
-func main() {
-    var rows = ["12"]
-    let pos = 0u64
-    let digit = rows[pos][0]
-    let old = copy rows[pos]
-    rows.push("3")
-    let first = rows[pos]
-    first[0] = '9'
-    println(digit)
-    println(old)
-    println(first)
-    println(rows)
-}
-```
-
-```output tape-again
-49
-12
-92
-["92", "3"]
-```
-
-Pick the answer you need. A byte saved by value survived the append. So did an independent copy. For the **current** line we saved a position and acquired the slot after the append. That works because appending preserves the order and extent of the old prefix. After sorting, the same position might designate a different line. After truncation, it might designate nothing at all.
-
-A borrow need only be good through its last use. Two statements can be too close if they're in the wrong order. So can two arguments of one call.
+They wouldn’t. `first` borrows the slot that describes the row. The compiler doesn’t use our capacity arithmetic to excuse a possible relocation of that slot. A reservation is a performance decision.
 
 ```lyric tape-later main.ly
 package tape
@@ -1919,11 +1402,10 @@ func main() {
 LYC326 at main.ly:8:10
 ```
 
-The objection is to the first argument. It was selected before `grow`, but `show` won't read it until afterward. Compute the new count first, then select the row. Or, if it's the old contents you want, pass `copy rows[0]` before calling `grow`. A copy isn't a cure for a stale borrow. It has to be made while the original is still good.
+The first argument is already selected when `grow` runs. Compute the count first and select the row afterward. Or, for yesterday’s contents, pass `copy rows[0]` before calling `grow`. A copy isn’t a cure for a stale borrow. Make it while the original is still good.
 
 ## 5.7 Taking the buffer along
-
-One last change. Keep the batch in memory for later processing, but read the wire just once. We could push each finished line by value and truncate the working buffer. That copies every line. We'd rather hand over the whole buffer and start another.
+Suppose we want to keep every line. We could push the finished line into the batch and truncate our working buffer. Or we could hand over the buffer itself.
 
 ```lyric tape-transfer main.ly
 package tape
@@ -1947,51 +1429,9 @@ func main() {
 7
 ```
 
-The first `push` copies the four bytes. The second gets the old allocation, spare room and all. `replace` selects an initialized writable slot once, prepares its replacement, then takes the value and installs the new one. Instead of destroying the displaced value as assignment would, it returns it. No instant when `line` is uninitialized. No copy of the old bytes. No promise of an atomic operation between threads.
+`replace` selects the slot once, prepares the replacement, takes what’s now in the slot and installs the new value. Instead of destroying the displaced value it returns it, spare room and all. See §C.2 for why “now” matters.
 
-Here is the whole reader. Store the digits as text on arrival and reverse each finished line in place. The right end of the portion still to reverse is an exclusive bound, as in §5.1.
-
-```lyric tape-batch main.ly
-package tape
-
-func reverse(line: [u8]) {
-    var left = 0u64
-    var right = len(line)
-    while left < right {
-        right -= 1
-        let saved = line[left]
-        line[left] = line[right]
-        line[right] = saved
-        left += 1
-    }
-}
-
-func collect(const wire: [u8]) -> [[u8]] {
-    var rows: [[u8]] = []
-    var line: [u8] = []
-    for b in wire {
-        if b == 255 {
-            reverse(line)
-            rows.push(replace(line, []))
-        } else {
-            line.push('0' + b)
-        }
-    }
-    return rows
-}
-
-func main() {
-    println(collect([2u8, 1, 0, 0, 255, 255, 0, 255, 3, 2, 1, 255]))
-}
-```
-
-```output tape-batch
-["0012", "", "0", "123"]
-```
-
-With one byte left to reverse we exchange it with itself. With none left we never subtract. At a terminator `replace` leaves an empty line ready for more digits. Its fresh result supplies a whole owned value to `push`. Nothing in the batch borrows the local `line`.
-
-Would you reserve eighty bytes on every new line? We just arranged to keep every allocation. For a million four-digit lines, eighty bytes instead of four costs seventy-six million extra bytes before counting the descriptors. The old plan — copy each line and reuse one large scratch buffer — starts to look quite respectable. An excellent reservation for a buffer you keep may be a poor one for a buffer you give away.
+Would you still reserve eighty bytes on every line? We’ve just arranged to keep every allocation. On a million four-digit lines that’s seventy-six million extra bytes before we count the descriptors. Copy each line and reuse one scratch buffer? Suddenly I like that idea.
 
 ## Exercises
 
@@ -2003,16 +1443,12 @@ Would you reserve eighty bytes on every new line? We just arranged to keep every
 
 
 # 6. Structs, Enumerations and Pattern Matching
-
 The calculator can point to the first zero in `12  0034   5`. Now underline the offending number. How many bytes?
 
-Two, says the arithmetic unit. Seven, says the next token. They're both wrong.
+Two, says the arithmetic unit. Seven, says the next token. They’re both wrong.
 
 ## 6.1 Where a token ends
-
-We saved the starting position before scanning the digits (§2.3). Save the stopping position too, **before** skipping spaces. The pair of positions is useful enough to have a name.
-
-Three numbers and a few spaces will do. We can find the ends of the numbers without deciding what three numbers in a row might mean to the calculator.
+Save the stopping position as well as the starting position, **before** skipping spaces.
 
 ```lyric ink-span main.ly
 package ink
@@ -2060,17 +1496,12 @@ func main() {
 0
 ```
 
-Each program in this chapter stands alone. Put it in `main.ly` and run `lyric main.ly -o demo && ./demo` unless a diagnostic follows.
+The span includes `at` and excludes `past`. An empty span needs no special case. A pair of integers would do, but what was `p.1`? The length? The last byte? `past` settles the question and `width` settles the subtraction.
 
-The span includes `at` and excludes `past`. Two equal positions denote an empty span; at end of input both equal the line length. Adjacent spans share a boundary without sharing a byte. For these lines, byte positions double as printing columns. A tab would spoil the correspondence; so would many UTF-8 characters.
-
-`Span` is a struct. Every value has **both** fields. A pair of `u64`s in a tuple would store the same information, but what exactly was `p.1`? The length? The last position? `past` settles the question, and `width` settles the subtraction. A method's first parameter, `self`, receives the value to the left of the dot. `const self` lets us ask a read-only span either question. The span doesn't know which line it belongs to, so we supply the line when we need it.
-
-We saved two integers, not a borrow of the scanner's cursor or a pointer into the input. Moving the line to a new allocation won't bother them. Editing the line may make them lies. Nothing in `struct Span` even guarantees that `past` is at least `at`. Here the forward motion of `i` proves it. Keep track of which facts the type guarantees and which the code that builds it must guarantee.
+A span will survive moving the line to another allocation. Editing the line may make it a lie. And a tab will make a poor printing column out of a perfectly good byte position.
 
 ## 6.2 Constructing a struct
-
-The scanner will occasionally need to try a reading and back up. Save the cursor. There's a small trap in that advice.
+What if the scanner has to back up? Save the cursor. There’s a small trap in that advice.
 
 ```lyric ink-cursor main.ly
 package ink
@@ -2103,11 +1534,9 @@ Cursor { byte: 0, line: 1 }
 Cursor { byte: 42, line: 9 }
 ```
 
-The byte offset counts from the start of the entire input. Plain `self` borrows writable struct storage, and so does `view` through its fixed binding. It sees the increments and even the replacement. `saved` is the bookmark. This is Chapter 5's array rule applied to a struct of integers.
+`view` borrows the record. It sees even the replacement. `saved` is the bookmark.
 
-`Cursor()` requests both field initializers. `Cursor(42, line: 9)` supplies both fields, as does the brace form in the example. In a call, positional arguments come first, in field order; subsequent arguments name their fields. In braces, name each supplied field. A field without an initializer must be supplied explicitly.
-
-What if computing a default does some work? Unlike a parameter default (Chapter 4), a struct field initializer can call a function.
+`Cursor()` requests both initializers. `Cursor(42, line: 9)` supplies both fields, as does the brace form. Supply every field without an initializer. A field initializer, unlike a parameter default, can call a function.
 
 ```lyric ink-order main.ly
 package ink
@@ -2142,15 +1571,12 @@ Record { a: 0, b: 0, c: 0, d: 0 }
 Record { a: 1, b: 2, c: 3, d: 4 }
 ```
 
-Read `8613` in two parts. First the written inputs, once each, in written order: 8, 6. Then the omitted fields' initializers, afresh, in declaration order: 1, 3. The compiler didn't compute 2 and 4 and throw them away. The record prints in field order regardless of the order we supplied the values.
+Read `8613` in two parts. First the written inputs in written order, then the omitted fields in declaration order. Nobody computed 2 and 4 just to throw them away.
 
-`resize` made a perfectly good record without making a sound. Array growth uses the **inert default** of each field — here, integer zero. It doesn't evaluate field initializers. A struct has an inert default only if all its fields do. If the first line of your file is line 1, a row of zeroed cursors is already off by one. To get a new cursor with its line set to 1, append `Cursor()`.
+The quiet line is the one to watch. `resize` uses the inert defaults of the fields. It doesn’t run initializers. A shelf of blank cursors starts on line zero.
 
 ## 6.3 All the fields, or one of the alternatives?
-
-A token has a span **and** a kind. Its kind is a number **or** a name **or** a punctuation mark **or** an oversized number **or** the end. The conjunction gives us a struct. The alternatives give us an enumeration.
-
-Why call ten nines `Large`? The scanner in §2.3 computes 9,999,999,999 easily in an `i64`. But the calculator's limit is 2,147,483,647, so the scanner discards the value. `Large` carries no number. The span tells us where to find the original digits in the line, whether there are ten of them or a thousand.
+A token has a span **and** a kind. Its kind is a number **or** a name **or** a mark, and so on. The conjunction gives us a struct. The alternatives give us an enumeration.
 
 ```lyric ink-token main.ly
 package ink
@@ -2211,16 +1637,11 @@ func main() {
 true
 ```
 
-`Kind.Number(34)` supplies a tag, `Number`, and its payload, an `i64`. `Kind.End` supplies just a tag. In the pattern `Number(n)` the direction reverses: test the tag and, if it matches, bind the payload to `n`. The subject's type supplies `Kind`. When just the tag matters, `is End` gives a Boolean without extracting anything.
+`Kind.Number(34)` packs a tag and an integer. The pattern `Number(n)` goes the other way. We can’t ask for the slot of a number. We can still make `Kind.Name(255)`; it’s up to the scanner to stick to 26 letters.
 
-Suppose instead we kept a simple tag and three fields for number, slot and mark. Changing the tag from `Number` to `Name` would leave a stale number. We could initialize the slot to zero and it would still be nonsense. With the enumeration we can't even ask for the slot of a `Number`. To change the alternative we supply a new value. We can still supply `Kind.Name(255)`; the scanner must keep slots below 26. The type rules out the wrong *shape*, not every wrong answer.
-
-`Mark(c) if c == '+'` tests the payload too. Use the guard here; this compiler accepts `'+'` in the comparison but rejects it as a literal pattern inside `Mark`. The guarded arm must precede `Mark(c)`, which accepts **every** mark. The latter prints the byte as an integer. In the rare `Large` arm we print one-element byte arrays to get the characters instead. For frequent long messages, assemble the message in a buffer rather than make a call per byte. A span costs two positions per token and requires the original line for a reprint; it doesn't require an allocation per token spelling.
+`Large` needs no number. Its span is good for ten nines or a thousand. We kept two positions instead of allocating a spelling for every token.
 
 ## 6.4 When the type is enough
-
-A calculator that also makes comparisons can hold the integer zero or the logical value false in the same register. We tell them apart by type.
-
 ```lyric ink-union main.ly
 package ink
 
@@ -2243,47 +1664,12 @@ integer 0
 answer false
 ```
 
-`i64 | bool` is an anonymous tagged union. The parameter supplies the expected type; an argument of either member type goes straight in. The typed patterns select and bind the active value. `match` here is an expression: the final expressions of the chosen blocks supply its result, and all possible results must have compatible types. Both of ours are byte arrays.
+The anonymous union distinguishes zero from false by type. It can’t distinguish two uses of a byte. `u8 | u8` is just `u8`.
 
-Why not use a union for `Kind`? `Name` and `Mark` both carry `u8`. In fact, `Name(0)` and a mark for an embedded zero carry **the same byte**. `u8 | u8` is just `u8`. There is no first zero and second zero. Use a named enum when the distinction is what a value *means*.
-
-A named enum can accept an untagged argument if exactly one single-payload alternative fits. Give marks a wider code for a moment.
-
-```lyric ink-unique main.ly
-package ink
-
-enum Kind { Name(slot: u8); Mark(ch: u32) }
-
-func show(k: Kind) { println(k) }
-
-func main() { show(0u8) }
-```
-
-```output ink-unique
-Kind.Name(0)
-```
-
-The argument has type `u8`. The compiler doesn't hunt for other possibilities by widening it. Now put the mark back in a byte. Nothing else changes.
-
-```lyric ink-ambiguous main.ly
-package ink
-
-enum Kind { Name(slot: u8); Mark(ch: u8) }
-
-func show(k: Kind) { println(k) }
-
-func main() { show(0u8) }
-```
-
-```reject ink-ambiguous
-LYC304 at main.ly:7:20
-```
-
-Write `show(Kind.Name(0))` or `show(Kind.Mark(0))`. I prefer the explicit tag even when the compiler can choose. It saves the reader a search through the alternatives and keeps working when we add another use for a byte.
+Lyric can supply a named enum’s tag when exactly one single-payload variant fits the argument’s type without widening. Give `Name` and `Mark` a byte apiece and that convenience disappears. I’d write the tag anyway. It saves the reader a search through the alternatives.
 
 ## 6.5 Bindings, guards and coverage
-
-Exercise 2.2 asks us to distinguish an unset variable from one set to zero. A separate array of flags will do it, provided every assignment updates the right flag. We can dispense with the proviso.
+Exercise 2.2 asked us to distinguish an unset key from one set to zero. An array of flags would do, provided every assignment updates the right flag. We can dispense with the proviso.
 
 ```lyric ink-cell main.ly
 package ink
@@ -2318,40 +1704,14 @@ found
 other: -3
 ```
 
-`Unset` comes first deliberately. The inert default of a named enum uses the zero tag — here, the first variant. Its payload, if any, must itself have an inert default. Reverse the variants and all 26 variables start out set to zero. The old bug would be back, beautifully typed.
+The first variant supplies the inert default. Reverse the two and every key starts out set to zero. The old bug is back, beautifully typed.
 
-`Set(n)` introduces a name local to the arm, available in the guard and in the body. To compare with a computed value, use a fresh name and a guard. Don't put the name of the desired value where the `n` goes. A bare identifier in a pattern that isn't a variant of the expected enum is a **binding**, not a lookup-and-compare. A literal like `0` really is a test. `_` matches without binding.
+`Set(0)` tests. `Set(n)` binds. To compare with `wanted`, use a fresh name and a guard. A bare name that isn’t a variant can introduce a binding instead of looking anything up.
 
-A guard runs only after its pattern succeeds. A false guard gives the next arm a chance at the **same subject**. With zero in memory and 7 wanted, `Set(n)` fits, the guard fails and `Set(0)` wins. With zero wanted, both arms could take the value. The first wins.
-
-Even as a statement, a match must be exhaustive.
-
-```lyric ink-gap main.ly
-package ink
-
-enum Cell { Unset; Set(value: i64) }
-
-func show(cell: Cell) {
-    match cell {
-        Unset => { println("unset") }
-        Set(n) if n >= 0 => { println(n) }
-    }
-}
-
-func main() { show(Cell.Set(0)) }
-```
-
-```reject ink-gap
-LYC304 at main.ly:6:5
-```
-
-The only call would work. The function wouldn't. Guarded arms don't establish coverage. Add an unguarded `Set(n)` arm, or write `_ => {}` if all remaining cases should do nothing.
-
-There's a maintenance cost to `_`. Add a third state, `Computing`, to detect a circular formula. The first version of `show` in this section will stop compiling and ask what to print. A catchall could silently swallow the very case we wanted to find.
+A false guard gives the next arm a chance at the same subject. When zero is wanted, the guarded arm wins before `Set(0)` gets a turn. Guarded arms don’t establish coverage. A match must be exhaustive, even as a statement. Add a catchall `_` and the compiler won’t ask you what to do when somebody adds `Computing`.
 
 ## 6.6 One guard, two chances?
-
-Take the first set cell of a pair, provided its value is positive. Or take the first **positive** cell of a pair. The two orderings differ.
+Take the first set cell if it’s positive. Or take the first positive cell. Try both on −2 and 9.
 
 ```lyric ink-pair main.ly
 package ink
@@ -2386,13 +1746,10 @@ func main() {
 9 9
 ```
 
-`(Cell, Cell)` is a tuple type; `a.0` and `a.1` are its components. The tuple patterns look inside those components. In an arm, `|` joins alternative patterns. They must supply the same names with the same types, though they can find them in different places.
-
-For `a`, the first alternative binds `n` to −2. **That settles the choice of alternative.** The guard fails, so `try_first` falls through to the catchall. In `try_both` the next arm tries the right cell. For `b` the left pattern itself fails; both functions try the right cell. Zero can stand for "no answer" here because it cannot be a positive result.
+The two alternatives joined by `|` must bind the same names with the same types. The first match settles **which** alternative. A failed guard goes to the next arm, not the next alternative.
 
 ## 6.7 What did the pattern bind?
-
-We saved the spelling of a word because the input buffer is about to be reused. Will editing a pattern binding edit the saved spelling? Let a guard spoil the first digit and then decline the word.
+A guard spoils the first digit of a word and then declines it. What does the next arm get?
 
 ```lyric ink-copy main.ly
 package ink
@@ -2426,14 +1783,11 @@ Word.Text("0034")
 #034
 ```
 
-Two decisions here. Constructing `Word.Text(line)` stores a value, not a borrow of `line`. Then the pattern binds `b` **by value**. That second decision is easy to miss after `let view = here` in §6.2. The guard's writable parameter borrows the binding's own array. The next arm gets the original digits. So does a later use of `word`. The guard's printing, on the other hand, hasn't been undone.
+`Word.Text(line)` stored a value. The pattern then bound another value. `decline` borrowed the binding’s own array. The next arm sees the original digits. The guard’s printing, on the other hand, hasn’t been undone.
 
-Binding an array can cost a copy for each guard tried. If all we want to know is whether there's text, test `word is Text`. If we need only the position, the span looks better all the time. Copying a value needn't copy everything it can reach: copying a class handle doesn't duplicate the object.
+A copy for every guard tried can be expensive. If all you need is the tag, ask `word is Text`.
 
 ## 6.8 Nullable handles
-
-An unset integer called for an enum. An absent object has a shorter spelling.
-
 ```lyric ink-printer main.ly
 package ink
 
@@ -2462,11 +1816,9 @@ no printer
 paper: 0
 ```
 
-`Printer()` makes an object; `desk` is a handle to it. `Printer?` accepts a handle or `null`. The first pattern tests for absence. The second binds the whole subject, still of type `Printer?`. The arm order tells *us* it can't be null there. Postfix `!` gives the method call a nonnullable receiver; safe execution checks the assertion. Testing `printer != null` in a simple conditional likewise doesn't change the declared type.
+`Printer?` accepts a handle or `null`. The second arm binds the whole subject, still nullable. The arm order tells **us** it’s present. Postfix `!` checks that assertion in safe code. It can’t bring a destroyed printer back to life.
 
-`!` can't bring a destroyed printer back to life. Neither can a second name for the handle. We finish both calls before destroying the object (Chapters 8 and 9).
-
-Don't generalize `Printer?` to `i64?`. For a value that may be absent, give the alternatives names, as we did with `Cell`. And consider what this printer interface can't say. An answer of zero, no printer, and a printer that ran out of paper halfway down the page are three quite different reports. The last one needs a way to report failure.
+There’s no corresponding `i64?`. Use `Cell`. Now consider three answers: zero, no printer, and a printer that ran out of paper halfway down the page.
 
 ## Exercises
 
@@ -2478,14 +1830,12 @@ Don't generalize `Printer?` to `i64?`. For a value that may be absent, give the 
 
 
 # 7. Errors Are Values
-
 What does the calculator print for `0 / b`?
 
-If `b` is 3, zero. If `b` is zero, division by zero. If nobody's ever set `b`, we'd like to hear about that **before** we hear about division. A machine that simplifies zero divided by anything to zero will be very fast and wrong twice.
+If `b` is 3, zero. If it’s zero, division by zero. If we’ve never set it, we’d like to hear about that first. A machine that simplifies zero divided by anything to zero will be very fast and wrong twice.
 
 ## 7.1 When absence is an error
-
-An unset memory key is a perfectly good thing to find on a tour of the keyboard. It's a poor divisor. Keep `Unset` in the keyboard (§6.5). Let the operation that needs a number decide what to do about it.
+An unset key is a perfectly good thing to find on a tour of the keyboard. It’s a poor divisor. Leave `Unset` on the keyboard. Let the operation that needs a number complain.
 
 ```lyric key-divide main.ly
 package desk
@@ -2526,21 +1876,14 @@ StatusCode.InvalidArgument: division by zero
 StatusCode.FailedPrecondition: unset
 ```
 
-Each program stands alone. Put it in `main.ly` and run `lyric main.ly -o demo && ./demo` unless a diagnostic follows. Use Chapter 2's display range for the calculator operands — we aren't offering to divide the most negative `i64` by −1.
+Use the calculator’s display range here. We aren’t offering to divide the most negative `i64` by −1.
 
-`Result<T>` is an enum with two alternatives. `Ok(value)` supplies a `T`; `Err(problem)` supplies a `Status`. There is **no number** in an unsuccessful return from `divide`. We don't have to agree on a number never to use, or remember to check a flag before using it.
+`Result<T>` is an enum. `Ok` carries a `T`; `Err` carries a failure `Status`. I wrote out the tag on one success and one failure. Find the other two. In `fetch`, the bare status can go only into `Err`. In `divide`, the integer can go only into `Ok`.
 
-I wrote out the tag on one success and one failure. Find the other two. In `fetch`, the bare `Status` can go only into `Err`. In `divide`, the bare `i64` can go only into `Ok`. Same rule that let a byte become a `Name` in §6.4. It stops working the instant both tags accept the same type.
-
-`Status`, `StatusCode` and `Result` need no import. Construct success with `Status.ok()` and failure with `Status.error(code, message)` using a code other than `StatusCode.Ok`. Ask `s.is_ok()` for a Boolean, `s.code()` for a recovery category and `s.message()` for a byte array. Success gives code `Ok` and an empty message. An empty message isn't a test for success.
-
-The code is for programs. The message is for people. Change "unset" to "press a memory key first" without touching a single caller. If the calculator must highlight `b`, keep its position in the input as in Chapter 6. Don't make the highlighter read English.
+The code is for programs. The message is for people. Change “unset” to “press a memory key first” without touching a caller. If you want to highlight `b`, keep its position. Don’t make the highlighter read English.
 
 ## 7.2 The two exits from `?`
-
-Read `let d = fetch(b)?` as follows. Evaluate `fetch(b)` once. On `Ok`, bind the payload to `d` and continue. On `Err`, return the failure **from `divide`**. The test for zero never runs. An ordinary `return` from `fetch` and an early return from `divide` carry the problem two levels without either function printing it.
-
-The calculator's memory keys are about to get a new operation: divide the accumulator by each of a series of numbers. The accumulator has a ten-digit display as before. The new key must leave it alone if *any* division fails. We can afford one extra integer.
+The new key divides the accumulator by a series of numbers. If any division fails, leave the accumulator alone. We can afford one extra integer.
 
 ```lyric key-series main.ly
 package desk
@@ -2584,24 +1927,14 @@ stored
 4
 ```
 
-`Status` is a convenient return type for a command: on success there's no other news. Falling off the end or writing a bare `return` supplies success. `Result<unit>` also works; its success is `Ok(())`, where `()` is the unit value. A function promising `Result<i64>` can't leave the integer to our imagination.
+`Status` is a good return type for a command. Success is no news: fall off the end or write a bare `return`. A successful `Status` gives `?` the unit value. A successful `Result<T>` gives it the `T`.
 
-Two questions about `?`:
+On the first row, `legal` returns a failure on the second divisor. The `?` in `quotient` wraps it in `Err`; the one in `apply` takes it out again. `key` passes it on without printing “stored”. The **enclosing function’s** result type decides how to return the same failure.
 
-* What did the operation return? A successful `Status` yields unit; a successful `Result<T>` yields its `T`.
-* What did the **enclosing function** promise? On failure, a function returning `Status` returns the non-OK status. One returning `Result<U>` returns `Err` carrying that same status. `U` needn't be `T`.
-
-On the first row, `legal` returns a bad status for the second divisor. `quotient` puts it in `Err`, `apply` takes it out again, and `key` passes it along unchanged. Nobody copies the text "division by zero" along this route. In the standard library a failure status holds a counted handle to the details. Calling `message()` to get your own copy is another matter.
-
-Why is the first answer 24 rather than 12? **Not** because `?` undoes anything. `n` is an integer snapshot. `apply` hasn't written to `acc` yet. Change the loop to assign each quotient directly to `acc` and the failed row leaves 12; the next row starts with that 12 and stores 2.
-
-The calculator kept its old answer on `a = 2$` for the same reason. Put the store ahead of the last possible failure and no amount of punctuation will get the old answer back.
-
-For an array accumulator, `var n = acc` would borrow the very storage we're trying to protect (Chapter 5). Copy it, or arrange to compute just the changes before applying any of them.
+Why 24 rather than 12? `n` is an integer snapshot. We put the store after the last possible failure. For an array accumulator, `var n = acc` would borrow the very storage we meant to protect.
 
 ## 7.3 Cleanup before returning
-
-Suppose we want to diagnose a circular formula, as in Exercise 6.3. Mark a cell busy on entry and clear the mark on the way out. What if fetching a dependency fails? Try the calculation again after supplying the missing number. Here's the entire trouble with a single mark.
+Suppose a spreadsheet marks a cell busy while evaluating its formula. A second visit means a cycle. Try the calculation again after supplying a missing number.
 
 ```lyric key-busy main.ly
 package desk
@@ -2655,23 +1988,16 @@ unset
 42
 ```
 
-No cycle in this program. Not even a recursive call. `stuck` left a note saying it was still at work.
+No cycle here. Not even a recursive call. `stuck` left a note saying it was still at work.
 
-An early return through `?` does the usual return housekeeping: secures the outgoing value and cleans up local owners, including releasing counted references. But `self` borrows the caller's formula. Clearing a flag in it is *our* housekeeping. The first call to `stuck` returned before doing it.
+The repair takes one less punctuation mark. Save the **whole result**, clear the mark and return the result. Let `compute` use `?` at all twenty of its failure exits if it likes. We get control back from all twenty.
 
-The call that sets a mark owes us a clean slate. The call it makes may not even know there's a mark.
-
-The repair uses one less punctuation mark. Keep the **whole result**, do the work common to both exits, then return the result. No need to unpack it. If `compute` has twenty failure exits, it can use `?` on every one. Put the mark in the caller that gets control back from all twenty.
-
-The exception: the call that **finds** a busy cell mustn't clear it. That mark belongs to an older call. The call that set it owes us the cleanup.
+Only the call that set the mark owes us cleanup. The call that finds a busy cell must leave it alone.
 
 ## 7.4 Recover here or pass it on?
+A desk remembers one display digit between sessions. No file means a new desk. Zero means somebody saved zero. An empty file is bad news.
 
-The calculator can save one display digit on disk. When it starts, no saved file means a new desk. A saved zero means somebody took the trouble to save zero. A file with no digit in it is bad news. Three outcomes before we even consider a disk error.
-
-Use an empty scratch directory. This program creates `digit` there and leaves it. Use a fresh directory for another run. The file format is **one raw byte** from 0 through 9, not the printing character for the digit.
-
-The compiler distributed with this book already loads `std.io`. Use the qualified names below; don't add `import "std.io"` as though the package name were a path (Chapter 12).
+Run once in an empty directory. This leaves a file called `digit` containing one raw byte, not the printing character. The compiler already loads `std.io`.
 
 ```lyric key-file main.ly
 package desk
@@ -2735,26 +2061,19 @@ StatusCode.AlreadyExists
 saved 0
 ```
 
-`open_file` treats a missing path as a failure. Only `load` knows that here it's a normal start. We match the code on **open**, not on every operation in the program. For any other open failure we keep the code and add the operation and path to the message. Passing `?` straight through would lose the chance to do either job. In a program that opens many files, saying which one failed can be worth more than a stack trace.
+We recover from `NotFound` on **open**. A permission error is another matter. We may have a perfectly good old desk and no permission to read it. For other failures on open, keep the code and add the path. In a program that opens many files, saying which one failed can be worth more than a stack trace.
 
-`Result<Memory>` has room for both sorts of choice. `Ok(NewDesk)` and `Ok(Saved(0))` are different successes. An empty file gives `Err`, not `NewDesk`. A successful read into a nonempty buffer can return a count of zero at end of file. The first read demands a byte; the second demands **no** byte. Without that second read, a perfectly good first digit could hide a book's worth of garbage.
+The first read demands a byte. The second demands **no** byte. Without that second read a perfectly good digit could hide a book’s worth of garbage.
 
-`create_file` insists on a new file. Our attempt to save 7 got as far as the `?` on create. Reading back the zero answers a question the code `AlreadyExists` by itself can't settle: did the second attempt damage the first file?
+`create_file` insists on a new file. Reading back the zero settles something `AlreadyExists` alone can’t: did our attempt to save 7 damage the old file?
 
-Even after a successful create, two operations can fail. `write_all` returns a `WriteProgress` with **both** a count and a status. Remember the printer in §6.8. If it runs out of paper after 300 bytes, we want the error *and* the 300. A simple `Result<u64>` would force a choice. Repeating the whole job could print the first page twice.
+Remember the printer. It ran out of paper after 300 bytes. We want both the error and the 300. That’s why `write_all` gives us a count and a status instead of a `Result<u64>`.
 
-Nor does every failure to open a file mean we're starting with a new desk. We may have a perfectly good old desk and no permission to read it.
+Separate the order of doing things from the order of asking how they went. In `load` we read, then close. By the time we ask `answer?`, the file is closed. Reverse the questions and a close failure wins. Move the first question up to the read itself and a read failure skips the explicit close.
 
-`close()` reports its own `Status`. In `save`, we close **before** checking `?` on the write. If both fail we return the write failure; otherwise we return the close status. Reading uses the same policy: a close error matters only if the read succeeded. A utility might also log the secondary error. Don't retry the close; the file has given up its descriptor even on failure. The library's last-resort cleanup can't deliver a close error to this caller.
-
-Separate the order of doing things from the order of asking how they went. In `load` we read, then close. By the time we ask `answer?`, the file is already closed. Reverse the two questions and a close failure wins. Move the first question up to the read itself and a read failure skips the explicit close altogether.
-
-This format detects an empty file; it doesn't prevent one. A failure after creation can leave a file behind and make a retry fail on create. Delaying an assignment in memory was easy. Replacing a file reliably takes a file-system protocol.
+This format detects an empty file. It doesn’t prevent one. A failed write can leave a file behind and make the retry fail on create.
 
 ## 7.5 Who has to look?
-
-Even an operation guaranteed to succeed can get you into trouble.
-
 ```lyric key-ignored main.ly
 package desk
 
@@ -2765,43 +2084,16 @@ func main() { let s = Status.ok() }
 LYC304 at main.ly:3:15
 ```
 
-The compiler rejects a silently dropped `Status` or `Result`. Leaving out `let s =` won't help. Returning it to your caller transfers the obligation. To discard deliberately, write `let _ = operation()`. That runs the operation and cleans up the result; it says nothing about success. The file finalizer can do this with its last attempt at closing. An editor saving your day's work had better not.
+Even success can get us into trouble. A `Status` or `Result` can’t be silently dropped. Inspect it, return it, or deliberately discard it with `let _ = operation()`. That last spelling runs the operation. It says nothing about success.
 
-Sometimes the natural place to stop passing the buck is `main`.
-
-```lyric key-boundary main.ly
-package desk
-
-func main() { Status.ok()? }
-```
-
-```reject key-boundary
-LYC304 at main.ly:3:26
-```
-
-The `main` we've been writing returns unit. Where would the failure go? Match a result there or inspect a status, as we did in §7.2. Neither an ordinary enum with variants named `Ok` and `Err` nor a nullable class handle supplies the standard propagation protocol. The question mark in the type `Printer?` means "possibly absent." The question mark on the expression `legal(d)?` means "return on failure."
+Our `main` returns unit. Where would a failure propagated with `?` go? Match the result there or inspect the status.
 
 ## 7.6 When failure is a bug
+A bad digit on disk merits a polite reply. A successful write of one byte that wrote no bytes means the library or our understanding of it is broken. That’s what `assert` is for.
 
-In `read_digit` a bad byte from disk gets a polite reply. In `save` we asserted that a successful `write_all` of one byte had written one byte. If that assertion fails, the library or our understanding of it is broken. No point asking the user to try a nicer digit.
+In safe code a failed assertion ends the program. So does unwrapping `null` or going off the end of an array. There’s no `Err` to catch and no promise of ordinary cleanup. Keep essential work outside assertions. In this compiler `--unsafe` still evaluates the condition but ignores a false answer.
 
-`assert` takes one Boolean. In safe code a false assertion reports a checked failure and terminates the program. So do a failed bounds check and an attempt to unwrap `null`. These aren't values you can match, and there's no promise of ordinary return cleanup. `--unsafe` suppresses the false-assertion check, not evaluation of the condition in this compiler. Keep required operations in plain view, outside assertions. Don't replace `legal(d)?` with `assert(d != 0)`. One bad key would end the entire session in safe mode, and the unchecked division would be worse.
-
-The error machinery itself has a precondition.
-
-```lyric key-impossible main.ly
-package desk
-
-func main() { println(Result<i32>.Err(Status.ok())) }
-```
-
-```reject key-impossible
-LYC304 at main.ly:3:46
-```
-
-An `Err` must contain a non-OK status. Here the compiler sees the mistake. When the answer depends on runtime data, safe execution checks it. There is no integer to recover by treating that status as success.
-
-A different question: can a successful operation **report** a failure? Suppose a test bench runs a device test and returns the device's status. Now the two tags accept the same type.
+An `Err` must carry a failing status. Can an `Ok` carry one too?
 
 ```lyric key-bench main.ly
 package desk
@@ -2831,7 +2123,7 @@ bench: no cable
 printer: no paper
 ```
 
-A simulation; our printer is perpetually out of paper. `return report` would be ambiguous. Propagation isn't: `?` specifically chooses `Err` on failure. Both statuses even have the same code. Only the outer tag tells us whether we reached the printer.
+The bench did its job. The printer didn’t. Both complaints even have the same code. Only the outer tag tells us whether we reached the printer. With `Result<Status>` a bare status is ambiguous; write the tag.
 
 ## Exercises
 
@@ -2846,13 +2138,11 @@ A simulation; our printer is perpetually out of paper. `return report` would be 
 
 We have two players named Sam. Somebody has just corrected the spelling of one of them to Pam. How many rosters must we edit?
 
-If we put names on rosters, we'll have to find out which teams Sam plays for. Worse, we'll have to find out **which Sam**. Give each player a name and put players on rosters. One assignment fixes the spelling everywhere.
+I’d be disappointed if the answer were one.
 
-That takes care of the easy part. On Saturday Pam plays for two teams. Where do we put her shirt number?
+## 8.1 Which Sam?
 
-## 8.1 Identity and membership
-
-First get the two Sams into the league. Each example in this chapter is a separate `main.ly`. Run `lyric main.ly -o demo && ./demo` for the programs that compile.
+Put the name on the player. Anyone printing a roster can ask her for it. Now the office has to identify the right Sam just once.
 
 ```lyric league-transfer main.ly
 package league
@@ -2901,62 +2191,45 @@ Pam and Sam
 Sam then Pam
 ```
 
-`Player(east, "Sam")` creates a new object each time. `a` holds a **handle** to one of them. Handles to objects of the same class compare equal only when they designate the same object; no fields are compared. `first` and `a` are two handles to one player. `let` won't let us change which player `first` designates. It doesn't prevent us from changing her name.
+The first two answers are the reason for having classes. The names compare equal. The players don’t. `first` and `a`, on the other hand, are two handles to the same player. We changed her name through one and printed it through the other.
 
-The copy in the constructor and the assignment in `main` serve opposite ends. The player needs her **own** bytes, independent of whatever the caller passed in. Everyone who holds a handle to that player sees the **same** bytes when they read her name. Neither byte equality nor a list position substitutes for player identity.
+Every class needs a constructor, even `League`. The player’s constructor copies the name so we can correct it without editing the caller’s bytes.
 
-A class needs a constructor — even `League`, whose constructor does nothing. Write a function with the class's name, `self` first. The caller supplies the remaining arguments and gets back a handle. For a named argument use the constructor parameter's name, not a field or relationship name. We could have written `Player(east, name: "Sam")`.
+Read `League:players, Player:home` as two contributions to two classes. A league gets a list called `players`, with a `first` and a `last`. A player gets a role called `home`, with a `parent`, a `previous` and a `next`. There’s no Home object. The colon tells us what to call these fields and operations on this particular list.
 
-The `relation` line selects a standard library implementation and gives it two participants. `alias` just saves typing `std.relations`. Read `DoublyLinkedList<League:players, Player:home>` as:
+If Pam is the only player, both her neighbors are null. Remove her and both are still null. To tell the difference, ask `a.home.parent`.
 
-* The first participant, `League`, is the parent. On each league, under the name `players`, the list supplies `first`, `last`, `append`, `remove` and other operations.
-* The second, `Player`, is the child. On each player, under the name `home`, the list supplies `parent`, `previous` and `next`.
+In the program, try replacing `east.players.remove(a)` with `a.home.parent = null`. The compiler objects (`LYC308`). East would still have Pam on its list. Call `remove` and the list fixes both ends, without searching for a player we’ve already found.
 
-The word after each colon names a **role on that participant**. `a.home.parent` leads to a league; `a.home.next` leads to another player. There's no `Home` object between them. The links start out null. An empty league has two null ends; a player alone on the list has two null neighbors but a non-null parent.
+## 8.2 Moving a player
 
-`append` on an empty list makes the player both first and last and sets her parent. A second append updates the old tail's `next`, the new tail's `previous` and `parent`, and the league's `last`. With both neighbors on hand, `remove` splices out a known player without a search and clears that player's three links. Try doing part of the move by hand:
+We took Pam off the list and put her back at the tail. What would have happened if we’d left out the second step?
 
-```lyric league-shortcut main.ly
-package league
+East would have gone out of business without her.
 
-alias std.relations as relations
+`owns` applies to the **current** members. `east.destroy()` destroys them. `east.players.remove(a)` merely detaches Pam. In between removal and insertion she’s our responsibility. Letting the ordinary handle `a` go out of scope won’t dispose of her. Keeping it in scope won’t save her from East’s destruction either.
 
-class League { func League(self) {} }
-class Player { func Player(self) {} }
-relation relations.DoublyLinkedList<League:players, Player:home> owns
+The list requires an unattached player on insertion and one of its own players on removal. It checks those requirements with assertions. If a transfer can be refused, settle that before taking her off the old list.
 
-func main() {
-    let east = League()
-    let a = Player()
-    east.players.append(a)
-    a.home.parent = null
-    east.destroy()
-}
-```
+Now give each team a roster. We could put a second set of links on the player, quite independent of `home`. That lets Pam belong to a league and a team. On Saturday she plays for two teams. We could give her two team links.
 
-```reject league-shortcut
-LYC308 at main.ly:13:12
-```
-
-That assignment would leave East convinced it still had a player. The links are readable, but only the relationship implementation can write them. The compiler enforces that division of labor. Getting the splice right is the list's job, not ours.
-
-## 8.2 Removing a child and destroying a parent
-
-`owns` means destroying East destroys its **current** players. Removing Pam first doesn't destroy her — it ends East's responsibility for her. We moved her to the tail by removing and re-appending. Between those operations nobody owned her. If we'd forgotten the append, destroying East wouldn't have reclaimed her.
-
-These are ordinary classes, spelled `class`. An ordinary handle going out of scope doesn't destroy the object. Keeping the handle in scope doesn't keep the object alive either. We explicitly destroy the root, `east`. The compiler generates destruction code using the relationship's cleanup operations. To retire Pam instead of moving her, call `a.destroy()`. She'd be removed from East in the process. No resignation letter required.
-
-There's room on East's list for many players, but room on Pam for only **one** `home.parent`. Remove her before appending her elsewhere in the same role. In this library `append` asserts that the child is detached and `remove` asserts that the child belongs to the receiver. Neither returns a `Status` you can sort things out with afterward.
-
-That's one-to-many. Making a team's roster another direct list of players would let Pam belong to a league and a team at once. It still wouldn't let her play for two teams. Giving her two team links would work until Sunday.
+That would work until Sunday.
 
 ## 8.3 A registration has two owners
 
-Make an object out of the fact that Pam plays for a particular team. Now we have a place for the shirt number. We also have a precise answer to "What should disappear when the team folds?"
+Pam wears 12 on Red and 4 on Blue. Where do we put the number?
 
-Correct Pam's name in one place. Change her number on Red and leave Blue alone. Now follow shirt 4 in the program below. On Pam's list you'll find 12, then 4. On Blue's you'll find 4, then 7. If we've made two copies of 4 we've already lost.
+It’s a fact about neither Pam nor Blue alone. Make an object out of the fact that Pam plays for Blue. Call it a `Registration`.
 
-The league owns both teams and players. A team owns its registrations. So does a player. We'll put Pam on Red and Blue, Sam on Blue, then fold Red and retire Pam. Predict the **numbers** that disappear at each step.
+![The league owns teams and players. Both Team and Player own registrations.](figures/league.svg)
+
+The arrows run from owner to child. We can travel either way. The names at the ends of each arrow are the roles in the declaration.
+
+![Red has 12. Blue has 4 and 7. Pam has 12 and 4. Sam has 7.](figures/shirts.svg)
+
+Read a roster across and a player’s entries down. What’s next to shirt 4? On Pam’s list, 12 precedes it. On Blue’s, 7 follows it. There’s only one box for 4. The empty corner costs us nothing; we keep lists, not a rectangular table.
+
+Here’s the whole league. Look for the two neighbors of shirt 4 in the last assertion before we correct Pam’s name. Then follow the shirts home.
 
 ```lyric league-shirts main.ly
 package league
@@ -3048,98 +2321,21 @@ close league
 return 7
 ```
 
-Start with shirt 4. What's the shirt next to it? That depends on who's asking. On Pam's list, 12 precedes it. On Blue's roster, 7 follows it. The two declarations contribute **different sets of links** to the very same object. The roles `player` and `team` tell us which set we're following. They don't point to another copy of shirt 4.
+`Team.show` walks one list and reads the other. `self.roster()` calls the list’s `each` generator. At each registration, `r.player.parent!` takes us straight to the player. One correction reached both rosters. We didn’t even have to know how many teams Pam played for.
 
-`for r in self.roster()` is short for `for r in self.roster.each()`. The library generator starts at `first` and follows `next` in the roster role. For each registration we go back up the **other** relationship to get the player's current name. One correction reached two rosters and left Sam alone. No lookup by spelling. No scan of the league. Printing a roster visits exactly as many registrations as there are shirts on that team.
+What entitles us to that exclamation mark? The constructor attaches the registration to both parents and we never leave a half-attached registration in circulation. That last part is up to us.
 
-Why is `r.player.parent!` justified? The constructor attaches each registration to both parents before returning. We never remove one from just one list and leave it in circulation. That's a rule of **this program**. The link itself is nullable, just like the one in §8.1. The two declarations don't write the constructor for us, require team and player to share a league, or prevent two registrations for the same pair.
+Suppose Pam quits Blue before anybody folds. `blue.roster.remove(b)` would leave her proudly wearing number 4 for no team at all. A perfectly correct list operation can be a perfectly dreadful league operation.
 
-Now follow the destruction:
+Destroy the registration instead. Both lists lose it. Neither parent goes with it.
 
-1. Red goes. Shirt 12 goes with it, detaching from Pam. We find 4 through Pam's **current** list. We don't need to know where Red stood.
-2. Pam goes. Shirt 4 goes with her, detaching from Blue. Blue still has Sam.
-3. The league goes. Whichever remaining parent goes first takes shirt 7. By the time the other goes, there's nothing left on its list to destroy.
+Now run the program as written. Folding Red takes 12 off Pam’s list. Retiring Pam takes 4 off Blue’s. Either parent can bring an attached registration to an end. When the league closes, we don’t care whether Blue or Sam goes first. Whoever goes first takes 7. The other finds an empty list.
 
-The `final` method tells us when a registration is destroyed. Delete the method and all three shirts still go back; we just lose the receipt. Don't write a finalizer to walk the other parent's list and fix it up. That job belongs to the relationship.
-
-Two owners here means **both are required**, not "either will do." Both destruction arrows point **into** the registration. You can walk back up either arrow to find a parent. Destruction doesn't follow you uphill.
-
-What if Pam quits Blue but keeps playing for Red? Destroy just the registration for shirt 4. That one operation removes it from both lists. Calling only `blue.roster.remove(b)` would strand a live registration on Pam's list with no team. A perfectly correct list operation can be a perfectly dreadful league operation.
+Delete the `final` method and all three shirts still go back. We just lose the receipt.
 
 ## 8.4 A scout has no such authority
 
-A scout wants to watch a few players. The scout can tear up the shortlist. The players should survive.
-
-One scouting desk keeps an ordered shortlist and may mark one player as first choice without changing the order. A list handles the first job; a pair of slots handles the second. Both use `refs`.
-
-```lyric league-scout main.ly
-package league
-
-alias std.relations as relations
-
-class League { func League(self) {} }
-class Player {
-    name: [u8]
-    func Player(self, owner: League, const name: [u8]) {
-        self.name = copy name
-        owner.players.append(self)
-    }
-}
-
-class Scout {
-    func Scout(self) {}
-    func choose(self, p: Player) -> bool {
-        if p.watch.parent != self { return false }
-        if self.pick.child != null || p.chosen.parent != null { return false }
-        self.pick.insert(p)
-        return true
-    }
-    func drop(self, p: Player) {
-        if self.pick.child == p { self.pick.remove(p) }
-        self.list.remove(p)
-    }
-}
-
-relation relations.DoublyLinkedList<Scout:list, Player:watch> refs
-relation relations.OneToOne<Scout:pick, Player:chosen> refs
-relation relations.DoublyLinkedList<League:players, Player:home> owns
-
-func main() {
-    let desk = Scout()
-    let club = League()
-    let pam = Player(club, "Pam")
-    let sam = Player(club, "Sam")
-    desk.list.append(pam)
-    println(desk.choose(sam))
-    desk.list.append(sam)
-    println(desk.choose(sam))
-    println(desk.choose(pam))
-    println(f"first {desk.list.first!.name}, pick {desk.pick.child!.name}")
-    desk.drop(sam)
-    assert(desk.pick.child == null && sam.chosen.parent == null)
-    assert(sam.watch.parent == null)
-    println(desk.choose(pam))
-    desk.destroy()
-    assert(pam.watch.parent == null && pam.chosen.parent == null)
-    println(pam.name)
-    club.destroy()
-}
-```
-
-```output league-scout
-false
-true
-false
-first Pam, pick Sam
-true
-Pam
-```
-
-`OneToOne` means **at most** one at either end. `insert` requires *both* slots empty; it doesn't evict an incumbent. `choose` checks membership and both vacancies before writing anything. Sam is first refused because he isn't listed. Once listed, he's accepted. Pam is then refused because the desk already chose Sam. We can still read Sam's name through the pick. Asking a question hasn't cost us the old answer.
-
-`drop` requires a listed player. Why the first line? Because `list.remove` maintains exactly one relationship. It doesn't know our rule that the pick must be on the list. Dropping Sam without clearing the pick would leave two internally consistent relationships and a broken promise. Keep changes that have to agree in the same operation.
-
-The league still owns the players. Destroying the desk disconnects Pam twice and doesn't retire her. What about the opposite order?
+A scout keeps a shortlist and marks one player as first choice. The scout can tear up the list. The players should survive. Retire a player, though, and I’d like the scout’s list to get shorter without anybody having to find the scout.
 
 ```lyric league-retire main.ly
 package league
@@ -3169,19 +2365,17 @@ true
 true
 ```
 
-We didn't call `drop`. Destruction disconnects **every** membership, not just the one through which we found the player. The desk gets no vote.
+The list and the first choice are two independent relationships. `OneToOne` leaves room for at most one child on the desk and one parent on the player. Both slots must be empty before `insert`. The two `refs` declarations give the desk no ownership of this ordinary player. Destroy the desk first and the player survives with both parent links cleared.
+
+Now *drop* a player without retiring her. If she was first choice, remove her from `pick` as well as `list`. The library has never heard of our rule that the first choice must be on the shortlist. I’d put both removals in `Scout.drop` and give callers just one thing to remember.
 
 ## 8.5 Which declaration?
 
-Choose the shape by counting in **both** directions. Choose the policy by imagining the parent's funeral.
+Choose the shape by counting in **both** directions. Choose the policy by imagining the parent’s funeral.
 
-* Zero or one on each side: `OneToOne`. One child slot on the parent, one parent slot on the child.
-* Many children, at most one parent in that role: a list. `DoublyLinkedList` pays for a previous link per child to make removal of a known child cheap. That matters when the child has to leave several lists in a hurry.
-* Many in both directions: give each occurrence its own identity, as with `Registration`. Ask what facts belong to that occurrence and which endpoints it depends on.
+One place at either end suggests `OneToOne`. Many children with one parent apiece suggest a list. Many on both sides? Look for the shirt number. There’s often something you’ve been trying to store on the wrong object.
 
-For an ordinary child, `owns` destroys it with the parent; `refs` only detaches it. Destroying the child removes its membership under either policy. A counted child (`value class`) is different: `owns` isn't allowed, and a `refs` membership holds **one counted reference**. Don't read `refs` as a universal spelling for a weak pointer. Chapter 9 takes up counting and the much shorter guarantees you get from an ordinary local handle.
-
-One last change in the requirements. Two scouts want independent lists, and both have their eye on Pam. Can we just construct a second `Scout`? Look at `pam.watch.parent`. How many desks fit there?
+For ordinary children, `owns` destroys and `refs` detaches when the parent dies. Don’t translate `refs` as “weak pointer.” For a counted child, membership holds a reference. That’s a different bargain, and the subject of Chapter 9.
 
 ## Exercises
 
@@ -3191,14 +2385,11 @@ One last change in the requirements. Two scouts want independent lists, and both
 
 **8.3** The league wants last year's scoresheets to show who wore number 4 even if the team folds, the player retires and the number is reused. Should a scoresheet own the registration? Decide first what a correction to a player's name tomorrow ought to do to yesterday's box score. Give two plausible answers and a representation for each.
 
-
 # 9. Lifetimes and Memory Safety
-
-In §8.3 we went to some trouble to spell `blue` as `club.teams.first!`. We had just folded Red and retired Pam. We knew Blue was still in business. Didn't the compiler?
+In §8.3 we went to some trouble to spell `blue` as `club.teams.first!`. We’d folded Red and retired Pam. We knew Blue was still in business. Didn’t the compiler?
 
 ## 9.1 What a saved handle buys
-
-Forget the players. Forget the league. Give the two teams no connections whatsoever. Each listing in this chapter is a separate `main.ly`; compile with `lyric main.ly -o demo` and run successful builds with `./demo`.
+Give the teams no connections whatsoever.
 
 ```lyric lifetime-rivals main.ly
 package league
@@ -3222,20 +2413,12 @@ func main() {
 LYC330 at main.ly:14:13
 ```
 
-No, it didn't. `fold` can destroy a `Team`. That's enough to disqualify previously saved, unprotected ordinary handles to `Team` at later uses — even `blue`, even though we can prove by inspection that the teams are distinct. If we'd printed the code before the call and never touched `blue` again, there'd be no use to reject. There'd also be a team nobody destroyed. Memory safety doesn't settle the league's accounts.
+No, it didn’t. Read `LYC330` backwards. Line 14 needs a live `Team`. Line 13 calls `fold`. Line 8 can destroy a `Team`. That’s a witness to a possible effect. It’s entirely convincing about what happens to Red and tells us nothing about Blue.
 
-Read `LYC330` backwards. Start at the use the compiler can't justify. Which class does it need alive? Find the intervening call that can destroy an instance of that class. Follow the notes into the called code. Here line 14 needs a live `Team`; line 13 calls `fold`; line 8 in `fold` can destroy a `Team`. That's a **witness** — a possible effect, not a report of an execution. The witness is entirely convincing about what happens to Red and tells us nothing about what happens to Blue.
-
-Suppose we save a registration instead. A helper that folds a team can destroy a `Registration` without mentioning that class — generated destruction follows the team's `owns` edge. A final method can call another function; releasing a counted field can start another cleanup. The effects travel back to the caller. Extracting a helper doesn't make a destructive operation disappear.
+A call that folds a team can also destroy a registration without mentioning the class. Follow the `owns` arrows. A finalizer or the release of a counted field can start another cascade. Putting the operation in a helper won’t hide it from the caller’s lifetime check.
 
 ## 9.2 Reacquire or preserve?
-
-Two quite different specifications for the next line:
-
-* Print the code of the **first remaining team**, if any.
-* Print **Blue's** code. Blue must survive.
-
-Put Gold between Red and Blue so the distinction matters.
+Do we want Blue’s code or the code of the first remaining team? Put Gold between Red and Blue so we’ll know if we answered the wrong question.
 
 ```lyric lifetime-survivors main.ly
 package league
@@ -3277,24 +2460,15 @@ func main() {
 2
 ```
 
-For the first answer we need only `club`. Nothing in `fold` can destroy a league. We read the maintained link **after** the change. The null test allows for an empty list; nothing changes the list between test and unwrap. In Chapter 8 only Blue remained, so the first team was exactly the one we wanted. Here, replacing `blue` with the first team would introduce a bug.
+For the 3 we needed only the league. `fold` can’t destroy it. Ask the list **after** the change. For the 2 we made a promise about Blue. If all we wanted was yesterday’s code we could have saved an integer.
 
-Want yesterday's number? Save the number. Want the team at the head of the list now? Read the head now. Want Blue? You need a way to identify Blue among the survivors.
+`preserve blue` asserts that this particular team won’t be destroyed. I’ll sign that one. We made distinct teams, `fold` destroys only its argument, and neither team owns the other. Testing inequality wouldn’t be much help if folding Red could shut down the league.
 
-For the second answer we make a promise. `preserve blue` asserts that **this particular team will not be destroyed**. We can justify it: we constructed distinct teams, `fold` destroys just its argument, and neither team owns the other. Merely testing inequality wouldn't suffice if folding Red could shut down the league.
+Name a live, immutable, nonnullable ordinary local handle or by-value parameter. Only that binding gets the exception. The promise lasts to the end of its scope, including cleanup on early return. That’s why the braces end **before** we destroy the league.
 
-Write `preserve name`, not a function call. The name must be an immutable, nonnullable ordinary local handle or by-value parameter, still valid at the statement. The checker then lets us keep using that binding across the class-wide effect. It grants no dispensation to another local initialized from it. A helper's private promise can't cancel a destruction effect for its callers.
-
-The promise begins at the statement. Its cleanup restores the previous protection in reverse order with the other cleanups of that scope, including on early return or propagation by `?`. Nested promises about the same object work. The braces matter: we intend to destroy Blue along with the league **after** the promise ends.
-
-In safe code, destroying a preserved object — even by cascade — stops the program with `LYR016` before its final method runs. Destruction isn't postponed; it's prevented. Trying to preserve an object already being destroyed is also too late. Unsafe mode omits the runtime check. Don't use `preserve` to discover whether an object survives. Use it when you know why it must.
-
-If all we wanted was Blue's code **as it was before the change**, neither technique would be necessary. Save the integer.
+In safe code an attempt to destroy Blue during the promise stops the program with `LYR016` before her finalizer runs. It doesn’t postpone destruction. Unsafe code assumes you kept your word.
 
 ## 9.3 A live object can lose its storage
-
-A team keeps the last few lineups, one row per game. This report saves the most recent row, records another game and tries to print the old row.
-
 ```lyric lifetime-row main.ly
 package league
 
@@ -3317,46 +2491,17 @@ func main() {
 LYC326 at main.ly:14:5
 ```
 
-There isn't a `destroy` in the program. `row` borrows a slot of the outer array. The slot holds the description of an inner array. Even if not one byte of the shirt numbers moves, `push` may move **that description**. A borrow names storage, not a recipe for finding storage. Making the outer array the same length again wouldn't repair it.
+No `destroy` anywhere. We saved a slot in the array of games. Recording a game can move it. For the submitted lineup, copy the row before playing. For the current one, select it afterward.
 
-```lyric lifetime-rematch main.ly
-package league
+Now suppose we don’t play a game. We just start another team.
 
-class Team {
-    games: [[i32]]
-    func Team(self) { self.games = [[4, 7]] }
-    func play(self) { self.games.push([7, 9]) }
-}
+![In a column layout the games descriptor for team 3 moves with the column. Its index remains 3.](figures/field-slot.svg)
 
-func main() {
-    let blue = Team()
-    let submitted = copy blue.games[0]
-    blue.play()
-    blue.games[0][0] = 12
-    let corrected = blue.games[0]
-    println(submitted)
-    println(corrected)
-    blue.destroy()
-}
-```
+An object isn’t necessarily an allocation. In the record layout `blue` can be a pointer. In the column layout think of it as team number 3. Each team’s `games` field describes an array. The descriptions sit side by side; the games don’t.
 
-```output lifetime-rematch
-[4, 7]
-[12, 7]
-```
-
-The copy costs a row. The fresh selection costs a subscript. They buy different reports. Index zero still denotes the same game because we only **appended**. If we'd sorted the games, we'd need a way to identify the game, not a better way to remember zero.
-
-Check both lifetimes whenever you lend part of an object. The storage for a field itself may move when the population of its class grows: the compiler can store one field of many objects in a single growable array. An object handle survives such growth; an address into the array doesn't.
-
-Don't depend on a particular layout to get a field borrow past a possible relocation. Finish the borrow first, then select again through a valid handle.
+Adding a team can move the whole column. Blue is still number 3. A fresh selection takes slot 3 at the current base. Yesterday’s address of the field is useless. Adding a game can move one team’s rows; adding a team can move everybody’s descriptors. Neither has to move a single shirt number.
 
 ## 9.4 Who uses the registration next?
-
-Remember the missing message after 17 in §4.6? This time we *do* ask for another item. Where will the generator pick up, and what must still be alive when it does?
-
-We want to return all the shirts without folding the team.
-
 ```lyric lifetime-visit main.ly
 package league
 
@@ -3382,11 +2527,9 @@ func main() {
 LYC330 at main.ly:16:30
 ```
 
-Where's the use after destruction? In the part of the loop we didn't write. The list generator yields a registration, **then**, when our body finishes, reads the registration's `team.next`. The smallest roster that exposes the mistake has one member: we need that member alive just to discover there's no successor.
+Where’s the use after destruction? In the part of the loop we didn’t write. After `yield` the generator reads the registration’s `team.next`. One shirt is enough to expose the bug. We need it alive just to discover there isn’t another.
 
-What if we destroy the **next** registration instead? The list splices it out, but the checker still sees possible destruction of a `Registration` during the visit. Saving `next` ourselves before a destructive call is no general cure either. Suppose the call retires a player with two registrations. Nothing guarantees the other one isn't the very registration we saved.
-
-For a drain, let the list keep our place.
+Saving the successor first won’t do in general. Retire a player with two shirts and the second may be the successor we saved. For a drain, let the list keep our place.
 
 ```lyric lifetime-drain main.ly
 package league
@@ -3432,12 +2575,9 @@ return 7
 true
 ```
 
-Every pass removes at least the first registration. No pass adds one. Fetching the head and unlinking it each take constant time, so the drain runs in linear time. We don't need a second list of things to destroy. The second call doesn't even enter the body.
-
-The assertion in `finish` would be outrageous in a general registration class. Here our only cancellations happen at the head of the list. The assertion checks a less obvious point: **the dying registration is still on it**.
+The second call does nothing. The first takes constant work per shirt. And the assertion in `finish` checks something rather interesting. The dying registration is still on the roster.
 
 ## 9.5 The last word before teardown
-
 A completed object's `final` method runs once when destruction begins, before the object's own links and fields are taken apart. Then generated code detaches it from its parents, handles its current children according to each relationship's policy, releases the remaining fields and reclaims the storage.
 
 Don't depend on an order among the parents or among the child relationships. If a parent is itself being destroyed, it may already have lost its own parents. The final method gets a last look at **its object**, not a photograph of yesterday's league.
@@ -3445,10 +2585,8 @@ Don't depend on an order among the parents or among the child relationships. If 
 Only destruction calls the final method. It returns `unit`. It can't veto the operation, propagate an error to whoever set off the cascade, or save the object for another day. It can't suspend. It may not do something that can destroy another instance of its own class, even through a helper. The automatic destruction of children **after** the method returns is a different matter.
 
 Keep the last word short. If the equipment manager can refuse a torn shirt, arrange the return while a caller can still do something about it.
-
 ## 9.6 When any holder will do
-
-The printer wants to keep a draft scoresheet after the editor removes it from the issue. Making the issue an owning parent of an ordinary draft gives precisely the wrong answer. Use a `value class`.
+The printer wants to keep a draft after the editor removes it from the issue. Making the issue an owning parent gives exactly the wrong answer.
 
 ```lyric lifetime-proof main.ly
 package press
@@ -3485,22 +2623,17 @@ func main() {
 4
 ```
 
-First the membership outlives the local `draft`. Then `proof` outlives the membership. The first 4 rules out a tempting reading of "value": the printer did **not** get a private proof. The second rules out dependence on the issue. For a frozen proof we'd have to save the contents we meant to print.
+First the membership outlives `draft`. Then `proof` outlives the membership. The first 4 tells us the printer didn’t get a private copy. The second tells us it didn’t need the issue.
 
-Count the holders, not the arrows in a drawing of the list:
+![Retiring Pam destroys the attached registration. Removing the draft from the issue leaves proof holding it.](figures/holders.svg)
 
-* An owning local or direct field that holds a counted handle retains the object. Copying an aggregate into a new owner also acquires references for the counted handles it contains. The objects themselves aren't cloned.
-* A `refs` membership retains a counted child once. Even when the child is both first and last, that's one membership. Structural links — including the backlink to the issue — add no extra counts. Removal disconnects the links before releasing the membership's reference. `owns` isn't an option for a counted child.
-* On a by-value call, the caller protects the counted handle for the call; the parameter borrows that protection. Storing it in an owning field needs a reference of its own. A counted visit keeps its item alive, but removing the item still clears its links. A live cursor with a null `next` makes a very short walk.
+Count holders, not links. The draft can be both first and last and still owe just one reference to the membership. Its backlink adds none. Removal disconnects the links before releasing that hold. A counted visit keeps the item alive, not in position. A cursor whose `next` just went null makes a very short walk.
 
-Release holders by replacing their values, ending their scopes or removing their memberships. Don't call `destroy()` on a counted object. The last release makes it eligible for destruction. Don't arrange a rendezvous for that instant; the language doesn't specify exactly when the final method runs.
+An owning local or field holds a reference. A by-value parameter borrows the caller’s protection. Don’t call `destroy()` on a counted object. The last release makes it eligible for destruction; don’t make an appointment for the finalizer.
 
-Now make `Issue` counted too. The list retains the draft. Does the draft retain the issue? Not through `issue.parent`. But give the draft an ordinary field holding that counted issue, and you've made a cycle. Drop every outside holder and each object still has a vote for keeping the other alive. Putting the code to break the cycle in a final method is wonderfully economical. It never runs.
-
-Use the maintained backlink for navigation. If two retaining directions are really necessary, arrange an explicit disconnect while someone outside the cycle still has access. Reference counting pays for changes of holders; it doesn't search for unreachable groups.
+Make `Issue` counted too. Give the draft a field holding the issue instead of relying on the maintained backlink. Now each retains the other. Putting the code to break that cycle in a finalizer is wonderfully economical. It never runs.
 
 ## 9.7 Closing a shared file
-
 The compiler ships `std.io`. Its file handles raise one more question: is the object alive, and is the file open? Run this in a scratch directory without a file called `score.txt`. It creates that file and leaves it there.
 
 ```lyric lifetime-file main.ly
@@ -3545,7 +2678,6 @@ AB
 Ending `writer`'s scope gave up one counted reference. It didn't close the file; B got through. Calling `other.close()` changed the state of the one `File` both handles designate. The call through `file` was still perfectly safe. It failed. We read the file back a byte at a time so that even a stray C would spoil the answer.
 
 The first two writes here are assertions about an experiment. A real writer must handle short progress and errors, including what to do about bytes already written (Chapter 14). We **return** the reader's close status and check the writer's before continuing. The library's final method can attempt a forgotten close. It can't tell the caller whether the scores got through.
-
 ## Exercises
 
 **9.1** In §9.2 give Blue a second local name before `preserve blue`. Use that name instead of `blue` for the last print. Predict the diagnostic. Now suppose the league can fold *any* team, including Blue, and we must print Blue's code only if it survives. Design a solution using a `OneToOne` role from §8.4. Don't search by code or make Blue counted.
@@ -3554,58 +2686,20 @@ The first two writes here are assertions about an experiment. A real writer must
 
 **9.3** In §9.6 put two drafts on the list. During a visit remove the current draft and print its score. Predict which scores are printed and which drafts remain on the list. Contrast that with repeatedly fetching the first draft. Which guarantee changed when we made the child counted, and which didn't?
 
-
 # 10. Choosing a Data Structure
+A player can’t be on two courts at once. The bookings for nine o’clock, in the order they came in, are A, B, B, A. Who gets the first phone call?
 
-A player can't be on two courts at once. The bookings for the nine o'clock session, in the order they came in, are A, B, B, A. Who gets the first phone call?
-
-B. We were still in business after the second booking. The third was the first one we couldn't honor. A program that starts with A and looks ahead for another A will call the wrong player.
+B. We were still in business after the second booking. The third was the first we couldn’t honor. Start with A and look ahead for another A and we’ll call the wrong player.
 
 ## 10.1 Look backwards
+For each booking in turn look back for an earlier one by the same player. The expensive case is the one we hope for. With 10,000 bookings and no clash we make 49,995,000 comparisons.
 
-For each new booking, look for the same player among the earlier bookings. Report the two positions, numbered from one. The player codes are integers and the whole session fits in an array. Each listing in this chapter stands alone; use `lyric main.ly -o demo` and `./demo`.
+If the league numbers its players from 1 through 500, use a table of 501 positions, initially zero. At booking *i* store *i* in the player’s slot unless somebody got there first. Then we have both numbers for the call.
 
-```lyric booking-pairs main.ly
-package league
-
-func audit(const codes: [i32]) {
-    var later = 0u64
-    while later < len(codes) {
-        var earlier = 0u64
-        while earlier < later {
-            if codes[earlier] == codes[later] {
-                println((earlier + 1u64, later + 1u64))
-                return
-            }
-            earlier += 1u64
-        }
-        later += 1u64
-    }
-    println("clear")
-}
-
-func main() {
-    audit([17, 42, 42, 17])
-    audit([17, 42, 16, 31])
-}
-```
-
-```output booking-pairs
-(2, 3)
-clear
-```
-
-The outer loop picks the earliest possible *second* booking. The inner loop has no choice: if two earlier bookings matched, we'd already have gone home.
-
-The expensive case is the one we hope for. Certifying a clear session of *n* bookings takes 0 + 1 + … + (*n* − 1) comparisons. For eight bookings that's 28. For 10,000 it's 49,995,000. We'd like to keep the outer loop and get rid of the inner one.
-
-If the league issues player numbers from 1 through 500, make an array of 501 positions, initially zero. At booking *i*, check the slot indexed by the player number. Zero means store *i*; anything else gives us the other half of the answer. Check the range before subscripting. This takes time proportional to the number of slots we clear plus the number of bookings we inspect. A fine solution. Now let two leagues merge, keeping their old codes, `E17` and `W17` among them.
+Now merge two leagues. Keep the old codes, including `E17` and `W17`.
 
 ## 10.2 From a spelling to a player
-
-We could assign each player a new consecutive number, keep a translation table and use the new numbers to index the slots. But the office already has to translate an incoming code. It has to find the **player**. We want the same lookup when we change a phone number, whether or not we ever run an audit.
-
-Give the league an index of its players. Use the league-qualified code as the key. Don't use the player's name.
+The office needs to find a player by code even to change a phone number. Give the league an index. Don’t use the player’s name.
 
 ```lyric booking-index main.ly
 package league
@@ -3662,21 +2756,14 @@ true
 false
 ```
 
-`std.sym(text)` **interns** the spelling. The first call saves a private copy of the bytes. The next call with the same content, even from an entirely different buffer, returns the same `Sym`. A backtick literal like `` `E17` `` does the same job. That's why changing the E to a W in the input didn't rename the first player. Changing it to an X in the result of `get_name()` didn't work either — that call returns a copy.
+There are two lookups here. `std.sym` looks up bytes and keeps a private copy of each new spelling. `get_name()` copies them back out. The two Sams share a spelling. Only the two applicants for E17 have a problem. `try_insert` rejects the second without attaching her. We still owe Kim a `destroy`.
 
-The two Sams share one spelling. The two applicants for E17 share one code. Only the second coincidence matters to `try_insert`. Supply an unattached child and a key equal to its own. On a duplicate the call returns `false` and attaches nothing. The league won't dispose of Kim for us. We destroy the rejected applicant only after our last use of the other saved player handles (§9.1).
+The league looks up symbols. Equality compares identities; the hash is cached. The child must hash the same key the index searches for, and compare the actual keys after a collision. Change the code while the player is indexed and a perfectly live player may become unfindable. Unlink first.
 
-**Two lookups** happen here. Interning starts with bytes and compares complete spellings — no case folding, no Unicode normalization. The league starts with a symbol. It gets a cached hash and can compare identities. `get_hash` on the child must return the same hash as the lookup key for that child; `key_equals` must compare the actual keys. Two different keys may hash the same. A wrong answer from either method can make a live player unfindable.
-
-Keep the key stable while the child is indexed. The symbol is permanent, but the `code` field could still receive a different symbol. To change a code: remove the player under the old code, change the field, insert again. Decide beforehand what to do if the new code is taken. Removing a membership doesn't destroy the player; abandoning the change halfway leaves the league without that player.
-
-Expect a short search with well-distributed hashes, not a fixed bound on probes. Interning isn't free either. The first lookup must still read the input bytes. All distinct symbols — even misspelled codes in unsuccessful queries — stay until process exit. For an open-ended stream of inquiries, consider indexing players by `[u8]` directly, with stable, privately held key bytes. For a small vocabulary used over and over, symbols are handy.
+Symbols live until exit. For an endless stream of misspelled inquiries I’d consider indexing by privately held bytes instead.
 
 ## 10.3 Which order?
-
-We need to find a player by code, but we must visit **bookings** in arrival order. A hash index promises no such order. Its traversal examines slots up to the capacity of the table, even if most entries have been removed.
-
-An array looks more promising. The library's `ArrayList` maintains both a dense array of child handles and each child's position in it. Put a booking for player 9 ahead of our troublesome four, then cancel that booking.
+A hash index won’t tell us who booked first. Try a dense array of handles. Put a booking for player 9 ahead of A, B, B, A. Now cancel it.
 
 ```lyric booking-order main.ly
 package league
@@ -3719,27 +2806,14 @@ func main() {
 [17, 42, 42, 17]
 ```
 
-We'd have called A again. The last booking filled the hole at the front. The assertion identifies it even though both players at the front of the dense array have code 17. The linked list describes the same four objects in their original order.
+The last A filled the hole at the front. We’d have called A again. `ArrayList` gives constant-time numbered access and removal of a known member. A position isn’t an identity. Even index zero doesn’t prove membership; check `parent`.
 
-`ArrayList` gives constant-time `get_at` and constant-time removal of a known member, apart from any destruction the removal triggers. `get_index()` on the child's role is a position, not an identity. Even zero doesn't prove membership — it's also the index of a detached child in this implementation. Check `parent`.
-
-A `DoublyLinkedList` spends a predecessor and successor link per child to preserve survivor order and unlink a known child without a search. Its `get_at(i)` starts at the head. So does `get_count()`, which walks the whole list. A loop that calls either one on each trip can put back the quadratic cost we set out to remove. Use the generator.
-
-A `LinkedList` saves the predecessor link if we can afford to search for the predecessor on removal. For a stack with `prepend` and removal at the head, there's no search at all.
-
-Density matters even when all alternatives take linear time. In §10.1 the next integer is beside the present one. In an `ArrayList` the next **handle** is beside the present one, but we still have to fetch the booking. In a linked list we may need the present booking just to find out which to fetch next. And a dense walk through bookings needn't be a dense walk through players.
-
-If we rarely cancel, a plain array of booking data with a shift on cancellation may be just right. If retiring a player must cancel all that player's bookings, we'd like to reach those bookings from the player too.
+The doubly linked list kept the survivors in order. It spends a predecessor link per child to unlink without searching. Don’t squander the saving by asking for successive positions with `get_at`. Each search starts at the head. So does `get_count`.
 
 ## 10.4 The first booking belongs on the player
+Data structures are destiny. Give me a name from outside the program and I’ll happily pay for an index to find the player. Hand me the player and I’d feel pretty silly looking her up.
 
-Data structures are destiny. Give me a name from outside the program and I'll happily pay for an index to find the player. Hand me the player and I'd feel pretty silly looking her up.
-
-Once a booking has been accepted, it knows its player. No audit should have to look up E17 again. And once we have a player, why use a table to ask what we did the last time we saw that very object?
-
-Give the player a position, initially zero, as in §10.1. Number the *current* bookings in arrival order. Keep a list on the session and a list on the player. Both own the booking, just as a team and a player owned a registration in Chapter 8. We build the players directly here; the office index has no part in the algorithm. The league needs only a list to collect its players at shutdown. Destroying them one at a time through saved handles would run us straight into §9.1.
-
-One complication: a booking can be penciled in before a court is assigned. Stop at the first trouble. A player booked twice is a perfectly good answer. Court zero means we couldn't check the booking; report an error instead. Check the court first.
+Put the first booking position on the player herself. Number the current bookings from one. Zero means we haven’t seen her. A clash is a perfectly good answer. Court zero means we couldn’t check the booking; report an error instead. Check the court first.
 
 ```lyric booking-audit main.ly
 package league
@@ -3840,18 +2914,13 @@ clear
 (2, 3)
 ```
 
-Just before booking *i*, a player has a nonzero position if and only if we've already passed that player on this scan. The position tells us where. That's the entire inner loop of §10.1 reduced to a field read. The constructor makes `b.player.parent!` reasonable: it attaches **both** ends, and no code detaches a surviving booking. The word `owns` alone wouldn't establish that invariant.
+Before booking *i*, the players with nonzero positions are exactly the ones we’ve passed. That’s our inner loop reduced to a field read. The constructor attaches both ends; the program never detaches a surviving booking. Ownership alone wouldn’t justify `b.player.parent!`.
 
-Now try to spoil the second answer. Leave A marked on the error return. The next call will find A guilty of occupying court 1 twice, on evidence supplied by booking 1 and booking 1. Leaving marks after `Clear` spoils the third answer; leaving them after a clash spoils the fourth.
+Leave A marked on the error return. Next time we’ll find her guilty on the evidence of booking 1 and booking 1. That’s why `audit` saves the whole result without a `?`. Three exits from `scan`, one cleanup in `audit`.
 
-`scan` has three returns and no cleanup. `audit` has one return and does all the cleanup. That's why we saved the result **without** a `?`. Propagating from `audit` at that point would skip the second walk on error. The language knows how to clean up the local result. It doesn't know what zero means to the league.
-
-Run the audit twice. The second run is a test of the first run's housekeeping (§7.3). A clean exit isn't much help if another caller can see the marks before we get there.
-
-The second walk is deliberately stupid. It clears B twice and even clears players we never reached. It works because the session doesn't change during the audit, every mark was clear on entry, and no other pass is using those fields. Keep `scan` private. Don't call out to a routine that might start a second audit on the same players, even for a different session. It needn't run on another processor to ruin the answer.
+That makes it safe to run another audit afterward. Not halfway through. A second scan could read our marks and then helpfully erase them for us. For overlapping audits give each its own scratch space.
 
 ## 10.5 Paying for cleanup
-
 With *n* bookings, the new audit visits at most *2n* bookings, including cleanup. It allocates no table per scan. But it reserves a `u64` on **every player**, including those who never book a court. At a million players that's eight million bytes of field data, before layout effects. A temporary meaning doesn't give a field temporary storage.
 
 For a clash at booking 2 in a session of 10,000, we still make 10,000 cleanup visits. We can do better without adding a link. On the second walk, stop at the first player whose position isn't the current booking number. Why does this work? The marked bookings are a prefix of distinct players. The first booking outside the prefix either names an unmarked player or names one we've just cleared. Either way we read zero. This trick depends on stopping at the first trouble. It won't do for a scan that skips bad bookings and goes on marking players.
@@ -3859,7 +2928,6 @@ For a clash at booking 2 in a session of 10,000, we still make 10,000 cleanup vi
 For a pass that touches scattered players with no convenient way to retrace its steps, keep a `LinkedList` of touched players under a `refs` role on the pass. Prepend a player just once, when it first needs cleanup. Drain from the head, removing each membership and clearing the player's working fields. The list answers "Who needs cleaning up?" If a working flag can come and go during the pass, test the actual membership before prepending, not the flag. The extra links cost space even on untouched players. Our session already has a perfectly good list.
 
 Next we'll meet a walk where encountering an object a second time may be the most ordinary thing in the world, or evidence of a loop. A single "seen" bit won't tell us which.
-
 ## Exercises
 
 **10.1** Implement the prefix cleanup in §10.5. Count visits for a clear session of four bookings, a clash on the second booking and an unassigned court on the first. Include the visit that tells cleanup to stop. What if a booking with no court also repeats an earlier player?
@@ -3868,18 +2936,15 @@ Next we'll meet a walk where encountering an object a second time may be the mos
 
 **10.3** The league wants to print the two court numbers after the offending bookings have been cancelled. Decide what the result must contain. Then change the request: the caller must be able to cancel exactly those bookings at some later time, if they're still present. Why won't the two positions do? Design the links for one outstanding report.
 
-
 # 11. A Graph Problem
-
 Two jobs take three minutes and five minutes. Both must wait for the same four-minute job. When both are done, packing takes two minutes. With enough help, how soon can we ship?
 
-Eleven minutes. Now suppose somebody offers to do the four-minute job twice, once for each customer. It won't save a minute. We'd better make sure our program doesn't take him up on it.
+Eleven minutes. Somebody offers to do the four-minute job twice. It won’t save a minute. Let’s make sure our program doesn’t take him up on it.
 
 ## 11.1 Read a circuit backwards
+![A magnifying lamp over a circuit board, two probes and a penciled sketch.](figures/workbench.png)
 
-Replace minutes by ticks and jobs by gates. A **gate** produces one signal. We allow a fixed delay after the last input is valid before we count the output as valid. The output needn't change at all. The output connection and all the input connections that share its signal form a **net**. We give the net a name. The gate producing the signal is the **driver**; each input **pin** connected to the net is a **load**. The signal reaches all the loads at once.
-
-Here's the packing department as a circuit. Read a row as "drive this net, after this many ticks, using these inputs in order."
+Replace minutes by ticks and jobs by gates. A gate waits for its last input and then takes its own sweet time. Its output and the input pins that share that signal form a **net**. The gate drives the net. The pins are its loads. We’ll give wires no delay at all.
 
 | Net | Delay | Inputs |
 | --- | ---: | --- |
@@ -3889,37 +2954,25 @@ Here's the packing department as a circuit. Read a row as "drive this net, after
 | stem | 4 | start |
 | start | 0 | none |
 
-A row without inputs supplies a signal from outside at the indicated time. The last row says something quite different from *no last row*. Without it, `start` has a customer but no supplier. It's **undriven**.
+![From start through stem, the paths split at tick 4 and meet at out. The later input arrives at 9; out is ready at 11.](figures/arrival.svg)
 
-We won't bother with signal values. We're after the time at which the answer at `out` is ready, and a **critical path** — a chain of connections accounting for that time. Every input can matter. Wires have no delay. There are no storage elements. A signal that depends, however indirectly, on itself is a **combinational loop**. Reject it; don't try to guess what the voltages will do.
+The table gives delays. The picture gives arrival times. To find out why we waited eleven ticks, go against the arrows.
 
-Start at `out` and ask for `left`. That sends us to `stem`, then `start`. Back come the answers 0, 4, 7. Now ask for `right`. That sends us to `stem` again.
+Ask `out` about `left`, which asks `stem`, which asks `start`. Back come 0, 4, 7. Ask `right` and we’re back at `stem`. Have we found a loop?
 
-Complaining about a second visit outlaws connecting a wire to two things. Starting over at `stem` each time can turn a chain of forks and joins into exponential work. There are three cases:
-
-* **New** — nobody has asked. Start work.
-* **Active** — somebody has asked and is waiting. We have a loop.
-* **Done** — somebody has asked and got an answer. Use it.
-
-The middle rule depends on the order of work. We finish one input before starting the next. The active nets are exactly the unanswered questions on this chain of calls. In a work queue full of half-finished jobs, the same test would be nonsense.
+It matters whether the first question has been **answered**. A new net starts work. An active one is still waiting on this very chain of calls: that’s a loop. A finished one hands us the answer. We get away with this test because we finish one input before starting another.
 
 ## 11.2 What a pin buys us
+A gate can read the same net twice. We need two input positions but there’s only one net to put on the list. Give each pin an identity.
 
-We could store the names of the inputs on each gate. Then every trip upstream would involve a lookup. And to ask who uses `stem`, we'd have to read every gate.
+![Circuit owns nets, a net owns its driver, and a gate owns its input pins. The dashed load list connects a pin to the net it reads without owning it.](figures/pins.svg)
 
-Instead, let the circuit own an index of nets by name, as the league did for players. On the first mention of `stem`, even as an input, make the net. When we read its definition, fill the driver slot. No second pass to resolve names, no dependence on definition order. The gate needs no name of its own; ask which net it drives.
+Follow the solid arrows to see who destroys a pin. Follow the dashed line to see who drives it. These needn’t take us to the same gate. If they do, we’ve found a very short loop.
 
-A gate can read the same net twice. We need two input positions, but there is only one `stem` to link into the list. Make each **pin** an object. It belongs to its gate's ordered inputs and also to its net's loads. A gate owns its pins. A net merely lists its loads: unplugging a pin shouldn't amputate it from the gate. To rewire, take the pin off one load list and put it on another. Its place among the gate's inputs won't change.
-
-Ownership runs from circuit to net to driving gate to input pins. Stop there. Following a pin to the net it reads takes us back into the graph, but adds no ownership. Even a circuit with a loop has an unremarkable destruction order.
+Move a pin by taking it off one load list and putting it on another. Its place among the gate’s inputs doesn’t change. That’s why I’d spend a predecessor link on the loads and settle for a tail on the inputs.
 
 ## 11.3 The analyzer
-
-Follow the input of `right` back to `stem`. Now turn around. From `stem` we can find that same pin among its loads, along with the one going to `left`. The first trip tells us when `right` is ready. The return trip tells us who cares if `stem` changes. Neither trip tells us who destroys the pin. Read the relationship declarations for that.
-
-Save the following as `main.ly` and run `lyric main.ly -o timing` and `./timing`. Start reading at `main` if you like. We feed the reader one decoded row at a time: an output symbol, a delay and an array of input symbols. The output to time must be among the names we've read. All path sums must fit in a `u64`.
-
-The first run omits the last row. The second supplies it. For the third, plug the input of `right` into `out` instead of `stem`. Before looking at the last run, decide how much time we'll save by plugging that pin directly into `start`.
+Save this as `main.ly`. Start reading at `main`. We omit the last row, supply it, introduce a loop, then bypass the four-tick gate on the right. How much time did we save?
 
 ```lyric circuit-path main.ly
 package circuit
@@ -4085,24 +3138,16 @@ loop at out
 start -> stem -> left -> out: 9
 ```
 
-We bypassed a four-tick gate and saved two ticks. `right` is ready at 5 instead of 9. But `left` is still ready at 7. To get another tick out of this circuit, don't spend it on `right`.
+Two ticks. The right side is ready at 5 instead of 9. The left is still ready at 7. Don’t spend the next improvement on the right.
 
 ## 11.4 When the links are good
+On the first mention of a name, `wire` makes the net. Later we can fill its driver slot. A row with no inputs supplies a signal at the stated time. No row at all leaves the net undriven. A second driver is refused before we create so much as an `extra` net.
 
-`wire` answers an unusual lookup question: "Which net is this, whether or not we've seen it before?" A miss followed by a duplicate insertion would be a bug in our index or our use of it. Two rows trying to drive the same net are a different matter — that's a mistake in the data. `read` returns `false` before it even looks at the second row's inputs. Otherwise the fictitious net `extra` would spoil every subsequent run.
+Three exclamation marks, three obligations. The caller of `report` must name an existing net. `scan` checks **all** drivers before we time anything. And `pin.net.parent!` relies on the editor never leaving a pin unplugged. No driver check would catch that last mistake.
 
-The `!` in `self.driver.child!` rests on a walk over **all** the nets before the first call to `time`. We report all missing drivers at once. Only then do we look for a loop. We try the requested output first; even if it checks out, we try the rest of the circuit before printing a path. A perfectly good answer at `out` might conceal a loop in a disconnected corner. We report the first loop we find. Don't depend on the order of complaints from a hash index.
-
-The `!` in `pin.net.parent!` needs a different argument. Nothing in `refs` says a pin must be plugged in. We connect every pin as we build it, move it only between nets of the same circuit and never remove a net while the circuit is in use. `connect` itself breaks the rule for one statement. It doesn't call the analyzer in the middle.
-
-If we add a command to delete a net, we must decide what to do with its customers. An unplugged pin isn't an undriven net; our first walk wouldn't find it.
-
-Notice the asymmetry between the two lists. We append inputs and read them in order. A tail link suffices. On a load list we want to lift out an arbitrary pin we already have. The predecessor link saves a search through the other customers.
-
-Timing never reads the load lists. If we didn't need to find the customers we could drop that traversal, but we'd still need a maintained connection from each pin to its source.
+We time the requested output first but check even disconnected corners for loops before printing. Keep all path sums within `u64`.
 
 ## 11.5 Keep the times, lose the paths
-
 `time` does its addition on the way *out*. At that point all inputs are done, so the maximum is final. The maximum starts at zero, which gives a source with no inputs exactly its stated delay. `Done` makes the answer available even if it's zero. Using zero itself for "not computed" would give the right numbers on many circuits and could make the program spectacularly slow on a network of zero-delay gates.
 
 How much of the answer must we keep to print the path? Not a path per net. Not even a link to the winning pin. At a gate with inputs, at least one satisfies
@@ -4112,9 +3157,7 @@ How much of the answer must we keep to print the path? Not a path per net. Not e
 Take the first such pin. The order comes from the input row, not from the hash table. Repeat upstream until there are no inputs; print the names as the calls return. The test works even for a tie at zero. Strictly decreasing times aren't what make this recursion stop. The absence of loops is.
 
 This second walk is a bargain for one report. On a chain of *n* gates, saving an independent path at every gate would store 1 + 2 + … + *n* names. We store one time and one state per net. `path` inspects at most the inputs of the gates on the chosen chain. For a thousand reports between changes, we might save the winning pin instead.
-
 ## 11.6 What survives a change?
-
 In §10.4 we could forget a player's mark as soon as the audit ended. Here we'd like to keep a gate's answer for the next customer. Who's going to tell us when it goes bad?
 
 Why repeat the two assignments in `Net` and `clear`? Try replacing them in the constructor with `self.clear()`. The compiler objects: `visit` isn't definitely initialized. We can't pass the unfinished net to a method to finish the job. Resetting a complete net is another matter.
@@ -4130,7 +3173,6 @@ That says nothing about how many calls can be outstanding. A chain of a million 
 A more ambitious editor could start at the changed gate's output and follow loads downstream to find just the times in doubt. Now those load lists earn their keep. But the invalidation walk must work on the circuit as edited, **before** we know it's free of loops.
 
 The reader, the wiring editor, the timer and the reporter have remarkably little to say to one another. They do have to agree on what a pin is. In Chapter 12 we'll give them separate files without giving them separate pins.
-
 ## Exercises
 
 **11.1** Give `left` and `right` equal delays. Predict the path. Reverse the inputs of `out`, then reverse the order in which the rows are read instead. Which change should affect the answer? Repeat with every delay zero.
@@ -4141,33 +3183,20 @@ The reader, the wiring editor, the timer and the reporter have remarkably little
 
 **11.4** Permit deletion of a driver while keeping the net. Which object should you destroy? Predict what happens to the inputs of that gate and to the loads on its output. Delete the driver of `stem`, report, read a replacement row and report again. Don't save a pin across the deletion.
 
-
 # 12. Modules, Packages and Interfaces
+Which file should contain `Net`? The reader makes nets. The wiring editor changes them. The timer spends most of its life in `Net.time`. The reporter is the only customer for `Net.path`.
 
-Which file should contain `Net`? The reader makes nets. The wiring editor changes them. The timer spends most of its life in `Net.time`, and the reporter is the only customer for `Net.path`.
-
-All four files would be a reasonable answer. Put the code for an operation where you can read it alongside the rest of the algorithm. I'd like to keep writing `source.time()` even when the timing algorithm gets a file of its own.
+All four would be a reasonable answer. I’d like to put an operation where I can read it alongside the rest of the algorithm, without giving up the spelling `source.time()`.
 
 ## 12.1 One class, several addresses
+A module is a directory of source files. A package is a name and a boundary for access. Three modules contribute to `class Net` in package `circuit`. There’s one class, not three copies of the circuit to keep in step.
 
-A **module** is a directory of source files. A **package** is a name and a boundary for access. The analyzer lives in one package, `circuit`, spread over several modules. Three of them declare `class Net`. All three mean **the same class**. One says how to make a net; another teaches it to tell time; the third prints a path.
+![run.ly and the reader, wiring, timing and reporting files each import common.](figures/common.svg)
 
-Two ways to divide the work:
-
-* If only the timer needs a method, put it — body and all — in a `class Net` block in the timing module.
-* If the timer needs an operation supplied by the reporter, put the declaration in a `class Net` block they both import. Write the body in the reporting module as `func Net.method_name(self) { ... }`.
-
-The first choice costs fewer explanations. The second lets you replace the reporter without changing an import in the timer. We do both.
+Each spoke is an `import "common"`. The timer calls the reporter. Where’s the line between them?
 
 ## 12.2 A program in seven files
-
-Already run Chapter 11? Start in `main.ly`. Stop at `target.show_path()` before the cleanup. Find its declaration among the four promises in Common, then find the module that keeps that promise. The caller needs the declaration. The program needs the body. The other three operations are divided up the same way.
-
-Start in an empty directory. Save these files at the indicated paths. The first two go side by side at the top. Build **the directory** with `lyric . -o analyze` and run `./analyze` after the last file is in place.
-
-Files for split-circuit: main.ly, run.ly, common/model.ly, reader/rows.ly, wiring/pins.ly, timing/scan.ly, reporting/path.ly
-
-### main.ly — select the implementations
+Open `examples/split-circuit` in the companion. Build there with `lyric . -o analyze && ./analyze`. Here’s the seventh file, `main.ly`.
 
 ```lyric split-circuit main.ly
 package main
@@ -4179,131 +3208,11 @@ import "reporting"
 func main() { circuit.run() }
 ```
 
-Where's the import for `run`? The directory build includes every immediate `.ly` file, including `run.ly`. The two files share a module but not a package. For a directory executable the entry point is `func main()` in package `main`. Omitting a file's package header also selects `main`.
+No import for `run`. The directory build includes its neighbor `run.ly`. Different packages, same module. `pub` lets `main` call `circuit.run()`.
 
-### run.ly — use the analyzer
+Follow `run` to `c.report` in `timing/scan.ly`. There `scan` asks `target.show_path()` for the answer. It sees the declaration in `common/model.ly`. The body is in `reporting/path.ly`. The timer need never know which reporter we picked.
 
-```lyric split-circuit run.ly
-package circuit
-import "common"
-
-pub func run() {
-    let c = Circuit()
-    let a = c.read(`out`, 2u64, [`left`, `right`])
-    let b = c.read(`left`, 3u64, [`stem`])
-    let d = c.read(`right`, 5u64, [`stem`])
-    let e = c.read(`stem`, 4u64, [`start`])
-    assert(a && b && d && e)
-    c.report(`out`)
-
-    let supplied = c.read(`start`, 0u64, [])
-    let duplicate = c.read(`start`, 99u64, [`extra`])
-    assert(supplied && !duplicate && c.nets.get(`extra`) == null)
-    c.report(`out`)
-
-    let stem = c.nets.get(`stem`)!
-    let output = c.nets.get(`out`)!
-    let right = c.nets.get(`right`)!.driver.child!
-    let pin = right.inputs.first!
-    assert(stem.loads.get_count() == 2u32)
-    pin.connect(output)
-    assert(stem.loads.get_count() == 1u32 && output.loads.first == pin)
-    c.report(`out`)
-
-    pin.connect(c.nets.get(`start`)!)
-    assert(output.loads.first == null && right.inputs.first == pin)
-    c.report(`out`)
-    c.destroy()
-}
-```
-
-`pub` lets the other package call `run`; `circuit.` tells it whose `run`. That's the entire conversation between the two packages here. Inside `run` we need the vocabulary in `common`, but not one of the four imports in `main.ly`. The experiment shouldn't know which reporter we picked.
-
-### common/model.ly — what the parts agree on
-
-```lyric split-circuit common/model.ly
-package circuit
-
-alias std.relations as relations
-
-enum Visit { New; Active; Done }
-
-class Net {
-    name: Sym
-    // Timing scratch. Arrival is valid only while Done.
-    visit: Visit
-    arrival: u64
-
-    func Net(self, name: Sym) {
-        self.name = name
-        self.visit = Visit.New
-        self.arrival = 0u64
-    }
-    pub func get_hash(self) -> u64 { return self.name.get_hash() }
-    pub func key_equals(self, key: Sym) -> bool { return self.name == key }
-
-    func show_path(self)
-}
-
-class Gate {
-    delay: u64
-    func Gate(self, output: Net, delay: u64) {
-        self.delay = delay
-        output.driver.insert(self)
-    }
-}
-class Pin {
-    func Pin(self, gate: Gate, source: Net) {
-        gate.inputs.append(self)
-        source.loads.append(self)
-    }
-    func connect(self, source: Net)
-}
-relation relations.OneToOne<Net:driver, Gate:output> owns
-relation relations.TailLinked<Gate:inputs, Pin:gate> owns
-relation relations.DoublyLinkedList<Net:loads, Pin:net> refs
-
-class Circuit {
-    func Circuit(self) {}
-    func read(self, name: Sym, delay: u64, const inputs: [Sym]) -> bool
-    func report(self, name: Sym)
-}
-relation relations.HashIndex<Circuit:nets, Net:circuit, Sym> owns
-```
-
-Common is a convention, not a keyword. Construction stays with the fields and links it must initialize. The two hash operations stay with the index that needs them. The four operations without bodies are promises. A newline ends each declaration; adding `{}` to `connect` would supply an implementation — a remarkably fast wiring editor.
-
-### reader/rows.ly — give a name its first net
-
-```lyric split-circuit reader/rows.ly
-package circuit
-import "common"
-
-class Circuit {
-    private func wire(self, name: Sym) -> Net {
-        let found = self.nets.get(name)
-        if found != null { return found! }
-        let fresh = Net(name)
-        let added = self.nets.try_insert(fresh, name)
-        assert(added)
-        return fresh
-    }
-}
-
-func Circuit.read(self, name: Sym, delay: u64, const inputs: [Sym]) -> bool {
-    let output = self.wire(name)
-    if output.driver.child != null { return false }
-    let gate = Gate(output, delay)
-    for key in inputs {
-        let pin = Pin(gate, self.wire(key))
-    }
-    return true
-}
-```
-
-`wire` belongs to `Circuit` but nobody outside the reader needs its declaration. It's also `private`: a method of `Circuit` can call it here; a free function next to it cannot. Leave off `private` and it is package-visible, still subject to the caller seeing this contribution. Neither spelling means "local to this file."
-
-### wiring/pins.ly — move the connection, not the pin
+Here’s the whole wiring editor, `wiring/pins.ly`.
 
 ```lyric split-circuit wiring/pins.ly
 package circuit
@@ -4315,102 +3224,11 @@ func Pin.connect(self, source: Net) {
 }
 ```
 
-A small file. It's also the first place to look if an edit leaves the old driver with one too many customers. For a new pin, look instead at the constructor. The difference: the editor has an old connection to remove.
+Find the matching promise inside `class Pin` in Common. A newline ends the declaration. Add `{}` and you’ve supplied an implementation — a remarkably fast wiring editor.
 
-### timing/scan.ly — decide when a path exists
-
-```lyric split-circuit timing/scan.ly
-package circuit
-import "common"
-
-class Net {
-    func clear(self) {
-        self.visit = Visit.New
-        self.arrival = 0u64
-    }
-
-    func time(self) -> bool {
-        if self.visit is Done { return true }
-        if self.visit is Active {
-            println(f"loop at {self.name.get_name()}")
-            return false
-        }
-        self.visit = Visit.Active
-        let gate = self.driver.child!
-        var latest = 0u64
-        for pin in gate.inputs() {
-            let source = pin.net.parent!
-            if !source.time() { return false }
-            if source.arrival > latest { latest = source.arrival }
-        }
-        self.arrival = latest + gate.delay
-        self.visit = Visit.Done
-        return true
-    }
-}
-
-class Circuit {
-    private func scan(self, target: Net) {
-        var ready = true
-        for n in self.nets() {
-            if n.driver.child == null {
-                println(f"undriven {n.name.get_name()}")
-                ready = false
-            }
-        }
-        if !ready { return }
-        if !target.time() { return }
-        for n in self.nets() {
-            if !n.time() { return }
-        }
-        target.show_path()
-    }
-}
-
-func Circuit.report(self, name: Sym) {
-    self.scan(self.nets.get(name)!)
-    for n in self.nets() { n.clear() }
-}
-```
-
-### reporting/path.ly — decide how to print it
-
-```lyric split-circuit reporting/path.ly
-package circuit
-import "common"
-
-class Net {
-    private func path(self) {
-        let gate = self.driver.child!
-        for pin in gate.inputs() {
-            let source = pin.net.parent!
-            if source.arrival + gate.delay == self.arrival {
-                source.path()
-                print(" -> ")
-                print(self.name.get_name())
-                return
-            }
-        }
-        print(self.name.get_name())
-    }
-}
-
-func Net.show_path(self) {
-    self.path()
-    println(f": {self.arrival}")
-}
-```
-
-```output split-circuit
-undriven start
-start -> stem -> right -> out: 11
-loop at out
-start -> stem -> left -> out: 9
-```
-The reader built the pin. In `run` we saved it, changed its source twice and checked its identity on the gate. The timer found both the loop and the shorter path by following the changed link. No module had to tell the timer which copy to consult.
+For contrast, find `wire` in `reader/rows.ly`. Only the reader needs it. Put the body directly in a `class Circuit` block there. It’s also `private`: a method of `Circuit` can call it there; a free function right beside it can’t.
 
 ## 12.3 How long is a result good for?
-
 Suppose we split the work differently. Make `report` compute the times, clean up and return a Boolean. On success have `run` tell the reporter to print the path. All the right objects are still alive. What time does `out` show?
 
 Zero. The cleanup did its job.
@@ -4418,9 +3236,7 @@ Zero. The cleanup did its job.
 The contract for `show_path` is stronger than its declaration. It runs only after every net is `Done`, before the first reset. It may read times and follow links. It must not edit the circuit or start another analysis. Even a reporter that never touches a field directly could spoil the calculation by calling `report` again. The compiler checks the call against the declaration; it won't deduce that rule from `self`.
 
 The timer still diagnoses bad circuits. That's deliberate. To change how a **successful** run is displayed, supply another `Net.show_path` and change just the import in `main.ly`. For a totals-only report, print the arrival and skip the recursive walk. To translate all messages into another language, move the error printing too.
-
 ## 12.4 Loading a file and seeing its names
-
 Try `lyric main.ly -o single` instead of the directory build. The compiler follows the four imports, and each of those files imports Common. It misses the one file sitting right beside `main.ly`: `run.ly`. There is no `circuit.run` to call.
 
 For directory input the directory is the **program root**. For single-file input the file's parent is the root. A quoted import names a module relative to that root, not relative to the file containing it. So `import "common"` in `timing/scan.ly` finds `common/model.ly`, not `timing/common/model.ly`.
@@ -4461,29 +3277,19 @@ LYC301 at main.ly:5:17
 Both experiments give `LYC301`. Before changing a declaration, ask first whether the compiler read its file, then whether the complaining file can see it.
 
 The call to `ticks` in `print.ly` is legal. The one in `main.ly` is not. Same package, same spelling, same program. Only one file imports `units`. Add `import "units"` to `main.ly` and it prints `9 of 9 ticks`. The directory name `display` doesn't give us a qualifier `display` either. The package in all three files is `main`.
-
 ## 12.5 From a program to a library
+To call across packages you must see the declaration, have permission to use it and know how to spell its name. Import its module directly unless you’re already in it. Look for `pub`. Qualify a foreign top-level name with its package. An `alias` saves typing in one file; it neither loads a module nor grants permission.
 
-For a client in another package, keep three questions separate:
+Seeing part of a class doesn’t make every method visible. Hiding part doesn’t subtract its fields from the object either. The constructor must initialize the whole thing.
 
-1. **Where is the declaration?** Be in its module or import that module directly. There is no re-export through a friend.
-2. **May I use it?** Across the package boundary, the declaration must be `pub`. `circuit.test` is just as much an outsider to `circuit` as `main` is.
-3. **How do I spell the name?** Qualify a foreign top-level name with its package: `circuit.run()`. A file can shorten a package name with `alias`, as Common does for `std.relations`. An alias neither loads source nor makes a private declaration public. The bundled library is special: the compiler already makes `std.relations` available, and public root names such as `Sym` need no qualifier.
-
-Seeing one part of a class doesn't entitle you to see the rest, even inside the same package. `run.ly` can use `Net` but can't call `Net.time` merely because the entry file imported `timing`. Conversely, hiding a contribution doesn't subtract its fields from the object. There's one layout and the constructor must initialize the whole thing.
-
-Contributions must agree on the kind of class; one can't turn an ordinary class into a counted one. A second field with the same name is an error, not an override. A `Net` declared in a different package is a different type.
-
-A library selling circuit analysis should offer something better than `run`. One option: a public function accepting rows and a target, keeping the entire `Circuit` private. A client making a thousand edits between reports would rightly object to rebuilding from rows. For that client, expose a circuit with operations for reading, editing and reporting. Choose the edit operation carefully: a public `connect` taking any `Net` invites a connection between two circuits. An operation on a circuit taking names can look up both ends in *that circuit's* index and reject a missing name before touching a link.
+I wouldn’t sell `Pin.connect` as a public circuit editor. It invites a connection between two circuits. Give the operation to the circuit and let it look up both ends in its own index before touching a link.
 
 ## 12.6 What must match
-
 A client needs the declaration. The build needs **exactly one body** for each ordinary concrete declaration, even one nobody calls. Both are `.ly` source. The body belongs to the same package, must see the declaration and must match the owner, visibility, receiver, parameter order, names, modes, types, and result. For generic operations, match the type parameters and constraints too. Equivalent package spellings through aliases are fine. Put parameter defaults on the declaration alone.
 
 Why insist on `source` in `func Pin.connect(self, source: Net)`? A perfectly good call is `pin.connect(source: output)`. Renaming `source` to `destination` in the implementation would give one operation two vocabularies. Changing `const inputs` to `inputs` in the reader would be worse: the caller was promised its array wouldn't be written through that parameter.
 
 An interface in this discussion has meant the agreement between parts of a program. Lyric also has a particular use for the word `interface`. Consider `relations.TailLinked<Gate:inputs, Pin:gate>` in Common. The library supplies an interface with parts for **two** classes. The `relation` binds the participants, names the roles and specifies ownership. `gate.inputs.append` and the links on the pin come from that binding. No separate body for `append`, and `inputs` isn't a wrapper to construct. Asking whether a type already supplies certain operations, without adding a single link, is a different problem. That's where Chapter 13 starts.
-
 ## Exercises
 
 **12.1** Replace the path reporter with one that prints just the time on success. Leave both reporters on disk. Which file selects one? Predict what happens if you select both, then neither. What would change if both files were in `reporting`?
@@ -4492,16 +3298,13 @@ An interface in this discussion has meant the agreement between parts of a progr
 
 **12.3** Move the two diagnostic prints out of the timer. Have the reporter distinguish an undriven net from a loop without inspecting `visit` or parsing text. Preserve the ability to report several undriven nets in one pass. How many new declarations do you need in Common?
 
-
 # 13. Generic Programming
-
 Three things happened at noon. Binary search found the second one.
 
-That's a satisfactory answer to "Did anything happen at noon?" It's a poor place to start replaying the afternoon. We'd like the first entry at noon or later. If the clock jumped straight from 11:59 to 12:01 we'd still like an answer.
+That’s fine if we wanted to know whether anything happened at noon. It’s a poor place to start replaying the afternoon.
 
 ## 13.1 Search for a gap
-
-Number the gaps in a sorted array from zero, just before the first element, to `len(a)`, just after the last. Find the gap that puts everything less than the key on the left and everything else on the right. This is the **lower bound**. An empty array has exactly the right number of gaps to make the problem soluble.
+Search for a gap. Everything to its left must be earlier than noon. Nothing to its right may be earlier. There’s exactly one such gap, even in an empty log.
 
 ```lyric first-tick main.ly
 struct Stamp {
@@ -4547,64 +3350,18 @@ func main() {
 0
 ```
 
-Both `lo` and `hi` are possible answers. While they differ, `m` is less than `hi`, so it names an element. If that element belongs on the left, even the gap just before it is too early. Otherwise the gap before it is still in the running. Hence the asymmetry between `m + 1` and `m`. Computing half the difference keeps the addition in range.
-
-The first search lands on the middle of three equal stamps and keeps going left. The second finds a gap before tick 7 without finding tick 1. The third returns 5 — a good answer and a bad subscript. To test for an exact hit at gap `i`, use `i < len(a) && a[i].equals(key)`, in that order.
+Both `lo` and `hi` are possible answers. While they differ, `m` names an element. If that element belongs on the left, even the gap just before it is too early. Otherwise that gap is still in the running. Hence `m + 1` on one side and `m` on the other. The last gap is a good answer and a bad subscript.
 
 ## 13.2 What the compiler infers
-
-`lower<T: Comparable>` means "for a type `T` that meets `Comparable`." Strip off the constraint for a moment. Matching `[T]` against `[Stamp]` gives `T = Stamp`. Matching `T` against the second argument gives the same answer. Now check the constraint for `Stamp` and specialize the function. The return type is `u64` whatever `T` is.
-
-The last two calls use the same specialization. The array length, the key's value and whether we wrote `<i32>` don't matter. An explicit type argument **settles** the type; it isn't a hint to try first. With inference, repeated occurrences must agree. Don't ask `lower` to choose between an array of `i32` and a key already typed `i64`. Convert the key deliberately, or handle the out-of-range cases before calling.
-
-Inference can look inside a type. In a parameter `Result<T>`, `Result<Stamp>` gives `Stamp`. Another enum with the same two variants doesn't match `Result<T>`. For a function call, only arguments you supply help infer the type parameters. A default isn't a vote. If the only occurrence of `T` in the parameters is in an omitted argument, write the type argument explicitly.
+Matching `[T]` against `[Stamp]` gives `T = Stamp`. The key must agree. Check the constraint and specialize. The last two calls share one specialization: spelling out `<i32>` doesn’t buy a second one. Written arguments supply evidence. Defaults don’t.
 
 ## 13.3 An operation we never called
+Remove `equals` from `Stamp`. We never call it. Why does the compiler send us to `stdlib/core.ly`?
 
-`Stamp` doesn't say it implements anything. Lyric checks the **structure** of the available operations. Try to get away with just the one we called:
-
-```lyric missing-equality main.ly
-struct Stamp {
-    day: i32
-    tick: i32
-    pub func less(self, other: Stamp) -> bool {
-        if self.day != other.day { return self.day < other.day }
-        return self.tick < other.tick
-    }
-}
-
-func earlier<T: Comparable>(a: T, b: T) -> bool {
-    return a.less(b)
-}
-
-func main() {
-    println(earlier(Stamp(1, 90), Stamp(2, 0)))
-}
-```
-
-```reject missing-equality
-LYC303 at stdlib/core.ly:4:5
-```
-
-The location makes sense once you know whose file it is. Open `stdlib/core.ly` beside the compiler. Line 4 requires `pub func T.equals(self, other: T) -> bool`. That's in `Equatable<T>`. A few lines down, `Comparable<T> extends Equatable<T>` adds `less`. Restore `equals` from the first program and this one prints `true`.
-
-The **whole** contract applies, including inherited requirements, even in a function that never calls `equals`. The compiler checks accessibility, receiver and argument modes as well as names and types. A constraint doesn't supply missing methods or give `Stamp` a new `<` operator. Nor does passing the check certify a total order. Compare days first in `less` but ignore them in `equals` and tomorrow's noon will pass today's exact-hit test if it lands at the gap.
-
-The compiler can check the type of the answer. It can't check that tomorrow comes after today.
-
-A few useful relatives:
-
-* `Hashable` also extends `Equatable`. It adds `get_hash() -> u64`. Equal keys must hash alike; unequal keys needn't hash differently.
-* `Numeric` asks for the type operations `T.zero()` and `T.one()` and the instance operations `a.add(b)` and `a.mul(b)`. This won't widen a narrow accumulator or make floating addition associative.
-* The integers have all four capabilities. Byte strings have a lexicographic order. Floating-point numbers have comparisons but no built-in `Comparable` contract. Where in our sorted array would you put a NaN? What should a search for it find?
+`Comparable` extends `Equatable`. We owe both public methods, with the right receivers and parameter modes. No declaration on `Stamp` signs it up. Its operations qualify it. Nothing guarantees we compared the days as well as the ticks.
 
 ## 13.4 Asking for less
-
-The first program has a blemish. We'd like to declare `const a: [T]`. Try that one edit. For `Stamp`, `a[m].less(key)` gets `LYC308`: the plain struct receiver asks for writable access. We can see that `less` doesn't write, but the caller has to go by its signature.
-
-Now put the event itself into the array. What should we pass as the search key? We could make up an event with an empty message. We'd have to decide whether the message takes part in comparisons. If it does, we need a message guaranteed to sort first. If it doesn't, we're perilously close to saying that at noon "power off" and "power on" are equal.
-
-What we want to know about an event is its time.
+I’d like to make the array read-only. Try `const a: [T]`. For `Stamp`, the plain receiver of `less` asks for writable storage (`LYC308`). And why should we have to invent a whole event just to search for noon?
 
 ```lyric replay-window main.ly
 interface Timed<T> {
@@ -4660,29 +3417,13 @@ ready
 23
 ```
 
-Two searches give a half-open interval. The first includes **all** the events at its boundary; the second excludes **all** at its own. Adjoining replays don't lose or repeat an event. The search doesn't impose a tie breaker. It preserves whatever order the recorder gave us.
-
-For a single short replay we could also stop scanning at the first time outside the window. Two searches pay off when all we want is the count: for ordered bounds, subtract the two gaps without reading a message.
-
-`Timed` has one participant. `T.time` in the interface says who owes the method. `const self: T` lets us ask the question through a read-only borrow. The two structs meet that requirement differently. No array of converted samples is needed.
-
-We do owe the search three facts that don't appear in the signature: times are stable during the search, nondecreasing in array order, and measured in milliseconds from the same origin as the key. For `Sample` we must also keep the conversion in range. A perfectly type-correct method returning seconds would give the gap **after** both samples.
-
-Each search takes logarithmically many calls to `time`, not necessarily logarithmic time. If that method reads a timestamp by parsing a message, charge the search for the parsing. If it walks backward to the start of the log adding up deltas, start over with the representation.
+The two searches include every event at the opening boundary and none at the closing one. `Timed` asks for exactly one thing, a time we can read through a `const` borrow. We owe the search stable, nondecreasing times measured in milliseconds from the same origin. Returning seconds would pass the type check and put us after both samples.
 
 ## 13.5 What a binding adds
-
-Chapter 12's `HashIndex<Circuit:nets, Net:circuit, Sym>` uses three type arguments very differently. `Circuit` and `Net` are participants; `Sym` is the lookup key. The binding gives a circuit index storage and a net the links needed to belong to it. Two bindings on the same classes with different roles can represent different memberships. `start` has no corresponding invitation to add a timestamp to `Event`.
-
-Trace one insertion, `self.nets.try_insert(fresh, name)`. The index can hash the proposed key. It must also hash an existing net — for example when rebuilding its slots — and compare a net with a proposed key after a collision. That's why `Net` supplies both `get_hash()` and `key_equals(key: Sym)`. They read the same `name` used to insert it.
-
-Changing that name in place could leave a perfectly live net in a slot no search ever visits. To change a key, take the object out of the index first, keeping it alive, and deal with a possible duplicate on reinsertion. Only the relationship implementation rewrites the managed links.
-
-It's worth asking which change you're making to a class. A new search needs a method. Making the class a member of another index needs another place to keep the membership.
+A search asks an event what time it happened. It doesn’t give the event a clock. A relationship binding can actually add storage. In `HashIndex<Circuit:nets, Net:circuit, Sym>` the first two types acquire roles. The third is just the key. The net must supply `get_hash` and `key_equals` so the index can find it again.
 
 ## 13.6 Selecting code by type
-
-A trace dump should show a short message, but for an array of readings we'd rather know how many before we print them. There's a small trap: a message **is** an array.
+For a message, print the text. For an array, print the count. There’s a small difficulty with that specification.
 
 ```lyric trace-preview main.ly
 func preview<T>(const value: T) {
@@ -4714,20 +3455,130 @@ sampled
 17
 ```
 
-`matchtype` tries patterns in order against the **static type** of its subject. `<U>` introduces a pattern variable. `[U]` matches any array and binds `U` to the element type. Put that arm first and even `"ready"` goes to the counting arm. `_` covers the rest. Only the selected body has to type-check for this specialization — we never ask for `len` of an integer.
-
-The subject of `matchtype` isn't evaluated. The argument to `preview` certainly is. Put `sample()` directly on the `matchtype` line and the selection would still be `i32`, without taking another sample. `typeof(expression)` likewise names a checked type without running the expression. To discriminate alternatives of a value at run time, use `match`, not `matchtype`.
-
-The first two calls produce the same specialization, for `[u8]`. There's no way to tell which caller thought it was sending text. For arbitrary binary data that first arm is a bad idea. Give a packet a type of its own, or choose a separate operation for dumping bytes.
+A message **is** an array. `matchtype` picks the first matching static type. `[U]` binds the element type; put it first and even `"ready"` gets counted. Only the chosen body has to type-check for this specialization. The subject isn’t evaluated, but the caller certainly evaluated the argument. That’s where “sampled” came from.
 
 ## 13.7 The price of a type argument
+Specialization can leave a direct call or, after inlining, no call at all. Different types can cost us copies of the loop. I’d sooner pay for a second copy of `start` than extract a second copy of the log’s time column.
 
-Specialization leaves a direct call to a concrete method — or no call at all after inlining. It doesn't require a run-time table of `Timed` methods. In exchange, the compiler does work for each distinct specialization, and the machine code can grow. Three calls to `preview` with three different array element types can produce three copies even if all three just print a count. Don't deduce an executable size from that observation. Optimizers can also fold, inline or discard code.
+## 13.8 Writing a relationship
+A press can print one job at a time. A job can run on one press at a time. A press breaks down. Do we throw away the job?
 
-Type arguments can also be part of a data type's identity. `Result<i32>` and `Result<[u8]>` are different enum types. A `std.collections.Dict<Sym, i32>` fixes its key and value types when you create the dictionary. Its `get` doesn't choose a new key type on each lookup. Its `set` must cope with whatever value type you chose. A dictionary of byte arrays can do far more work on insertion than a dictionary of counts. Specializing a copy doesn't make it a borrow.
+Now give the job a proof sheet. Cancel the job. This time we *do* want to throw away the proof. Both connections have the same shape. Let’s write the shape once.
 
-Keep substantial work that doesn't depend on the type out of the generic body. In a larger dump program I'd have the array arm pass just `len(value)` to an ordinary formatting routine. In `start`, on the other hand, we'd have to extract the times to get rid of `T`. I'd sooner pay for a second copy of that little loop than for a second copy of the log's time column.
+Save these files together and build the directory with `lyric . -o shop`. Read the two declarations in `main.ly` first.
 
+Files for press-slot: main.ly, slot.ly
+
+```lyric press-slot main.ly
+package main
+
+class Press { func Press(self) {} }
+class Job { func Job(self) {} }
+class Proof {
+    func Proof(self) {}
+    final func finish(self) { println("discard proof") }
+}
+
+relation Slot<Press:current, Job:press> refs
+relation Slot<Job:proof, Proof:job> owns
+
+func main() {
+    let machine = Press()
+    let order = Job()
+    machine.current.insert(order)
+    assert(machine.current.child == order && order.press.parent == machine)
+    machine.destroy()
+    assert(order.press.parent == null)
+    println("job waiting")
+    let sheet = Proof()
+    order.proof.insert(sheet)
+    assert(sheet.job.parent == order && order.proof.child == sheet)
+    order.destroy()
+    println("job gone")
+}
+```
+
+```output press-slot
+job waiting
+discard proof
+job gone
+```
+
+A job is a child on Monday and a parent on Tuesday. In fact it can be both before lunch. It needs two independent slots: `order.press.parent` for the press and `order.proof.child` for the proof. Neither slot belongs in the other relationship.
+
+Here’s `Slot`, adapted from `OneToOne` in the shipped `stdlib/relations-one-to-one.ly`. In a real print shop I’d use the library version.
+
+```lyric press-slot slot.ly
+// A membership occupies both slots or neither. The binding owns any
+// reference charge; the two structural slots are borrowed links.
+package main
+
+pub interface Slot<parent P, child C> {
+    class P {
+        child: C?
+
+        pub add func insert(self, child: C) {
+            prepare {
+                assert(self.child == null)
+                assert(child.parent == null)
+            }
+            self.child = child
+            child.parent = self
+        }
+
+        pub remove func remove(self, child: C) {
+            prepare {
+                assert(self.child == child)
+                assert(child.parent == self)
+            }
+            self.child = null
+            child.parent = null
+        }
+
+        partial owns destroy(self) {
+            // Finalization sees the link. Child teardown detaches it;
+            // user cleanup may also have attached a different child.
+            while self.child != null {
+                self.child!.destroy()
+            }
+        }
+
+        partial refs destroy(self) {
+            if self.child != null {
+                self.remove(self.child!)
+            }
+        }
+    }
+
+    class C {
+        parent: P?
+
+        partial owns destroy(self) {
+            if self.parent != null {
+                self.parent!.remove(self)
+            }
+        }
+
+        partial refs destroy(self) {
+            if self.parent != null {
+                self.parent!.remove(self)
+            }
+        }
+    }
+}
+```
+
+The two `class` blocks contribute storage and operations to the participants. There’s no `Slot` object between them. Bind `P` to `Press` and `C` to `Job`. The field called `child` goes on the press, under `current`. The field called `parent` goes on the job, under `press`. Bind the family again and the job gets the other half of the pattern.
+
+**Write the invariant first.** If the press names a job, the job must name that press, and conversely. Checking just the press before insertion would let an idle press steal a busy press’s job. Checking just the job would let a new job displace the old one without telling it. Removal checks the actual pair, not merely that both slots are full.
+
+`prepare` runs before the membership change. The assertions check the caller’s obligations in safe mode; they’re not a way to report that a press is busy. For that, test availability before calling `insert`. Once the checks pass, both writes are our responsibility. There’s a brief interval between them when the invariant is false. Don’t call out to the print shop then.
+
+`add` and `remove` tell the compiler which operations acquire and release a membership. Neither operation counts references in this example. With a counted child and `refs`, the compiler acquires one reference after preparation and releases it after unlinking. The two links don’t each get a vote.
+
+**Who goes first?** Each `partial` supplies this binding’s part of destruction. When the press goes first, its `refs` cleanup removes the job without destroying it. When the job goes first, the child’s cleanup calls back to the press to remove the same pair. The press is idle again. Try replacing that operation in client code with `machine.current.child = null`. Even in the same package the compiler refuses the write (`LYC308`). It can protect the links from our clients. It can’t make us remember the second assignment inside `remove`.
+
+Why a `while` for one proof? The owning job destroys its proof **while they’re still linked**. The proof’s final method can see its job. Child cleanup normally empties the slot, but cleanup code can change the membership. Ask the job what it owns now. An unconditional assignment of `null` after the call could lose a new proof.
 ## Exercises
 
 **13.1** Find the gap *after* the last stamp equal to a given key, or the insertion gap if there isn't one. Use just `less`, with one call per iteration. Give a test that distinguishes your answer from `lower` and another that defeats a solution based on adding one tick to the key.
@@ -4736,18 +3587,13 @@ Keep substantial work that doesn't depend on the type out of the generic body. I
 
 **13.3** Make a message and a packet both containing the bytes 65 and 66. Have `preview` print `AB` for one and `41 42` for the other. Can you accomplish this just by changing the order of the arms? Which type should know how to print a packet if tomorrow's dump must include a checksum?
 
-
 # 14. The Standard Library
-
 A file of five bytes comes out eight bytes long. The first five are right. The last three look familiar.
 
 ## 14.1 Copying a file
+Suppose a read fills our four-byte buffer. The next read delivers one byte. All four slots are still legal to read, which is unfortunate. The last three bytes belong to the previous read.
 
-Read into a four-byte array. Suppose the first read fills it and the second delivers one byte. A read needn't oblige us by splitting the file that way. The array still holds four perfectly good bytes — three of them from yesterday's news. No bounds error for the compiler to catch.
-
-`file.read(buffer)` asks for up to `len(buffer)` bytes and returns a `Result<u64>`. The count on success tells how many bytes, starting at zero, belong to **this** read. `file.write_all(buffer)` takes the whole array. We don't need a second array to reconcile the two. Shorten the first one.
-
-Run this program once in an empty scratch directory. It leaves `original` and `duplicate` there. The utility is `duplicate_file`; `trial` makes the input and examines the result. As in Chapter 12, an alias abbreviates a package name.
+`read` requests the length of the array. `write_all` writes the length of the array. Give them different lengths.
 
 ```lyric binary-copy main.ly
 alias std.io as io
@@ -4820,33 +3666,19 @@ StatusCode.AlreadyExists, 0 bytes
 StatusCode.Ok
 ```
 
-In hex the file is `41 00 FF 42 43`. With the two reads we imagined, omitting `truncate` appends `00 FF 42`. Even a program that correctly sums its *read* counts can make that mistake. We count what got out, then use a different loop to check the contents and the length. The extra read matters.
+Run this once in an empty directory. It leaves `original` and `duplicate`. Omit `truncate` and the two reads we imagined give us three extra bytes: `00 FF 42`. Summing read counts would still give five. That’s why `inspect` reads the copy back and asks for one more byte.
 
-`truncate` keeps the allocation. `resize` restores the request size before each read; `reserve` wouldn't do it. Move `resize` out of the loop and a single one-byte read reduces the program to copying a byte at a time for the rest of the file. A short read isn't a reason to stop. A successful **zero** on a nonempty request from a regular file is. Make the block much larger for real work.
-
-Each successful open has one function responsible for closing it. Pass the file to as many helpers as you like, provided they observe that agreement. `pump` can return in the middle of either operation without losing a close. Even failure to create the destination takes us back through the source close. We give the first failure precedence.
-
-The trial tries to copy twice: `create_file` won't replace an existing file, not even one we just wrote.
+`truncate` keeps the allocation. `resize` restores the request size. Move `resize` out of the loop and one short read can reduce the rest of the job to copying a byte at a time. Only a successful zero on a nonempty regular-file request means end of file.
 
 ## 14.2 How much got out?
+We’ve written 4096 bytes. Of the next 4096, the first attempt accepts 700 and the second fails. How many bytes got out?
 
-`dst.write_once(bytes)` returns a `Result<u64>`. A successful short count calls for a decision. If you want the whole array written, use `write_all`. In `stdlib/io-files.ly`, look at `write_all_descriptor`. It keeps an offset into the original array and asks for the remaining bytes. A successful attempt that makes no progress with bytes outstanding becomes `Unavailable`, not an infinite loop.
+`write_once` reports one attempt. `write_all` keeps going, returning both progress and status. `pump` adds **before** propagating the failure. We report 4796, not 4096 or 8192. Retrying that block would duplicate 700 bytes. Retrying the entire program would collide with the file we left behind.
 
-Suppose 4096 bytes have gone out. On the next block of 4096 the first attempt accepts 700 bytes and the second fails. What do we tell the user?
-
-* `write_all` returns one `WriteProgress`. Its `written` is 700 and its `status` is a failure. Both fields matter.
-* `pump` adds **before** propagating. `duplicate_file` returns failure with `total` equal to 4796, not 4096 or 8192.
-* Repeating the whole write on the same advancing file would duplicate the 700 bytes. Starting `duplicate_file` over would run into the file we left behind.
-
-That's why `total` is an output parameter. A `Result<u64>` with the count in `Ok` loses the count just when it's most interesting. The count measures bytes accepted, not bytes safely on disk. Even a close error after a full count is still an error. This little utility neither publishes atomically nor removes a partial file on failure. If other programs take the appearance of a name as permission to read, don't copy straight to that name.
-
-`std.io.write_once(fd, bytes)` takes a borrowed descriptor number — for example 2 for standard error on Unix. It makes one attempt, not the loop above. Formatting a diagnostic, sending it and detecting that it didn't arrive are three different jobs.
+Each successful open has one function responsible for closing it. Even a failure to create the destination brings us back through the source close. The first failure wins. Bytes accepted aren’t necessarily bytes safely on disk.
 
 ## 14.3 The most frequent line
-
-Which line occurs most often in a log? In case of a tie, print the lexicographically first. A line is the bytes up to, but not including, a newline. Count a nonempty tail at end of file, too. A carriage return is data. So is a zero byte.
-
-Start with what has to survive a read, not the read itself. We need the counts and the unfinished line. We don't need the block. Here we can give the program the worst possible breaks without negotiating with the operating system.
+Which line occurs most often? Break ties in favor of the lexicographically first. A newline ends a line; a nonempty tail counts too. A carriage return is data. So is a zero byte.
 
 ```lyric frequent-line main.ly
 alias std.collections as collections
@@ -4909,82 +3741,142 @@ func main() {
 no lines
 ```
 
-The first two calls supply exactly the same bytes. The first splits *both* occurrences of the winner across block boundaries. A block can even be empty. Only `most` knows when the stream has ended. After a final newline it mustn't invent one more empty line. Two newlines give two lines; no bytes give none. To use `feed` in `pump`, call it in place of the write, after `truncate`. Finish and report only after successful end of input. Put `destroy` in the caller of the read loop so a read error won't skip it.
-
-Printing the pair instead of just `best` does us a favor. At top level a byte array goes out as bytes. Inside the tuple the same array is quoted and escaped, so the winning empty line is conspicuous. For a tool whose output feeds another program, agree on a record format instead of depending on how Lyric displays a tuple.
+The first two inputs contain identical bytes. The first splits both occurrences of the winner. Only the counts and the unfinished line need survive a read. In `pump`, call `feed` instead of writing, after `truncate`. Finish the tail only at a good end of file.
 
 ## 14.4 A dictionary owns its entries
+How can `record` empty the key it just used? A new `set` copies key and value. `get` returns the actual entry. Incrementing its `value` changes the dictionary. `get_key()` gives us a copy, not a way to rename the entry.
 
-What lets `record` empty the key it just used? A new `set` copies the key and the value into the dictionary. The next `push` can overwrite the first byte of our line without changing a stored key. Equal bytes in different arrays find the same entry. A hash narrows the search; `equals` settles it.
+Look at the last two declarations in `stdlib/dict.ly`. A `HashIndex` owns the entries. An `ArrayList` enumerates those same objects. Remove an entry and both memberships disappear. Don’t keep an entry handle across a possible deletion.
 
-`get` returns the actual entry or `null`. Incrementing the entry's public `value` changes the dictionary in place. Calling `set` again for an equal key would update the same entry with a copy of the new value. With a large array as value, that's a very different proposition from changing one element through the entry. The key is private. `entry.get_key()` gives you your own copy to edit, not a way to rename the entry.
-
-Open `stdlib/dict.ly` and look at the last two declarations. An owning `HashIndex` finds entries by key. An `ArrayList` refers to those same entries for enumeration. `remove(key)` returns false on a miss. On a hit it destroys one entry and both memberships go away. Don't carry an entry handle across a possible deletion; look it up again. Destroying the dictionary disposes of the remaining entries.
-
-`keys()` makes an independent array in **unspecified order**. That's why the tie rule belongs in the comparison, not in a remark about which line we'll see first. In `report`, `for ref` avoids copying each string out of that array. But making the array copies every distinct line, and we hash them all again to retrieve the counts.
-
-For a large log, choose the winner as you go. Only the count just incremented can beat the best so far. Save the winning entry and its count; copy the key only when needed for comparison or display. In this program no entry is removed before the report. If you don't need the spelling until the end and can live with *first to reach the winning count* as the tie rule, you needn't compare spellings at all. That's a change of specification, not a faster implementation of the same rule.
+`keys()` copies every distinct line, in unspecified order. Then we hash them all again. I’d pick the winner as we go: only the count just incremented can possibly beat the leader.
 
 ## 14.5 Permanent names and temporary counts
+Should we intern the lines? Suppose every request contains a new serial number. Destroy the dictionary every hour and the symbols will still be with us at Christmas.
 
-Should we intern the lines? Think of a server that does this job once an hour. Every request contains a different serial number. At the end of an hour we destroy the dictionary, but a `Sym` for every distinct line would still be with us at Christmas.
+Intern a small vocabulary instead. In the companion’s `retry-rate` example we classify the bytes before counting `ok`, `retry` and `other`. No misspelling gets a permanent home. For just three bins I’d use three counters.
 
-Now change the question. What fraction of the events are retries? The recorder has a small vocabulary. Classify incoming bytes **before** interning anything. We can spell all the symbols we need in the program. The report counts several kinds of events, including unrecognized ones, but folds all the latter into one bin.
+## 14.6 Give the analyzer a file
+Changing the delay of a gate shouldn’t require a compiler. Make a copy of the seven-file program in §12.2. Keep `main.ly` and all five subdirectories. Replace `run.ly` and put `input.ly` and `circuit.txt` beside it.
 
-```lyric retry-rate main.ly
-alias std.collections as collections
+Files for file-circuit: circuit.txt, run.ly, input.ly
 
-func kind(text: [u8]) -> Sym {
-    if text.equals("ok") { return `ok` }
-    if text.equals("retry") { return `retry` }
-    return `other`
-}
+```text file-circuit circuit.txt
+out 2 left right
+left 3 stem
+right 5 stem
+stem 4 start
+start 0
+```
 
-func report(events: [[u8]]) {
-    let counts = collections.Dict<Sym, u64>()
-    for key in [`ok`, `retry`, `other`] { counts.set(key, 0u64) }
-    for ref event in events {
-        let entry = counts.get(kind(event))!
-        entry.value = entry.value + 1u64
+Each line names a net, gives its delay in ticks and lists its inputs in order. Separate words with spaces. Use printable ASCII and a line feed between rows. The last line feed is optional. A blank line is an error.
+
+```lyric file-circuit run.ly
+package circuit
+import "common"
+
+pub func run() {
+    match std.io.open_file("circuit.txt") {
+        Err(e) => { println(f"open: {e.message()}") }
+        Ok(file) => {
+            let c = Circuit()
+            let loaded = load(c, file)
+            let closed = file.close()
+            if !closed.is_ok() { println(f"close: {closed.message()}") }
+            if loaded && closed.is_ok() {
+                if c.nets.get(`out`) == null { println("no out") }
+                else { c.report(`out`) }
+            }
+            c.destroy()
+        }
     }
-    let retries = counts.get(`retry`)!.value
-    let unknown = counts.get(`other`)!.value
-    let n = len(events)
-    if n == 0u64 {
-        println("no events")
-    } else {
-        let percent = 100.0f64 * (retries as f64) / (n as f64)
-        let row = f"{retries}/{n} retries ({percent:.2f}%), other={unknown}"
-        println(row)
-    }
-    counts.destroy()
-}
-
-func main() {
-    var word = "retry"
-    let tag = std.sym(word)
-    word[0] = 'R'
-    assert(tag == `retry`)
-    report(["ok", "retry", word, "ok", "lost", "ok"])
-    report(["ok"])
-    report([])
 }
 ```
 
-```output retry-rate
-1/6 retries (16.67%), other=2
-0/1 retries (0.00%), other=0
-no events
+Why look for `out` here? `report` knows how to diagnose a net without a driver. It expects to be handed the name of a net that exists. Delete the first line and you have no `out`. Delete the last and `start` still exists: `stem` asked for it.
+
+```lyric file-circuit input.ly
+package circuit
+import "common"
+
+func word(const line: [u8], var i: u64) -> [u8] {
+    while i < len(line) && line[i] == ' ' { i += 1 }
+    var token: [u8] = []
+    while i < len(line) && line[i] != ' ' {
+        token.push(line[i])
+        i += 1
+    }
+    return copy token
+}
+
+func row(c: Circuit, const line: [u8]) -> bool {
+    var i = 0u64
+    let name = word(line, i)
+    let digits = word(line, i)
+    if len(name) == 0 || len(digits) == 0 || len(digits) > 9 { return false }
+    var delay = 0u64
+    for d in digits {
+        if d < '0' || d > '9' { return false }
+        delay = delay * 10u64 + ((d - '0') as u64)
+    }
+    var inputs: [Sym] = []
+    do {
+        let key = word(line, i)
+    } while len(key) != 0 {
+        inputs.push(std.sym(key))
+    }
+    return c.read(std.sym(name), delay, inputs)
+}
+
+func load(c: Circuit, file: std.io.File) -> bool {
+    var buffer: [u8] = []
+    buffer.resize(256)
+    var line: [u8] = []
+    var number = 1u64
+    while true {
+        match file.read(buffer) {
+            Err(e) => { println(f"read: {e.message()}"); return false }
+            Ok(count) => {
+                if count == 0 && len(line) == 0 { return true }
+                var i = 0u64
+                while i < count || count == 0 {
+                    if count == 0 || buffer[i] == 10u8 {
+                        if number > 1024 || !row(c, line) {
+                            println(f"bad row {number}")
+                            return false
+                        }
+                        if count == 0 { return true }
+                        line.truncate(0)
+                        number += 1
+                    } else {
+                        let b = buffer[i]
+                        if b < 32u8 || b > 126u8 || len(line) == 1024 {
+                            println(f"bad byte on row {number}")
+                            return false
+                        }
+                        line.push(b)
+                    }
+                    i += 1
+                }
+            }
+        }
+    }
+    return false
+}
 ```
 
-`std.sym(word)` finds or installs a permanent spelling. Editing `word` didn't edit the symbol. `Retry` and `lost` both went into `other`; neither needed a new symbol. A symbol carries a cached hash, and equality compares identities. Converting arbitrary input to a symbol still costs a lookup by **bytes**. The savings come when we pass the identity on. For just three bins I'd use three counters. The dictionary earns its keep when several reports ask for different selections from a larger vocabulary.
+Build with `lyric . -o analyze` and run `./analyze` in the directory containing `circuit.txt`.
 
-The denominator includes unknown events. Zero retries isn't the same news as no observations. Keep counts integral. Convert before dividing and round for display. Computing `retries / n` in integers before multiplying by 100 would give zero for the first report. `f64` represents consecutive integers through 2 to the 53rd power; past that, even conversion of a count may round. The two integers printed alongside the percentage are still exact.
+```output file-circuit
+start -> stem -> right -> out: 11
+```
 
-`f"..."` makes an owned byte array. A default floating field gives a short round-trip spelling; `.2f` asks for two places after the decimal point. Use `.2e` for scientific notation, `02X` for a byte in hexadecimal. Width is a minimum, not a license to discard digits. `to_string(x)` gives the default display of a single value. Neither formatting operation does the write. And don't plan on running this arithmetic backward with a library decimal parser; the library shipped here doesn't provide one.
+The scanner has two positions to remember. The next byte in the read buffer has nothing to do with the next word in a line. A read can end between the 1 and the 2 of `12`. Keep the unfinished line, refill the buffer and let `word` see both digits together. At end of file, finish a pending line without indexing the empty input.
 
-One last boundary. In `feed`, we're finished with the input block when the call returns. If we arrange for somebody else to handle that block **later**, when may we fill it again?
+We accept at most 1,024 rows, 1,024 bytes per row before the line feed and nine decimal digits per delay. The last limit makes conversion easy. The first and last together do something more useful: even a path through every gate fits in `u64`. Checking each delay alone wouldn’t establish that.
 
+`row` calls `read` only after checking the delay. The circuit may already contain a thousand good rows when the next one fails. We don’t unwind a thousand edits. We discard the circuit. An interactive editor keeping yesterday’s circuit on the screen could build a second one and switch only on success.
+
+Change `start 0` to `start 0 out`. Predict the first net the timer will find active. Now restore the file and change `right 5 stem` to `right 5x stem`. This time the timer shouldn’t run at all.
 ## Exercises
 
 **14.1** Change `pump` to stop after copying at most a given number of bytes. The caller wants to go on reading the same open source at the first byte you didn't copy. Why isn't it enough to truncate the last block a little further? Specify what you guarantee after a write failure.
@@ -4993,14 +3885,13 @@ One last boundary. In `feed`, we're finished with the input block when the call 
 
 **14.3** Eliminate `keys()` from the most-frequent-line program without changing its tie rule. Arrange that a line consisting of a million identical bytes repeated as a record a thousand times doesn't cause a thousand copies of the winning key. Count how often you hash it, too.
 
-
 # 15. Cooperative Concurrency
 
-When can we fill the input buffer again? In Chapter 14, when `feed` returned. This time we'd like to fill it again before `feed` even starts.
+When could we fill the input buffer again in Chapter 14? When `feed` returned. This time we'd like to fill it again before `feed` even starts.
 
 ## 15.1 A call in two installments
 
-Suppose a printer is busy. Queue a line for it, then change the line. Which version gets printed? And who pays for the formatting?
+Send a draft to the printer. Capitalize the D. Which version did we send?
 
 ```lyric print-job main.ly
 func format(const text: [u8], number: i32) -> [u8] {
@@ -5033,30 +3924,21 @@ printer ready
 7: draft
 ```
 
-`spawn` postpones **one call**—here, `print_line`. The caller does everything needed for the arguments first, including the call to `format`. Written arguments once in written order, then missing defaults in parameter order. Only when they're all ready does the new job go on the queue. Putting it there doesn't give it a turn.
+We paid for the formatting ourselves. `spawn` postpones just the outer call. It evaluates the written arguments in order, then the missing defaults in parameter order, and queues the job. The printer gets the freshly formatted array. By the time it starts, `main` and its local `line` are gone.
 
-The job owns a byte array, the result of the interpolation. It has no use for `line`, which is just as well—by the time the printer starts, `main` has returned and its locals are gone.
+The job must be a direct call to a Lyric free function returning `unit`. If there's a `Status` to deal with, write a function that deals with it.
 
-The target of `spawn` must be a direct Lyric free function returning `unit`. You can't spawn a function returning `Status` and quietly dispose of the error question. Write a function that handles the status, or sends it to somebody who can.
+A **fiber** can stop ten calls deep and come back through all ten callers. It has its own stack. Our **worker** has one OS thread and a FIFO of runnable fibers. `cooperate()` puts us at the back and runs whoever's at the front. In this case that's us again. The worker stays until the last fiber finishes, including any the printer adds after `main` returns.
 
-A **fiber** has its own stack. It can stop ten calls deep and later return through all ten callers, with their locals intact.
-
-One **worker** runs fibers one at a time on one OS thread. It owns the live fibers and takes the next runnable one from the front of a FIFO queue. `cooperate()` puts the running fiber at the back and dispatches the front. Here there's just one candidate: the printer resumes itself.
-
-Returning from `main` ends one fiber. Even if the printer now spawns another job, the worker runs it. There's no family tree of fibers killed when a parent returns.
-
-No loop gives up the worker just because it went around. A generator's `yield` supplies a value to a loop, not a turn to a fiber. A long computation may need an occasional `cooperate()`. An ordinary blocking system call stalls the whole worker. Don't expect two calculations to finish faster by putting them on separate stacks.
+A loop can keep the worker all afternoon. Even `yield` gives a value to a loop, not a turn to another fiber. A blocking system call stalls everybody. Two stacks won't get us two processors.
 
 ## 15.2 What did the sender promise?
 
-We could spawn a printer for each line. Instead we'll keep one printer and send it a stream. Now we can limit how far ahead the producer gets. We need to know what that limit counts.
+I'd rather have one printer and a queue of jobs. How many jobs can I get ahead of the printer with a queue of length one?
 
-A `std.fibers.Channel<T>` is a counted object. Pass the same channel to both ends. `send` takes a `T` and returns a Boolean; `receive` returns a `Delivery<T>` with two alternatives, `Message(value)` and `Closed`.
+Pass both parties the same counted `Channel<T>`. With no buffer a sender and a receiver have to meet. The first to arrive waits. With a buffer, the channel can accept a message on its own. A receiver gets `Message(value)` or, when the stream ends, `Closed`.
 
-* With no buffer, a send and a receive have to meet. Whichever arrives first waits. This is a **rendezvous**.
-* With room in a buffer, the channel itself can accept a message. A waiting receiver can still take it directly. A full buffer makes the sender wait. Messages leave in order; the oldest eligible waiter gets first choice.
-
-`send` returns true if the message was **accepted**. That word is worth an experiment. Offer three integers. Take just one, close the channel, then look for remaining messages. Try it with no buffer and with room for one.
+Offer three numbers. Take one. Close the channel. How many did we buy?
 
 ```lyric three-offers main.ly
 alias std.fibers as fibers
@@ -5108,17 +3990,19 @@ sent 2: true
 sent 3: false
 ```
 
-The first `cooperate()` puts us behind the three senders. At zero capacity all three block in `send`—they're waiting on the channel, not circling the runnable queue. Our `take` matches 1 and puts its sender back on the queue. **Waking a fiber doesn't run it.** We close the channel, wake the two disappointed senders, and read `Closed`. Only at the last `cooperate()` do they report. That suffices here because each has only a print and a return left. It's no general way to wait for completion.
+With no buffer all three senders are waiting when we take 1. Its sender wakes up. **Waking a fiber doesn't run it.** We close, wake the other two and get `Closed` before anybody reports. One more `cooperate()` happens to suffice here. Don't use it to wait for a job to finish.
 
-At capacity one the first sender deposits 1 and returns. The others wait. Taking 1 from a full buffer makes room for 2. While we're still in `receive`, the channel fills the vacancy from the oldest offer and wakes its sender. Now we close—too late to refuse 2, just in time to refuse 3. We get 2 and even see the end of the stream before the sender of 2 learns the good news.
+Now give the queue one slot. Stop just before `close()`.
 
-`close()` stops acceptance. It doesn't discard accepted messages, and calling it again is harmless. Receivers drain the channel before getting `Closed`. A send prevented by closure returns false. Neither answer says how much work the receiver has done. If payment depends on the goods passing inspection, send a receipt back.
+![Just before close, the receiver is running. Message 2 is buffered, sender 2 is runnable and sender 3 is blocked.](figures/channel.svg)
+
+We took 1. Before `receive` returned, the channel filled the vacancy from the oldest waiting offer. We're too late to refuse 2 and just in time to refuse 3. We can even read 2 and reach the end of the stream before its sender hears the good news.
+
+`close()` stops acceptance. Repeat it if you like. Receivers drain accepted messages in order. `send` returns true for acceptance, false for refusal. If payment depends on inspection, send a receipt back.
 
 ## 15.3 A pipeline for broken lines
 
-Number the lines in a stream of blocks. Blocks can end anywhere; lines end at newline or, for a nonempty tail, at end of input. Three fibers. The source knows about blocks. The splitter alone knows about partial lines. The printer alone knows about numbers. No shared line counter, and nobody has to ask how far the printer has got.
-
-Here's the rule for getting an array across a `spawn` or a `send`: supply a fresh whole value. To keep an existing array, send `copy block`. To give up its allocation, send `replace(block, [])`. Passing just `block` would try to queue a borrow. Even a rendezvous doesn't allow that—once the message is accepted, the receiver can keep it as long as it likes.
+Cut a file into blocks. Cut the blocks into lines. Number the lines. Only the middle fiber needs to know that the `c` at the end of one block belongs with the `de` at the beginning of the next.
 
 ```lyric number-lines main.ly
 alias std.fibers as fibers
@@ -5186,23 +4070,23 @@ func main() {
 (4, "tail")
 ```
 
-The input was `"ab\nc"`, `"de\n\n"`, `"tail"`. At the first send the buffer is empty, so the source can overwrite the original before the splitter takes a single byte. The `c` that survives to meet `de` is in the copy.
+The source overwrites the first block before the splitter reads it. That's why we sent a copy. The second time we're through with the allocation. `replace` leaves an empty array in `block` **before** we wait for room. A pending send has to keep those bytes somewhere.
 
-Follow the second send. `replace` takes the allocation out of `block` and leaves an empty array **before** the send waits for room. The pending operation holds the old array. When the splitter takes the first block, the second goes into the vacant slot. The printer is already waiting for `ab`; delivering it wakes the printer but leaves the splitter running. The splitter reaches `cde` in the second block and stops in `lines.send`—the printer hasn't come back for more. Its position in the loop, the rest of the block, and the entire call chain wait on its side of the rendezvous.
+Watch the splitter hand off `ab`. The printer wakes. The splitter keeps running, gets as far as handing off `cde` and sticks there. Where do we save our place in the block? Right where we always did, in the loop on the splitter's stack.
 
-Moving a line saves a copy but costs the splitter the allocation it might have reused. Chapter 14 could just truncate its line. Here each new nonempty line starts growing from scratch. If allocation matters, consider sending several lines together, or arranging a return trip for empty buffers. Don't count on spare capacity surviving pattern binding: even when the compiler transfers a flat byte array straight from the fresh `Message` result to the binding, the binding starts with capacity equal to length.
+Chapter 14 could truncate a line and use the allocation again. Here we give it away. If that gets expensive, send a batch or arrange a return trip for empty buffers. Don't reckon on spare capacity surviving a pattern binding; even a flat array transferred from a fresh `Message` can arrive with capacity cut to length.
 
-What else can we queue? Scalars travel by value. A counted handle supplies another holding of the **same** object—that's why all three fibers agree about the channels. Copying an array of such handles makes independent slots, not independent objects. The compiler won't queue ordinary nonowning object handles or native pointers, even inside a record or an array. There's no `var` argument back into a spawning caller's stack.
+For `spawn` and `send`, give an array a fresh whole value, even at a rendezvous. The receiver may keep it. Scalars travel by value; counted handles retain the same objects. A copy of an array of handles buys new slots, not new objects. No ordinary nonowning handles or native pointers, even tucked inside a record. No `var` argument back into the caller's stack.
 
 ## 15.4 Closing down
 
-In this pipeline each channel has one writer, and only the writer closes it. The printer undertakes to read to the end. Under that agreement the sends can't fail because of closure. What if the printer wants only the first ten lines?
+Suppose the printer goes home after line ten. Who takes line eleven?
 
-If it simply returns, the splitter may wait forever trying to hand over line eleven. The source can in turn wait for the splitter. Neither fiber is runnable. The worker distinguishes *no work ready* from *no fibers left*. In a single-worker system the first with live fibers remaining means deadlock—a fatal `LYR018`, even with `--unsafe`. A fiber spinning in an endless loop won't get this helpful diagnosis; it's still running.
+The splitter waits for the printer. The source waits for the splitter. No runnable fibers, but two still alive: `LYR018`, fatal even with `--unsafe`. We won't get that diagnosis for a spinning fiber. It's running.
 
-The simplest cure: go on receiving and throw the rest away. For a long input we can change the agreement instead. The printer closes `lines` when it has enough. The splitter must now test **every** send. On false it closes `blocks` and returns; the source's first two sends already test for that possibility. The last needs no test since the source is finished anyway. A message already accepted can still be waiting in a buffer. Closing isn't a request to undo the work.
+I'd drain a short file and throw the rest away. For a long one, let the printer close `lines`. Now the splitter must check **every** send. On false, close `blocks` and return. The source already checks its first two sends. After the third it's finished anyway.
 
-A failed send doesn't give the argument back:
+If you mean to retry, keep the goods:
 
 ```lyric lost-offer main.ly
 alias std.fibers as fibers
@@ -5223,13 +4107,11 @@ func main() {
 (false, "")
 ```
 
-Even here, where failure is a foregone conclusion, the argument is prepared and then released. If you need the bytes for a retry, keep them.
-
-A buffer size limits accepted messages waiting in the buffer. It doesn't limit bytes per message, or the number of senders waiting with prepared messages of their own. Spawning a fiber per input block to get around a full channel defeats the point of the limit.
+Even a closed channel gets its argument prepared. And a one-slot channel with a thousand blocked senders can have a thousand prepared arguments waiting outside it. Don't spawn a fiber per block to get around a full buffer.
 
 ## 15.5 What survives a pause?
 
-The splitter can stop inside a loop over its private block. Now try stopping with a borrow into a shared table.
+A stack stays put. Does everything it refers to?
 
 ```lyric paused-row main.ly
 var rows: [[i32]]
@@ -5249,83 +4131,31 @@ func main() {
 LYC326 at main.ly:10:13
 ```
 
-The stack is still there. So is `rows`. But the slot that held the first row may have moved. The compiler considers what other fiber entries can do, not the exact queue contents on each trip through the program. Moving the pause to a helper doesn't hide the danger.
+Both `rows` and our stack survive. The slot containing the row may move. The compiler considers what sibling fibers can do, even if you hide the pause in a helper.
 
-```lyric fresh-row main.ly
-var rows: [[i32]]
-
-func append() { rows.push([8]) }
-
-func main() {
-    rows.push([7])
-    let before = rows[0][0]
-    spawn append()
-    cooperate()
-    let row = rows[0]
-    println((before, row[0], len(rows)))
-}
-```
-
-```output fresh-row
-(7, 7, 2)
-```
-
-Save a scalar if you want the old reading. Select again if you want a current row. Here appending doesn't change which row comes first. If the other fiber can delete or reorder rows, even a fresh, in-bounds selection might find the wrong customer. Look the customer up by key and handle absence.
+Save the old integer or select the current row after the pause. If somebody can reorder the rows, look up the customer by key. An in-bounds subscript can be a perfectly good way to bill the wrong customer.
 
 ## 15.6 A promise not to suspend
 
-Suppose we let a second fiber run halfway through the audit in §10.4. It could find somebody else's marks on the players. Keeping the audit from suspending closes that door. Calling back into the audit on the same stack is another door altogether.
+From the first pencil mark in §10.4 through the last erasure, I'd rather nobody else ran an audit. Put that work inside `nosuspend { ... }` or mark the whole function `nosuspend`, as we did with `submit`. The compiler follows calls through helpers. A send that *usually* has room won't do.
 
-Suppose we temporarily mark objects as in Chapter 10. We can put the work from the first mark through the last erasure inside `nosuspend { ... }`. Or put `nosuspend` on a whole function, as in `submit`. The compiler follows ordinary calls, including calls through unannotated helpers. It checks for **possible** suspension—a send isn't excused because the channel usually has room.
+But didn't the printer call `cooperate()`? Move the pause from `print_line` to `format` in §15.1 and you'll get `LYC343` at the call to `format`. Preparing the job is our work. Printing it isn't.
 
-The printer in `print-job` calls `cooperate()`. Why didn't `submit` get a complaint? Try moving the pause to the other installment.
-
-```lyric slow-argument main.ly
-func format(const text: [u8], number: i32) -> [u8] {
-    println("format")
-    cooperate()
-    return f"{number}: {text}"
-}
-
-func print_line(text: [u8]) {
-    println("printer ready")
-    println(text)
-}
-
-nosuspend func submit(const text: [u8]) {
-    spawn print_line(format(number: 7, text: text))
-}
-
-func main() {
-    var line = "draft"
-    submit(line)
-    line[0] = 'D'
-    println(line)
-}
-```
-
-```reject slow-argument
-LYC343 at main.ly:13:22
-```
-
-The offending call is `format`, not `print_line`. The promise covers preparing the job, not the job itself. Every finalizer makes this promise implicitly. Otherwise an innocent assignment releasing a last reference could give another fiber a look at an object halfway through destruction.
-
-`nosuspend` isn't a lock. A helper can still erase the very marks you're using, or call you recursively. It can even tie up the worker in a blocking native call. The guarantee is specific: no turn for another fiber in the middle of this work.
+Every finalizer makes this promise implicitly. Otherwise an assignment dropping a last reference might let another fiber see an object half dismantled. `nosuspend` doesn't stop a helper from calling the audit recursively, erasing our marks or tying up the worker in C. It keeps another fiber from getting a turn.
 
 ## Exercises
 
-**15.1** In `three-offers` give the channel room for two messages. Predict every line. Keep that capacity but remove the *first* `cooperate()` in `trial`. How can all three sends succeed before the first `got` line?
+**15.1** In §15.2 give the channel room for two messages. Predict every line. Keep that capacity but remove the *first* `cooperate()` in `trial`. How can all three sends succeed before the first `got` line?
 
 **15.2** Have the printer stop after two lines. Provide an input long enough to block the source when the splitter stops. Make the shutdown agreement of §15.4 work, and arrange to hear from both upstream stages when they finish. Which sends may already have succeeded? Don't rely on inserting `cooperate()` anywhere.
 
 **15.3** The splitter receives `Closed` after a read error as well as after a good end of file if the source simply closes on either occasion. Design a stream in which the printer never numbers a partial last line after an error, but earlier complete lines still get out. Where should the error travel so it can't overtake those lines?
 
-
 # 16. Working with C
 
-The line splitter in Chapter 15 has a good customer for a C library routine. Most blocks in a file of very long lines have no newline. If we can establish that cheaply, the splitter could append the whole block to the unfinished line. It couldn't deliver the line yet. Here we'll test the search, not time a new splitter. C's `memchr` looks for one byte in a block. On some machines it examines quite a few bytes at a time. Whether the preliminary pass is worth making is a question for Chapter 17's measuring techniques.
+Most blocks in a file of very long lines contain no newline. We might save the splitter some work by asking C's `memchr` whether we can append a whole block at once. Or we might pay to search the same bytes twice. Let's get the search right before we time it.
 
-`memchr` returns a pointer. We want a Boolean. Let's arrange for that pointer to have a very short career.
+`memchr` returns a pointer. We want a Boolean. Let's give the pointer a very short career.
 
 ## 16.1 Two arguments become three
 
@@ -5359,35 +4189,33 @@ int32_t block_has(const uint8_t *p, uint64_t n, uint8_t target)
 }
 ```
 
-Build with `lyric main.ly -o program --c-source support.c` and run `./program`. Use a fresh directory for each pair of files in this chapter.
-
 ```output has-byte
 (4, true, true)
 (3, true, false)
 false
 ```
 
-Where does the search stop? A C string search would stop at the zero and miss the newline the first time. A search of the whole allocation might find the newline the second time, when it's no longer ours to read. `truncate` hasn't given back the space. It has withdrawn permission to look there.
+Use a fresh directory for each pair. Build with `lyric main.ly -o program --c-source support.c` and run `./program`.
 
-The `extern "C"` declaration names a C function. No Lyric body will turn up for it. The body of `contains` is Lyric, with `ffi` granting it permission to make the call. Its callers need no such permission. We've given them an ordinary function that borrows a byte array read-only and can't return a pointer into it.
+A string search would stop at the zero and miss the newline. A search of the whole allocation might find it *both* times. `truncate` hasn't given back the space. It has withdrawn permission to look there.
 
-At this boundary the compiler replaces `bytes` in the argument list with **two adjacent arguments**: a pointer to the data and the initialized length in bytes. Then comes `target`. No length argument is missing from the Lyric call. Don't add one unless you want a fourth C argument. C gets neither the capacity nor the address of a Lyric array descriptor.
+`extern "C"` names the outside routine. `ffi` lets our Lyric wrapper call it. Clients of `contains` need no such privilege.
 
-The adapter reconciles two interfaces. `memchr` takes a pointer, an `int` and a `size_t`, in that order. Our function takes a pointer, a `uint64_t` and a `uint8_t`. The byte promotes to `int` without losing anything. The count fits `size_t` here because it describes an actual array of bytes allocated on this C target. Don't generalize that argument to a count supplied in a file header. For zero length, return before calling the library. Lyric makes no promise about the pointer's value then, not even that it's null.
+One byte array becomes two adjacent C arguments: data and initialized length. Supply your own length and you'll have four arguments. We want three. For zero length we return before calling `memchr`; don't count on even a null pointer. Otherwise this count fits `size_t` because the array really was allocated on this target. I wouldn't make that argument about a count I read from a file.
 
-If the library really needs a C string, as many pathname routines do, reject an embedded zero, make room for a terminating zero and supply it. Appending a terminator to a name with a zero in the middle can leave you opening quite a different file.
+If a library wants a C string, reject embedded zeros before adding a terminator. You might otherwise open quite a different file.
 
 ## 16.2 Looking at the interface
 
-Try `lyric --emit-c-header main.ly`. Look for `block_has`. That's the prototype our definition has to match. A native build supplies this header as `lyric_native.h` on the include path. Include it in the file that defines the adapter. Put the length last by mistake and the C compiler spots the conflicting types. A linker that merely finds a symbol called `block_has` is poor protection against this error.
+Run `lyric --emit-c-header main.ly`. Find `block_has`. The native build supplies this header as `lyric_native.h`. Include it where you define the adapter. Exchange the last two parameters and the C compiler will object. A linker would be delighted to find a symbol with the right name.
 
-Try `lyric --emit-c main.ly > program.c`. Look for the **call** of `block_has` in the generated C. The first two arguments select `.data` and `.length` from the same array. This is also a good way to find out what work the caller does. The compiler lends existing storage without copying the bytes. A call such as `contains(copy block, 10u8)` supplies independent storage; the temporary lasts through the call. Neither call gives C the allocation.
+Now run `lyric --emit-c main.ly > program.c`. Find the call. The `.data` and `.length` come from the same array. No bytes were copied. `contains(copy block, 10u8)` would pay for a temporary lasting through the call. Neither lends C the right to keep it.
 
-An `extern "C"` declaration goes at module scope. Its name is the actual external symbol; a package doesn't prefix it. Use an ASCII C identifier, avoiding C11 keywords, `main` and names beginning with `_` or `ly_`. Give the adapter its own distinctive name. We couldn't declare `memchr` with our preferred argument order and hope the system library would notice.
+Declare the external at module scope. There's no package prefix. Pick a distinctive ASCII C identifier, avoiding C11 keywords, `main`, and names beginning with `_` or `ly_`.
 
 ## 16.3 Writing the caller's bytes
 
-Some files use carriage return followed by newline to end a line. Change each such pair to one newline. Keep a carriage return anywhere else. We can do this in place: the write cursor never gets ahead of the read cursor. Suppose the native routine also tells us how many lines ended, including ones that already ended with a single newline.
+Turn each carriage-return/newline pair into one newline. Leave lone carriage returns alone. How much shorter will the second pass make the file?
 
 Files for line-ends: main.ly, support.c
 
@@ -5443,27 +4271,25 @@ ly_native_lines__Counts block_fold(uint8_t *p, uint64_t n)
 (0, 0, "")
 ```
 
-In the tuple display, `\x0D` is carriage return and `\x0A` is newline. Surprised by the second line? The original had **two** carriage returns followed by a newline. Only the second belonged to a pair. One pass creates a new pair. This routine converts one layer of line endings. To strip *all* carriage returns immediately preceding each newline, we'd need a different loop.
+Look at `\x0D\x0A` in the first answer. We started with **two** carriage returns before a newline. Removing the second made a new pair. We've peeled off one layer of line endings.
 
-The C loop reads only the original input. At the beginning of iteration `i`, the `out` bytes already written occupy positions strictly below `i`. Skipping a carriage return increases the gap by one; copying another byte leaves it unchanged. The lookahead stops at the last byte. No terminator is written. The old tail may contain very convincing rubbish. Only Lyric, back in `normalize`, shortens the array. Calling `truncate` there can't repair an overrun that already happened in C.
+Before iteration `i`, the bytes written occupy positions strictly below `i`. Skipping a byte widens the gap; copying one preserves it. C checks the lookahead and writes no terminator. Lyric shortens the array. By then it's much too late to fix a C overrun.
 
-`var` makes `normalize` demand a writable slot from its caller. That's a choice of Lyric interface: throwing away the edited buffer would be silly. The `ref` in `block_fold(ref bytes)` is different — it matches the **foreign** parameter, and the compiler requires it for writable exposure. The three byte-buffer conventions, with `b` an existing writable array:
+`var` asks the Lyric caller for a writable slot. `ref` authorizes writable exposure to C. For a writable `b` the foreign conventions are:
 
 * `bytes: [u8]` takes `b` and supplies `const uint8_t *` followed by `uint64_t`.
 * `bytes: const ref [u8]` takes `const ref b` or `ref b` and supplies the same read-only pair.
 * `bytes: ref [u8]` takes `ref b` and supplies `uint8_t *` followed by `uint64_t`.
 
-Notice the first line. A plain array parameter of an ordinary Lyric function grants write access. A plain **foreign** byte array parameter doesn't. None of these conventions lets C resize an array. To receive up to 4096 bytes, `resize` to 4096 first, not just `reserve`. Check the returned count against the space you offered before using it, and distinguish the bytes delivered from the rest of the buffer, as in Chapter 14.
+A plain **foreign** array parameter is read-only, unlike an ordinary Lyric array parameter. None lets C resize. To receive 4096 bytes, `resize` first, not `reserve`. Check the returned count against what you offered.
 
-The return trip illustrates another use for the generated header. `Counts` goes by value. Look up `ly_native_lines__Counts` there: `item0` and `item1` are the fields in declaration order. Exchange their meanings and the C compiler won't complain; both are `uint64_t`. Three ends in eight bytes exposes the mistake. Three ends in three bytes wouldn't.
+The generated header gives `Counts` its native name and fields in declaration order. Swap `item0` and `item1` and this time the C compiler won't help. Both are `uint64_t`. Three ends in eight bytes catches the mistake. Three in three wouldn't.
 
-Use the generated types, not a second set of struct definitions. Fixed-width integers, `f32` and `f64` (C `float` and `double`), and plain structs built recursively from them make useful common ground. Both translation units must agree on target, alignment, padding and calling convention. This is a native layout, not a portable file format.
-
-Don't put a Lyric array or a counted handle in a record and duplicate it with C assignment. The byte-pair convention applies to parameters, not to fields, array results or arbitrary `[T]`.
+Use the generated definitions for by-value structs of fixed-width integers, `f32`, `f64` and other such structs. Both sides must agree on layout and calling convention. This isn't a file format. The byte pair is for parameters, not fields or results. Don't duplicate Lyric arrays or counted handles by C assignment.
 
 ## 16.4 When does the loan start?
 
-Just before we enter C? Try lending a buffer and computing the last argument from the byte we append to it.
+Just before we enter C? Try computing the last argument by appending the byte we're looking for. The adapter needn't even read the buffer.
 
 Files for late-growth: main.ly, support.c
 
@@ -5485,8 +4311,6 @@ func main() {
 }
 ```
 
-This time the adapter is a stand-in. It needn't even look at the bytes.
-
 ```c late-growth support.c
 #include "lyric_native.h"
 
@@ -5500,23 +4324,19 @@ int32_t block_has(const uint8_t *p, uint64_t n, uint8_t target)
 LYC326 at main.ly:9:22
 ```
 
-The diagnostic points at the first `bytes` in the call. That argument has already selected the backing that `push` might move. To search the finished line, compute `let target = finish(bytes)` in a preceding statement. To search the original, do the search before appending. Moving the append out of the call forces us to answer a question the dangling pointer would have settled rather arbitrarily.
+The **first** argument picked storage the second can move. Search before appending, or finish first in a separate statement and search the finished line. Which question did we mean to ask?
 
-Stable doesn't mean exclusive. Two parameters, one read-only and one writable, may designate the same array. A write through one can change what the other sees. Don't promise C's `restrict` or call a routine that requires disjoint buffers unless the wrapper actually establishes that condition.
+Stable doesn't mean exclusive. A writable argument can alias a read-only one. Don't promise `restrict` or call a routine requiring disjoint buffers unless you've established that yourself.
 
 ## 16.5 What a pointer buys
 
-The result of `memchr` could have been useful. Suppose the splitter wants to know how many bytes precede the newline. Convert the pointer to an offset **while both pointers still refer to the same array**, with a separate convention for a miss. The offset survives relocation. It doesn't survive insertion ahead of the newline as a reliable way to find that newline.
+If we want the position after all, convert the hit to an offset while both pointers refer to the same array. Give a miss a separate answer. The offset survives relocation. Insert a byte ahead of it and it may point to entirely the wrong character.
 
-When the storage belongs to a C library, we may need an actual native pointer. Lyric spells a pointer to a native 32-bit signed integer `ptr<i32>`. It could point to one integer or a million. Copying it copies the address, not an integer, and grants no additional rights to the storage.
+A `ptr<i32>` might point at one integer or a million. In `ffi`, `p[i]` and `p[i] = x` leave you responsible for a live non-null allocation, bounds, type, alignment, initialization and access rights. `let p` fixes the pointer, not the pointee. There's no checked loan to be had from `ref p[i]`.
 
-In an `ffi` body, `p[i]` reads and `p[i] = x` writes. You must establish a live allocation, a valid index, the right type and alignment, initialization and permission to write. Even `let p` fixes the pointer, not the pointee. There is no automatic null, lifetime or bounds check on this indexing. Nor can `ref p[i]` manufacture a checked Lyric loan.
+For an open handle I'd use a pointer to an opaque native type. Test for null, compare valid pointers of like type, pass it back; no indexing. Put one counted object in charge of closing a shared resource, as with `File`. Copying a pointer acquires nothing. Dropping it releases nothing. After close don't even use it for identification.
 
-For a library that supplies an open handle and a matching close routine, prefer a pointer to an opaque native type. You can test it for null, pass it back and compare valid pointers of the same type, but not index it or inspect its contents.
-
-Decide who calls close. If several clients share the resource, a single counted Lyric object can hold the pointer, record closure and provide a last-resort finalizer, much as `File` does. Copying the pointer itself acquires no share. Dropping the last copy does nothing. Once the library has invalidated the pointer, don't use it even as an identity token.
-
-Our two adapters keep nothing. They mustn't save a borrowed address, free it, call back to invalidate it or arrange to write into it tomorrow. The interface here covers synchronous, fixed-argument calls — not callbacks, foreign threads or variadic functions. A blocking call can occupy the entire worker of Chapter 15. For deferred work, queue owned data and obtain the address when the job actually runs.
+Our adapters are synchronous, fixed-argument calls. No callbacks, foreign threads or variadic routines here. Don't save or free a borrowed address. For deferred work queue owned data and obtain the pointer when the job runs. A blocking call occupies the whole worker.
 
 `ffi` identifies the small piece of Lyric that needs our particular attention. It puts no fence around the damage a bad C routine can do.
 
@@ -5528,20 +4348,17 @@ Our two adapters keep nothing. They mustn't save a borrowed address, free it, ca
 
 **16.3** Change `block_fold` to remove the entire run of carriage returns immediately before a newline, still keeping every other carriage return. Do it in one pass without looking ahead. State an invariant that proves the write cursor never overtakes the read cursor, even at end of input.
 
-
 # 17. Writing Fast Lyric
 
-The timing calculation in Chapter 12 examines each input of a gate once. Suppose we know the number of pins and examine pin 0, pin 1, and so on up to the last. Still once apiece?
+The timing calculation examines each input of a gate once. Suppose we ask for pin 0, pin 1 and so on up to the last. Still once apiece?
 
 For the last pin, yes.
 
 ## 17.1 A wide circuit
 
-Here is the part of the analyzer that decides when a gate's output is ready. We'll give it many pins and two ways of finding them: following the links and asking for pin number 0, then pin number 1, and so on. Both routines use the **same `TailLinked` list**. Where does the search for pin number 127 start?
+Give 2,048 gates one level of logic. The input times are known. No file, lookup, loop detection or path printing. We want to price one decision in the analyzer, not time a substitute for it.
 
-We time one level of logic. All input nets already have arrival times, so the gates can be timed in any order. Each has a separate output net. There's no input file, no name lookup, no loop search and no path printing. Don't compare its running time with that of `Circuit.report` — that operation will find a loop quite unrelated to the output you asked about.
-
-Save this as `bank.ly`.
+Save this as `bank.ly`. Both methods walk the same `TailLinked` list. Where does the search for pin 127 start?
 
 ```lyric wide-gates bank.ly
 package main
@@ -5644,21 +4461,19 @@ func main() {
 (2048, 2118656)
 ```
 
-Each row has one late input. It moves one place right on each successive row until it wraps. A timer that overlooks the last input gives the wrong answer on row 63. One that checks *only* the last input gets row 63 right and practically everything else wrong. The check walks the outputs in construction order, using the row number as the delay.
+One late input moves right one place per row, wrapping at the edge. A timer that skips the last input fails on row 63. One that checks *only* the last input gets row 63 right and practically everything else wrong.
 
-Only two nets supply all those pins. A pin still belongs to its gate and refers to its source. Try replacing a gate's pins with a list of distinct sources — you'd get the right time with two entries per gate. Now try reconnecting pin 37.
+Only two nets supply all those pins. Replace the pins with a list of distinct sources and you'll get the right answer with two entries per gate. Now try reconnecting pin 37.
 
 ## 17.2 Count the links
 
-Count links before reaching for the clock. Once we time the whole program we'll have to pay for building the list and taking it apart, too. Try Exercise 17.1 before looking at the arithmetic in F.8.
+Open `stdlib/relations-tail-linked.ly` beside the compiler. The tail buys cheap appends. `get_at` starts at the head. So does `get_count`.
 
-Open `stdlib/relations-tail-linked.ly` beside the compiler. The tail in `TailLinked` buys cheap appends. It does nothing for `get_at`. That operation starts at `first` and follows `next` as many times as the index says. Even `get_count` starts at `first`.
+For four pins we read `next` 0, 1, 2 and 3 times to find them and another 4 times to count them. Ten reads against four in the generator. Both routines consult four arrival times.
 
-For four inputs the walks to fetch the pins take 0, 1, 2 and 3 steps. Counting takes another 4, including the step to null. Ten reads of `next` against four in the generator. Both versions consult exactly four arrival times.
+At width *w* that's *w(w + 1)/2* against *w*. At 128 it's **8,256 against 128**. No extra storage. Just start the next search where the last one left off.
 
-For *w* inputs, `by_number` reads `next` *w(w + 1)/2* times; `by_link` reads it *w* times. At width 128: 8,256 against 128 per gate. These are source-level counts for the timing pass, not machine instructions. The difference costs no extra pins, no extra bytes in a gate and not one line of complicated code.
-
-Doubling the number of gates at fixed width doubles the work of **both** algorithms. If our circuits contain only two-input gates, a prediction of quadratic running time would be quite wrong. For a mixture of widths, sum the costs over the gates. A few wide gates can account for most of the walks. Ask for the distribution, not just the average.
+Is the slow program quadratic? Double the number of two-input gates and you double the work. It's the **width** we squared. Ask for the distribution before settling for an average. Try Exercise 17.1 before looking at F.8.
 
 ## 17.3 Time the program you intend to ship
 
@@ -5685,25 +4500,27 @@ The SoA link runs at width 128 ranged from 4.32 to 5.18 ms; the numbered runs fr
 
 ## 17.4 What's next to what?
 
-With `--soa` (structure of arrays), think of each class field as a column indexed by object number. With `--aos` (array of structures), think of a record per object, reached by a pointer. These choose class storage. Neither turns a linked list into an array indexed by pin position.
+Neither layout switch turns a linked list into an array indexed by pin position. They change which fields are neighbors.
 
-Suppose we read the arrival times of a million nets in allocation order. Packing arrival times together gives a cache line a good chance of bringing in what we'll want next.
+![Each record groups a net’s name, visit state and arrival. Columns group the three arrival times 4, 7 and 9 together.](figures/layout.svg)
 
-Following a path in wiring order is different. The next net may be half a million objects away, and we may need several fields of it. A record can bring several in with the first fetch.
+Read the arrival times 4, 7 and 9. With `--aos` (array of structures), visit three records. With `--soa` (structure of arrays), stay in one field array indexed by object number. The boxes show neighbors, not byte widths.
 
-In our bank, `next` and the source backlink are both useful on practically every pin, and the two source nets get unusually heavy use. AoS gave shorter median times; SoA gave smaller resident sets. We didn't measure cache misses. Peak resident memory isn't the sum of live-object sizes: it includes other resident pages of the process, and storage reserved but never touched needn't be resident at all.
+If I'm reading a million arrivals in allocation order, I'd bet on the field array. Follow a wire instead and the next net may be half a million objects away. I'd like the first fetch to bring along several fields of that net.
 
-To see what the compiler chose, run `lyric --emit-c --soa bank.ly > columns.c` and `lyric --emit-c --aos bank.ly > records.c`. Look for `by_link` in the frame descriptions. Just before the loop test, find the fetch of the first pin. In one translation it's a subscript into field storage; in the other it's a C `->` selection. The generator's loop is right there in the method. In `by_number`, find the two-argument call inside the loop and follow the generated name to `get_at`. Looking for `get_at` alone will get you several candidates.
+Here we used both `next` and the source backlink on nearly every pin, and the same two sources over and over. AoS had shorter median times; SoA had smaller resident sets. We didn't measure cache misses. Resident pages include more than live objects and may omit reserved storage we've never touched.
 
-Generated C answers *where did that operation come from?* well. It's poor evidence of how many instructions the operation costs. The native optimizer hasn't had its say. Don't count the temporary variables and buy more memory.
+Compare `lyric --emit-c --soa bank.ly > columns.c` with `lyric --emit-c --aos bank.ly > records.c`. Find `by_link` in the frame descriptions. The first pin comes from a field subscript in one and a C `->` in the other. The generator loop is right there. In `by_number`, follow the two-argument call inside the loop to the right `get_at`.
+
+Generated C is good evidence of where an operation came from. The native optimizer hasn't had its say yet. Don't count the temporaries and buy more memory.
 
 ## 17.5 The fastest copy
 
-Suppose the timing pass wants the name of the latest source. In Chapter 12, `net.name` is a `Sym`. Saving it saves an identity. Saving `net.name.get_name()` obtains an independent byte array. Put the latter inside the loop and a succession of later arrivals can copy every name just to throw all but one away. Save the winning symbol and ask for its spelling once, when there's something to print. Keep the old winner on a tie if the report promises the first path.
+Want the name of the latest source? Save `net.name`, a `Sym`. Ask the winner for its spelling once. Saving `net.name.get_name()` every time a later signal turns up can copy every name to print one. Keep the old winner on a tie if you promised the first path.
 
-The distinction gets expensive one level up. Suppose a reader has already collected rows of input names in a `[[Sym]]`. A plain array `for` copies each row into its loop binding. Passing that binding to a `const` parameter doesn't undo the copy. If the callee merely reads, pass the indexed row directly to the `const` parameter. Keep the table stable through the call. If you're reading rows from a file and never need them again, why collect the table? Feed the reader one row at a time. A reusable input array can `truncate(0)` between rows and keep its capacity. One enormous row can then set the memory bill for the rest of the run.
+A plain array `for` over `[[Sym]]` copies each row. Handing the copy to a `const` parameter doesn't get your money back. Pass the indexed row directly and keep the table stable. Better yet, if the rows come from a file and you're through with each as you read it, dispense with the table. `truncate(0)` lets one row reuse the space. One enormous row can set the memory bill for the rest of the run.
 
-There's an equally plausible mistake in the other direction. Cache each source's arrival on its pins and we save a trip to the net. Now change `early` from 3 to 12. Instead of one store we owe updates to 129,024 pins at width 64, or a rule for recognizing stale copies. Change a connection and there's another way to get a stale answer. Count those costs in the workload that does the editing. A snapshot may be just the thing for a frozen design; give it a lifetime and include the cost of making it.
+Now try the opposite bargain. Save a trip to the source by copying its arrival onto each pin. Change `early` from 3 to 12. At width 64 we owe 129,024 updates instead of one. A frozen design might justify a snapshot. Charge the editor for keeping it current.
 
 ## 17.6 When to stop
 
@@ -5722,7 +4539,6 @@ There's a pleasant advantage to knowing how to compute an answer cheaply from th
 **17.2** A customer really does want pin number 37, often. Try an `ArrayList` for the gate's inputs. Remove pin 5. What does 37 mean now? Give two possible contracts for numbering and a test that distinguishes them. Include the cost of maintaining the one you choose.
 
 **17.3** For the editor, compare a full timing pass with one that examines only the requested output's predecessors. Draw the smallest circuit on which the answers disagree about success. Specify a service for which both implementations would be correct before comparing their times.
-
 
 # Appendix A — Language Reference
 
@@ -5882,7 +4698,7 @@ A relationship binds an interface to concrete participants. With the alias in A.
 - `port.driver.insert(gate)` and `port.driver.remove(gate)` change both ends. A role is not an independent collection variable.
 - Replace `refs` with `owns` to make the parent a lifetime prerequisite of an ordinary child. With a counted child use `refs`; the membership holds a reference.
 
-In the family definition `interface OneToOne<parent P, child C>`, participant blocks `class P { members }` and `class C { members }` supply the two sides. Membership operations use `add func` and `remove func`; a leading `prepare { checks }` precedes the link edits. `partial owns destroy(self)` and `partial refs destroy(self)` introduce cleanup bodies for each policy. The family author keeps both ends consistent. Clients use the operations, not assignments to links.
+In the family definition `interface OneToOne<parent P, child C>`, participant blocks `class P { members }` and `class C { members }` supply the two sides. Membership operations use `add func` and `remove func`; a leading `prepare { checks }` precedes the link edits. `partial owns destroy(self)` and `partial refs destroy(self)` introduce cleanup bodies for each policy. The family author keeps both ends consistent. Clients use the operations, not assignments to links. See §13.8 for a complete family.
 
 ## A.7 Expressions and suffixes
 
@@ -6906,10 +5722,9 @@ Numbers refer to sections. Letters lead to the appendices. **9.4** shows why a l
 
 ## A
 
-- **Active** — unfinished visit, 11.1.
-
 - **Absence** — unset versus zero, 6.5; missing object, 6.8; missing file as a successful start, 7.4.
 - **Access control** — packages and clients, 12.5; `pub` and `private`, A.3; displaying private fields, B.7.
+- **Active** — unfinished visit, 11.1.
 - **Alias** — package abbreviation, A.3; another name for storage, 5.4, C.1; simultaneous read and write, C.3.
 - **Analyzer** — see **Circuit analyzer**.
 - **Arguments** — evaluation versus placement, 4.1; defaults, 4.3; modes, A.5, C.3; prepared before queuing, 15.1; a later argument invalidates an earlier one, 16.4.
@@ -6945,7 +5760,7 @@ Numbers refer to sections. Letters lead to the appendices. **9.4** shows why a l
 - **Casts** — integers, B.4; floating point, B.6.
 - **`Channel`** — acceptance versus resumption, 15.2; payload ownership, C.6; shutdown, 15.4; signatures, D.9; reporting a stream error, F.7.
 - **Characters** — byte versus Unicode scalar, A.2; counting bytes for alignment, B.7.
-- **Circuit analyzer** — vocabulary and visit states, 11.1; pins and ownership, 11.2; single file, 11.3; checking connectivity, 11.4; critical path, 11.5; editing, 11.6; seven files, 12.2; timing a bank of gates, 17.1.
+- **Circuit analyzer** — vocabulary and visit states, 11.1; pins and ownership, 11.2; single file, 11.3; checking connectivity, 11.4; critical path, 11.5; editing, 11.6; seven files, 12.2; reading a circuit file, 14.6; timing a bank of gates, 17.1.
 - **Classes** — identity and construction, 8.1; one class across modules, 12.1; ordinary, counted and permanent, A.4, C.5; storage layout, 17.4.
 - **Cleanup** — early return, 7.3; explicit close, 7.4; temporary marks, 10.5; after a failed graph walk, 11.6; order and exceptions, C.7.
 - **`close`** — file shared by two holders, 9.7, D.2; directory, D.3; channel, 15.2, D.9.
@@ -6968,9 +5783,6 @@ Numbers refer to sections. Letters lead to the appendices. **9.4** shows why a l
 ## D
 
 - **Dangling references** — 9.1, 9.4.
-- **Destructor** — see finalization, C.7.
-- **Done** — remembered answer, 11.1.
-
 - **Deadlock** — no runnable fiber versus a spinning one, 15.4, E.5.
 - **Declarations** — separate implementation, 12.6; syntax, A.3, A.4, A.5.
 - **Defaults** — parameters, 4.3, A.5; omitted fields, 6.2; inert values instead of initializers, B.2; type inference, 13.2.
@@ -6978,12 +5790,14 @@ Numbers refer to sections. Letters lead to the appendices. **9.4** shows why a l
 - **`Delivery`** — `Message` versus `Closed`, 15.2, D.9.
 - **Depth-first search** — active chain, 11.1; stack depth, 11.6.
 - **Destruction** — parent or child first, 8.3, 8.4; possible indirect effects, 9.1; during traversal, 9.4, F.4; teardown order, C.7.
+- **Destructor** — see finalization, C.7.
 - **Destructuring** — tuples, A.8; payloads, 6.7, C.1.
 - **Diagnostics** — calculator positions, 2.2, 6.1; reading compiler notes, 9.1, E.5. See also **LYC**, **LYR**.
 - **`Dict`** — line frequencies, 14.3; who owns the key, 14.4; lookup, update and removal, D.6.
 - **Directories** — compiling one, E.1; reading entries and symbolic links, D.3.
 - **Division** — negative operands, remainder and overflow, B.5; recoverable errors, 7.1, 7.2.
 - **`do`** — scope and position of the test, 4.4, 4.5, A.9.
+- **Done** — remembered answer, 11.1.
 - **`DoublyLinkedList`** — splice by identity, 8.1; operations, D.7; pending work, F.4.
 
 ## E
@@ -7022,15 +5836,16 @@ Numbers refer to sections. Letters lead to the appendices. **9.4** shows why a l
 ## H
 
 - **Handles** — identity, 8.1; ordinary lifetime, 9.1; nullable, 6.8; counted, 9.6; copied inside an array, C.1.
+- **Hash map** — storing pairs, D.6; indexing existing objects, D.7.
 - **`Hashable`** — equality and hash contract, D.8.
 - **`HashIndex`** — finding a player, 10.2; traversal order, 10.3; binding, 13.5; duplicates and changing a key, D.7.
-- **Hash map** — storing pairs, D.6; indexing existing objects, D.7.
 - **Header, C** — generated prototype, 16.2; stale header, E.4.
 - **Hello, Lyers!** — 1.1.
 - **Hexadecimal** — byte escapes versus numeric literals, A.2; signed values, B.4; output, B.7.
 
 ## I
 
+- **I/O** — see **Files**, **Directories**.
 - **Identifiers** — spelling, normalization and reserved words, A.2.
 - **Identity** — two players named Sam, 8.1; interned spellings, D.5; finding the same item again, 15.5.
 - **`if`** — statement or value, A.9; losing the value to a semicolon, A.1.
@@ -7038,11 +5853,10 @@ Numbers refer to sections. Letters lead to the appendices. **9.4** shows why a l
 - **Inference** — omitted arguments, 4.3, 13.2; integer literals, B.4.
 - **Initialization** — locals on every path, 4.4; struct fields, 6.2; unfinished classes, 11.6; globals and array growth, B.2.
 - **Integers** — ranges and suffixes, B.1; mixed signs and widths, B.4; shifts, overflow and division, B.5.
-- **Interfaces** — structural requirements, 13.3, D.8; relationship families, 13.5, A.6.
+- **Interfaces** — structural requirements, 13.3, D.8; relationship families, 13.5, 13.8, A.6.
 - **Interning** — player codes, 10.2; when not to intern, 14.5; `Sym` operations, D.5.
 - **Interpolation** — see **Format strings**.
 - **Invalidation** — storage, 5.6, 9.3; objects, 9.1; iterators, C.4, D.7; suspension, 15.5; foreign arguments, 16.4.
-- **I/O** — see **Files**, **Directories**.
 - **Iterators** — see **Generators**, **`for`**.
 
 ## K
@@ -7065,15 +5879,13 @@ Numbers refer to sections. Letters lead to the appendices. **9.4** shows why a l
 - **Lower bound** — see **Binary search**.
 - **LYC** — compiler diagnostics, E.5. Selected examples:
   - `LYC006` — native build, E.2; `LYC301` — name not visible, 12.4; `LYC303` — missing inherited operation, 13.3.
-  - `LYC307` — initialization, 4.4; use after transfer, C.2. `LYC308` — writing a link, 8.1; read-only receiver, 13.4.
+  - `LYC305` — missing entry point, E.1. `LYC307` — initialization, 4.4; use after transfer, C.2. `LYC308` — writing a link, 8.1, 13.8; read-only receiver, 13.4.
   - `LYC326` — storage invalidated locally, 5.6; through an object, 9.3; across a pause, 15.5; during call preparation, 16.4.
   - `LYC330` — possible destruction, 9.1; hidden use in a walk, 9.4. `LYC343` — possible suspension, 15.6.
 - **LYR** — runtime diagnostics: `LYR010` assertion, E.3; `LYR016` preservation, 9.2; `LYR018` deadlock, 15.4.
 - **`lyric_native.h`** — 16.2, E.2, E.4.
 
 ## M
-
-- **Move versus replacement** — 5.4, C.2.
 
 - **`main`** — first build, 1.1; handling failure, 7.5; returning with live fibers, 15.1; selection rules, E.1.
 - **Many-to-many** — registration as a separate object, 8.3; choosing roles, 8.5.
@@ -7085,14 +5897,14 @@ Numbers refer to sections. Letters lead to the appendices. **9.4** shows why a l
 - **Methods** — receiver and separate body, A.5; access, A.3; `const self`, 13.4.
 - **Modules** — directory versus package, 12.1; selecting implementations, 12.2; finding names, 12.4; compiler input, E.1.
 - **Move** — taking a buffer, 5.7; return or global assignment, C.2; queuing an array, 15.3; moving rows into holes, F.3.
+- **Move versus replacement** — 5.4, C.2.
 
 ## N
-
-- **New** — unvisited, 11.1.
 
 - **Named arguments** — order, 4.1; omitted inputs, 4.3; fields versus constructor parameters, 6.2, 8.1.
 - **NaN** — comparisons, 3.7; conversion, B.6; display, B.7.
 - **Native code** — see **C, calling convention**, **Linker**.
+- **New** — unvisited, 11.1.
 - **Newlines** — statement boundaries, A.1; raw text, A.2; final partial line, F.7.
 - **`nosuspend`** — functions and blocks, 15.6; queued job versus preparation, C.6.
 - **`null`** — nullable handles, 6.8; proving a link present, 8.3, 11.4; limits of `!`, C.5.
@@ -7118,7 +5930,7 @@ Numbers refer to sections. Letters lead to the appendices. **9.4** shows why a l
 - **Performance** — see **Benchmarking**, **Layout**, **Optimization**.
 - **Pins** — input order versus load list, 11.2; rewiring, 11.4, 12.2; wide gates, 17.1.
 - **Pipeline** — ownership at each stage, 15.3; early shutdown, 15.4; failure in order, F.7.
-- **Pointers** — object handles, 8.1; C address versus saved offset, 16.5. See also **Borrow**.
+- **Pointers** — object handles, 8.1, 9.3; C address versus saved offset, 16.5. See also **Borrow**.
 - **Precedence** — calculator grammar, 2.4; Lyric operators, 3.5, B.3.
 - **`preserve`** — same object versus current first object, 9.2; scope and failure, C.5; restoration, C.7.
 - **`print`, `println`** — display, B.7; output with error reporting instead, D.2.
@@ -7138,7 +5950,7 @@ Numbers refer to sections. Letters lead to the appendices. **9.4** shows why a l
 - **Reference counting** — see **Counted objects**.
 - **`refs`** — ordinary shortlist, 8.4; why a counted child differs, 8.5, C.5.
 - **Registrations** — two owners, 1.5, 8.3; destructive traversal, 9.4; selective cancellation, F.4.
-- **Relationships** — roles and maintained links, 8.1; choosing a shape, 8.5; binding a family, 13.5, A.6; endpoint lifetime, C.5; library operations, D.7.
+- **Relationships** — roles and maintained links, 8.1; choosing a shape, 8.5; binding a family, 13.5, A.6; writing a family, 13.8; endpoint lifetime, C.5; library operations, D.7.
 - **Remainder** — sign and signed minimum, B.5.
 - **Removal** — detaching versus destroying, 8.2; a pick on a shortlist, 8.4; dictionary key versus indexed child, D.6, D.7.
 - **Rendezvous** — zero-capacity channel, 15.2, D.9.
@@ -7150,14 +5962,13 @@ Numbers refer to sections. Letters lead to the appendices. **9.4** shows why a l
 
 ## S
 
-- **Short reads** — 14.1.
-
 - **Scanner** — token positions, 2.2, 2.3; spans, 6.1.
 - **Scope** — loop locals, 4.5; shadowing, A.2; blocks, A.8; cleanup, C.7.
 - **`self`** — method declaration, A.5; constructor, 8.1; read-only receiver, 13.4; counted receiver, C.3.
 - **`send`** — acceptance, 15.2; failure still consumes the payload, 15.4, C.6.
 - **Shifts** — counts, sign and discarded bits, B.5.
 - **Short circuit** — Boolean evaluation, 3.5, B.3.
+- **Short reads** — 14.1.
 - **Snapshots** — scalar versus array, 1.3; argument order, C.3; dictionary keys, D.6; cache maintenance, 17.5.
 - **`spawn`** — argument timing, 15.1; what can travel, 15.3, C.6; inside `nosuspend`, 15.6.
 - **Standard library** — `std` results, D.1; `std.io`, D.2, D.3; arrays and display, D.4; symbols, D.5; `std.collections`, D.6; `std.relations`, D.7; constraints, D.8; `std.fibers`, D.9.

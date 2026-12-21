@@ -1,0 +1,4 @@
+0.5: outside false, inside true, equal to itself true
+inf: outside true, inside false, equal to itself true
+-inf: outside true, inside false, equal to itself true
+nan: outside false, inside false, equal to itself false

@@ -1,0 +1,4 @@
+division by zero
+24
+stored
+4

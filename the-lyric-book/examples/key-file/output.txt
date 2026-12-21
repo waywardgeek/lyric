@@ -1,0 +1,4 @@
+Result.Ok(Memory.NewDesk)
+StatusCode.Ok
+StatusCode.AlreadyExists
+saved 0

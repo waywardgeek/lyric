@@ -1,0 +1,13 @@
+capacity 0
+got 1
+end
+sent 1: true
+sent 2: false
+sent 3: false
+capacity 1
+sent 1: true
+got 1
+got 2
+end
+sent 2: true
+sent 3: false

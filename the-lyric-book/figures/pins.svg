@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="253" viewBox="0 0 560 253" font-family="Helvetica,Arial,sans-serif" font-size="20" text-anchor="middle" fill="#111">
+<title>Circuit owns nets, a net owns its driver, and a gate owns its input pins. The dashed load list connects a pin to the net it reads without owning it.</title>
+<rect width="560" height="253" fill="white"/>
+<path d="M165 40H395 M470 63V184 M395 207H165" fill="none" stroke="#111" stroke-width="2"/>
+<path d="M382 33v14l13 -7z M463 171h14l-7 13z M178 200v14l-13 -7z"/>
+<path d="M400 63L160 184" stroke="#111" stroke-width="2" stroke-dasharray="8 6"/>
+<rect x="15" y="17" width="150" height="46" fill="#f1f1f1" stroke="#111" stroke-width="2"/>
+<text x="90" y="47" font-weight="bold">Circuit</text>
+<rect x="395" y="17" width="150" height="46" fill="#f1f1f1" stroke="#111" stroke-width="2"/>
+<text x="470" y="47" font-weight="bold">Net</text>
+<rect x="395" y="184" width="150" height="46" fill="#f1f1f1" stroke="#111" stroke-width="2"/>
+<text x="470" y="214" font-weight="bold">Gate</text>
+<rect x="15" y="184" width="150" height="46" fill="#f1f1f1" stroke="#111" stroke-width="2"/>
+<text x="90" y="214" font-weight="bold">Pin</text>
+<text x="202" y="29">nets</text>
+<text x="346" y="29">circuit</text>
+<text x="425" y="92">driver</text>
+<text x="423" y="163">output</text>
+<text x="345" y="236">inputs</text>
+<text x="210" y="236">gate</text>
+<text x="305" y="87">loads</text>
+<text x="207" y="143">net</text>
+</svg>

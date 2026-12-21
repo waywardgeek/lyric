@@ -1,0 +1,5 @@
+cancel 4
+cancel 2
+keep 7
+keep 9
+keep 5

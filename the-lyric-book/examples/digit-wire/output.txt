@@ -1,0 +1,3 @@
+sum 3, next byte at 3
+sum 0, next byte at 4
+sum 9, next byte at 6

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="194" viewBox="0 0 560 194" font-family="Helvetica,Arial,sans-serif" font-size="20" text-anchor="middle" fill="#111">
+<title>Before push, first borrows the slot for row zero. The slot locates two bytes in separate storage.</title>
+<rect width="560" height="194" fill="white"/>
+<g fill="#eee" stroke="#111" stroke-width="2">
+<rect x="125" y="61" width="170" height="54"/>
+<rect x="419" y="61" width="112" height="54"/>
+<path d="M475 61v54 M78 88H117 M295 88H411 M210 151V123"/>
+</g>
+<path d="M112 81v14l13 -7z M406 81v14l13 -7z M203 128h14l-7 -13z"/>
+<text x="42" y="95">rows</text><text x="210" y="36">Outer storage</text>
+<text x="210" y="95">row 0, length 2</text><text x="210" y="176" font-weight="bold">first</text>
+<text x="475" y="36">Row bytes</text><text x="447" y="95">‘1’</text><text x="503" y="95">‘2’</text>
+</svg>

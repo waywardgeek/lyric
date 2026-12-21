@@ -1,0 +1,7 @@
+0: slot 0
+1: plus
+2: number 34
+6: mark 36
+7: too big: 9999999999
+17: end
+true

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="250" viewBox="0 0 560 250" font-family="Helvetica,Arial,sans-serif" font-size="20" text-anchor="middle" fill="#111">
+<title>Five files import common</title>
+<rect width="560" height="250" fill="white"/>
+<path d="M280 54V109 M138 89L216 109 M422 89L344 109 M138 185L216 157 M422 185L344 157" stroke="#111" stroke-width="2" fill="none"/>
+<rect x="189" y="6" width="182" height="48" stroke="#111" stroke-width="2" fill="white"/><text x="280" y="37">run.ly</text>
+<rect x="3" y="41" width="182" height="48" stroke="#111" stroke-width="2" fill="white"/><text x="94" y="72">reader/rows.ly</text>
+<rect x="375" y="41" width="182" height="48" stroke="#111" stroke-width="2" fill="white"/><text x="466" y="72">wiring/pins.ly</text>
+<rect x="3" y="185" width="182" height="48" stroke="#111" stroke-width="2" fill="white"/><text x="94" y="216">timing/scan.ly</text>
+<rect x="375" y="185" width="182" height="48" stroke="#111" stroke-width="2" fill="white"/><text x="466" y="216">reporting/path.ly</text>
+<rect x="189" y="109" width="182" height="48" stroke="#111" stroke-width="2" fill="#eee"/><text x="280" y="140">common/model.ly</text>
+</svg>

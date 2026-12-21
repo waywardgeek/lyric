@@ -3,8 +3,10 @@ pre { font-size: .86em; line-height:1.3; padding:.45em; border-left:1pt solid #8
 h1,h2,h3,h4 { break-after:avoid; font-family:sans-serif; }
 table { width:100%; border-collapse:collapse; table-layout:fixed; overflow-wrap:anywhere; }
 td,th { text-align:left; vertical-align:top; padding:.25em; border-bottom:.5pt solid #aaa; }
+/* Keep right-aligned numbers clear of the following column. */
+:is(td,th)[style*="text-align: right"]:not(:last-child) { padding-right:1.25em; }
 @media print {
-  @page { size:7in 10in; margin:.7in .75in .8in; @bottom-center { content:counter(page); font:10pt Georgia; } }
+  @page { size:7in 10in; margin:.7in .75in .8in; }
   body { margin:0; font:11pt/1.38 Georgia,serif; overflow-wrap:anywhere; }
   h1, #contents { break-before:page; }
   h1 { font-size:22pt; }
@@ -17,3 +19,5 @@ td,th { text-align:left; vertical-align:top; padding:.25em; border-bottom:.5pt s
   a { color:inherit; }
   table { font-size:9pt; }
 }
+img { max-width:100%; height:auto; }
+p:has(> img:only-child) { text-align:center; break-inside:avoid; break-after:avoid; }

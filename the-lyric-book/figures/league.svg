@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="322" viewBox="0 0 560 322" font-family="Helvetica,Arial,sans-serif" font-size="21" text-anchor="middle" fill="#111">
+<title>Ownership and role names</title>
+<rect width="560" height="322" fill="white"/>
+<g stroke="#111" stroke-width="2" fill="#f1f1f1">
+<rect x="186" y="6" width="188" height="48"/>
+<rect x="16" y="137" width="174" height="48"/>
+<rect x="370" y="137" width="174" height="48"/>
+<rect x="186" y="268" width="188" height="48"/>
+<path fill="none" d="M186 30 H103 V128 M374 30 H457 V128 M103 185 V292 H178 M457 185 V292 H382"/>
+</g>
+<path d="M95 122h16l-8 15z M449 122h16l-8 15z M174 284v16l12 -8z M386 284v16l-12 -8z"/>
+<g font-weight="bold">
+<text x="280" y="37">League</text>
+<text x="103" y="168">Team</text><text x="457" y="168">Player</text>
+<text x="280" y="299">Registration</text>
+</g>
+<g text-anchor="start">
+<text x="116" y="60">teams</text><text x="116" y="117">home</text>
+<text x="116" y="213">roster</text><text x="116" y="267">team</text>
+</g>
+<g text-anchor="end">
+<text x="444" y="60">players</text><text x="444" y="117">home</text>
+<text x="444" y="213">entries</text><text x="444" y="267">player</text>
+</g>
+</svg>

@@ -1,0 +1,3 @@
+Cursor { byte: 2, line: 2 }
+Cursor { byte: 0, line: 1 }
+Cursor { byte: 42, line: 9 }

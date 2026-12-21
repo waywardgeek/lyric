@@ -1,0 +1,5 @@
+true
+false
+true
+Pam and Sam
+Sam then Pam

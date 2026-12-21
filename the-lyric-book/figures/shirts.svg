@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="225" viewBox="0 0 560 225" font-family="Helvetica,Arial,sans-serif" font-size="21" text-anchor="middle" fill="#111">
+<title>Three registrations, read across or down</title>
+<rect width="560" height="225" fill="white"/>
+<g stroke="#111" stroke-width="2" fill="white">
+<path d="M120 93H260V174H457 M120 174H260 M260 48V93 M457 48V174" fill="none"/>
+<rect x="218" y="67" width="84" height="52"/>
+<rect x="218" y="148" width="84" height="52" fill="#eee" stroke-width="4"/>
+<rect x="415" y="148" width="84" height="52"/>
+</g>
+<g font-weight="bold">
+<text x="260" y="34">Pam</text><text x="457" y="34">Sam</text>
+<text x="72" y="100">Red</text><text x="72" y="181">Blue</text>
+</g>
+<text x="260" y="100">12</text><text x="260" y="181">4</text><text x="457" y="181">7</text>
+</svg>

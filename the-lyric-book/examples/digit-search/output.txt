@@ -1,0 +1,14 @@
+separator requested
+inspect 2
+resumed after 2
+inspect 1
+resumed after 1
+end of field
+false
+3
+separator requested
+inspect 3
+resumed after 3
+inspect 17
+true
+5

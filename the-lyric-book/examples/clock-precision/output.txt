@@ -1,0 +1,6 @@
+1 second job: 1 by subtraction
+0.016667 minutes
+1 second job: 0 by subtraction
+0.016667 minutes
+1 second job: 2 by subtraction
+0.016667 minutes

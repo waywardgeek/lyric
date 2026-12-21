@@ -1,0 +1,2 @@
+12 gives 2, leaving 1
+1 gives 1, leaving 0

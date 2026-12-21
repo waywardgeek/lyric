@@ -1,0 +1,4 @@
+At the desk: 1
+On air: 2
+Desk closed
+Off air

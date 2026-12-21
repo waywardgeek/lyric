@@ -1,0 +1,3 @@
+job waiting
+discard proof
+job gone

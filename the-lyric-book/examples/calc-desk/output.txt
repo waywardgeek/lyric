@@ -1,0 +1,15 @@
+12  0034 -> byte 4: unexpected token
+12 + -> byte 4: expected operand
+12 + 3 * 4 -> 24
+(12 + 3) * 4 -> 60
+20 / 5 / 2 -> 2
+(0-7)/3 -> -2
+a = 12 -> 12
+z = a * 4 -> 48
+a = a + 1 -> 13
+a = 2$ -> byte 5: unexpected token
+a = 12 / (3-3) -> byte 7: division by zero
+a + z -> 61
+(1 + 2 -> byte 6: expected )
+2147483647 + 1 -> byte 11: out of range
+999999999999999999999 -> byte 0: out of range

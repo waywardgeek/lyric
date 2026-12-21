@@ -1,0 +1,4 @@
+undriven start
+start -> stem -> right -> out: 11
+loop at out
+start -> stem -> left -> out: 9

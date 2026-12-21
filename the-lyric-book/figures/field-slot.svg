@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="560" height="194" viewBox="0 0 560 194" font-family="Helvetica,Arial,sans-serif" font-size="20" text-anchor="middle" fill="#111">
+<title>In a column layout the games descriptor for team 3 moves with the column. Its index remains 3.</title>
+<rect width="560" height="194" fill="white"/>
+<g stroke="#111" stroke-width="2" fill="white">
+<rect x="174" y="38" width="276" height="48"/><rect x="174" y="122" width="368" height="48"/>
+<rect x="358" y="38" width="92" height="48" fill="#ddd"/><rect x="358" y="122" width="92" height="48" fill="#ddd"/>
+<path d="M266 38v48 M266 122v48"/>
+</g>
+<text x="82" y="69">Old column</text><text x="82" y="153">New column</text>
+<text x="220" y="69">1</text><text x="312" y="69">2</text><text x="404" y="69" font-weight="bold">3</text>
+<text x="220" y="153">1</text><text x="312" y="153">2</text><text x="404" y="153" font-weight="bold">3</text><text x="496" y="153">4</text>
+</svg>

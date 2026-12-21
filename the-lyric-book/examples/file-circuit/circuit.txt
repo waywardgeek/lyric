@@ -1,0 +1,5 @@
+out 2 left right
+left 3 stem
+right 5 stem
+stem 4 start
+start 0

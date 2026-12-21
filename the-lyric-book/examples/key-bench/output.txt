@@ -1,0 +1,2 @@
+bench: no cable
+printer: no paper

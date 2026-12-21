@@ -1,0 +1,11 @@
+Red 12: Pam
+Blue 4: Pam
+Blue 7: Sam
+fold Red
+return 12
+Blue 4
+retire Pam
+return 4
+Blue 7: Sam
+close league
+return 7
