@@ -58,11 +58,11 @@ def main():
         helper = program / "helper"
         helper.mkdir()
         (helper / "value.ly").write_text("package helper\npub func value() -> i32 { return 7 }\n")
-        source.write_text('import "helper"\nfunc main() { let value = helper.value() }\n')
+        source.write_text('import helper\nfunc main() { let value = helper.value() }\n')
         check("user import remains program-root relative", ["--check", str(source)])
         (library / "parts").mkdir()
         (library / "parts" / "part.ly").write_text("package std\nfunc hidden() {}\n")
-        (library / "core.ly").write_text('package std\nimport "parts"\nimport "parts"\n')
+        (library / "core.ly").write_text('package std\nimport parts\nimport parts\n')
         check("library imports use library root and deduplicate", ["--check", str(source)])
         (library / "core.ly").write_text(
             "package std\npub func library_value() -> i32 { return 7 }\n"

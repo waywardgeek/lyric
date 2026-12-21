@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Immutable range lookup. These arrays are borrowed, never copied per query.
 func xid_contains(const ranges: [XidRange], scalar: u32) -> bool {

@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const PARSE_LESS: [u8] = "<"
 const PARSE_COMMA: [u8] = ","

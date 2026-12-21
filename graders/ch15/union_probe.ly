@@ -1,14 +1,14 @@
 package compiler
-import "common"
-import "source"
-import "output"
-import "unicode"
-import "lexer"
-import "syntax"
-import "parser"
-import "semantics"
-import "ir"
-import "emission"
+import common
+import source
+import output
+import unicode
+import lexer
+import syntax
+import parser
+import semantics
+import ir
+import emission
 
 // Names are fixed ASCII labels. Report observations; Python owns the verdicts.
 func observe(name: [u8], value: bool) {

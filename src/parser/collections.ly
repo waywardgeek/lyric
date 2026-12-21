@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Record and dictionary members accept a comma or a statement separator.
 // Separators here divide members; they do not discard expression results.

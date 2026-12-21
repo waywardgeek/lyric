@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Delimiters are lexer categories, not raw spellings: escaped braces are text,
 // and nested strings are consumed recursively by the ordinary expression parser.

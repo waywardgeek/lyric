@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const TYPE_REF: [u8] = "ref"
 const TYPE_CONST: [u8] = "const"

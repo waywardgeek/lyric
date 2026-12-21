@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 func semantic_pattern_token(source: SourceFile, node: SyntaxNode) -> Token {
     // Tokens stay ordered and unchanged after parsing. Lower-bound search avoids
@@ -1497,6 +1497,8 @@ func semantic_call(analysis: SemanticAnalysis, source: SourceFile,
         if callee.kind is SyntaxKind.Member && selected_method == null {
             let receiver: SyntaxNode = callee.children.first!
             let receiver_fact = semantic_expression(analysis, source, scope, receiver, null)?
+            semantic_default_equals(analysis.compilation.parent!.types.parent!,
+                receiver_fact.semantic_type, semantic_name(source, callee))
             let primitives = receiver_fact.semantic_type.primitive_members.child
             selected_method = if primitives != null {
                 written = semantic_name(source, callee)

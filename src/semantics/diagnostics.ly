@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 func semantic_unsupported(analysis: SemanticAnalysis, source: SourceFile,
     node: SyntaxNode) -> Status {

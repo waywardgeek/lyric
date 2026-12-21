@@ -66,7 +66,7 @@ def main():
         (project / 'common' / 'code.ly').write_text(
             'package common\npub func say() { print("MODULE") }\n')
         (project / 'a.ly').write_text('package other\nfunc main() { print("wrong") }\n')
-        (project / 'z.ly').write_text('import "common"\nfunc main() { common.say() }\n')
+        (project / 'z.ly').write_text('import common\nfunc main() { common.say() }\n')
         success([project], root / 'a.out', 'MODULE')
         success([project, '-o', root / 'module output'], root / 'module output', 'MODULE')
 

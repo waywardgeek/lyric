@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const hex_digits: [u8] = "0123456789ABCDEF"
 const json_escape_prefix: [u8] = "\\u00"

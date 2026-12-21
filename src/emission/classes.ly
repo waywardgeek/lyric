@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Only the directory can move in AoS. In SoA keep the index, never a column
 // address, across calls. Neither allocator touches spare records to link them.

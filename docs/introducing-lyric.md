@@ -920,7 +920,7 @@ Only the analysis module needs the following method. Put it in
 ```lyric
 package demo
 
-import "common"
+import common
 
 class Group {
     func is_empty(self) -> bool {
@@ -1038,7 +1038,7 @@ unspecified order without allocating. Don't insert, remove, change keys, or
 destroy participants during traversal — these are caller preconditions, not
 iterator guarantees. Updating non-key fields is allowed.
 
-All families import from `std.relations`. `ArrayList` indices are bookkeeping,
+All families are in `std.relations`. `ArrayList` indices are bookkeeping,
 not stable identities — removal swaps in the last element. `HashIndex` requires
 the child to implement `get_hash() -> u64` and `key_equals(key: K) -> bool`.
 
@@ -1231,7 +1231,7 @@ These examples use revised Lyric. For `file.read(buffer)`, the declaration
 
 Everything below is imported from the `std` package family. The root `std`
 declarations (`Result`, `Status`, `StatusCode`, `Sym`, capabilities) are
-available unqualified. Other modules need explicit imports.
+available unqualified. Bundled packages need no directory import. Qualify their public names or use aliases.
 
 ### Error Handling: `Result<T>`, `Status`, `StatusCode`
 
@@ -1283,7 +1283,7 @@ allocation integrity failures are fatal, not `Result` errors.
 
 Messages describe failures for people — don't parse them to decide recovery.
 
-### Collections: `Dict<K, V>` — `import "std.collections"`
+### Collections: `Dict<K, V>` — `std.collections`
 
 ```lyric
 alias std.collections as collections
@@ -1332,10 +1332,9 @@ let bytes = name.get_name()         // independent mutable copy
 A `Sym` is a `create_only class` — a permanent interned identity. Equal spelling
 gives equal identity (not Unicode normalized). You don't destroy symbols.
 
-### File I/O: `File` — `import "std.io"`
+### File I/O: `File` — `std.io`
 
 ```lyric
-import "std.io"
 let file = std.io.open_file("data.txt")?
 var buffer: [u8] = []
 buffer.resize(1024)
@@ -1355,7 +1354,7 @@ let count = file.read(buffer)?
 a best-effort fallback; explicit `close()` lets you detect errors.
 `WriteProgress` has fields `written: u64` and `status: Status`.
 
-### Low-Level Write — `import "std.io"`
+### Low-Level Write — `std.io`
 
 ```lyric
 std.io.write_once(1, "hello\n")?   // fd 1 = stdout
@@ -1397,7 +1396,7 @@ func list_entries(const path: [u8]) -> Status {
 Ordering is unspecified. Dot entries are skipped. Symlinks are not followed for
 classification.
 
-### Text Formatting — `import "std.format"`
+### Text Formatting — `std.format`
 
 ```lyric
 println(f"count={len(items)}")
@@ -1474,12 +1473,13 @@ optional-value type. For value alternatives, use a tagged enum or `Result<T>`.
 ## Modules and Imports
 
 ```lyric
-import "std.io"
-import "std.format"
+import common
+import nested.leaf
 alias std.collections as collections
 ```
 
-Imports are file-local and quoted. An `alias` doesn't import a module or grant
+Imports are file-local. Dots separate directory names under the program root:
+`nested.leaf` loads `nested/leaf`. An `alias` doesn't import a module or grant
 access — it just shortens the name. Directory input loads its module's immediate
 `.ly` files; single-file input doesn't implicitly include neighbors. Use
 explicit imports rather than guessing package prefixes.

@@ -1004,3 +1004,66 @@ Keep the working native compiler and its matching library together. We can
 now use that compiler to build its successor. In [Chapter 36](chapter-36.md)
 we turn to a different question: how do we teach Lyric something new using
 only the Lyric we have today?
+
+## After crossover: structural equality
+
+The tester wanted a reminder to write `name.equals("Bill")`. Why did a
+programmer have to remember that? The old compiler rejected `name == "Bill"`
+with LYC313. Bill asked whether two structs could compare by value too.
+That question gave us a better rule than a special case for strings.
+
+**Follow the same boundary as `copy`.** Copying a document duplicates the
+bytes of its title but retains its counted author handle. Two such documents
+start equal. Change one title and they differ. Give the copy a different
+author object with identical fields and they still differ. Compare the handle;
+don't follow it into the object graph. Borrowing either document changes how
+we reach its value, not what the value means.
+
+This is a successor exercise, not a prerequisite for the first fixed point.
+Write the change in the predecessor's language. For instance, keep using
+`.equals` to compare byte buffers inside the emitter until a compiler that
+understands the new operator has built and tested its successor.
+
+1. **Check the types.** For `==` and `!=`, admit the same canonical array,
+   tuple, struct, enum or union type on both sides. Return `bool`. Share this
+   test between semantic checking and IR validation. Don't widen ordering or
+   change which parameters borrow just to include enums and unions.
+2. **Check the storage.** Our first client passed type checking but failed
+   with `Invalid scalar IR operation`. The validator required scalar values
+   before it even asked whether the types could compare. For structural
+   equality alone, accept readable values, addresses and selected places on
+   either side. Evaluate operands once, left to right. Use `emission_place`
+   to read the results, not their addresses. Keep the left selection live
+   through the right operand: if that operand grows the array behind a
+   selected element, expect LYC326. Don't hide the hazard with a deep copy.
+3. **Walk the value.** Declare record comparison helpers before defining
+   them so an array of the enclosing type can call back into its helper.
+   Compare fields in declaration order, including those that need no cleanup.
+   Compare tags before reading only the active payload. Compare array lengths
+   before elements, ignoring capacity. Stop at the first difference. Use
+   `memcmp` for nonempty byte buffers, never for record padding or floats.
+   Even an array compared with itself may contain a NaN. Negate the final
+   answer for `!=`.
+4. **Keep method lookup honest.** Supply a default `equals` on the canonical
+   type only when the structural type has no declaration of that name. Use
+   the same comparison walk for that default. Direct calls and `Equatable`
+   checks must both respect a declared method, including access and signature
+   checks. The operators never dispatch to it.
+
+Run the [equality client](../graders/ch31/structural_equality.ly) from the
+repository root with the upgraded compiler and its matching library. The
+client uses later struct call syntax; run it after Chapter 37. Set `LYRIC`
+to the executable and `OUT` to a fresh directory.
+
+```sh
+for layout in soa aos; do
+    "$LYRIC" graders/ch31/structural_equality.ly -o "$OUT/$layout" "--$layout" || exit 1
+    "$OUT/$layout" || exit 1
+done
+```
+
+Expect `structural equality passed` twice. Look particularly at `Key`: its
+method deliberately considers different keys equal. The generic call must
+agree with that method while `!=` must still notice the different fields.
+Both layouts passed this client. The native O0 compiler built the optimized
+successor; that build alone did not establish a new fixed point.

@@ -89,6 +89,15 @@ To build from source, use a compatible native Lyric compiler with its `stdlib/` 
 LYRIC_BOOTSTRAP=/path/to/lyric OPT=2 sh build.sh
 ```
 
+**Upgrading a quoted-import seed?** It cannot read `import common`. In a
+scratch copy of this revision, change only the compiler's own import lines
+under `src/` back to the old spelling (`import "common"`, for example).
+Keep the new parser and loader. Build that copy with the old executable and
+its old adjacent library. The resulting compiler *accepts dotted names* and
+needs the new adjacent library, including `import ryu` in `float/format.ly`.
+Use that executable as `LYRIC_BOOTSTRAP` on the unmodified checkout. No
+compatibility mode is needed in the language.
+
 **Starting without a native binary for your machine?** On a supported machine with a working compiler, generate a pair from the same revision. Keep the compiler, library and sources unchanged between commands. Transfer the directory only if both commands succeed.
 
 ```sh

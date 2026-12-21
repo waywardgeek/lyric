@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 pub func GenericSpecialization.get_hash(self) -> u64 {
     return self.hash_value

@@ -184,8 +184,8 @@ with tempfile.TemporaryDirectory() as directory:
     body = root / 'display/show.ly'
     binary = root / 'client'
     driver.write_text("""package demo
-import "common"
-import "display"
+import common
+import display
 func main() {
     let window = Window()
     window.show()
@@ -199,7 +199,7 @@ value class Window {
 }
 """, encoding="utf-8")
     body.write_text("""package demo
-import "common"
+import common
 func Window.show(self, const title: [u8]) {
     println(title)
 }

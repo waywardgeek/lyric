@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Locals are indexed before checking, but source-position lookup keeps them
 // invisible until after their complete declaration (including initializer). Their

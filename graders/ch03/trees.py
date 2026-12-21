@@ -450,7 +450,7 @@ def cases():
                         n('string',
                             '"a"'),
                         integer('1'))))))
-    yield ('import-tree', False, 'import "io"', file(n('import', None, n('string', '"io"'))))
+    yield ('import-tree', False, 'import nested.leaf', file(n('import', None, n('name', 'nested'), n('name', 'leaf'))))
     yield ('package-tree', False, 'package lyric.compiler',
            file(n('package', None, n('name', 'lyric'), n('name', 'compiler'))))
     yield ('package-alias-tree', False, 'alias lyric.logical as l',

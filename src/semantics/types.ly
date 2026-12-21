@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 func CanonicalTypes.CanonicalTypes(self) {}
 
@@ -489,6 +489,11 @@ func semantic_part(record: SemanticType, index: u64) -> SemanticType {
     }
     let part = record.components.get_at(index)
     return part.target.parent!
+}
+
+// Equality follows the value, independent of its parameter passing mode.
+func semantic_structural(kind: ScalarKind) -> bool {
+    return semantic_aggregate(kind) || kind is ScalarKind.Enum || kind is ScalarKind.Union
 }
 
 func semantic_aggregate(kind: ScalarKind) -> bool {

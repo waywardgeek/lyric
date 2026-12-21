@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 func emission_program(compilation: Compilation, var output: [u8]) -> Result<unit> {
     output.truncate(0u64)
@@ -786,6 +786,17 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
             append_text(output, f"ly_mul_wide_u64(t{left.output_id}, t{right.output_id}, &t{id}.item0, &t{id}.item1);\n")
             return Result<unit>.Ok(())
         }
+        if target.builtin is Equals {
+            let left: IrNode = node.operands.first!.definition.parent!
+            if semantic_structural(left.semantic_type.parent!.kind) {
+                let right: IrNode = node.operands.last!.definition.parent!
+                append_text(output, "{ bool equal = true;\n")
+                emission_compare(output, left.semantic_type.parent!, emission_place(source, left),
+                    emission_place(source, right), 0u64)
+                append_text(output, f"t{id} = equal; }}\n")
+                return Result<unit>.Ok(())
+            }
+        }
         let external = semantic_foreign(target)
         let no_value = external && target.semantic_type!.kind is ScalarKind.Unit
         if !no_value {
@@ -846,7 +857,14 @@ func emission_instruction(var output: [u8], source: SourceFile, node: IrNode) ->
     } else if kind is Unary || kind is Binary || kind is Convert {
         let destination = node.semantic_type.parent!.kind
         let input: IrNode = node.operands.first!.definition.parent!
-        if (kind is Convert && semantic_float(input.semantic_type.parent!.kind) &&
+        if kind is Binary && semantic_structural(input.semantic_type.parent!.kind) {
+            let other = node.operands.last!.definition.parent!
+            append_text(output, "{ bool equal = true;\n")
+            emission_compare(output, input.semantic_type.parent!, emission_place(source, input),
+                emission_place(source, other), 0u64)
+            let invert = if node.operation is NotEqual { "!" } else { "" }
+            append_text(output, f"t{id} = {invert}equal; }}\n")
+        } else if (kind is Convert && semantic_float(input.semantic_type.parent!.kind) &&
             semantic_integer_width(destination) != 0u64 && !source.sources.parent!.unsafe_mode) {
             // Check the truncated value, never a rounded integer maximum.
             let width = semantic_integer_width(destination)

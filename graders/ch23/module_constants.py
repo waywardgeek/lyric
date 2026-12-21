@@ -7,14 +7,14 @@ import sys
 import tempfile
 
 CASES = [
-    ('public-read', 'import "library"\nfunc value() -> i32 { return library.limit; }', 'pub const limit: i32 = 42;', None),
-    ('qualified-initializer', 'import "library"\nconst answer: i32 = library.limit;\nfunc value() -> i32 { return answer; }', 'pub const limit: i32 = 42;', None),
-    ('qualified-readonly-borrow', 'import "library"\nfunc value() -> i32 { let view = library.words; return view[0]; }', 'pub const words: [i32] = [42];', None),
-    ('private-read', 'import "library"\nfunc value() -> i32 { return library.limit; }', 'const limit: i32 = 42;', 'LYC301'),
-    ('private-initializer', 'import "library"\nconst answer: i32 = library.limit;', 'const limit: i32 = 42;', 'LYC301'),
+    ('public-read', 'import library\nfunc value() -> i32 { return library.limit; }', 'pub const limit: i32 = 42;', None),
+    ('qualified-initializer', 'import library\nconst answer: i32 = library.limit;\nfunc value() -> i32 { return answer; }', 'pub const limit: i32 = 42;', None),
+    ('qualified-readonly-borrow', 'import library\nfunc value() -> i32 { let view = library.words; return view[0]; }', 'pub const words: [i32] = [42];', None),
+    ('private-read', 'import library\nfunc value() -> i32 { return library.limit; }', 'const limit: i32 = 42;', 'LYC301'),
+    ('private-initializer', 'import library\nconst answer: i32 = library.limit;', 'const limit: i32 = 42;', 'LYC301'),
     ('unimported-read', 'func value() -> i32 { return library.limit; }', 'pub const limit: i32 = 42;', 'LYC301'),
-    ('qualified-write', 'import "library"\nfunc change() { library.limit = 7; }', 'pub const limit: i32 = 42;', 'LYC308'),
-    ('qualified-writable-borrow', 'import "library"\nfunc store(var n:i32) { n = 7 }\nfunc change() { store(library.limit); }', 'pub const limit: i32 = 42;', 'LYC308'),
+    ('qualified-write', 'import library\nfunc change() { library.limit = 7; }', 'pub const limit: i32 = 42;', 'LYC308'),
+    ('qualified-writable-borrow', 'import library\nfunc store(var n:i32) { n = 7 }\nfunc change() { store(library.limit); }', 'pub const limit: i32 = 42;', 'LYC308'),
 ]
 
 

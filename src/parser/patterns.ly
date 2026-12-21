@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const PATTERN_OR: [u8] = "|"
 const MATCH_WORD: [u8] = "match"

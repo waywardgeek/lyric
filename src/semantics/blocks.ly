@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Parser depth bounds this walk. Only the first occurrence gets a link;
 // checking reports duplicates after the initializer has been checked.

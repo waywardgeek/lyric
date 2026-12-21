@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Value-like state for one lexical operation. Modes describe delimiters, not
 // model objects. Literal and normalization buffers are reused between tokens.

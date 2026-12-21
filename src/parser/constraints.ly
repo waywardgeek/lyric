@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const DECL_WHERE: [u8] = "where"
 

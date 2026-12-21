@@ -109,16 +109,19 @@ def scenarios(root, observe, missing_error):
     def source(path, module, imports):
         return dict(path=path, module=module, imports=imports)
 
-    put('main.ly', 'import "common"\nimport "left"\n')
+    put('main.ly', 'import common\nimport left\n')
     put('other.ly', '')
-    put('common/a.ly', 'import "left"\n')
-    put('left/b.ly', 'import "common"\nimport "common"\n')
+    put('common/a.ly', 'import left\nimport nested . leaf\n')
+    put('nested/leaf/real.ly', '')
+    put('nested.leaf/decoy.ly', 'not a valid declaration !!!')
+    put('left/b.ly', 'import common\nimport common\n')
     put('ignored/bad.ly', 'not a valid declaration !!!')
     expected = dict(diagnostic=None, error=None, graph=dict(
-        modules=['.', 'common', 'left'], sources=[
-            source('common/a.ly', 'common', ['left']),
+        modules=['.', 'common', 'left', 'nested/leaf'], sources=[
+            source('common/a.ly', 'common', ['left', 'nested/leaf']),
             source('left/b.ly', 'left', ['common']),
             source('main.ly', '.', ['common', 'left']),
+            source('nested/leaf/real.ly', 'nested/leaf', []),
             source('other.ly', '.', [])]))
     assert observe(root) == expected, 'directory closure/cycle/root-relative discovery'
     expected['graph']['sources'].pop()
@@ -128,7 +131,7 @@ def scenarios(root, observe, missing_error):
     assert result == dict(diagnostic=dict(path='common/a.ly', code='LYC201'),
                           error=None, graph=dict(modules=[], sources=[])), result
     put('common/a.ly', '')
-    put('main.ly', 'import "missing"\n')
+    put('main.ly', 'import missing\n')
     result = observe(root)
     assert result == dict(diagnostic=None, error=missing_error,
                           graph=dict(modules=[], sources=[])), result

@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const FUN_WORD: [u8] = "func"
 const FUN_SAFE: [u8] = "safe"

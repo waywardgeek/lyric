@@ -117,9 +117,41 @@ Strings are `[u8]` — byte arrays of UTF-8 text. There is no separate `str` typ
 Indexing a string indexes bytes, not characters. Single-quoted characters like
 `'A'` have type `u8`.
 
-Conditions must be `bool`. Equality is `==`, assignment `=`, logical operators are
-`!`, `&&`, `||`. Casts use `value as T`, or `value !as T` for wrapping integer
+Conditions must be `bool`. Assignment uses `=`; logical operators are `!`,
+`&&`, `||`. Casts use `value as T`, or `value !as T` for wrapping integer
 conversions.
+
+**Which comparison do I want?**
+
+| Intent | Expression |
+| --- | --- |
+| Compare integers | `a == b` |
+| Compare byte contents | `name == "Bill"` |
+| Compare structs, tuples or arrays | `a == b` |
+| Compare class handles, including interned `Sym` identities | `a == b` |
+| Test just the enum variant | `choice is Choice.Number` |
+| Test the variant and its payload | `choice == Choice.Number(7)` |
+
+**Borrowing changes how you access a value, not what it means.** `==` compares
+fields or elements recursively, stopping at class handles (same object, not
+same contents). Enums and unions compare tags first, then the active payload.
+`!=` negates the result. No deep copy is needed. A mismatch can stop the walk
+early; equal arrays may require reading every element.
+
+```lyric
+struct Person {
+    name: [u8]
+    age: i32
+}
+func main() {
+    let a = Person("Bill", 72)
+    var b = Person("Bill", 72)
+    assert(a.name == "Bill")
+    assert(a == b)
+    b.name[0] = 'J'
+    assert(a != b)
+}
+```
 
 Integer overflow is checked in safe code. When you *want* wrapping, Lyric gives
 you explicit operators: `!+`, `!-`, `!*`. Suffix your literals when types
@@ -231,9 +263,8 @@ A few things to note:
 - `resize` changes the initialized length (and may release storage at zero).
   `truncate` only shortens and keeps its capacity.
 - An untyped empty `[]` needs a type annotation.
-- Compare byte contents with `path.equals("main.ly")`, not `path == "main.ly"`.
-  Byte arrays also support lexicographic ordering. Don't assume
-  elementwise operators for every aggregate.
+- `path == "main.ly"` compares length and bytes, including embedded zeros.
+  Capacity doesn't matter. Use `path.less(other)` for lexicographic ordering.
 - Array/string `+` is unavailable. Array slices such as `items[:]` are planned.
 
 String literals produce fresh owned mutable byte arrays. Ordinary byte-string
@@ -527,7 +558,7 @@ Only the analysis module needs the following method. Put it in
 ```lyric
 package demo
 
-import "common"
+import common
 
 class Group {
     func is_empty(self) -> bool {
@@ -641,12 +672,40 @@ Each family gives participants different navigation and storage characteristics:
 | `ArrayList` | `append`, `remove`, `get_length`, `get_at` | `parent`, `get_index` | Dense storage; may swap on removal |
 | `HashIndex<P, C, K>` | `try_insert`, `get`, `remove`, `get_length`, `get_first` | `parent`, `get_next` | Keyed lookup; unordered traversal |
 
+#### What does each relationship cost?
+
+These are **extra field bytes per binding** on a 64-bit target with default
+SoA, without `--debug`. Each handle costs 4 bytes, a `u64` costs 8 and an
+array header costs 24. Fields occupy columns even for unlinked objects.
+Count allocated column slots, not just live memberships. Exclude allocator
+and class overhead, backing buffers and any destruction triggered by removal.
+
+| Family | Parent bytes | Child bytes | Work for n children |
+| --- | ---: | ---: | --- |
+| `OneToOne` | 4 | 4 | O(1) access, insert and remove |
+| `LinkedList` | 4 | 8 | O(1) prepend or insert after a known child; O(n) worst-case removal |
+| `TailLinked` | 8 | 8 | Same, plus O(1) append; removal may still scan for the predecessor |
+| `DoublyLinkedList` | 8 | 12 | O(1) append, prepend, insert beside or remove a known child |
+| `ArrayList` | 24 | 12 | O(1) index, length and swap removal; amortized O(1) append, O(n) growth |
+| `HashIndex` | 80 | 12 | Expected O(1) lookup with good hashing; collisions can scan the table. O(1) removal by known child and slot |
+
+All three linked lists walk links to count or index: O(n) worst case.
+If you repeatedly remove the first child, a singly linked list suffices.
+For frequent arbitrary removal in order, the extra previous link costs
+4 bytes per child. SoA changes where the links live, not how many you follow.
+
+`ArrayList` adds 4 bytes per reserved element. `HashIndex` adds 4 bytes per
+reserved slot and one byte per control entry, plus temporary scratch handles
+when rebuilding. Allow for unused capacity, key hashing and comparison work;
+insertion may rebuild the table. With 64-bit AoS, handles are pointers (8
+bytes) and record padding matters; debug handles also use 8 bytes.
+
 `HashIndex.get_first()` followed by `get_next()` visits all members in
 unspecified order without allocating. Don't insert, remove, change keys, or
 destroy participants during traversal — these are caller preconditions, not
 iterator guarantees. Updating non-key fields is allowed.
 
-All families import from `std.relations`. `ArrayList` indices are bookkeeping,
+All families are in `std.relations`. `ArrayList` indices are bookkeeping,
 not stable identities — removal swaps in the last element. `HashIndex` requires
 the child to implement `get_hash() -> u64` and `key_equals(key: K) -> bool`.
 
@@ -706,17 +765,13 @@ bounded temporary-stack case above has a different, explicitly limited lifetime.
 
 ### Algorithm State as Temporary Class Extensions
 
-Lyric the language supports **dynamic class extensions**: an algorithm can extend
-existing classes with its own working fields, allocated only while that extension
-is active. Visited flags and analysis results are normally temporary algorithm
-state, not permanent additions to the domain model.
+**Dynamic class extensions are planned, not implemented by the native
+compiler.** A same-package class contribution adds fields to the whole class;
+it doesn't allocate them only while an algorithm runs.
 
-The bootstrap compiler does **not yet implement dynamic extensions**. Until it
-does, put the fields directly on the relevant classes and comment them as temporary
-extensions: name the owning algorithm, the meaning of each field, and its valid
-lifetime. Accept the extra resident storage for now. Do not compensate for the
-missing bootstrap feature by building external sets, maps, or wrapper graphs.
-Later, move the fields into the extension without changing the algorithm's model.
+For now, put working fields on the relevant class. Comment each field with the
+algorithm that owns it, its meaning and when it is valid. Budget for resident
+storage. Don't build a separate set, map or wrapper graph to hold those facts.
 
 ### Flags and Visited-Node Cleanup
 
@@ -826,6 +881,9 @@ Use `matchtype` for type-directed logic, not runtime type tests.
 | `Hashable<T>` | `get_hash(self) -> u64` | extends `Equatable`; equal values must have equal hashes |
 | `Numeric<T>` | `zero() -> T`, `one() -> T`, `add(self, other: T) -> T`, `mul(self, other: T) -> T` | |
 
+Structural types get a default `equals` for `Equatable` when none is declared.
+A custom `equals` affects method calls and generic clients, never `==`.
+
 User types satisfy these by providing the right accessible signatures — there's
 no runtime dispatch or method injection in a generic constraint. Floats support equality and numeric
 operations, but not built-in hashing or ordering capabilities.
@@ -839,7 +897,7 @@ These examples use revised Lyric. For `file.read(buffer)`, the declaration
 
 Everything below is imported from the `std` package family. The root `std`
 declarations (`Result`, `Status`, `StatusCode`, `Sym`, capabilities) are
-available unqualified. Other modules need explicit imports.
+available unqualified. Bundled packages need no directory import. Qualify their public names or use aliases.
 
 ### Error Handling: `Result<T>`, `Status`, `StatusCode`
 
@@ -891,7 +949,7 @@ allocation integrity failures are fatal, not `Result` errors.
 
 Messages describe failures for people — don't parse them to decide recovery.
 
-### Collections: `Dict<K, V>` — `import "std.collections"`
+### Collections: `Dict<K, V>` — `std.collections`
 
 ```lyric
 alias std.collections as collections
@@ -940,10 +998,9 @@ let bytes = name.get_name()         // independent mutable copy
 A `Sym` is a `create_only class` — a permanent interned identity. Equal spelling
 gives equal identity (not Unicode normalized). You don't destroy symbols.
 
-### File I/O: `File` — `import "std.io"`
+### File I/O: `File` — `std.io`
 
 ```lyric
-import "std.io"
 let file = std.io.open_file("data.txt")?
 var buffer: [u8] = []
 buffer.resize(1024)
@@ -963,7 +1020,7 @@ let count = file.read(buffer)?
 a best-effort fallback; explicit `close()` lets you detect errors.
 `WriteProgress` has fields `written: u64` and `status: Status`.
 
-### Low-Level Write — `import "std.io"`
+### Low-Level Write — `std.io`
 
 ```lyric
 std.io.write_once(1, "hello\n")?   // fd 1 = stdout
@@ -1005,7 +1062,7 @@ func list_entries(const path: [u8]) -> Status {
 Ordering is unspecified. Dot entries are skipped. Symlinks are not followed for
 classification.
 
-### Text Formatting — `import "std.format"`
+### Text Formatting — `std.format`
 
 ```lyric
 println(f"count={len(items)}")
@@ -1070,8 +1127,8 @@ match choice {
 }
 ```
 
-Use `match` — not `if let` or `let-else`. Tag tests use `is`. Don't assume
-enum `==`. Unions like `i32 | bool` use typed arms: `number: i32 => ...`. Use
+Use `match` — not `if let` or `let-else`. Use `is` for the tag alone and
+`==` for the whole value. Unions like `i32 | bool` use typed arms: `number: i32 => ...`. Use
 `_` for a wildcard and `pattern if condition => ...` for guarded arms.
 
 Class handles can be nullable (`Widget?`), but `T?` isn't a general
@@ -1082,12 +1139,13 @@ optional-value type. For value alternatives, use a tagged enum or `Result<T>`.
 ## Modules and Imports
 
 ```lyric
-import "std.io"
-import "std.format"
+import common
+import nested.leaf
 alias std.collections as collections
 ```
 
-Imports are file-local and quoted. An `alias` doesn't import a module or grant
+Imports are file-local. Dots separate directory names under the program root:
+`nested.leaf` loads `nested/leaf`. An `alias` doesn't import a module or grant
 access — it just shortens the name. Directory input loads its module's immediate
 `.ly` files; single-file input doesn't implicitly include neighbors. Use
 explicit imports rather than guessing package prefixes.
@@ -1098,6 +1156,29 @@ declarations are available unqualified.
 ---
 
 ## Foreign Functions
+
+Save these two files together. In `larger.c`, use `int32_t` to match Lyric's `i32`:
+
+```c
+#include <stdint.h>
+int32_t larger(int32_t a, int32_t b) { return a > b ? a : b; }
+```
+
+In `main.ly`, declare the same C symbol and call it from an `ffi` function:
+
+```lyric
+extern "C" func larger(a: i32, b: i32) -> i32
+
+ffi func main() {
+    println(larger(7, 42))
+}
+```
+
+Compile and run from that directory (prints `42`):
+
+```sh
+/path/to/lyric main.ly --c-source larger.c -o demo && ./demo
+```
 
 Foreign declarations use module-scope `extern "C" func`; calling functions use
 `ffi func`. Native pointers aren't Lyric object relationships. For a foreign byte buffer,

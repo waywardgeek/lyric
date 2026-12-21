@@ -36,7 +36,7 @@ Students may read this grader but must not modify its expectations to pass.
 
 ## ch17-source-syntax (retained)
 
-`syntax.json` tests the file-leading optional package header, quoted module
+`syntax.json` tests the file-leading optional package header, dotted module
 imports, and file-local package aliases. It rejects late/repeated headers,
 malformed aliases and the superseded named-import form. Package and alias words
 are contextual at declaration boundaries. Syntax acceptance does not establish

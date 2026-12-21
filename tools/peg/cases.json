@@ -1,5 +1,15 @@
 [
   {
+    "id": "import-nested",
+    "source": "import nested.leaf\n",
+    "accept": true
+  },
+  {
+    "id": "import-quoted",
+    "source": "import \"common\"\n",
+    "accept": false
+  },
+  {
     "id": "empty-file",
     "source": "",
     "accept": true

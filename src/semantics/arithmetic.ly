@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Assignment operator spans include a final equals sign. Compare their arithmetic
 // portion in place so checking and emission share the ordinary numeric rules.
@@ -146,7 +146,8 @@ func semantic_binary_fact(analysis: SemanticAnalysis, source: SourceFile,
         let identity = equality && (semantic_same_class(left_type, right_type) ||
             (left_type.kind is ScalarKind.NativePointer && left_type == right_type))
         let floats = semantic_float(left_type.kind) && semantic_float(right_type.kind)
-        if !(integers || floats || (equality && booleans) || identity) {
+        let structural = equality && left_type == right_type && semantic_structural(left_type.kind)
+        if !(integers || floats || (equality && booleans) || identity || structural) {
             if (left_type.kind is ScalarKind.Class || left_type.kind is ScalarKind.Nullable ||
                 right_type.kind is ScalarKind.Class || right_type.kind is ScalarKind.Nullable) {
                 return Result<SemanticFact>.Err(semantic_error(analysis, source,

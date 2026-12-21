@@ -32,7 +32,7 @@ A module tells the compiler **which files to load**. A package tells it **which
 names belong together and who may use private declarations**. These are different
 questions. A package may span modules, and a module may contain several packages.
 
-Directory input loads immediate `.ly` files plus explicit quoted module imports.
+Directory input loads immediate `.ly` files plus explicit module imports.
 Imports are file-local and nontransitive. Loading an implementation into the
 program does not make its declarations visible in every file. Package aliases
 shorten names; they do not import anything or grant permission.
@@ -76,13 +76,13 @@ Start `load_program` with an empty compilation. Normalize the root directory
 and index it **before** reading imports, even for a single-file root. Otherwise
 a cycle back to that directory can accidentally load the file's neighbors.
 Use a temporary `HashIndex` borrowing modules by normalized directory bytes:
-a quoted path is a genuine lookup key. Compare full keys on collisions.
+a normalized directory path is a genuine lookup key. Compare full keys on collisions.
 The compilation's append-ordered module list already supplies a queue. Read
 the successor **after** processing each module: processing the old tail may
 have appended the next module. Sort immediate `.ly` names in ordinal order
 before appending sources. Do not recurse through arbitrary subdirectories.
 
-Resolve every quoted import relative to the selected program root, even when the
+Resolve every dotted import relative to the selected program root, even when the
 import occurs in a nested module. Single-file input loads only that file and its
 explicit imports; it must not sweep in adjacent experiments. Its parent directory
 is the import root. Lexical path normalization is not proof that symlink aliases
@@ -99,7 +99,7 @@ A file can start with one package header:
 
 ```lyric
 package example.counter
-import "common"
+import common
 alias example.counter as counter
 ```
 
@@ -113,7 +113,9 @@ stores its target components followed by its local name as flat children:
 `alias library.model as m` contains `library`, `model`, then `m`. Validation and
 lookup must consume every target component before the final alias child; treating
 the first child as a nested package path loses `model`. An import
-contains a decoded ordinary string literal. Keep package and alias recognition
+has one `Name` child per identifier, in order. Join their source spans with
+`/` under the import root: `import nested.leaf` selects `nested/leaf`.
+Do not copy the dots, comments or whitespace between components. Keep package and alias recognition
 contextual at declaration boundaries; do not turn useful ordinary identifiers
 into global keywords unnecessarily. Update the handwritten parser and PEG together
 and retain syntax-tree fixtures, not recognition results alone.

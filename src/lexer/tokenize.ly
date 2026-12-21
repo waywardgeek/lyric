@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Ordinary delimiter bytes serve as modes. These two values are outside that
 // set: expression mode suppresses newlines; text mode consumes string segments.

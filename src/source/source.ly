@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Permanent formatting bytes; no per-record literal allocation.
 const scalar_prefix: [u8] = "{\"kind\":\"scalar\""
@@ -422,17 +422,24 @@ func source_visit(work: ModuleDiscovery, root: [u8], owner: SourceModule, path: 
         return source_error(source, parsed.code, parsed.position, parsed.message)
     }
 
-    // Imports and tokens are both in source order. Reuse the decoded literal.
-    var index = 0u64
     var cursor = source.syntax_root.child!.children.first
     while cursor != null {
         let declaration: SyntaxNode = cursor!
         if declaration.kind is SyntaxKind.Import {
-            let offset = declaration.children.first!.text_offset
-            while source.tokens.get_at(index).span.start.offset < offset {
-                index += 1u64
+            // Only identifier spans contribute bytes; dots separate directories.
+            var directory = copy root
+            var part = declaration.children.first
+            while part != null {
+                let name: SyntaxNode = part!
+                if len(directory) > 1u64 { directory.push(47u8) }
+                var i = name.text_offset
+                let end = i + name.text_length
+                while i < end {
+                    directory.push(source.bytes[i])
+                    i += 1u64
+                }
+                part = name.parent.next
             }
-            let directory = source_path(root, source.tokens.get_at(index).value)
             let target = source_admit(program, work, directory, owner.library)
             if target == null {
                 return source_result(4u32)
@@ -572,7 +579,7 @@ func source_directory(work: ModuleDiscovery, root: [u8], owner: SourceModule) ->
     return source_result(0u32)
 }
 
-func source_discover(program: Compilation, work: ModuleDiscovery, input: [u8], library: bool) -> Diagnostic {
+func source_discover(program: Compilation, work: ModuleDiscovery, input: [u8], library: bool, initial: [u8]) -> Diagnostic {
     let path = source_absolute(input)
     let kind = source_kind(path)
     if kind < 0 || (library && kind == 0) {
@@ -582,10 +589,12 @@ func source_discover(program: Compilation, work: ModuleDiscovery, input: [u8], l
     if kind == 0 {
         source_parent(root)
     }
-    var cursor = source_admit(program, work, root, library)
+    // A deferred library module starts below its import root.
+    let first = source_path(root, initial)
+    var cursor = source_admit(program, work, first, library)
     if cursor == null {
         var conflict = source_result(4u32)
-        conflict.path = copy root
+        conflict.path = copy first
         return conflict
     }
     if kind == 0 {
@@ -630,13 +639,13 @@ func source_load_roots(program: Compilation, input: [u8],
     // Share directory identity, not the import root or the queue cursor.
     var result = source_result(0u32)
     if include_library {
-        result = source_discover(program, work, directory, true)
+        result = source_discover(program, work, directory, true, "")
         if result.code == 0u32 && program.float_library is FloatLibrary.Included {
-            result = source_discover(program, work, source_path(directory, "float"), true)
+            result = source_discover(program, work, directory, true, "float")
         }
     }
     if result.code == 0u32 {
-        result = source_discover(program, work, input, false)
+        result = source_discover(program, work, input, false, "")
     }
     work.destroy()
     if result.code != 0u32 {

@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const TOKEN_HEAD: [u8] = "{\"kind\":"
 const TOKEN_TEXT: [u8] = ",\"text\":"

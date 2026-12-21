@@ -62,7 +62,7 @@ Visibility <- ("pub")?
 PackageDecl <- "package" PackageName
 PackageName <- Ident ("." Ident)*
 PackageAlias <- "alias" PackageName "as" Ident
-ImportDecl <- "import" StringLiteral
+ImportDecl <- "import" PackageName
 TypeAlias <- Visibility "type" Ident "=" Type
 GlobalBinding <- Visibility "var" Ident ":" Type
 ConstantBinding <- Visibility "const" Ident ":" Type "=" Expr

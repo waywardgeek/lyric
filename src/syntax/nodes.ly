@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 func SyntaxNode.SyntaxNode(self, kind: SyntaxKind, span: Span,
     text_offset: u64, text_length: u64, has_text: bool) {

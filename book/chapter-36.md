@@ -239,18 +239,18 @@ lookups, not the small linear search. We haven't measured a speedup.
 
 ### Share a spelling rule, not a failure path
 
-The lexer calls both ordinary and triple-quoted strings `String`. Imports
-and literal patterns allow only the ordinary form. The Edition 1 parser at
+The lexer calls both ordinary and triple-quoted strings `String`. Literal
+patterns allow only the ordinary form. The Edition 1 parser at
 `da9ca7b` checks a text prefix in the pattern rule. In `src/parser/cursor.ly`,
 contribute `is_ordinary_string` to `Token`. Reject other kinds first. The
 empty spelling `""` has just two bytes, so accept a short string before
 looking for three opening quotes. For longer strings borrow the bytes through
 `self.source.parent!` and read at the token's start, without copying text.
 
-Keep the consequences separate. `parse_import` reports failure at the path
-before advancing. `parse_pattern_inner` uses the answer to decide whether to
-take the literal alternative. Neither needs a new token kind or a change in
-Common. Both native generations emitted identical C and headers for this
+Use `is_ordinary_string` in `parse_pattern_inner` to decide whether to take
+the literal alternative. Imports use `parse_dotted_declaration` instead:
+expect identifiers separated by dots, never a string of either kind.
+Both native generations emitted identical C and headers for this
 source; the O2 compiler passed the same 246 Chapter 3 cases.
 
 ### Choose the diagnostic before copying it
@@ -803,6 +803,9 @@ duplicate decision, not a second lookup. Three native generations agreed on
 C and headers and the O2 rebuild passed the same drivers.
 
 ## Values and assignments
+
+For a comparison that passed semantic checking but failed IR validation, see
+[structural equality after crossover](chapter-35.md#after-crossover-structural-equality).
 
 Consider `x = x` when `x` has no value yet. Finding writable storage on
 the left cannot make the read on the right legal. Watch for the same issue

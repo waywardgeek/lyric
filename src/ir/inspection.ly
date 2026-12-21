@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 func ir_member_owner(symbol: SemanticSymbol) -> SemanticSymbol? {
     let role = symbol.contributor.parent

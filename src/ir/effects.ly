@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // The initial range is also the traversal's backing capture. The header
 // uses it on every attempt, but only the preheader acquires it. An ordinary

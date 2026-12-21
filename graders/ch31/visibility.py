@@ -34,7 +34,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="lyric-capability-library-") as directory:
         library = Path(directory)
         (library / "codes.ly").write_text(LIBRARY, encoding="utf-8")
-        prefix = f'import "{library}"\n' + """
+        prefix = f'import {library}\n' + """
 func read_code<T>(value:T) -> u64 where T: codes.HasCode {
     return value.code()
 }

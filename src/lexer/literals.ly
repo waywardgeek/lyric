@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const INCOMPLETE_ESCAPE: [u8] = "Incomplete escape."
 const INVALID_UNICODE_ESCAPE: [u8] = "Invalid Unicode escape."

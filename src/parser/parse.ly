@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const PARSE_NEWLINE: [u8] = "\n"
 

@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 func emission_c_type(kind: ScalarKind) -> [u8] {
     return match kind {

@@ -1,5 +1,5 @@
 package std.format
-import "../ryu"
+import ryu
 alias std.ryu as ryu
 
 func format_f32(value: f32, presentation: u8, precision: u32, sign: u8,

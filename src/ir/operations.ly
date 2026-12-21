@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // A C record parameter receives a snapshot, not a Lyric storage borrow.
 func ir_native_record_input(symbol: SemanticSymbol) -> bool {
@@ -815,6 +815,13 @@ func ir_valid_operation(node: IrNode, declaration: SemanticSymbol) -> bool {
     if pair {
         let last: IrOperand = node.operands.last!
         let right: IrNode = last.definition.parent!
+        // Structural equality reads selected storage without taking ownership.
+        if kind is Binary && semantic_structural(source.kind) {
+            return (node.result is Value &&
+                (input.result is Value || input.result is Address || input.result is Place) &&
+                (right.result is Value || right.result is Address || right.result is Place) &&
+                ir_valid_binary(node.operation, source, right.semantic_type.parent!, selected!))
+        }
         if !(right.result is Value) {
             return false
         }
@@ -1117,7 +1124,8 @@ func ir_valid_binary(tag: IrOperator, left: SemanticType, right: SemanticType, r
             tag is Less || tag is LessEqual || tag is Greater || tag is GreaterEqual))
     }
     if tag is Equal || tag is NotEqual {
-        return (result.kind is Bool && (integers || ((left.kind is Bool || left.kind is NativePointer) && right == left) ||
+        return (result.kind is Bool && (integers || ((left.kind is Bool || left.kind is NativePointer ||
+            semantic_structural(left.kind)) && right == left) ||
             semantic_same_class(left, right)))
     }
     if !integers {
