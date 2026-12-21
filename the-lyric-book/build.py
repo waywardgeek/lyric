@@ -39,13 +39,13 @@ def render(tmp):
     source = Path('manuscript.md').read_text()
     text, count = re.subn(r'^```(.+)$', label, source, flags=re.M)
     text = re.sub(r'^Files for [a-z0-9-]+: ', '**Files:** ', text, flags=re.M)
-    if count != 269:
+    if count != 199:
         raise ValueError(f'Check listing inventory: {count}')
     command = ['pandoc', '-f', 'gfm+bracketed_spans', '--syntax-highlighting=none', '--wrap=none']
     epub = tmp / 'the-lyric-book.epub'
     # Pandoc supplies its own title page for EPUB.
     linked = navigate(text)
-    body = linked[linked.index('## Preface') :]
+    body = linked[:linked.index('\n# ') + 1] + linked[linked.index('## Preface') :]
     subprocess.run(command + ['-t', 'epub3', '--css=book.css', '--epub-cover-image=cover.png',
                    '-M', 'title=The Lyric Book', '-M', 'author=Bill Cox with Cadence',
                    '-M', 'lang=en', '-o', epub], input=body, text=True, check=True)
@@ -92,30 +92,33 @@ def render(tmp):
         label_pages(book, front_count)
         title = None
         for page in book:
-            if page.rect != pdf.Rect(0, 0, 504, 720) or not page.get_text('words')[1:]:
+            if page.rect != pdf.Rect(0, 0, 432, 648) or not page.get_text('words')[1:]:
                 raise ValueError(f'Check page {page.number + 1}: {page.rect}')
+            if page.number == 0:  # Dedication counts as i but carries no folio.
+                continue
             number = page.get_label()
             width = pdf.get_text_length(number, fontname='tiro', fontsize=10)
-            page.insert_text(((504 - width) / 2, 696), number, fontsize=10, fontname='tiro')
+            page.insert_text(((432 - width) / 2, 624), number, fontsize=10, fontname='tiro')
             if page.number + 1 in starts:
                 title = starts[page.number + 1].replace('—', '-')
             elif title:
                 width = pdf.get_text_length(title, fontname='helv', fontsize=9)
-                if width > 396 or min(w[1] for w in page.get_text('words')) < 40:
+                if width > 351 or min(w[1] for w in page.get_text('words')) < 40:
                     raise ValueError(f'Header collision on page {page.number + 1}')
-                page.insert_text(((504 - width) / 2, 30), title, fontsize=9, fontname='helv')
+                page.insert_text(((432 - width) / 2, 30), title, fontsize=9, fontname='helv')
         interior = tmp / 'headed.pdf'
         book.save(interior, deflate=True)
         print('Interior:', len(book), 'pages')
         # Insert rather than reprint: page numbers belong to the interior.
-        front = book.new_page(pno=0, width=504, height=720)
+        front = book.new_page(pno=0, width=432, height=648)
         front.insert_image(front.rect, filename='cover.png')
         label_pages(book, front_count, cover=True)
         reading = tmp / 'the-lyric-book.pdf'
         book.save(reading, deflate=True)
     with pdf.open(reading) as book:
-        if not book[0].get_images():
-            raise ValueError('Missing cover')
+        images = book[0].get_image_info()
+        if len(images) != 1 or pdf.Rect(images[0]['bbox']) != book[0].rect:
+            raise ValueError('Cover must fill the 6 × 9 page without letterboxing')
         print('Reading PDF:', len(book), 'pages')
     interior = interior.replace(tmp / 'the-lyric-book-interior.pdf')
     for path in [epub, interior, reading]:

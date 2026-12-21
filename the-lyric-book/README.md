@@ -13,7 +13,10 @@ module directory. Set `BOOK_CHROME` if Chrome is not in the usual macOS location
 python3.13 build.py
 ```
 
-`build/the-lyric-book-interior.pdf` is the 7 × 10 inch interior without a cover.
+`build/the-lyric-book-interior.pdf` is the 6 × 9 inch interior without a cover.
 `build/the-lyric-book.pdf` adds the cover ahead of those same pages.
 `build/the-lyric-book.epub` is reflowable. The builder checks structure, not
 program behavior. Review the listing count in `build.py` when adding examples.
+
+Use a 2:3 front image in `cover.png`. The current Classic Lyre artwork is a
+3× Lanczos enlargement of the 1024 × 1536 original. It is not a print wrap.

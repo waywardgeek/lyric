@@ -1,3 +1,5 @@
+[*In memory of my father, Doug Cox.*]{#dedication}
+
 # The Lyric Book
 
 Bill Cox with Cadence

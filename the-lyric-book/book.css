@@ -1,13 +1,15 @@
 pre, code { overflow-wrap:anywhere; white-space:pre-wrap; }
-pre { font-size: .86em; line-height:1.3; padding:.45em; border-left:1pt solid #888; }
+pre { font-size: 9.46pt; line-height:1.3; padding:.45em; border-left:1pt solid #888; }
 h1,h2,h3,h4 { break-after:avoid; font-family:sans-serif; }
 table { width:100%; border-collapse:collapse; table-layout:fixed; overflow-wrap:anywhere; }
 td,th { text-align:left; vertical-align:top; padding:.25em; border-bottom:.5pt solid #aaa; }
 /* Keep right-aligned numbers clear of the following column. */
 :is(td,th)[style*="text-align: right"]:not(:last-child) { padding-right:1.25em; }
 @media print {
-  @page { size:7in 10in; margin:.7in .75in .8in; }
-  body { margin:0; font:11pt/1.38 Georgia,serif; overflow-wrap:anywhere; }
+  @page { size:6in 9in; margin:.7in .5in .7in; }
+  @page :right { margin-left:.625in; }
+  @page :left { margin-right:.625in; }
+  body { margin:0; font:10pt/1.2 Times,serif; overflow-wrap:anywhere; }
   h1, #contents { break-before:page; }
   h1 { font-size:22pt; }
   h2 { font-size:15pt; }
@@ -21,3 +23,11 @@ td,th { text-align:left; vertical-align:top; padding:.25em; border-bottom:.5pt s
 }
 img { max-width:100%; height:auto; }
 p:has(> img:only-child) { text-align:center; break-inside:avoid; break-after:avoid; }
+p:has(> #dedication) {text-align:center; break-after:page;}
+@media print {
+  p:has(> #dedication) {margin:0; padding-top:2.5in; font-size:12pt;}
+  #contents {margin:0 0 5pt}
+  #contents ~ h3:not(#contents ~ h1 ~ h3) {margin:5pt 0 1pt;line-height:1.1}
+  #contents ~ ul:not(#contents ~ h1 ~ ul) {margin:0; padding-left:14pt}
+  #contents ~ ul:not(#contents ~ h1 ~ ul) li {margin:0;line-height:1.16}
+}
