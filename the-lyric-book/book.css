@@ -1,0 +1,19 @@
+pre, code { overflow-wrap:anywhere; white-space:pre-wrap; }
+pre { font-size: .86em; line-height:1.3; padding:.45em; border-left:1pt solid #888; }
+h1,h2,h3,h4 { break-after:avoid; font-family:sans-serif; }
+table { width:100%; border-collapse:collapse; table-layout:fixed; overflow-wrap:anywhere; }
+td,th { text-align:left; vertical-align:top; padding:.25em; border-bottom:.5pt solid #aaa; }
+@media print {
+  @page { size:7in 10in; margin:.7in .75in .8in; @bottom-center { content:counter(page); font:10pt Georgia; } }
+  body { margin:0; font:11pt/1.38 Georgia,serif; overflow-wrap:anywhere; }
+  h1, #contents { break-before:page; }
+  h1 { font-size:22pt; }
+  h2 { font-size:15pt; }
+  h3 { font-size:12pt; }
+  code { font: .86em Menlo,monospace; }
+  pre code { font-size:8.5pt; line-height:1.28; }
+  p:has(+pre) { break-after:avoid; margin-bottom:0; }
+  li { margin-bottom:.15em; }
+  a { color:inherit; }
+  table { font-size:9pt; }
+}
