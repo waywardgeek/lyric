@@ -1,3 +1,4 @@
+.DEFAULT_GOAL := release
 -include .book-tools.mk
 export BOOK_NODE BOOK_PLAYWRIGHT_MODULE
 BOOK_PYTHON ?= python3.13
@@ -22,15 +23,22 @@ book-epub-test: book-epub
 PYTHON ?= python3
 NODE ?= node
 NPM ?= npm
-export LYRIC_BOOTSTRAP
 
-# A C/header pair builds a snapshot. Use that compiler to build local sources.
-.PHONY: release billtest spin13 spin14 spin15 spin21
-release:
-	@set -eu; if test -d "$${LYRIC_BOOTSTRAP:-}"; then \
-		OPT=0 sh build.sh; \
-		export LYRIC_BOOTSTRAP="$$PWD/build/O0/lyric"; \
-	fi; OPT=2 sh build.sh
+# A pair is a snapshot, not the current compiler. Keep the intermediate
+# executable and its adjacent library out of both user build directories.
+LYRIC_BOOTSTRAP ?= bootstrap
+export LYRIC_BOOTSTRAP
+.PHONY: release debug billtest spin13 spin14 spin15 spin21
+release: OPT = 2
+debug: OPT = 0
+release debug:
+	@set -eu; if test -d "$$LYRIC_BOOTSTRAP"; then \
+		mkdir -p build; \
+		seed=$$(mktemp -d "$$PWD/build/.seed.XXXXXXXX"); \
+		trap 'rm -rf "$$seed"' EXIT; \
+		OPT=0 sh build.sh "$$seed" >&2; \
+		export LYRIC_BOOTSTRAP="$$seed/lyric"; \
+	fi; OPT=$(OPT) sh build.sh
 
 billtest:
 	build/O2/lyric foo.ly
