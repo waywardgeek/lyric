@@ -48,17 +48,18 @@ def main():
         shared.write_text(shared.read_text(encoding="utf-8").replace("pub var", "var"),
                           encoding="utf-8")
         rejected = run(compiler + ["--check", str(source)])
+        offset = source.read_bytes().index(b"s.total") + len(b"s.")
         expected = (f'"{source}":4:7: error LYC301: Unknown global \'total\'. '
-                    '(byte 53)\n').encode("utf-8")
+                    f'(byte {offset})\n').encode("utf-8")
         assert (rejected.returncode, rejected.stdout, rejected.stderr) == (
             1, b"", expected), rejected
         # Qualification and a helper call must preserve the global's storage identity.
         shared.write_text(
             "package shared\npub var values:[[i32]]\n"
-            "pub func replace() { values=[[9]] }\n", encoding="utf-8")
+            "pub func reset_values() { values=[[9]] }\n", encoding="utf-8")
         for stale in (False, True):
-            operations = ("s.replace(); value[0]=7" if stale
-                          else "value[0]=7; s.replace()")
+            operations = ("s.reset_values(); value[0]=7" if stale
+                          else "value[0]=7; s.reset_values()")
             source.write_text(
                 'import shared\nalias shared as s\n'
                 'func main() {}\n'

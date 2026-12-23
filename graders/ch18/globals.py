@@ -48,11 +48,11 @@ func main() {
     ("global-array-copy-and-replacement", """
 var values:[i32]
 func initialize() { values = [1i32, 2i32] }
-func replace() { values = [9i32] }
+func reset_values() { values = [9i32] }
 func main() {
     initialize()
     let saved = copy values
-    replace()
+    reset_values()
     assert(saved[0u64] == 1i32)
     assert(saved[1u64] == 2i32)
     assert(values[0u64] == 9i32)
@@ -61,12 +61,12 @@ func main() {
 """, b"C"),
     ("global-borrow-ends-before-replacement", """
 var values:[[i32]]
-func replace() { values = [[9i32]] }
+func reset_values() { values = [[9i32]] }
 func main() {
     values = [[1i32]]
     let element = values[0u64]
     assert(element[0] == 1i32)
-    replace()
+    reset_values()
     assert(values[0u64][0] == 9i32)
     print("L")
 }
@@ -116,19 +116,19 @@ func main() {}
 """, "LYC326"),
     ("global-array-helper-stale-borrow", """
 var values:[[i32]]
-func replace() { values = [[9i32]] }
+func reset_values() { values = [[9i32]] }
 func inspect() {
     values = [[1i32]]
     let element = values[0u64]
-    replace()
+    reset_values()
     let saved = element[0]
 }
 func main() {}
 """, "LYC326"),
     ("global-array-transitive-stale-borrow", """
 var values:[[i32]]
-func replace() { values = [[9i32]] }
-func forward() { replace() }
+func reset_values() { values = [[9i32]] }
+func forward() { reset_values() }
 func inspect() {
     values = [[1i32]]
     let element = values[0u64]

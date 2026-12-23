@@ -49,11 +49,11 @@ func main() {
 """, b'R'),
 
     ('generic-default-aggregate', '''
-func replace<T>(target:T, replacement:T) { target = copy replacement }
+func set_contents<T>(target:T, replacement:T) { target = copy replacement }
 func main() {
     let bytes:[u8] = [1]
     let replacement:[u8] = [9]
-    replace(bytes, replacement)
+    set_contents(bytes, replacement)
     assert(bytes[0] == 9)
     assert(replacement[0] == 9)
     print("G")
@@ -112,12 +112,12 @@ func main() {
 }
 ''', b'array\n'),
     ('aggregate-parameter-replacement-writes-through', '''
-func replace(bytes:[u8]) {
+func set_contents(bytes:[u8]) {
     bytes = [7, 8]
 }
 func main() {
     let bytes:[u8] = [1]
-    replace(bytes)
+    set_contents(bytes)
     assert(len(bytes) == 2)
     assert(bytes[0] == 7)
     println("replacement")

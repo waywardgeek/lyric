@@ -38,4 +38,5 @@ chapter-35.md
 chapter-36.md
 chapter-37.md
 chapter-38.md
+chapter-39.md
 epilogue.md

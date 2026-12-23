@@ -302,6 +302,11 @@ type requires it. Keep ordinary assignment resultless. Emit a transfer
 instead of the usual release of the displaced value. An array taken this
 way keeps its spare capacity. This is not an atomic operation between threads.
 
+When adding a built-in, check earlier fixtures for declarations that now
+shadow it. Keep the `reset_array` and `reset_counter` helpers in the ownership
+tests: their assignments release the old value. Calling `replace` instead
+would test a transfer, not the original operation.
+
 ### Prepare a private envelope
 
 Check the public argument of `Channel<T>.send` as `T` with the same capture

@@ -49,7 +49,7 @@ CASES = [
     ('output-borrows', 'func main() { let a="abc"; print(a); println(a); print(a) }', 1, False),
     ('index-copy', 'func main() { var a=[[1,2],[3]]; let b=copy a; a[0][1]=9; assert(b[0][1]==2); assert(a[0][1]==9) }', 1, False),
     ('ref-forward', 'func inc(var n:i32) { n+=1 }; func main() { var values=[1]; let a=values; let b=a; inc(b[0]); let n=values[0]; assert(n==2) }', 2, False),
-    ('ref-array', 'func replace(var a:[i32]) { a=[8,9] }; func main() { var a=[1]; replace(a); assert(a[1]==9) }', 2, False),
+    ('ref-array', 'func reset_array(var a:[i32]) { a=[8,9] }; func main() { var a=[1]; reset_array(a); assert(a[1]==9) }', 2, False),
     ('ref-return', 'func snapshot(var a:[[i32]])->[[i32]] { return copy a }; func main() { var a=[[1]]; let b=snapshot(a); a[0][0]=9; assert(b[0][0]==1) }', 2, False),
     ('ref-index-order', 'func change(var i:i32)->i32 { i=1; return 9 }; func set(var a:i32,v:i32) { a=v }; func main() { var a=[1,2]; var i=0; set(a[i],change(i)); assert(a[0]==9); assert(a[1]==2) }', 3, False),
     ('index-bounds', 'func fail(i:i32)->i32 { let a=[1]; return a[i] }; func main() { fail(-1) }', 2, 'LYR006: array index out of bounds'),

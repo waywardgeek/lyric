@@ -1129,3 +1129,15 @@ method deliberately considers different keys equal. The generic call must
 agree with that method while `!=` must still notice the different fields.
 Both layouts passed this client. The native O0 compiler built the optimized
 successor; that build alone did not establish a new fixed point.
+
+## After crossover: when a built-in takes a helper’s name
+
+During Chapter 39 regression testing, `ref-array` and `counted-reference`
+failed before ownership analysis. Both the new compiler and its predecessor
+reported `LYC302` at the same declarations. Chapter 38 had made `replace`
+visible without qualification. The old fixtures declared functions of that name.
+
+We renamed the helpers and their calls to `reset_array` and `reset_counter`,
+including the array example in the C-emission grader. The assignments and
+expected results stayed unchanged. Chapter 8 passed 57/57 ownership and
+30/30 C-emission cases; Chapter 9 passed 35/35 ownership IR cases.

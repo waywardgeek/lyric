@@ -1,0 +1,9 @@
+digraph Common {
+ graph [rankdir=TB, bgcolor="white", pad=0.15, nodesep=0.4, ranksep=0.7];
+ node [shape=box, style="rounded,filled", fillcolor="#edf4fb", fontname="Helvetica", fontsize=17, margin="0.12,0.08", color="#415466"];
+ edge [fontname="Helvetica", fontsize=14, arrowsize=1.05, color="#164f86", penwidth=2, arrowhead=normal];
+ ModuleDiscovery -> SourceTree [label="trees"];
+ SourceTree -> SourceBinding [label="dependencies"];
+ SourceTree -> SourceBinding [label="clients"];
+ SourceTree -> SourceModule [label="modules", color="#a74b00", style=dashed, penwidth=1.2];
+}

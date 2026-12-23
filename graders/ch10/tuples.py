@@ -343,13 +343,19 @@ def run(command):
 def main(cases=CASES, negative_cases=NEGATIVE_CASES, label="tuple",
          runtime_cases=(), emission_options=(),
          runtime_diagnostic=b'LYR011: array element has no default value',
-         inspect_growth=False):
+         inspect_growth=False, *, modules=()):
     compiler = sys.argv[1:]
     if not compiler:
         raise SystemExit('usage: tuples.py COMPILER [ARG ...]')
     passed = 0
     with tempfile.TemporaryDirectory(prefix=f'lyric-{label}-') as directory:
         root = Path(directory)
+        for name, source in modules:
+            if not name.isidentifier():
+                raise ValueError(name)
+            module = root / name
+            module.mkdir()
+            (module / (name + ".ly")).write_text(source, encoding="utf-8")
         for identifier, source, expected in [*cases, *runtime_cases]:
             try:
                 lyric = root / (identifier + '.ly')

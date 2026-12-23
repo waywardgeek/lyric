@@ -21,6 +21,8 @@ where successive native compilers emit identical C and headers for themselves.
 defaults and struct calls without changing evaluation order.
 [Cooperative fibers and channels](chapter-38.md) separates preparing a call
 from running it, and accepting a message from waking its sender.
+[Independent source trees](chapter-39.md) gives each project its own names
+for dependencies while sharing the modules they select.
 
 From Chapter 17 onward, use the grader and figure identifiers printed in
 that chapter: they retain the original numbering. Historical results below

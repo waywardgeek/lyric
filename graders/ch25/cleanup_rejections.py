@@ -41,7 +41,7 @@ func make()->Payload {
     "global-replacement-cleanup": PREFIX + """
 struct Payload { drop:Drop; item:Item }
 var saved:[Payload]
-func replace() {
+func reset_global() {
     let item=Item()
     let payload=[Payload{drop:Drop(),item:item}]
     saved=payload
