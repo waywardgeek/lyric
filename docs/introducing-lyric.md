@@ -48,10 +48,10 @@ This is a fundamentally different way to build software:
   that produced it. The correction becomes part of how the next implementation
   is constructed, not a patch whose reason is eventually forgotten.
 
-Edition 1 built the compiler in C#. Edition 2 — underway right now — is the
-self-hosting version: we re-execute the book targeting Lyric as the
-implementation language instead of C#. The C# compiler bootstraps the new one.
-The resulting Lyric compiler will compile its own source.
+Edition 1 built the compiler in C#. For Edition 2, we re-executed the book
+with Lyric as the implementation language. We used the C# compiler to build
+the first Lyric compiler written in Lyric. That compiler then compiled its
+own source. Lyric is self-hosting, and Version 1 of Edition 2 is published.
 
 ## The bugs I'm tired of fixing
 
