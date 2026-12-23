@@ -345,8 +345,8 @@ The rebuilt native compiler in `build/pscope.qybRsB3R` used the verified
 `pseed.2OhukWcM` Release seed with `--fast`, then compiled and linked at C O2.
 Its sources and adjacent library were verified. The first self-check command
 incorrectly supplied the seed-only `--header-out` option and exited 2 with usage;
-that receipt is retained, not counted as a language-check result. Native emission
-uses separate `--emit-c` and `--emit-c-header` operations.
+that receipt is retained, not counted as a language-check result. Native emission at that point
+used separate `--emit-c` and `--emit-c-header` operations.
 
 The corrected self-emission in `build/pscopeself.BXw56aP2` ran the same executable
 with native lifetime checking enabled. It passed the former recursive `scope`
@@ -992,6 +992,68 @@ Native always reproduced the fixed-point C (11,452,931 bytes); the seed wrote
 about 24 MB. Syntax checks do not establish equivalence. Different output
 volumes, libraries and checking modes make this a comparison of the two
 commands, not a measurement of any one pass or a general language speed ratio.
+
+### Why optimize a compiler we throw away?
+
+Time the work it does before we throw it away. In a later clean build on
+Apple silicon, compiling the temporary compiler at O0 took only 1.93 seconds.
+But that compiler spent 36.86 seconds emitting C and 36.62 emitting the
+native header. The two commands each process the compiler sources. A small
+header does not imply a cheap invocation.
+
+Changing just the seed to O2 cost about ten extra seconds up front, but the
+two passes together fell to 7.60 seconds. Total build time fell from 87.76
+to 31.76 seconds in this pair of runs. The headers matched exactly. The C
+matched after replacing only the temporary library directory in diagnostic
+paths. These are observations, not performance thresholds.
+
+Ask two separate questions in `tools/build_compiler.py`. Can we skip the
+build? Compare the recorded inputs and products for the requested configuration,
+including names and contents so a deletion counts. Can we reuse a translator?
+If only compiler sources changed, a verified O2 compiler with its matching
+library can still translate them. Finish emission before replacing
+that pair. Serialize Make builds so a release build cannot replace it while a
+debug build is reading it. Record success only after checking the inputs again.
+
+Try an unchanged build, then a source edit in a disposable checkout. We saw
+0.05 seconds and 19.6 seconds respectively. Removing the deployed release
+library forced a fresh seed; a nonexistent explicit compiler failed rather
+than reporting a cache hit. Both rebuilt configurations passed `CH39-ROOTS`.
+
+### Emit the pair once
+
+The two passes above measured the old recipe. Why did a 2,601-byte header
+cost nearly as much as 13 MB of C? In `src/main.ly`, `emission_native`
+already produced both buffers. Each invocation discarded one. Change the
+driver, not the emitter. The earlier seed-only option now belongs to the
+native driver too:
+
+```sh
+lyric --emit-c --header-out "$D/lyric_native.h" "$ROOT/src/main.ly" > "$D/compiler.c"
+```
+
+Use a fresh staging directory `D`. Accept one nonempty header path only in
+`--emit-c` mode. Reuse the destination slot: executable output and C emission
+are mutually exclusive. Carry it through any deferred float retry. Only after
+successful emission, create the header without truncating an existing file,
+write all its bytes and close it even if writing failed. Check both results
+before sending C to stdout. A header error fails the command. A later stdout
+failure can leave a complete header, so use neither file unless the command
+succeeds. The staging directory, not two independent writes, keeps a failed
+pair out of the build.
+
+**Cross the interface change once.** Use the predecessor's two-command
+recipe to build the revised driver with its matching library. Run that
+translator as above to generate both distribution files. Remove machine-local
+source and library prefixes only from diagnostic site labels. Replace the
+matched pair in `bootstrap/` and switch `build.sh` to the single invocation
+together. Do not retry with the old interface on failure. Preserve the old
+recipe with its revision rather than making each build guess which generation
+it is running.
+
+The transition compiler emitted both files in 3.86 seconds. A clean build
+from the refreshed seed took 28.0 seconds, including 3.80 seconds for combined
+emission. This demonstrates the bootstrap path, not a new fixed-point proof.
 
 ## What we can build now
 

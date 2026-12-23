@@ -65,7 +65,8 @@ ffi func main() {
     let library_mode = ir_mode || same_bytes(option, "--check-library")
     let native_mode = len(option) != 0u64 && option[0] != 45u8
     let header_only = same_bytes(option, "--emit-c-header")
-    let emit_mode = native_mode || header_only || same_bytes(option, "--emit-c")
+    let c_mode = same_bytes(option, "--emit-c")
+    let emit_mode = native_mode || header_only || c_mode
     let check_mode = emit_mode || library_mode || same_bytes(option, "--check")
     let parser_mode = expression_mode || inspect_file || same_bytes(option, "--parse") || check_mode
     var unsafe_mode = false
@@ -118,7 +119,9 @@ ffi func main() {
                 valid_policy = false
             }
             roots.push(RootInput(copy origin, copy binding, copy external_root))
-        } else if native_mode && same_bytes(policy, "-o") && len(destination) == 0u64 && path_index + 1u64 < limit {
+        } else if (len(destination) == 0u64 && path_index + 1u64 < limit &&
+                   ((native_mode && same_bytes(policy, "-o")) ||
+                    (c_mode && same_bytes(policy, "--header-out")))) {
             path_index += 1u64
             destination.resize(host_arg_size(path_index))
             let named = host_arg_copy(path_index, ref destination)
@@ -457,7 +460,23 @@ ffi func compile_input(compilation: Compilation, path: [u8], library_mode: bool,
     if header_only {
         return write_bytes(1u32, header)
     }
+    // Publish the matching header before sending any C to stdout.
+    if len(destination) != 0u64 && !save_native_header(destination, header) {
+        let written = write_bytes(2u32, "error LYC006: Cannot write native header.\n")
+        return false
+    }
     return write_bytes(1u32, document)
+}
+
+func save_native_header(const path: [u8], const bytes: [u8]) -> bool {
+    match std.io.create_file(path) {
+        Ok(file) => {
+            let progress = file.write_all(bytes)
+            let closed = file.close()
+            return progress.status.is_ok() && closed.is_ok()
+        }
+        Err(problem) => { return false }
+    }
 }
 
 // One NUL per argv entry, never shell quoting. Join short switches to

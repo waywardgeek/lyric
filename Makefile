@@ -26,19 +26,11 @@ NPM ?= npm
 
 # A pair is a snapshot, not the current compiler. Keep the intermediate
 # executable and its adjacent library out of both user build directories.
-LYRIC_BOOTSTRAP ?= bootstrap
-export LYRIC_BOOTSTRAP
 .PHONY: release debug billtest spin13 spin14 spin15 spin21
 release: OPT = 2
 debug: OPT = 0
 release debug:
-	@set -eu; if test -d "$$LYRIC_BOOTSTRAP"; then \
-		mkdir -p build; \
-		seed=$$(mktemp -d "$$PWD/build/.seed.XXXXXXXX"); \
-		trap 'rm -rf "$$seed"' EXIT; \
-		OPT=0 sh build.sh "$$seed" >&2; \
-		export LYRIC_BOOTSTRAP="$$seed/lyric"; \
-	fi; OPT=$(OPT) sh build.sh
+	@"$(PYTHON)" -B tools/build_compiler.py "$(OPT)"
 
 billtest:
 	build/O2/lyric foo.ly

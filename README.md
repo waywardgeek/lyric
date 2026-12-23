@@ -93,30 +93,31 @@ export LYRIC="$PWD/build/O2/lyric"
 `make` and `make release` build the optimized compiler. `make debug` builds
 `build/O0/lyric` instead. `make book` builds the book separately.
 
-No installed Lyric compiler is required. Make first compiles the matched
-`bootstrap/compiler.c` and `bootstrap/lyric_native.h` snapshot into a
-private temporary compiler. That compiler translates the **current** Lyric
-sources. The temporary build is removed without replacing the other build
-configuration. To skip the first stage, supply a compatible native compiler
-with its adjacent `stdlib/`: `make LYRIC_BOOTSTRAP=/absolute/path/to/lyric`.
+No installed Lyric compiler is required. On the first build, Make compiles
+`bootstrap/compiler.c` and `bootstrap/lyric_native.h` into a temporary
+optimized compiler. It translates the **current** sources. Stage names
+and timings go to stderr; stdout gives the resulting executable path.
 
-**Upgrading a quoted-import seed?** It cannot read `import common`. In a
-scratch copy of this revision, change only the compiler's own import lines
-under `src/` back to the old spelling (`import "common"`, for example).
-Keep the new parser and loader. Build that copy with the old executable and
-its old adjacent library. The resulting compiler *accepts dotted names* and
-needs the new adjacent library, including `import ryu` in `float/format.ly`.
-Use that executable as `LYRIC_BOOTSTRAP` on the unmodified checkout. No
-compatibility mode is needed in the language.
+Run `make` again to check the recorded inputs and products. If they match,
+nothing is rebuilt. After a compiler source edit, Make can use the previous
+verified `build/O2/lyric` and its library to rebuild either configuration.
+A change to the bundled library or bootstrap calls for a fresh seed.
 
-**Preparing an alternate seed.** Keep the compiler, library and sources
-unchanged between commands. Use the pair only if both commands succeed:
+To bypass the cache, use `make LYRIC_BOOTSTRAP=bootstrap` or supply a
+compatible executable with its adjacent `stdlib/`:
+`make LYRIC_BOOTSTRAP=/absolute/path/to/lyric`. The override forces a build
+and does not establish a cache record for subsequent default builds.
+
+**Preparing an alternate seed.** The translator must support `--header-out`.
+Use a fresh directory. Keep both files only if the single command succeeds:
 
 ```sh
 mkdir -p build && mkdir build/seed &&
-  /path/to/lyric --emit-c "$PWD/src/main.ly" > build/seed/compiler.c &&
-  /path/to/lyric --emit-c-header "$PWD/src/main.ly" > build/seed/lyric_native.h
+  /path/to/lyric --emit-c --header-out build/seed/lyric_native.h "$PWD/src/main.ly" > build/seed/compiler.c
 ```
+
+Older translators cannot drive this recipe. Use plain `make` with the supplied
+bootstrap or follow the [one-time transition](book/chapter-35.md#emit-the-pair-once).
 
 Use `make LYRIC_BOOTSTRAP="$PWD/build/seed"` to test that pair. Only the
 matched files in `bootstrap/` are distribution inputs; keep ordinary build

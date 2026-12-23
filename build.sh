@@ -18,11 +18,22 @@ mkdir -p "$OUT"
 D=$(mktemp -d "$OUT/.build.XXXXXXXX")
 trap 'rm -rf "$D"' EXIT
 
+# Make reports progress on stderr. Direct callers still get just the path.
+stage() {
+    if [ "${LYRIC_PROGRESS:-}" = 1 ]; then
+        echo "$1" >&2
+        shift
+        /usr/bin/time -p "$@"
+    else
+        shift
+        "$@"
+    fi
+}
+
 if [ -d "$BOOT" ]; then
     cp "$BOOT/compiler.c" "$BOOT/lyric_native.h" "$D/"
 elif [ -f "$BOOT" ] && [ -x "$BOOT" ]; then
-    "$BOOT" --emit-c "$ROOT/src/main.ly" > "$D/compiler.c"
-    "$BOOT" --emit-c-header "$ROOT/src/main.ly" > "$D/lyric_native.h"
+    stage "Generating C and native header" "$BOOT" --emit-c --header-out "$D/lyric_native.h" "$ROOT/src/main.ly" > "$D/compiler.c"
 else
     echo "Not a native compiler or pair directory: $BOOT" >&2
     exit 2
@@ -46,9 +57,9 @@ fi
 
 # Rename only the generated entry: native.c captures argv and returns its status.
 NATIVE="$D/stdlib/native"
-"$CC" -std=c11 "-O$OPT" -Dmain=lyric_entry -c "$D/compiler.c" -o "$D/compiler.o"
+stage "Compiling generated C (-O$OPT)" "$CC" -std=c11 "-O$OPT" -Dmain=lyric_entry -c "$D/compiler.c" -o "$D/compiler.o"
 "$CC" -std=c11 "-O$OPT" -Wall -Wextra -Werror -c "$ROOT/src/native.c" -o "$D/native.o"
-"$CC" -std=c11 "-O$OPT" -I "$D" "$D/compiler.o" "$D/native.o" \
+stage "Linking compiler" "$CC" -std=c11 "-O$OPT" -I "$D" "$D/compiler.o" "$D/native.o" \
     "$NATIVE/files.c" "$NATIVE/directories.c" "$NATIVE/write.c" -lm -o "$D/lyric"
 
 # Publish only after successful emission, deployment and linking. Don't merge stale modules.
