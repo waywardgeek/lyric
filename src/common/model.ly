@@ -65,6 +65,32 @@ class ModuleDiscovery {
 }
 relation relations.HashIndex<ModuleDiscovery:directories, SourceModule:discovery, [u8]> refs
 
+// Discovery owns the roots. Compilation keeps the modules after discovery
+// ends; only their temporary links to the roots disappear.
+class SourceTree {
+    directory: [u8]
+    bundled: bool
+    func SourceTree(self, work: ModuleDiscovery, directory: [u8], bundled: bool)
+}
+relation relations.LinkedList<ModuleDiscovery:trees, SourceTree:work> owns
+// Value-like driver input survives a compilation retry. An empty origin
+// selects the application, whose directory depends on the entry path.
+struct RootInput {
+    origin: [u8]
+    name: [u8]
+    target: [u8]
+}
+
+// A name belongs to the importing tree's edge, never to the target.
+// Either endpoint retiring removes the binding from both lists.
+class SourceBinding {
+    name: [u8]
+    func SourceBinding(self, origin: SourceTree, target: SourceTree, name: [u8])
+}
+relation relations.DoublyLinkedList<SourceTree:dependencies, SourceBinding:origin> owns
+relation relations.DoublyLinkedList<SourceTree:clients, SourceBinding:target> owns
+relation relations.LinkedList<SourceTree:modules, SourceModule:tree> refs
+
 // One direct dependency per distinct source and target, not per spelling.
 // Neither endpoint owns the other. Losing either retires the dependency.
 class ModuleImport {
@@ -79,6 +105,8 @@ func source_imports(source: SourceFile, destination: SourceModule) -> bool
 func load_program(program: Compilation, input: [u8]) -> Diagnostic
 // Load both roots atomically. Only the program determines entry selection.
 func load_with_library(program: Compilation, input: [u8], directory: [u8]) -> Diagnostic
+func load_bound_program(program: Compilation, input: [u8], directory: [u8],
+                        roots: [RootInput]) -> Diagnostic
 func source_adapters(library: [u8], var arguments: [u8]) -> bool
 
 // Value-like result: code zero means success. No source handle is retained.

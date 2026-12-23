@@ -291,6 +291,12 @@ func SourceFile.scan(self, emit: bool) -> Diagnostic {
 
 func ModuleDiscovery.ModuleDiscovery(self) {}
 
+func SourceTree.SourceTree(self, work: ModuleDiscovery, directory: [u8], bundled: bool) {
+    self.bundled = bundled
+    self.directory = copy directory
+    work.trees.prepend(self)
+}
+
 pub func SourceModule.get_hash(self) -> u64 {
     return self.directory.get_hash()
 }
@@ -384,13 +390,13 @@ ffi func source_kind(path: [u8]) -> i32 {
 
 // Publish before visiting: even a cycle back to a single-file root finds
 // the original module, never a request to enumerate its neighbors.
-func source_admit(program: Compilation, work: ModuleDiscovery, directory: [u8], library: bool) -> SourceModule? {
+func source_admit(program: Compilation, work: ModuleDiscovery, tree: SourceTree, directory: [u8], library: bool) -> SourceModule? {
     if len(directory) == 0u64 {
         return null
     }
     let existing = work.directories.get(directory)
     if existing != null {
-        if existing!.library != library {
+        if existing!.library != library || existing!.tree.parent != tree {
             return null
         }
         return existing
@@ -400,10 +406,11 @@ func source_admit(program: Compilation, work: ModuleDiscovery, directory: [u8], 
     if !work.directories.try_insert(admitted, directory) {
         return null
     }
+    tree.modules.prepend(admitted)
     return admitted
 }
 
-func source_visit(work: ModuleDiscovery, root: [u8], owner: SourceModule, path: [u8]) -> Diagnostic {
+func source_visit(work: ModuleDiscovery, owner: SourceModule, path: [u8]) -> Diagnostic {
     let program = owner.program.parent!
     let source = SourceFile(program, path)
     if !owner.add_source(source) || !source.load() {
@@ -427,8 +434,15 @@ func source_visit(work: ModuleDiscovery, root: [u8], owner: SourceModule, path: 
         let declaration: SyntaxNode = cursor!
         if declaration.kind is SyntaxKind.Import {
             // Only identifier spans contribute bytes; dots separate directories.
-            var directory = copy root
+            var tree = owner.tree.parent!
             var part = declaration.children.first
+            let prefix: SyntaxNode = part!
+            let destination = source_dependency(tree, source, prefix)
+            if destination != null {
+                tree = destination!
+                part = prefix.parent.next
+            }
+            var directory = copy tree.directory
             while part != null {
                 let name: SyntaxNode = part!
                 if len(directory) > 1u64 { directory.push(47u8) }
@@ -440,7 +454,7 @@ func source_visit(work: ModuleDiscovery, root: [u8], owner: SourceModule, path: 
                 }
                 part = name.parent.next
             }
-            let target = source_admit(program, work, directory, owner.library)
+            let target = source_admit(program, work, tree, directory, owner.library)
             if target == null {
                 return source_result(4u32)
             }
@@ -557,7 +571,7 @@ func source_adapters(library: [u8], var arguments: [u8]) -> bool {
     return true
 }
 
-func source_directory(work: ModuleDiscovery, root: [u8], owner: SourceModule) -> Diagnostic {
+func source_directory(work: ModuleDiscovery, owner: SourceModule) -> Diagnostic {
     var names: [[u8]] = []
     let status = source_names(owner.directory, ".ly", names)
     if !status.is_ok() {
@@ -570,7 +584,7 @@ func source_directory(work: ModuleDiscovery, root: [u8], owner: SourceModule) ->
             return source_result(4u32)
         }
         if kind == 0 {
-            let result = source_visit(work, root, owner, path)
+            let result = source_visit(work, owner, path)
             if result.code != 0u32 {
                 return result
             }
@@ -579,7 +593,8 @@ func source_directory(work: ModuleDiscovery, root: [u8], owner: SourceModule) ->
     return source_result(0u32)
 }
 
-func source_discover(program: Compilation, work: ModuleDiscovery, input: [u8], library: bool, initial: [u8]) -> Diagnostic {
+func source_discover(program: Compilation, work: ModuleDiscovery, input: [u8], library: bool, initial: [u8], bundled: SourceTree?,
+                     roots: [RootInput]) -> Diagnostic {
     let path = source_absolute(input)
     let kind = source_kind(path)
     if kind < 0 || (library && kind == 0) {
@@ -591,14 +606,26 @@ func source_discover(program: Compilation, work: ModuleDiscovery, input: [u8], l
     }
     // A deferred library module starts below its import root.
     let first = source_path(root, initial)
-    var cursor = source_admit(program, work, first, library)
+    // The deferred float pass shares the existing bundled tree.
+    let tree = if bundled != null {
+        bundled!
+    } else {
+        SourceTree(work, root, false)
+    }
+    if len(roots) != 0u64 {
+        let configured = source_configure(work, tree, roots)
+        if configured.code != 0u32 {
+            return configured
+        }
+    }
+    var cursor = source_admit(program, work, tree, first, library)
     if cursor == null {
         var conflict = source_result(4u32)
         conflict.path = copy first
         return conflict
     }
     if kind == 0 {
-        let result = source_visit(work, root, cursor!, path)
+        let result = source_visit(work, cursor!, path)
         if result.code != 0u32 {
             return result
         }
@@ -607,8 +634,11 @@ func source_discover(program: Compilation, work: ModuleDiscovery, input: [u8], l
     // The owning list doubles as a FIFO. Visit before reading the successor:
     // an import in the last file can extend the list.
     while cursor != null {
-        var result = source_directory(work, root, cursor!)
+        var result = source_directory(work, cursor!)
         if result.code != 0u32 {
+            if result.code == 4u32 && cursor!.tree.parent != tree {
+                result.code = 9u32
+            }
             if len(result.path) == 0 {
                 result.path = copy cursor!.directory
             }
@@ -623,15 +653,20 @@ func source_discover(program: Compilation, work: ModuleDiscovery, input: [u8], l
 }
 
 func load_program(program: Compilation, input: [u8]) -> Diagnostic {
-    return source_load_roots(program, input, false, "")
+    return source_load_roots(program, input, false, "", [])
 }
 
 func load_with_library(program: Compilation, input: [u8], directory: [u8]) -> Diagnostic {
-    return source_load_roots(program, input, true, directory)
+    return source_load_roots(program, input, true, directory, [])
+}
+
+func load_bound_program(program: Compilation, input: [u8], directory: [u8],
+                        roots: [RootInput]) -> Diagnostic {
+    return source_load_roots(program, input, true, directory, roots)
 }
 
 func source_load_roots(program: Compilation, input: [u8],
-                       include_library: bool, directory: [u8]) -> Diagnostic {
+                       include_library: bool, directory: [u8], roots: [RootInput]) -> Diagnostic {
     if program.source_files.first != null || program.modules.first != null {
         return source_result(4u32)
     }
@@ -639,13 +674,14 @@ func source_load_roots(program: Compilation, input: [u8],
     // Share directory identity, not the import root or the queue cursor.
     var result = source_result(0u32)
     if include_library {
-        result = source_discover(program, work, directory, true, "")
+        let bundled = SourceTree(work, source_absolute(directory), true)
+        result = source_discover(program, work, directory, true, "", bundled, [])
         if result.code == 0u32 && program.float_library is FloatLibrary.Included {
-            result = source_discover(program, work, directory, true, "float")
+            result = source_discover(program, work, directory, true, "float", bundled, [])
         }
     }
     if result.code == 0u32 {
-        result = source_discover(program, work, input, false, "")
+        result = source_discover(program, work, input, false, "", null, roots)
     }
     work.destroy()
     if result.code != 0u32 {
@@ -686,4 +722,86 @@ func source_retire_analysis(program: Compilation?) {
             analysis!.destroy()
         }
     }
+}
+
+func SourceBinding.SourceBinding(self, origin: SourceTree, target: SourceTree, name: [u8]) {
+    self.name = copy name
+    origin.dependencies.append(self)
+    target.clients.append(self)
+}
+
+func source_dependency(tree: SourceTree, source: SourceFile, prefix: SyntaxNode) -> SourceTree? {
+    for edge in tree.dependencies() {
+        if len(edge.name) == prefix.text_length {
+            var i = 0u64
+            while i < prefix.text_length && source.bytes[prefix.text_offset + i] == edge.name[i] {
+                i += 1u64
+            }
+            if i == prefix.text_length {
+                return edge.target.parent
+            }
+        }
+    }
+    return null
+}
+
+// Normalized paths identify trees. Binding policy is checked separately.
+func source_tree(work: ModuleDiscovery, path: [u8]) -> SourceTree? {
+    for candidate in work.trees() {
+        if candidate.directory == path {
+            return candidate
+        }
+    }
+    return null
+}
+
+func source_refusal(path: [u8]) -> Diagnostic {
+    var refused = source_result(9u32)
+    refused.path = copy path
+    return refused
+}
+
+func source_configure(work: ModuleDiscovery, app: SourceTree, roots: [RootInput]) -> Diagnostic {
+    // Establish target identity before resolving origins, regardless of option order.
+    for ref spec in roots {
+        let path = source_absolute(spec.target)
+        if source_kind(path) != 1 || path == app.directory {
+            return source_refusal(path)
+        }
+        let existing = source_tree(work, path)
+        if existing == null {
+            let added = SourceTree(work, path, false)
+        } else if existing!.bundled {
+            return source_refusal(path)
+        }
+    }
+    for ref spec in roots {
+        var origin = app
+        if len(spec.origin) != 0u64 {
+            let path = source_absolute(spec.origin)
+            let found = source_tree(work, path)
+            if found == null || found!.bundled {
+                return source_refusal(path)
+            }
+            origin = found!
+        }
+        let target = source_tree(work, source_absolute(spec.target))!
+        let local_path = source_path(origin.directory, spec.name)
+        let local_kind = source_kind(local_path)
+        if local_kind == 1 {
+            var collision = source_result(8u32)
+            collision.path = copy local_path
+            return collision
+        }
+        if local_kind == -1 || origin == target {
+            return source_refusal(local_path)
+        }
+        for edge in origin.dependencies() {
+            if edge.name == spec.name {
+                return source_refusal(local_path)
+            }
+        }
+        let attached = SourceBinding(origin, target, spec.name)
+    }
+    return source_result(0u32)
 }

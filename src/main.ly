@@ -81,6 +81,7 @@ ffi func main() {
     // Preserve order within each group. Archive resolution needs objects first.
     var inputs: [u8] = []
     var libraries: [u8] = []
+    var roots: [RootInput] = []
     var limit = count
     if !native_mode && count > 0u64 {
         limit -= 1u64
@@ -93,7 +94,31 @@ ffi func main() {
             let status = host_status(1)
             return
         }
-        if native_mode && same_bytes(policy, "-o") && len(destination) == 0u64 && path_index + 1u64 < limit {
+        let explicit_origin = same_bytes(policy, "--bind")
+        let operands = if explicit_origin { 3u64 } else { 2u64 }
+        if (explicit_origin || same_bytes(policy, "--root")) && path_index + operands < limit {
+            var origin: [u8] = []
+            if explicit_origin {
+                path_index += 1u64
+                origin.resize(host_arg_size(path_index))
+                let received_origin = host_arg_copy(path_index, ref origin)
+                if received_origin != 0 || len(origin) == 0u64 {
+                    valid_policy = false
+                }
+            }
+            var binding: [u8] = []
+            var external_root: [u8] = []
+            path_index += 1u64
+            binding.resize(host_arg_size(path_index))
+            let received_name = host_arg_copy(path_index, ref binding)
+            path_index += 1u64
+            external_root.resize(host_arg_size(path_index))
+            let received_path = host_arg_copy(path_index, ref external_root)
+            if received_name != 0 || received_path != 0 || len(binding) == 0u64 || len(external_root) == 0u64 {
+                valid_policy = false
+            }
+            roots.push(RootInput(copy origin, copy binding, copy external_root))
+        } else if native_mode && same_bytes(policy, "-o") && len(destination) == 0u64 && path_index + 1u64 < limit {
             path_index += 1u64
             destination.resize(host_arg_size(path_index))
             let named = host_arg_copy(path_index, ref destination)
@@ -156,6 +181,18 @@ ffi func main() {
     }
     let path = option
     let types = CanonicalTypes()
+    for ref specification in roots {
+        // Scan once before any path lookup. Never register the argument as
+        // a source of the application, even when the float pass retries.
+        let probe = Compilation(types, unsafe_mode, debug_mode, class_layout)
+        let accepted = valid_root_name(probe, specification.name)
+        probe.destroy()
+        if !accepted {
+            let written = write_bytes(2u32, "error: --root requires one identifier as its name.\n")
+            let status = host_status(2)
+            return
+        }
+    }
     let compilation = Compilation(types, unsafe_mode, debug_mode, class_layout)
     compilation.optimization = optimization
     if check_mode {
@@ -168,7 +205,7 @@ ffi func main() {
         for byte in libraries {
             inputs.push(byte)
         }
-        var success = compile_input(compilation, path, library_mode, ir_mode, emit_mode, header_only, native_mode, destination, inputs)
+        var success = compile_input(compilation, path, library_mode, ir_mode, emit_mode, header_only, native_mode, destination, inputs, roots)
         let retry = !success && compilation.float_library is FloatLibrary.Requested
         compilation.destroy()
         // Never add sources beneath an analysis. Rebuild both library and
@@ -177,7 +214,7 @@ ffi func main() {
             let expanded = Compilation(types, unsafe_mode, debug_mode, class_layout)
             expanded.optimization = optimization
             expanded.float_library = FloatLibrary.Included
-            success = compile_input(expanded, path, library_mode, ir_mode, emit_mode, header_only, native_mode, destination, inputs)
+            success = compile_input(expanded, path, library_mode, ir_mode, emit_mode, header_only, native_mode, destination, inputs, roots)
             expanded.destroy()
         }
         if !success {
@@ -260,6 +297,18 @@ const lexer_error_separator: [u8] = ": "
 
 // Source inspection and module discovery share the exact scanner diagnostics.
 func report_input(diagnostic: Diagnostic) {
+    if diagnostic.code == 8u32 || diagnostic.code == 9u32 {
+        var detail: [u8] = []
+        if diagnostic.code == 8u32 {
+            append_text(detail, "error LYC008: Root binding conflicts with local directory ")
+        } else {
+            append_text(detail, "error LYC009: Cannot load external source root or module ")
+        }
+        append_json(detail, diagnostic.path)
+        detail.push(10u8)
+        let sent = write_bytes(2u32, detail)
+        return
+    }
     if diagnostic.code == 4u32 {
         let written = write_bytes(2u32, "error LYC004: Cannot read source file.\n")
         return
@@ -338,7 +387,8 @@ func report_analysis(analysis: SemanticAnalysis, fallback: [u8]) {
 
 // Only semantic modes discover imports. IR inspection does not require an entry.
 ffi func compile_input(compilation: Compilation, path: [u8], library_mode: bool,
-    ir_mode: bool, emit_mode: bool, header_only: bool, native_mode: bool, destination: [u8], inputs: [u8]) -> bool {
+    ir_mode: bool, emit_mode: bool, header_only: bool, native_mode: bool, destination: [u8], inputs: [u8],
+    roots: [RootInput]) -> bool {
     var library: [u8] = []
     var count = 0i64
     while count == 0i64 {
@@ -360,7 +410,7 @@ ffi func compile_input(compilation: Compilation, path: [u8], library_mode: bool,
         return false
     }
     library.truncate(len(library) - 1)
-    let loaded = load_with_library(compilation, path, library)
+    let loaded = load_bound_program(compilation, path, library, roots)
     if loaded.code != 0u32 {
         report_input(loaded)
         return false
@@ -464,4 +514,25 @@ ffi func publish_executable(compilation: Compilation, destination: [u8], documen
         arguments.push(byte)
     }
     return host_build_executable(destination, document, header, arguments)
+}
+
+// A complete identifier excludes keywords, comments and even surrounding space.
+func valid_root_name(probe: Compilation, binding: [u8]) -> bool {
+    let argument = SourceFile(probe, "--root")
+    argument.bytes = copy binding
+    let scan = argument.scan(false)
+    if scan.code != 0u32 {
+        return false
+    }
+    let lex = tokenize(argument)
+    if lex.code != 0u32 {
+        return false
+    }
+    for token in argument.tokens() {
+        if !(token.kind is TokenKind.Identifier) {
+            return false
+        }
+        return token.span.start.offset == 0u64 && token.span.byte_length == len(binding)
+    }
+    return false
 }
