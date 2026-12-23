@@ -47,6 +47,9 @@ See the [experiment plan](../docs/lyric-upgrades.md#winning-the-benchmarks).
   implementations. Use subscriptions to represent the many-to-many connections.
 - **Dynamic class extensions.**
 - **Shared libraries:** C interfaces and Lyric-to-Lyric use.
+- **Inline assembly.** Follow the target C compiler’s extended assembly syntax
+  for instructions, input and output constraints, clobbers and `volatile`.
+  Bind operands to Lyric values and let the C compiler allocate registers.
 
 ## Further work
 
