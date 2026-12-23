@@ -461,6 +461,10 @@ Newlines end statements; semicolons separate them on one line. Comments start
 with `//`. `let` fixes a binding, `var` permits reassignment. `const` declares
 a compile-time constant or marks a parameter read-only. Start at `func main()`.
 
+**No shadowing.** A declaration can't hide a name already visible without
+qualification. The built-in type `unit` rules out a helper named `unit`;
+use `read_code_unit` instead.
+
 ---
 
 ## Types You'll Reach For
@@ -646,6 +650,9 @@ including zero.
 
 ## Control Flow
 
+Lyric reserves `break` and `continue` but has neither statement. Use `if` to
+filter work or return a search result from a helper.
+
 ```lyric
 var total = 0
 for item in values {
@@ -673,9 +680,7 @@ do {
 
 Read once per attempt, including the newline that stops the loop. `c` lives
 through the test and the successful body, then goes out of scope. Omit the
-second block for a simple post-test loop. Lyric reserves `break` and `continue`
-but has neither statement. Use `if` to filter work or return a search result
-from a helper.
+second block for a simple post-test loop.
 
 On arrays, a plain `for` copies each element into an immutable binding. `for ref` aliases
 the actual slots, so you can mutate in place. (There's no `for const ref`.)
