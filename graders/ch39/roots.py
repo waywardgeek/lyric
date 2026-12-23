@@ -14,6 +14,7 @@ def reject(output, options, code, path):
     if (result.returncode != 1 or result.stdout or code not in result.stderr
             or bytes(path) not in result.stderr or output.exists()):
         raise AssertionError(result)
+    return result.stderr
 
 
 if len(sys.argv) != 2:
@@ -44,7 +45,7 @@ pub func total() -> i32 {
 ''')
     (shared / 'one.ly').write_text('package numbers\npub func one() -> i32 { return 1 }\n')
     # Name the library's dependency before declaring the library itself.
-    direct = ['--root', 'data', lib, '--root', 'other', shared]
+    direct = ['--bind', app, 'data', lib, '--bind', app, 'other', shared]
     options = ['--bind', lib, 'digits', shared, *direct]
     output = root / 'program'
     built = run(compiler, entry, *options, '-o', output)
@@ -53,7 +54,21 @@ pub func total() -> i32 {
     result = run(output)
     if (result.returncode, result.stdout, result.stderr) != (0, b'42\n1.25\n', b''):
         raise AssertionError(result)
-    reject(root / 'wrong', [*direct, '--root', 'digits', shared], b'LYC009:', lib / 'digits')
+    wrong = reject(root / 'wrong', [*direct, '--bind', app, 'digits', shared], b'LYC009:', lib / 'digits')
+    # An application alias cannot satisfy an import from the library.
+    if (bytes(lib / 'read.ly') + b'":3:8: error LYC009: Cannot resolve import "digits".' not in wrong
+            or b'--bind "' + bytes(lib) + b'" digits PATH' not in wrong):
+        raise AssertionError(wrong)
+
+    # The name is already bound. A second binding would be a conflict.
+    original = entry.read_text()
+    entry.write_text('import data.missing\n')
+    bound = reject(root / 'missing', options, b'LYC009:', lib / 'missing')
+    if (b':1:8: error LYC009: Cannot resolve import "data.missing".' not in bound
+            or b'Check the existing binding' not in bound
+            or b'--root' in bound or b'--bind' in bound):
+        raise AssertionError(bound)
+    entry.write_text(original)
     (app / 'data').mkdir()
     reject(root / 'collision', options, b'LYC008:', app / 'data')
 print('PASS CH39-ROOTS')

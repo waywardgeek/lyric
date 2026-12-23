@@ -92,6 +92,7 @@ func SourceModule.add_importer(self, source: SourceFile) -> bool {
 }
 
 func ModuleImport.ModuleImport(self, source: SourceFile, destination: SourceModule) {
+    self.first_name_offset = 0u64
     source_retire_analysis(destination.program.parent)
     source.imports.append(self)
     destination.importers.append(self)
@@ -461,7 +462,9 @@ func source_visit(work: ModuleDiscovery, owner: SourceModule, path: [u8]) -> Dia
             // The checked attachment already searches for duplicates. Only
             // classify a refusal: repeated imports fold, other failures stop.
             let attached = target!.add_importer(source)
-            if !attached && !source_imports(source, target!) {
+            if attached {
+                source.imports.last!.first_name_offset = prefix.text_offset
+            } else if !source_imports(source, target!) {
                 return source_result(4u32)
             }
         }
@@ -571,11 +574,50 @@ func source_adapters(library: [u8], var arguments: [u8]) -> bool {
     return true
 }
 
+// Only a failed directory listing needs the spelling. Use the first edge's
+// recorded site, not another resolution that might select a different import.
+func source_import_failure(owner: SourceModule) -> Diagnostic {
+    var failure = source_result(4u32)
+    let first_edge = owner.importers.first
+    if first_edge == null || owner.library {
+        return failure
+    }
+    let edge = first_edge!
+    let source = edge.importer.parent!
+    let origin = source.resident.parent!.tree.parent!
+    for declaration in source.syntax_root.child!.children() {
+        if declaration.kind is SyntaxKind.Import {
+            let prefix = declaration.children.first!
+            if prefix.text_offset == edge.first_name_offset {
+                failure.import_site = copy source.path
+                failure.offset = prefix.text_offset
+                failure.line = prefix.span.start.line
+                failure.column = prefix.span.start.column
+                for component in declaration.children() {
+                    if len(failure.message) != 0u64 {
+                        failure.message.push(46u8)
+                    }
+                    var index = component.text_offset
+                    while index < component.text_offset + component.text_length {
+                        failure.message.push(source.bytes[index])
+                        index += 1u64
+                    }
+                }
+                if origin == owner.tree.parent {
+                    failure.unbound_root = copy origin.directory
+                }
+                return failure
+            }
+        }
+    }
+    return failure
+}
+
 func source_directory(work: ModuleDiscovery, owner: SourceModule) -> Diagnostic {
     var names: [[u8]] = []
     let status = source_names(owner.directory, ".ly", names)
     if !status.is_ok() {
-        return source_result(4u32)
+        return source_import_failure(owner)
     }
     for index in source_order(names) {
         let path = source_path(owner.directory, names[index])
@@ -776,15 +818,12 @@ func source_configure(work: ModuleDiscovery, app: SourceTree, roots: [RootInput]
         }
     }
     for ref spec in roots {
-        var origin = app
-        if len(spec.origin) != 0u64 {
-            let path = source_absolute(spec.origin)
-            let found = source_tree(work, path)
-            if found == null || found!.bundled {
-                return source_refusal(path)
-            }
-            origin = found!
+        let origin_path = source_absolute(spec.origin)
+        let found = source_tree(work, origin_path)
+        if found == null || found!.bundled {
+            return source_refusal(origin_path)
         }
+        let origin = found!
         let target = source_tree(work, source_absolute(spec.target))!
         let local_path = source_path(origin.directory, spec.name)
         let local_kind = source_kind(local_path)

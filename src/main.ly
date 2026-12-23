@@ -38,6 +38,22 @@ func same_bytes(left: [u8], right: [u8]) -> bool {
 }
 
 // The driver alone chooses process status and command-line behavior.
+// Keep the two argument orders together: native input first, inspection input last.
+func driver_usage(descriptor: u32) -> bool {
+    var text: [u8] = "usage: lyric INPUT [OPTIONS] [-o OUTPUT]\n"
+    append_text(text, "       lyric (--check | --check-library | --inspect-ir) [OPTIONS] INPUT\n")
+    append_text(text, "       lyric --emit-c [OPTIONS] [--header-out FILE] INPUT\n")
+    append_text(text, "       lyric --emit-c-header [OPTIONS] INPUT\n")
+    append_text(text, "For an executable, put INPUT first. Pass each operand separately, without '='.\n")
+    append_text(text, "  --bind FROM NAME TO    In source directory FROM, let NAME select source directory TO.\n")
+    append_text(text, "Example: lyric main.ly --bind . json ./json --bind ./json utf8 ./utf8\n")
+    append_text(text, "Checks and builds: --unsafe. Builds: --soa | --aos, --debug.\n")
+    append_text(text, "Executable or C: -O0 through -O3. Executable only: --c-source FILE, --c-library FILE, -I DIR, -L DIR, -l NAME.\n")
+    append_text(text, "Other modes: --parse, --parse-expression, --inspect-source, --inspect-unicode,\n")
+    append_text(text, "  --inspect-tokens, --inspect-expression, --inspect-syntax (each takes FILE), --unicode-version, --help.\n")
+    return write_bytes(descriptor, text)
+}
+
 ffi func main() {
     let count = host_arg_count()
     var option: [u8] = []
@@ -48,6 +64,12 @@ ffi func main() {
             let status = host_status(1)
             return
         }
+    }
+    if count == 2u64 && same_bytes(option, "--help") {
+        if !driver_usage(1u32) {
+            let status = host_status(1)
+        }
+        return
     }
     if count == 2u64 && same_bytes(option, "--unicode-version") {
         let written = write_bytes(1u32, "16.0.0\n")
@@ -95,17 +117,19 @@ ffi func main() {
             let status = host_status(1)
             return
         }
-        let explicit_origin = same_bytes(policy, "--bind")
-        let operands = if explicit_origin { 3u64 } else { 2u64 }
-        if (explicit_origin || same_bytes(policy, "--root")) && path_index + operands < limit {
+        if same_bytes(policy, "--bind") {
+            // Check and emission modes reserve the last argument for the input.
+            if path_index + 3u64 >= limit {
+                let written = write_bytes(2u32, "error: --bind FROM NAME TO needs the importing directory, local name and target directory.\nExample: --bind . json ./json\n")
+                let status = host_status(2)
+                return
+            }
             var origin: [u8] = []
-            if explicit_origin {
-                path_index += 1u64
-                origin.resize(host_arg_size(path_index))
-                let received_origin = host_arg_copy(path_index, ref origin)
-                if received_origin != 0 || len(origin) == 0u64 {
-                    valid_policy = false
-                }
+            path_index += 1u64
+            origin.resize(host_arg_size(path_index))
+            let received_origin = host_arg_copy(path_index, ref origin)
+            if received_origin != 0 || len(origin) == 0u64 {
+                valid_policy = false
             }
             var binding: [u8] = []
             var external_root: [u8] = []
@@ -163,14 +187,9 @@ ffi func main() {
     if optimization < 0 {
         optimization = 0
     }
-    if native_mode {
-        if !valid_policy {
-            let written = write_bytes(2u32, "usage: lyric INPUT [-o OUTPUT] [--c-source FILE] [--c-library FILE] [-I DIR] [-L DIR] [-l NAME] [--soa | --aos] [--debug] [--unsafe]\n")
-            let status = host_status(2)
-            return
-        }
-    } else if !valid_policy || count != path_index + 1u64 || (!same_bytes(option, "--inspect-source") && !unicode_mode && !token_mode && !parser_mode) {
-        let written = write_bytes(2u32, "Usage: Lyric --inspect-source FILE | --unicode-version\n")
+    let known_mode = same_bytes(option, "--inspect-source") || unicode_mode || token_mode || parser_mode
+    if !valid_policy || (!native_mode && (!known_mode || count != path_index + 1u64)) {
+        let written = driver_usage(2u32)
         let status = host_status(2)
         return
     }
@@ -191,7 +210,7 @@ ffi func main() {
         let accepted = valid_root_name(probe, specification.name)
         probe.destroy()
         if !accepted {
-            let written = write_bytes(2u32, "error: --root requires one identifier as its name.\n")
+            let written = write_bytes(2u32, "error: --bind FROM NAME TO requires a single identifier for NAME.\n")
             let status = host_status(2)
             return
         }
@@ -298,11 +317,50 @@ ffi func main() {
 const lexer_error_prefix: [u8] = ": error LYC"
 const lexer_error_separator: [u8] = ": "
 
+// Suggest a binding only when resolution stayed in the importing tree.
+func report_import_failure(diagnostic: Diagnostic) {
+    var output: [u8] = []
+    append_json(output, diagnostic.import_site)
+    append_text(output, coordinate_separator)
+    append_number(output, diagnostic.line)
+    append_text(output, coordinate_separator)
+    append_number(output, diagnostic.column)
+    if diagnostic.code == 4u32 {
+        append_text(output, ": error LYC004: Cannot resolve import ")
+    } else {
+        append_text(output, ": error LYC009: Cannot resolve import ")
+    }
+    append_json(output, diagnostic.message)
+    append_text(output, ".\n  Tried module directory ")
+    append_json(output, diagnostic.path)
+    if len(diagnostic.unbound_root) != 0u64 {
+        append_text(output, "\n  If external, supply --bind ")
+        append_json(output, diagnostic.unbound_root)
+        output.push(32u8)
+        var index = 0u64
+        while index < len(diagnostic.message) && diagnostic.message[index] != 46u8 {
+            output.push(diagnostic.message[index])
+            index += 1u64
+        }
+        append_text(output, " PATH.")
+    } else {
+        append_text(output, "\n  Check the existing binding and the module path.")
+    }
+    output.push(10u8)
+    let sent = write_bytes(2u32, output)
+}
+
 // Source inspection and module discovery share the exact scanner diagnostics.
 func report_input(diagnostic: Diagnostic) {
-    if diagnostic.code == 8u32 || diagnostic.code == 9u32 {
+    if len(diagnostic.import_site) != 0u64 {
+        report_import_failure(diagnostic)
+        return
+    }
+    if diagnostic.code == 4u32 || diagnostic.code == 8u32 || diagnostic.code == 9u32 {
         var detail: [u8] = []
-        if diagnostic.code == 8u32 {
+        if diagnostic.code == 4u32 {
+            append_text(detail, "error LYC004: Cannot read source file or module directory ")
+        } else if diagnostic.code == 8u32 {
             append_text(detail, "error LYC008: Root binding conflicts with local directory ")
         } else {
             append_text(detail, "error LYC009: Cannot load external source root or module ")
@@ -310,10 +368,6 @@ func report_input(diagnostic: Diagnostic) {
         append_json(detail, diagnostic.path)
         detail.push(10u8)
         let sent = write_bytes(2u32, detail)
-        return
-    }
-    if diagnostic.code == 4u32 {
-        let written = write_bytes(2u32, "error LYC004: Cannot read source file.\n")
         return
     }
     if diagnostic.code > 4u32 {
@@ -537,7 +591,7 @@ ffi func publish_executable(compilation: Compilation, destination: [u8], documen
 
 // A complete identifier excludes keywords, comments and even surrounding space.
 func valid_root_name(probe: Compilation, binding: [u8]) -> bool {
-    let argument = SourceFile(probe, "--root")
+    let argument = SourceFile(probe, "--bind")
     argument.bytes = copy binding
     let scan = argument.scan(false)
     if scan.code != 0u32 {

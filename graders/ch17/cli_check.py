@@ -40,7 +40,12 @@ def main():
             if io_failure:
                 assert result.returncode == 1, (name, result)
                 assert result.stdout == '', (name, result.stdout)
-                assert result.stderr == 'error LYC004: Cannot read source file.\n', (name, result.stderr)
+                attempted = json.dumps(str(project / 'absent' / 'leaf'))
+                importer = json.dumps(str(project / 'main.ly'))
+                expected = (f'{importer}:2:8: error LYC004: Cannot resolve import "absent.leaf".\n'
+                            f'  Tried module directory {attempted}\n'
+                            f'  If external, supply --bind {json.dumps(str(project))} absent PATH.\n')
+                assert result.stderr == expected, (name, result.stderr)
             elif rejection is None:
                 assert result.returncode == 0, (name, result.returncode, result.stdout, result.stderr)
                 assert result.stdout == '' and result.stderr == '', (name, result.stdout, result.stderr)
@@ -78,7 +83,7 @@ def main():
             'main.ly': 'import broken\n',
             'broken/bad.ly': 'func (\n',
         }, rejection=('LYC201', 'broken/bad.ly'))
-        check('missing-import', {'main.ly': 'import absent\n'}, io_failure=True)
+        check('missing-import', {'main.ly': 'import present\nimport absent . leaf\n', 'present/a.ly': 'package present\n'}, io_failure=True)
         check('wrong-entry-package', {
             'a.ly': 'package other\nfunc main() {}\n',
         }, rejection=('LYC305', 'a.ly'), mode='--check')

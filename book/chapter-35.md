@@ -1141,3 +1141,69 @@ We renamed the helpers and their calls to `reset_array` and `reset_counter`,
 including the array example in the C-emission grader. The assignments and
 expected results stayed unchanged. Chapter 8 passed 57/57 ownership and
 30/30 C-emission cases; Chapter 9 passed 35/35 ownership IR cases.
+
+## After crossover: identify the import that failed
+
+During the JSON walkthrough, `lyric main.ly` reported “Cannot read source
+file.” The file was readable. Without a binding for `json`, discovery tried
+`json/common` under the example's root. The loader kept that directory in
+`Diagnostic.path` through rollback, but the driver discarded it. Chapter 17's
+CLI grader even required the unhelpful message verbatim.
+
+First we printed the quoted path. That fixed the immediate ambiguity but
+still left the reader to find the import. Discovery queues a directory and
+opens it later. Which declaration put it there? When `source_visit` attaches
+a new `ModuleImport`, save the first name's byte offset on that edge. A
+repeated import does not replace it. Zero means no parsed site.
+
+Only if listing an imported directory fails, follow its first importer back
+to the source. Match the offset to the first name of an import declaration.
+Join its identifier spans with dots, so `absent . leaf` reads as `absent.leaf`.
+Before rollback, copy the importing path, position and name into the diagnostic.
+Keep the attempted directory in `path` for loader clients. This costs one
+scalar per edge, not another filesystem lookup per import. Without a source
+site, report the attempted path rather than inventing a location.
+
+Compare the importing and destination trees before they disappear. If the
+lookup stayed in the same tree, preserve its root as the first operand of
+`--bind FROM NAME TO`. Say **if external**: a misspelled local name is
+possible too. If the lookup already crossed a binding, suggest checking that
+binding and the module path. Adding another binding would create a conflict.
+
+The path-only compiler failed the location check. The rebuilt compiler passed
+Chapter 17's nine CLI checks and six emitted-C executions, including a missing
+second import at 2:8. `CH39-ROOTS` checked both wrong-owner and already-bound
+failures. The real summary pointed first to `json.common`, then to the library's
+`utf8` import; supplying both bindings produced a module count of two.
+
+### One rule for every importer
+
+Bill tried `main.ly --root ../..` during the JSON walkthrough. Our shorthand
+for an application binding sounded like an option to set the application's
+own root. The two usage messages disagreed, and improving them still left a
+question: why should JSON and UTF-8 require different flags?
+
+They don't. Remove `--root` and the empty-origin shortcut. The application is
+already a source tree. Give every edge the same three operands: the importing
+source directory, the name used there and the target source directory. Resolve
+both directory arguments from the working directory. From `examples/summary`:
+
+```sh
+"$LYRIC" main.ly --bind . json ../../json \
+    --bind ../../json utf8 ../../../lyric-utf8/utf8 -o summary
+```
+
+Here `.` names the application because we are standing in its directory.
+`json.common` consumes `json` and looks for `common` inside `../../json`.
+The second binding starts in that tree, not the application. Register targets
+before resolving origins so the two options can also appear in reverse order.
+
+Use one `driver_usage` for help (stdout, status zero) and generic usage errors
+(stderr, status 2). A short binding deserves a specific explanation of all
+three operands. In check and emission modes reserve the final input argument.
+Check the useful facts rather than freezing the entire help text.
+
+The rebuilt Candidate produced a module count of two for the summary. The
+Chapter 17 CLI checks and Chapter 39 graph grader passed, including refusal of
+the retired spelling in the native CLI grader. Both Chapter 39 walkthrough
+names printed `42`. These checks do not constitute a new student trial.

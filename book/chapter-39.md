@@ -47,11 +47,13 @@ From the application, a build tool might issue this command, with `J` and
 
 ```text
 lyric main.ly --bind "$J" utf8 "$U" \
-    --root json "$J" --root unicode "$U" -o summary
+    --bind . json "$J" --bind . unicode "$U" -o summary
 ```
 
-`--root NAME TARGET` is an edge from the application. `--bind FROM NAME TARGET`
-is an edge from the named source directory. These paths point to module roots,
+`--bind FROM NAME TO` describes one edge: when code in the source tree
+rooted at FROM imports NAME, start at TO. The application is just another
+importer. Resolve both directories relative to the command's working directory;
+`.` works here because we are standing in the application root. The paths name source roots,
 not manifests. The caller selects versions, obtains sources and resolves
 physical paths. The compiler uses normalized path spellings, not filesystem
 identity. Don't count on it to collapse symlink aliases.
@@ -87,8 +89,8 @@ in `src/source/source.ly`, not Common.
 
 In `src/main.ly` collect repeated options into an owned array. Check operand
 counts before accessing arguments. Use fresh storage for each description.
-An empty origin represents the application: only the loader knows whether
-its entry is a file or directory. Validate names before using them as paths.
+Require an explicit origin for every binding, including the application's.
+Reject an empty origin. Validate names before using them as paths.
 Reuse the scanner and tokenizer on a short-lived compilation, not a synthetic
 file attached to the user's program. Require an identifier starting at offset
 zero whose byte length equals the entire argument. A keyword, `_`, `a.b`,
@@ -121,7 +123,7 @@ normalized directories, not argument positions. Configure in two passes:
    is independent.
 
 Try these steps in the opposite order on the command above. The first `--bind`
-mentions J before either `--root` has been read. Rejecting it at that point
+mentions J before the application binds `json` to J. Rejecting it at that point
 would make argument order part of the language.
 
 ## Resolve an import once
@@ -191,7 +193,7 @@ resolution policy for checking, C emission, header emission and native builds.
    Check that the student can run both interpreters inside the test environment.
    Set `PREVIOUS` to the absolute path of the supplied predecessor executable
    with its adjacent `stdlib/`. It must compile an ordinary program but reject
-   `--root`. Do not include the distribution bootstrap pair in the exercise:
+   `--bind`. Do not include the distribution bootstrap pair in the exercise:
    even the earlier checkout contains generated C with the new binding model.
    A release seed can build the right sources and still reveal the answer.
 
@@ -234,7 +236,7 @@ cd "$d"
 mkdir app library
 printf '%s\n' 'package measure' 'pub func width() -> i32 { return 42 }' > library/rule.ly
 printf '%s\n' 'import ruler' 'func main() {' '    println(measure.width())' '}' > app/main.ly
-"$compiler" app/main.ly --root ruler "$PWD/library" -o demo
+"$compiler" app/main.ly --bind app ruler library -o demo
 ./demo
 )
 ```
@@ -242,3 +244,7 @@ printf '%s\n' 'import ruler' 'func main() {' '    println(measure.width())' '}' 
 Expect `42`. Change `ruler` to `stick` in both the import and the option.
 Leave `measure.width()` alone. The result is still `42`: you changed the
 customer's vocabulary for finding the source, not the author's package.
+
+Here the shell is in the parent of `app`. From inside `app` the equivalent
+arguments are `main.ly --bind . ruler ../library -o demo`. Changing the
+working directory changes the relative paths, not the dependency graph.

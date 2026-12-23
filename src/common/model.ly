@@ -94,6 +94,8 @@ relation relations.LinkedList<SourceTree:modules, SourceModule:tree> refs
 // One direct dependency per distinct source and target, not per spelling.
 // Neither endpoint owns the other. Losing either retires the dependency.
 class ModuleImport {
+    // First import of this target in this file. Zero means no parsed site.
+    first_name_offset: u64
     final func retire_analysis(self)
     func ModuleImport(self, source: SourceFile, destination: SourceModule)
 }
@@ -111,6 +113,9 @@ func source_adapters(library: [u8], var arguments: [u8]) -> bool
 
 // Value-like result: code zero means success. No source handle is retained.
 struct Diagnostic {
+    // Directory failures keep path for the loader and the import site for the CLI.
+    import_site: [u8] = [],
+    unbound_root: [u8] = [],
     // A failure outlives the source graph. Success needs no path allocation.
     path: [u8] = [],
     message: [u8] = [],

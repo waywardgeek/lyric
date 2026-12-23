@@ -92,6 +92,32 @@ def main():
         clean()
         total += 1
 
+        # Both argument orders must teach the same binding syntax. Check the
+        # useful facts independently, not a frozen inventory of every option.
+        help_result = invoke(['--help'])
+        assert (help_result.returncode, help_result.stderr) == (0, ''), help_result
+        usage = help_result.stdout
+        for fragment in ('usage: lyric INPUT ', '--bind FROM NAME TO',
+                         'INPUT first', "without '='", 'lyric main.ly --bind . json'):
+            assert fragment in usage, help_result
+        total += 1
+        assert '--root' not in usage, usage
+        for arguments in (['--bind', '.', 'json', './json', 'main.ly'],
+                          ['--bind=./json', 'main.ly'],
+                          [source, '--root', 'json', '.']):
+            refusal = invoke(arguments)
+            assert (refusal.returncode, refusal.stdout, refusal.stderr) == (2, '', usage), refusal
+            total += 1
+
+        # A recognized but incomplete option deserves a diagnosis, not the manual.
+        for arguments in (['main.ly', '--bind', '.'],
+                          ['main.ly', '--bind', './json', 'utf8']):
+            refusal = invoke(arguments)
+            assert (refusal.returncode, refusal.stdout) == (2, ''), refusal
+            assert '--bind FROM NAME TO' in refusal.stderr and '--bind . json ./json' in refusal.stderr, refusal
+            assert 'usage: lyric INPUT' not in refusal.stderr, refusal
+            total += 1
+
         invalid = invoke([source, '-o'])
         assert invalid.returncode == 2 and invalid.stdout == '', invalid
         assert invalid.stderr.startswith('usage: lyric INPUT '), invalid

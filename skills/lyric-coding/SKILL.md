@@ -188,7 +188,7 @@ Suggest a concrete correction when the evidence supports it. If intent is
 uncertain, give a conditional hint or the next thing to check, not a guess
 presented as fact. For example, if `main.ly` was read but `import json.common`
 failed, point to that import and show the directory tried. If `json` is an
-external application dependency, suggest `--root json PATH`. Do not imply
+external application dependency, suggest `--bind FROM json PATH`, using the importing source root for `FROM`. Do not imply
 that `main.ly` was unreadable or invent an installation path.
 
 When changing a diagnostic, reproduce the failure and check the actual stderr.
