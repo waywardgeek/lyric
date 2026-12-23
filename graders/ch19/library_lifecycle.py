@@ -87,11 +87,11 @@ def fixtures(work):
         path.write_text(text)
 
     put('program/main.ly', 'func main() {}\n')
-    put('good/core.ly', 'package std\nimport "support"\n')
+    put('good/core.ly', 'package std\nimport support\n')
     put('good/support/extra.ly', 'package std.detail\n')
     put('bad-parse/a.ly', 'package std\n')
     put('bad-parse/b.ly', 'not a valid declaration !!!')
-    put('bad-io/core.ly', 'package std\nimport "missing"\n')
+    put('bad-io/core.ly', 'package std\nimport missing\n')
     expected_retry = dict(sources=[
         dict(path='good/core.ly', module='good'),
         dict(path='good/support/extra.ly', module='good/support'),

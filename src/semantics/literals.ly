@@ -1,7 +1,7 @@
 package compiler
 // Literal facts use permanent type identities and value-only constant payloads.
 // Source validation and lexing have already checked spelling and separators.
-import "common"
+import common
 
 // Lexing has checked both suffixes. Only an explicit f32 selects binary32.
 func semantic_float_kind(source: SourceFile, node: SyntaxNode) -> ScalarKind {

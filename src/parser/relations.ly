@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const RELATION_WORD: [u8] = "relation"
 

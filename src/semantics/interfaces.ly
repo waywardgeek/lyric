@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const ROLE_PARENT: [u8] = "parent"
 const POLICY_OWNS: [u8] = "owns"

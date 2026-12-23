@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Value state for one parse. The source passed to each operation owns the token
 // stream. Draft syntax nodes are counted locals, never an allocation ledger here.

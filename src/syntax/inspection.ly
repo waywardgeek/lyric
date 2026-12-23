@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const SYNTAX_KIND: [u8] = "{\"kind\":"
 const SYNTAX_TEXT: [u8] = ",\"text\":"

@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const RELATION_PARTIAL: [u8] = "partial"
 const RELATION_ADD: [u8] = "add"

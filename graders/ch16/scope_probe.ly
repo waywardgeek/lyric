@@ -1,14 +1,14 @@
 package compiler
-import "common"
-import "source"
-import "output"
-import "unicode"
-import "lexer"
-import "syntax"
-import "parser"
-import "semantics"
-import "ir"
-import "emission"
+import common
+import source
+import output
+import unicode
+import lexer
+import syntax
+import parser
+import semantics
+import ir
+import emission
 
 func probe_parse(compilation: Compilation, text: [u8]) -> bool {
     let source = SourceFile(compilation, "scope.ly")

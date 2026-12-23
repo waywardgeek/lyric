@@ -1,6 +1,6 @@
 package compiler
 
-import "common"
+import common
 
 // A Local is a slot. Every other Address already holds a C pointer.
 class IrNode {

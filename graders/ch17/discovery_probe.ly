@@ -1,14 +1,14 @@
 package compiler
-import "common"
-import "source"
-import "output"
-import "unicode"
-import "lexer"
-import "syntax"
-import "parser"
-import "semantics"
-import "ir"
-import "emission"
+import common
+import source
+import output
+import unicode
+import lexer
+import syntax
+import parser
+import semantics
+import ir
+import emission
 
 func probe_load(program: Compilation, path: [u8]) {
     let result = load_program(program, path)

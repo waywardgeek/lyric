@@ -33,7 +33,7 @@ def main():
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding='utf-8')
             # Deliberately run outside the selected program root: cwd must not
-            # decide how quoted module paths resolve.
+            # decide how dotted module paths resolve.
             result = subprocess.run(
                 [*args.compiler, mode, str(project / entry)],
                 cwd=root, capture_output=True, text=True, timeout=60)
@@ -60,25 +60,25 @@ def main():
             'ignored/bad.ly': 'func (\n',
         })
         check('root-relative', {
-            'main.ly': 'import "bridge"\nfunc answer() -> i32 { return bridge.answer() }\n',
-            'bridge/bridge.ly': 'package bridge\nimport "common"\npub func answer() -> i32 { return common.value() }\n',
+            'main.ly': 'import bridge\nfunc answer() -> i32 { return bridge.answer() }\n',
+            'bridge/bridge.ly': 'package bridge\nimport common\npub func answer() -> i32 { return common.value() }\n',
             'common/common.ly': 'package common\npub func value() -> i32 { return 7i32 }\n',
         })
         check('nontransitive', {
-            'main.ly': 'import "bridge"\nfunc answer() -> i32 { return common.value() }\n',
-            'bridge/bridge.ly': 'package bridge\nimport "common"\n',
+            'main.ly': 'import bridge\nfunc answer() -> i32 { return common.value() }\n',
+            'bridge/bridge.ly': 'package bridge\nimport common\n',
             'common/common.ly': 'package common\npub func value() -> i32 { return 7i32 }\n',
         }, rejection=('LYC301', 'main.ly'))
         check('single-file', {
-            'main.ly': 'import "common"\nfunc answer() -> i32 { return common.value() }\n',
+            'main.ly': 'import common\nfunc answer() -> i32 { return common.value() }\n',
             'scratch.ly': 'func (\n',
             'common/common.ly': 'package common\npub func value() -> i32 { return 7i32 }\n',
         }, entry='main.ly')
         check('imported-parse', {
-            'main.ly': 'import "broken"\n',
+            'main.ly': 'import broken\n',
             'broken/bad.ly': 'func (\n',
         }, rejection=('LYC201', 'broken/bad.ly'))
-        check('missing-import', {'main.ly': 'import "absent"\n'}, io_failure=True)
+        check('missing-import', {'main.ly': 'import absent\n'}, io_failure=True)
         check('wrong-entry-package', {
             'a.ly': 'package other\nfunc main() {}\n',
         }, rejection=('LYC305', 'a.ly'), mode='--check')
@@ -114,11 +114,11 @@ def main():
         for first, last in (('a.ly', 'z.ly'), ('z.ly', 'a.ly')):
             execute('entry-order-' + first, {
                 first: 'package other\nfunc main() { print("wrong") }\n',
-                last: 'import "common"\nfunc main() { common.say() }\n',
+                last: 'import common\nfunc main() { common.say() }\n',
                 'common/code.ly': 'package common\npub func say() { print("D") }\n',
             }, '.', 'D')
         execute('explicit-file-entry', {
-            'entry.ly': 'package app\nimport "other"\nfunc main() { print("S") }\n',
+            'entry.ly': 'package app\nimport other\nfunc main() { print("S") }\n',
             'other/code.ly': 'func main() { print("wrong") }\n',
             'scratch.ly': 'func (\n',
         }, 'entry.ly', 'S')

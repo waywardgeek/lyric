@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const nfc_prefix: [u8] = "{\"nfc\":["
 const start_prefix: [u8] = "],\"start\":["

@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const KEYWORDS: [[u8]] = [
     "func", "class", "struct", "enum", "interface", "relation", "destructor",

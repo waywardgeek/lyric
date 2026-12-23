@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Only the defining Local or Borrow selects a local/parameter symbol. Loads
 // and stores instead use that definition as an operand. Thus ir_users gives

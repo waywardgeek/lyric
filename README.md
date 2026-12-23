@@ -83,13 +83,34 @@ We build the [codebook](book/README.md) alongside the compiler. The [specificati
 
 ## Try Lyric
 
-To build from source, use a compatible native Lyric compiler with its `stdlib/` beside it, a C11 compiler, Python 3 and a POSIX shell. From the repository root:
+From the repository root, with GNU Make, a C11 compiler, Python 3 and a POSIX shell:
 
 ```sh
-LYRIC_BOOTSTRAP=/path/to/lyric OPT=2 sh build.sh
+make
+export LYRIC="$PWD/build/O2/lyric"
 ```
 
-**Starting without a native binary for your machine?** On a supported machine with a working compiler, generate a pair from the same revision. Keep the compiler, library and sources unchanged between commands. Transfer the directory only if both commands succeed.
+`make` and `make release` build the optimized compiler. `make debug` builds
+`build/O0/lyric` instead. `make book` builds the book separately.
+
+No installed Lyric compiler is required. Make first compiles the matched
+`bootstrap/compiler.c` and `bootstrap/lyric_native.h` snapshot into a
+private temporary compiler. That compiler translates the **current** Lyric
+sources. The temporary build is removed without replacing the other build
+configuration. To skip the first stage, supply a compatible native compiler
+with its adjacent `stdlib/`: `make LYRIC_BOOTSTRAP=/absolute/path/to/lyric`.
+
+**Upgrading a quoted-import seed?** It cannot read `import common`. In a
+scratch copy of this revision, change only the compiler's own import lines
+under `src/` back to the old spelling (`import "common"`, for example).
+Keep the new parser and loader. Build that copy with the old executable and
+its old adjacent library. The resulting compiler *accepts dotted names* and
+needs the new adjacent library, including `import ryu` in `float/format.ly`.
+Use that executable as `LYRIC_BOOTSTRAP` on the unmodified checkout. No
+compatibility mode is needed in the language.
+
+**Preparing an alternate seed.** Keep the compiler, library and sources
+unchanged between commands. Use the pair only if both commands succeed:
 
 ```sh
 mkdir -p build && mkdir build/seed &&
@@ -97,12 +118,10 @@ mkdir -p build && mkdir build/seed &&
   /path/to/lyric --emit-c-header "$PWD/src/main.ly" > build/seed/lyric_native.h
 ```
 
-On the target, use a compatible C toolchain and matching checkout. The first command builds the **snapshot**; the second uses it to compile the **local source**. Keep generated files out of Git.
-
-```sh
-LYRIC_BOOTSTRAP=/path/to/seed OPT=0 sh build.sh &&
-  LYRIC_BOOTSTRAP="$PWD/build/O0/lyric" OPT=2 sh build.sh
-```
+Use `make LYRIC_BOOTSTRAP="$PWD/build/seed"` to test that pair. Only the
+matched files in `bootstrap/` are distribution inputs; keep ordinary build
+products out of Git. Check generated diagnostic labels for local paths before
+distributing a replacement pair.
 
 Keep `build/O2/stdlib` beside the native executable. Save this [Chapter 31](book/chapter-31.md) example as `graph.ly`:
 

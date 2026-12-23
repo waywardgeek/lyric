@@ -1,7 +1,7 @@
 // Class member checking. Member scopes own fields; constructor assignment facts
 // are temporary extensions of those existing symbols, not instance state.
 package compiler
-import "common"
+import common
 
 func semantic_constructor(function: SemanticSymbol) -> SemanticSymbol? {
     let owner = function.scope.parent!.class_owner.parent

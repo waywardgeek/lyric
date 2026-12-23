@@ -36,7 +36,7 @@ For example, f32 `0.1` has shortest spelling `0.1`. Widening that exact f32 valu
 
 Keep the implementation in `third_party/ryu/src`, declared as package `std.ryu`. Place those same sources under `stdlib/ryu` beside the compiler executable and ship the retained license alongside them. A build output is a distribution copy, not a second editable implementation. Edition 1 used build and publish content mappings in `compiler/Lyric.csproj`; those mappings are historical packaging mechanics, not a required Lyric project format.
 
-Lyric imports name source directories; package names are declared by those sources. Do not assume `import "std.ryu"` searches a package registry. `stdlib/float/format.ly` imports `"../ryu"` and uses `alias std.ryu as ryu`. Because the compiler already loads the standard library, ordinary callers need neither a directory import nor a private copy of the numerical source. A direct numerical client may use the same alias.
+Lyric imports name source directories; package names are declared by those sources. Do not assume `import std.ryu` searches a package registry. `stdlib/float/format.ly` uses `import ryu` (relative to `stdlib`, even when discovery starts at `stdlib/float`) and uses `alias std.ryu as ryu`. Because the compiler already loads the standard library, ordinary callers need neither a directory import nor a private copy of the numerical source. A direct numerical client may use the same alias.
 
 This distinction matters for independent tests. Loading both a bundled package and a copied candidate with the same declared name produces duplicate declarations. Changing the package spelling alone does not solve candidate selection; the test environment must select exactly one implementation.
 

@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // One frame per open control, not one snapshot per path. For a choice,
 // continues records a yielding first arm. For a loop it records an exit and

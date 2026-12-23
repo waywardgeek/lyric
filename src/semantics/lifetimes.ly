@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 func LifetimeEffect.LifetimeEffect(self, function: SemanticSymbol, storage_root: SemanticSymbol, depth: u64, cause: LifetimeCause) {
     self.cause = cause

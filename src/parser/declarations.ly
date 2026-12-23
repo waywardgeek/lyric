@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const DECL_SEMICOLON: [u8] = ";"
 const DECL_TYPE: [u8] = "type"
@@ -83,18 +83,13 @@ func parse_declaration(source: SourceFile, var state: ParseState) -> Result<Synt
         }
         return Result<SyntaxNode>.Ok(aggregate!)
     }
-    if state.at(source, DECL_IMPORT) {
-        if visibility != null {
-            return Result<SyntaxNode>.Err(parse_failure(source, state))
-        }
-        return parse_import(source, state)
-    }
-    if (state.at(source, DECL_PACKAGE)
+    if (state.at(source, DECL_IMPORT)
+        || state.at(source, DECL_PACKAGE)
         || state.at(source, DECL_ALIAS)) {
         if visibility != null {
             return Result<SyntaxNode>.Err(parse_failure(source, state))
         }
-        return parse_package(source, state)
+        return parse_dotted_declaration(source, state)
     }
     if state.at(source, ST_VAR) || state.at(source, DECL_CONST) {
         let global = parse_global(source, state)?
@@ -147,24 +142,13 @@ const DECL_PACKAGE: [u8] = "package"
 const DECL_ALIAS: [u8] = "alias"
 const DECL_AS: [u8] = "as"
 
-// Keep quoted source spelling; module resolution belongs to a later stage.
-func parse_import(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
-    state.index = state.index + 1u64
-    let path = state.current(source)
-    if !path.is_ordinary_string() {
-        return Result<SyntaxNode>.Err(parse_failure(source, state))
-    }
-    state.index = state.index + 1u64
-    let result = parse_wrapper(source, state, SyntaxKind.Import)
-    result.children.append(parse_leaf(path, SyntaxKind.String))
-    return Result<SyntaxNode>.Ok(result)
-}
-
 // Paths retain flat ordered names, not nested expression-member nodes.
-func parse_package(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+func parse_dotted_declaration(source: SourceFile, var state: ParseState) -> Result<SyntaxNode> {
+    let is_import = state.at(source, DECL_IMPORT)
     let is_alias = state.at(source, DECL_ALIAS)
     state.index = state.index + 1u64
     var kind = SyntaxKind.Package
+    if is_import { kind = SyntaxKind.Import }
     if is_alias {
         kind = SyntaxKind.PackageAlias
     }

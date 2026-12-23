@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Discover every record, including those behind array descriptors.
 // Membership fixes its C name before we visit its dependencies.
@@ -116,14 +116,16 @@ func emission_record_operations(var output: [u8], record: SemanticType) {
 
 // Zero is cleanup-empty, not a source variant. Copy/drop never inspect payload
 // bytes unless the saved tag names that alternative. Drop detaches first.
-func emission_tagged_cases(var output: [u8], record: SemanticType, dropping: bool) {
+func emission_tagged_cases(var output: [u8], record: SemanticType, dropping: bool, comparing: bool) {
     if record.kind is Union {
         var index = 0u64
         while index < record.components.get_length() {
             let component = semantic_part(record, index)
             let tag = index + 1u64
             append_text(output, f"    case {tag}:\n")
-            if component.needs_managed_copy() {
+            if comparing {
+                emission_compare(output, component, f"a->payload.f{index}", f"b->payload.f{index}", 0u64)
+            } else if component.needs_managed_copy() {
                 let place = f"value.payload.f{index}"
                 if dropping {
                     emission_drop_managed_part(output, component, place)
@@ -147,7 +149,9 @@ func emission_tagged_cases(var output: [u8], record: SemanticType, dropping: boo
             var field = 0u64
             while field < fields.fields.get_length() {
                 let part = fields.fields.get_at(field).semantic_type!
-                if part.needs_managed_copy() {
+                if comparing {
+                    emission_compare(output, part, f"a->payload.v{tag}.f{field}", f"b->payload.v{tag}.f{field}", 0u64)
+                } else if part.needs_managed_copy() {
                     let place = f"value.payload.v{tag}.f{field}"
                     if dropping {
                         emission_drop_managed_part(output, part, place)
@@ -166,12 +170,12 @@ func emission_tagged_operations(var output: [u8], record: SemanticType) {
     let name = emission_storage_type(record)
     append_text(output, f"static inline {name} {name}_copy({name} value, ly_site site) {{\n")
     append_text(output, "    switch (value.tag) {\n")
-    emission_tagged_cases(output, record, false)
+    emission_tagged_cases(output, record, false, false)
     append_text(output, "    default: break;\n    }\n    return value;\n}\n")
     append_text(output, f"static inline void {name}_drop({name} *holder, ly_site site) {{\n")
     append_text(output, f"    {name} value = *holder;\n    *holder = ({name}){{0}};\n")
     append_text(output, "    switch (value.tag) {\n")
-    emission_tagged_cases(output, record, true)
+    emission_tagged_cases(output, record, true, false)
     append_text(output, "    default: break;\n    }\n}\n")
 }
 
@@ -330,6 +334,8 @@ func emission_record_helpers(program: IrProgram, var output: [u8]) {
     var index = 0u64
     while index < program.output_types.get_length() {
         let record = program.output_types.get_at(index)
+        let equality_type = emission_storage_type(record)
+        append_text(output, f"static inline bool {equality_type}_equal(const {equality_type} *, const {equality_type} *);\n")
         if semantic_has_default(record) {
             let storage = emission_storage_type(record)
             append_text(output, f"static inline {storage} {storage}_default(void);\n")
@@ -348,6 +354,7 @@ func emission_record_helpers(program: IrProgram, var output: [u8]) {
     index = 0u64
     while index < program.output_types.get_length() {
         let record = program.output_types.get_at(index)
+        emission_record_equality(output, record)
         if semantic_has_default(record) {
             emission_record_default(output, record)
         }

@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Strip only transparent syntax and explicit acquisition markers. Canonical
 // types describe the selected value; permission remains on its binding/use.

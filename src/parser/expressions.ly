@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const BINARY_OPERATORS: [([u8], u64)] = [
     ("||", 1u64),

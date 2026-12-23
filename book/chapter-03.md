@@ -248,7 +248,7 @@ Prefix parsing recurses for the operand, giving right-nested unary operators. Pa
 
 Primary parsing handles literals, unit, tuples, arrays, dictionaries, records, closures, interpolation, `if`, and `match`. F-string text and interpolation expressions remain ordered separate children. Empty function arguments differ from a single unit argument. Named wrappers distinguish an absent slice bound from a missing child.
 
-A token kind is not always the complete grammar classification. The lexer gives ordinary and triple-quoted raw strings the same string token kind. Expressions accept both, but import paths and literal patterns require the grammar's ordinary `StringLiteral`. Check the token's original source spelling in those narrower contexts; do not broaden them merely because the token kinds match.
+A token kind is not always the complete grammar classification. The lexer gives ordinary and triple-quoted raw strings the same string token kind. Expressions accept both, but literal patterns require the grammar's ordinary `StringLiteral`. Check the token's original source spelling in those narrower contexts; do not broaden them merely because the token kinds match.
 
 Header expressions require care: a bare record or dictionary can consume the brace intended to begin the body. Pass the grammar's header restriction through expression parsing. Parentheses and call arguments restore full expression parsing where the grammar allows it. Do not globally ban records just to simplify an `if` condition.
 

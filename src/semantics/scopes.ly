@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 func SemanticAnalysis.SemanticAnalysis(self, compilation: Compilation) {
     self.unevaluated = false

@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Publish one located diagnostic; propagated statuses carry no second message.
 func semantic_error(analysis: SemanticAnalysis, source: SourceFile,
@@ -214,6 +214,22 @@ func semantic_primitive_method(scope: SemanticScope, name: Sym, operation: Built
             semantic_builtin_parameter(method, parameters, `other`, owner)
         }
     }
+}
+
+// Supply only a missing method. A declared member, even an inaccessible
+// one, must still go through ordinary lookup and signature checks.
+func semantic_default_equals(table: CanonicalTypes, owner: SemanticType, name: Sym) {
+    if name != `equals` || !semantic_structural(owner.kind) || owner.primitive_members.child != null {
+        return
+    }
+    let nominal = owner.class_symbol.child
+    if nominal != null && nominal!.member_scope.child != null {
+        if nominal!.member_scope.child!.symbols.get(name) != null {
+            return
+        }
+    }
+    let scope = SemanticScope(null, null, null, owner)
+    semantic_primitive_method(scope, name, BuiltinKind.Equals, canonical_type(table, ScalarKind.Bool))
 }
 
 func semantic_primitive_members(table: CanonicalTypes, owner: SemanticType) {

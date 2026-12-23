@@ -28,7 +28,7 @@ def main():
             "pub func add() { total += 3i32 }\n", encoding="utf-8")
         source = root / "main.ly"
         source.write_text(
-            'import "shared"\nalias state as s\nfunc main() {\n'
+            'import shared\nalias state as s\nfunc main() {\n'
             ' if s.total == 0i32 { print("zero\\n") }\n'
             ' s.add()\n s.total += 4i32\n'
             ' if s.total == 7i32 { print("seven\\n") }\n}\n', encoding="utf-8")
@@ -60,7 +60,7 @@ def main():
             operations = ("s.replace(); value[0]=7" if stale
                           else "value[0]=7; s.replace()")
             source.write_text(
-                'import "shared"\nalias shared as s\n'
+                'import shared\nalias shared as s\n'
                 'func main() {}\n'
                 'func probe() { s.values=[[1]]; let value=s.values[0]; '
                 + operations + ' }\n', encoding="utf-8")

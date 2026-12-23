@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Scalar output still uses static byte constants; array helpers manage backing
 // storage for generated owners without a runtime ownership registry. Meanwhile,

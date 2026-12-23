@@ -6,12 +6,12 @@
   },
   {
     "id": "package-dotted",
-    "source": "package lyric.compiler\nimport \"common\"\nalias lyric.logical as l\nfunc main() {}\n",
+    "source": "package lyric.compiler\nimport common\nalias lyric.logical as l\nfunc main() {}\n",
     "accept": true
   },
   {
     "id": "default-package",
-    "source": "import \"common\"\nfunc main() {}\n",
+    "source": "import common\nfunc main() {}\n",
     "accept": true
   },
   {
@@ -21,12 +21,12 @@
   },
   {
     "id": "multiple-imports",
-    "source": "import \"common\"\nimport \"logging\"\n",
+    "source": "import common\nimport logging\n",
     "accept": true
   },
   {
     "id": "header-semicolon",
-    "source": "package lyric; import \"common\"; func main() {}",
+    "source": "package lyric; import common; func main() {}",
     "accept": true
   },
   {
@@ -41,7 +41,7 @@
   },
   {
     "id": "package-late",
-    "source": "import \"common\"\npackage lyric\n",
+    "source": "import common\npackage lyric\n",
     "accept": false
   },
   {
@@ -70,13 +70,28 @@
     "accept": false
   },
   {
-    "id": "import-bare",
-    "source": "import common\n",
+    "id": "import-quoted",
+    "source": "import \"common\"\n",
+    "accept": false
+  },
+  {
+    "id": "import-nested",
+    "source": "import nested.leaf\n",
+    "accept": true
+  },
+  {
+    "id": "import-trailing-dot",
+    "source": "import nested.\n",
+    "accept": false
+  },
+  {
+    "id": "import-empty-component",
+    "source": "import nested..leaf\n",
     "accept": false
   },
   {
     "id": "import-module-alias",
-    "source": "import \"common\" as co\n",
+    "source": "import common as co\n",
     "accept": false
   },
   {

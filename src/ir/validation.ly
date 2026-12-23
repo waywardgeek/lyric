@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 func ir_matches_release(actual: IrKind, t: SemanticType) -> bool {
     let expected = ir_release_kind(t)

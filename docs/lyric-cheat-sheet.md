@@ -1,17 +1,11 @@
-# Lyric: A Quick Tour
+# Lyric Cheat Sheet
 
-Lyric is a systems language built around one idea: **objects own each other, and
-the compiler manages destruction for you.** If you've used C++, Rust, or Swift,
-some of the surface will feel familiar — but the ownership model is different from
-all of them. This tour covers everything you need to start writing idiomatic
-Lyric. For exact rules and edge cases, there's a dry but complete
-[language specification](../lyric-language-spec.md).
+Lyric is a systems language with maintained object relationships and
+compiler-generated destruction. See the [language specification](../lyric-language-spec.md).
 
-## Idiomatic Lyric is fast
+## Design for speed and memory
 
-**You must optimize for speed and memory every time you write Lyric**, even
-when today's program is small and nobody has asked how fast it runs. Start
-with the data model. Ask these questions as you write the code:
+Choose the data model before writing the loop. Count costs:
 
 - **Per object:** How many will exist? An extra eight bytes on a million
   objects costs eight megabytes. Can you follow a link you already have?
@@ -24,16 +18,11 @@ Measure elapsed time and peak memory on realistic inputs. Double the input
 and measure again. Keep safety checks on. If a check is expensive, improve
 how you perform it. Don't make the user turn it off.
 
-When we choose officially preferred libraries for lyriclang.org, **speed
-will weigh heavily**. If you write a library, show how it compares with
-alternatives on the same workloads, with the same safety guarantees. Report
-peak memory alongside speed.
-
 ---
 
 ## Compile and Run
 
-Keep `stdlib/` beside the native compiler. Compile, then run:
+Keep `stdlib/` beside the compiler. Put the input before flags. Compile, then run:
 
 ```sh
 /path/to/lyric hello.ly -o hello && ./hello
@@ -65,15 +54,12 @@ compiler, see the [generated C and header route](../README.md#try-lyric).
 
 Safe mode is the default. `--unsafe` removes dynamic checks but preserves
 typing, ownership, and static lifetime rules. Allocation-failure checks always
-remain. Layout is independent of safety. Specify at most one layout flag.
+remain. Both modes evaluate assertion conditions once; only safe mode reports
+a false assertion. Layout is independent of safety. Specify at most one layout flag.
 
 ---
 
 ## The 30-Second Version
-
-[Chapter 37](../book/chapter-37.md) adds named arguments, parameter defaults
-and struct calls. For older compilers, supply all arguments positionally and
-use brace literals for structs, as in this example.
 
 ```lyric
 package demo
@@ -88,16 +74,19 @@ struct Point {
 }
 
 func main() {
-    var point = Point { x: 3, y: 4 }
+    var point = Point(x: 3, y: 4)
     assert(point.squared_length() == 25)
     println("ready")
 }
 ```
 
-Newlines end statements; semicolons separate multiple constructs on one line. `let` fixes a binding, `var` lets
-you reassign, and `const` on a declaration defines a compile-time constant. On a parameter, `const` means read-only access. Comments start with `//`. The entry
-point is `func main()`. If that much looks obvious, good — the interesting parts
-are ahead.
+Newlines end statements; semicolons separate them on one line. Comments start
+with `//`. `let` fixes a binding, `var` permits reassignment. `const` declares
+a compile-time constant or marks a parameter read-only. Start at `func main()`.
+
+**No shadowing.** A declaration can't hide a name already visible without
+qualification. The built-in type `unit` rules out a helper named `unit`;
+use `read_code_unit` instead.
 
 ---
 
@@ -117,9 +106,41 @@ Strings are `[u8]` — byte arrays of UTF-8 text. There is no separate `str` typ
 Indexing a string indexes bytes, not characters. Single-quoted characters like
 `'A'` have type `u8`.
 
-Conditions must be `bool`. Equality is `==`, assignment `=`, logical operators are
-`!`, `&&`, `||`. Casts use `value as T`, or `value !as T` for wrapping integer
+Conditions must be `bool`. Assignment uses `=`; logical operators are `!`,
+`&&`, `||`. Casts use `value as T`, or `value !as T` for wrapping integer
 conversions.
+
+**Which comparison do I want?**
+
+| Intent | Expression |
+| --- | --- |
+| Compare integers | `a == b` |
+| Compare byte contents | `name == "Bill"` |
+| Compare structs, tuples or arrays | `a == b` |
+| Compare class handles, including interned `Sym` identities | `a == b` |
+| Test just the enum variant | `choice is Choice.Number` |
+| Test the variant and its payload | `choice == Choice.Number(7)` |
+
+**Borrowing changes how you access a value, not what it means.** `==` compares
+fields or elements recursively, stopping at class handles (same object, not
+same contents). Enums and unions compare tags first, then the active payload.
+`!=` negates the result. No deep copy is needed. A mismatch can stop the walk
+early; equal arrays may require reading every element.
+
+```lyric
+struct Person {
+    name: [u8]
+    age: i32
+}
+func main() {
+    let a = Person("Bill", 72)
+    var b = Person("Bill", 72)
+    assert(a.name == "Bill")
+    assert(a == b)
+    b.name[0] = 'J'
+    assert(a != b)
+}
+```
 
 Integer overflow is checked in safe code. When you *want* wrapping, Lyric gives
 you explicit operators: `!+`, `!-`, `!*`. Suffix your literals when types
@@ -205,6 +226,7 @@ The old buffer keeps its allocation. The compiler selects the slot once,
 prepares the new value, then transfers the slot's previous contents to the
 result instead of destroying them. This is not an atomic thread operation.
 
+A standalone block ends local ownership at its closing brace.
 Fresh aggregates own their storage. To return an independent value from a
 borrowed parameter, use `return copy items`. A record stores values, not
 borrowed slots. For persistent links to ordinary objects, use a maintained
@@ -224,21 +246,17 @@ assert(len(items) == 1)
 assert(capacity(items) >= 4)
 ```
 
-A few things to note:
-
 - Length and capacity are **free functions**: `len(items)`, `capacity(items)` —
   not methods.
 - `resize` changes the initialized length (and may release storage at zero).
   `truncate` only shortens and keeps its capacity.
 - An untyped empty `[]` needs a type annotation.
-- Compare byte contents with `path.equals("main.ly")`, not `path == "main.ly"`.
-  Byte arrays also support lexicographic ordering. Don't assume
-  elementwise operators for every aggregate.
-- Array/string `+` is unavailable. Array slices such as `items[:]` are planned.
+- `path == "main.ly"` compares length and bytes, including embedded zeros.
+  Capacity doesn't matter. Use `path.less(other)` for lexicographic ordering.
+- No array or string `+`. Use interpolation or `join_fields` for text.
 
-String literals produce fresh owned mutable byte arrays. Ordinary byte-string
-literals are mutable; named `const` strings have permanent read-only backing —
-borrow to read, `copy` to get a mutable version:
+Ordinary string literals produce fresh mutable arrays. Named `const` strings
+have permanent read-only backing. Borrow to read, `copy` to edit:
 
 ```lyric
 const LABEL: [u8] = "worker"
@@ -255,7 +273,8 @@ including zero.
 
 ## Control Flow
 
-Loops and conditionals are straightforward:
+Lyric reserves `break` and `continue` but has neither statement. Use `if` to
+filter work or return a search result from a helper.
 
 ```lyric
 var total = 0
@@ -284,27 +303,13 @@ do {
 
 Read once per attempt, including the newline that stops the loop. `c` lives
 through the test and the successful body, then goes out of scope. Omit the
-second block for a simple post-test loop. Lyric reserves `break` and `continue`
-but has neither statement. Use `if` to filter work or return a search result
-from a helper.
+second block for a simple post-test loop.
 
 On arrays, a plain `for` copies each element into an immutable binding. `for ref` aliases
 the actual slots, so you can mutate in place. (There's no `for const ref`.)
 Don't resize or replace the array's backing while you're iterating over it.
 Use manual indexing when each iteration needs to reacquire storage after
 mutation.
-
-### Tuple slices for recursive generators (planned)
-
-For a three-field tuple, `values[1:]` borrows the last two fields. Its
-`.0` is the original `.1`. Take another tail and `.0` is the original `.2`.
-The next tail is `unit`, with no borrow. Stop there. A singleton slice is
-still a slice, not a scalar.
-
-Unlike an array range, tuple bounds must be compile-time constants. Each
-nonempty tail can reuse the full tuple pointer: its type supplies `first`
-and `length`. The compiler knows the exact type of each new head without
-copying the rest. Use `copy` for independent storage.
 
 ### Generators
 
@@ -331,85 +336,65 @@ loop body returns from the *calling* function.
 
 ---
 
-## Cooperative fibers (Chapter 38, in development)
+## Cooperative fibers
 
-**What runs now:** `spawn work()` queues a direct Lyric free function that
-returns `unit`. Arguments, including named and defaulted ones, are prepared
-now. Only the outer call runs later.
-The worker owns the fibers. Returning from `main` cleans up its locals and
-finishes just that fiber. The worker keeps taking work in first-in, first-out
-order, including jobs added after `main` returns.
+`spawn` queues a direct free function returning `unit`. One worker runs one
+fiber at a time on one OS thread. Returning from `main` ends that fiber;
+the worker drains the FIFO queue, including later spawns. A native call that
+blocks the worker's OS thread stops every fiber on that worker until it returns.
 
 ```lyric
-func work() {
-    println("child")
+alias std.fibers as fibers
+
+func offer(c: fibers.Channel<i32>) {
+    let accepted = c.send(42)
+    assert(accepted)
 }
 
 func main() {
-    spawn work()
-    println("main")
+    let c = fibers.Channel<i32>()
+    spawn offer(c)
+    match c.receive() {
+        Message(n) => { println(n) }
+        Closed => { println("closed") }
+    }
+    c.close()
 }
 ```
 
-This prints `main` before `child`. One worker runs one fiber at a time on
-one OS thread. Queuing work does not start another thread.
+This prints `42`. The unbuffered channel pairs sender and receiver. With
+`fibers.Channel<i32>(2u64)`, two messages can wait in the buffer.
 
-**Giving another fiber a turn:** `cooperate()` puts the running
-fiber at the tail of the runnable queue. When its turn comes, it continues
-just after the call, with its callers and locals intact. It may be the only
-runnable fiber. Loops do not switch fibers automatically. Generator `yield`
-supplies a value to a loop; it does not give another fiber a turn.
+| Input to `spawn` or `send` | What crosses the queue |
+| --- | --- |
+| Scalar | Snapshot |
+| Counted handle | Retained handle; the object is still shared |
+| Fresh aggregate | Ownership transfers |
+| Existing aggregate | Supply `copy items` or transfer with `replace(items, [])` |
+| Ordinary nonowning handle or native pointer | Rejected, even inside aggregates |
+| `var` write-back | Rejected |
 
-**Which calls can pause?** The compiler infers suspension through
-ordinary calls. Calling `work()` inherits its effects; `spawn work()` does
-not inherit the deferred body's suspension. With arguments, only
-the outer call waits. Nested calls and defaults run now and can pause the
-caller. A queued input must outlive the caller: use `copy` for an existing
-array, or transfer a fresh array. No hidden deep copy or `var` write-back.
-A counted handle keeps its object alive, not private. Ordinary nonowning
-handles and native pointers cannot be queued, even inside an array or record.
+These rules apply recursively. A pending send holds its prepared value.
+Acceptance transfers it; failure releases it. Even a failed
+`c.send(replace(items, []))` leaves `items` empty.
 
-A private counter survives a pause. A borrow of a shared array element may
-not: a sibling can grow the array before you resume. Finish using the
-borrow first and reacquire the element afterward from still-live storage.
-The compiler considers possible sibling effects, not the exact queue at
-each call. Preserving the stack does not preserve shared array backing.
+`send` returns true on acceptance, false if closed first. `close()` is
+idempotent. `receive()` drains accepted messages in FIFO order before
+returning `Closed`. Closing before a sender resumes cannot undo acceptance.
+If every live fiber waits, the worker reports deadlock (`LYR018`) even with
+`--unsafe`.
 
-**Channels.** Use `alias std.fibers as fibers` and share a counted channel.
-`fibers.Channel<i32>()` has no buffer: a send waits for a receiver.
-`fibers.Channel<i32>(2u64)` can accept two messages before a sender must
-wait for space. A waiting receiver can take a message directly.
+`cooperate()` moves the current fiber to the queue tail. Loops don't switch
+fibers automatically. Generator `yield` supplies a value, not a scheduling turn.
 
-`send(value)` returns `true` on acceptance or `false` if the channel closes
-first. `receive()` returns `Message(value)` in FIFO order. After `close()`,
-receivers drain accepted messages before getting `Closed`. Closing twice is
-harmless. A sender can wake after close and still report success: what matters
-is when its message was accepted, not when the sender resumed.
+**Preserving the stack does not preserve shared array backing.** A sibling
+can grow an array while you pause. Finish using a borrowed element before
+suspension and reacquire it afterward from still-live storage.
 
-If all remaining fibers are waiting, no one can wake them. The single worker
-reports `LYR018` (deadlock) and exits unsuccessfully, even with `--unsafe`.
-An empty runnable queue means success only when no live fibers remain.
-
-Message preparation follows `spawn` capture rules. Snapshot scalars, retain
-counted handles and transfer fresh aggregates. Use `messages.send(copy items)`
-for an existing array; `messages.send(items)` cannot queue a borrow. Reject
-ordinary nonowning handles and native pointers even inside aggregates.
-A pending send keeps the prepared value alive. Failure releases it; acceptance
-transfers it to the buffer or directly to the receiving `Message` result.
-`messages.send(replace(items, []))` empties `items` before the send begins.
-Even if the send returns `false`, it does not restore the array.
-
-**Checking a promise.** Write `nosuspend func work() { ... }` for a whole
-function or `nosuspend { ... }` for one block. Helpers need no annotation:
-the compiler follows synchronous calls and reports a path to suspension
-(`LYC343`). You can queue `spawn child(7)` even if `child` pauses. But
-`spawn child(input())` is rejected if `input()` can pause, because it runs now.
-This check adds no lock and does not prevent ordinary synchronous mutation.
-
-**Finalizers must never suspend**, even through helpers. If a logger starts
-calling `cooperate()` or a blocking channel operation, a finalizer
-calling that logger must be rejected. Otherwise an assignment releasing
-the last counted reference could pause midway through destruction.
+`nosuspend func` or `nosuspend { ... }` rejects suspension through synchronous
+calls (`LYC343`); it isn't a lock. `spawn child(input())` defers only `child`:
+arguments and defaults run now and may pause. Finalizers must never suspend,
+even through helpers, but may queue work with nonsuspending preparation.
 
 ---
 
@@ -456,27 +441,12 @@ projected places.
 
 Tuples use positional fields (`pair.0`). Destructuring and match bindings
 **copy** payloads — they don't create borrowed aliases.
-A copy need not allocate. In a single-pattern arm without a guard, the compiler
-can transfer a flat array of unmanaged elements directly from a fresh enum
-call result into its binding. The binding still starts with capacity equal to
-length. Matching a named value or trying a guard still copies: a failed guard
-must leave the original payload available to the next arm.
+The compiler may transfer a fresh payload's storage when no later arm
+needs it. The bound array still starts with capacity equal to length.
 
 ---
 
-### Passing a function (planned)
-
-The function name `square` denotes the callable. `square(5)` calls it.
-A parameter or field of type `fn(i32) -> i32` can take `square` itself;
-there is no address operator. A noncapturing function does not borrow the
-caller's locals. The native checker does not yet accept function types or closures.
-
 ## Classes and Relationships
-
-This is Lyric's distinctive feature. Where most languages give you objects and
-leave lifetime to garbage collection or manual management, Lyric gives you
-**maintained relationships** that express ownership and connections directly in
-the type system.
 
 ```lyric
 alias std.relations as relations
@@ -488,11 +458,6 @@ class Item {
 
 relation relations.DoublyLinkedList<Group:items, Item:group> owns
 ```
-
-That `relation` declaration does a lot:
-- It gives every `Group` an `items` list and every `Item` a `group` back-reference.
-- The `owns` keyword means the Group is responsible for destroying its Items.
-- Generated teardown handles detachment and destruction automatically.
 
 Read `Group:items` as “on a Group, use the role `items`.” In
 `group.items.append(item)`, **`group` is `self`** and `item` is the child
@@ -506,10 +471,45 @@ so both ends change together. A read-only link does not freeze the child.
 memberships, destroys owned children, and cleans up fields. A `final` function
 runs *before* teardown. Use it for external cleanup, like closing a file.
 
-Avoid calling `destroy()` in a `final` function. If you feel the need, revisit
-who owns the object. That’s an idiom, not a blanket ban. The compiler must
-prove that the function cannot destroy any object of its own class, even
-indirectly through a helper or the release of a counted reference.
+Avoid `destroy()` in `final`. The compiler must rule out destroying any
+object of the finalizer's class, even indirectly via a helper or last release.
+
+### Choosing an object flavor
+
+**The prerequisite owns the dependent.** A graph edge depends on both
+endpoints. Construct it with both parents and attach it through their roles.
+Destroying either endpoint destroys the edge and detaches it from the other.
+A backlink provides navigation, not ownership.
+
+| Link from one object to another | Ordinary target | `value class` target |
+| --- | --- | --- |
+| Direct field | Illegal | Holds one counted reference |
+| `owns` relationship | Destroying any owning parent destroys the child | Illegal |
+| `refs` relationship | Nonowning; neither end keeps the other alive | Each membership holds one counted reference |
+
+**Maintained links never dangle.** Destroying either endpoint detaches both
+ends automatically. A saved ordinary handle doesn't keep the object alive.
+
+- **Ordinary class:** use for ownership dependencies. Even a nullable field
+  can't hold an ordinary target.
+- **`value class`:** use for shared lifetime. Release holders instead of
+  calling `destroy()`. The last release destroys the object; cycles leak.
+  A local draft can disappear on failure or join a tree on success. Store
+  the root directly; an ordered `refs` relationship retains children without
+  retaining parents. An ordinary counted field named `parent` would retain.
+- **`create_only class`:** use for permanent identities such as `Sym`.
+  Permanence doesn't freeze fields or stabilize resizable storage.
+
+Give each class an explicit constructor, even if empty. Initialize fields
+there. A bodyless `relation` binds concrete class participants and a policy;
+key types can be structs. Put relationship storage in participant blocks.
+
+**Relationship authors:** validate before mutation; update both ends together.
+Only the implementation can write managed links. The compiler can't prove
+that you reconnected both neighbors. For counted `refs`, `add func` retains
+after `prepare`; `remove func` unlinks before releasing. Structural slots
+hold no separate count. A writable alias still names the slot, but a local
+initialized from a counted link owns a reference.
 
 ### Prefer methods when an object knows the answer
 
@@ -527,7 +527,7 @@ Only the analysis module needs the following method. Put it in
 ```lyric
 package demo
 
-import "common"
+import common
 
 class Group {
     func is_empty(self) -> bool {
@@ -547,36 +547,6 @@ class block above with `func Group.is_empty(self) -> bool { ... }` using the
 same body. Match parameter names, modes, types and visibility exactly. Both
 spokes import Common, not each other. The driver loads the implementation.
 Write defaults only on the Common declaration, never on a separate body.
-See [modules and packages](../book/chapter-18.md).
-
-### How Lyric protects memory
-
-**A local handle is not a persistent link.** You can hold an ordinary object
-in a local variable, but the handle doesn't keep it alive. The lifetime checker
-rejects uses that might follow destruction. To link another object to it,
-use a maintained relationship, never a direct field (even a nullable one).
-
-| Link from one object to another | Ordinary target | `value class` target |
-| --- | --- | --- |
-| Direct field | Illegal | Holds one counted reference |
-| `owns` relationship | Destroying any owning parent destroys the child | Illegal |
-| `refs` relationship | Nonowning; neither end keeps the other alive | Each membership holds one counted reference |
-
-**Maintained links never dangle.** Destroying either endpoint detaches both
-ends automatically. A counted child stays alive while linked. Removing it
-or destroying its parent releases that membership's reference after unlinking.
-If that was the last reference, the child is destroyed. The structural
-backlink never retains the parent.
-
-Lyric checks that borrowed storage stays alive and stable through its last use.
-It generates cleanup for owned values, counts shared references, and detaches
-objects from their relationships before reclaiming them. Safe mode also checks
-array bounds and explicit nullable unwraps at runtime.
-
-**Safe Lyric trusts the compiler, runtime and relationship implementations to
-be bug-free.** Only a relationship’s own code can rewrite its managed links.
-The compiler enforces that boundary, but it cannot prove that a list author
-remembered to reconnect both neighbors. Debug checks help find such mistakes.
 
 ### Private functions
 
@@ -589,29 +559,6 @@ For example, `HashIndex.try_insert` checks for duplicate keys and makes room
 before calling `attach`. Declaring the helper `private add func attach(self,
 child: C)` keeps callers from skipping those checks. `private` controls who
 can call it; `add` tells the compiler when to account for a new membership.
-
-### Thinking in Relationships
-
-The key design question is: **who should own whom?** The rule of thumb: if
-destroying a "child" would mean its "parent" can't exist meaningfully, the
-ownership direction is probably reversed. The prerequisite should own the
-dependent.
-
-An object can have multiple owning parents. Destroying any one of them destroys
-the dependent (and generated cleanup detaches it from the others). A
-back-reference provides access — it doesn't reverse ownership.
-
-`owns` accepts ordinary children only: destroying an owning parent destroys
-its children. For ordinary children, `refs` is nonowning; destruction clears
-memberships and reverse links without the membership keeping the child alive.
-For counted children, each `refs` membership owns **one reference**. `add func`
-retains after `prepare`; `remove func` releases after unlinking.
-
-Structural links, including parent backlinks, hold no individual count.
-A writable alias of a link still designates that same slot. But a local
-initialized from a link holds the value: for a counted object it owns a
-reference, even inside relationship code. A counted value parameter has
-the caller's protection through the call.
 
 ### Visiting children
 
@@ -630,8 +577,6 @@ for deletion, reacquire a child from the surviving parent on each pass.
 
 ### Relationship Families
 
-Each family gives participants different navigation and storage characteristics:
-
 | Family | Parent links and methods | Child links and methods | Character |
 | --- | --- | --- | --- |
 | `OneToOne` | `insert`, `remove`, `child` | `parent` | Exactly one child slot |
@@ -641,159 +586,96 @@ Each family gives participants different navigation and storage characteristics:
 | `ArrayList` | `append`, `remove`, `get_length`, `get_at` | `parent`, `get_index` | Dense storage; may swap on removal |
 | `HashIndex<P, C, K>` | `try_insert`, `get`, `remove`, `get_length`, `get_first` | `parent`, `get_next` | Keyed lookup; unordered traversal |
 
+#### What does each relationship cost?
+
+These are **extra field bytes per binding** on a 64-bit target with default
+SoA, without `--debug`. Each handle costs 4 bytes, a `u64` costs 8 and an
+array header costs 24. Fields occupy columns even for unlinked objects.
+Count allocated column slots, not just live memberships. Exclude allocator
+and class overhead, backing buffers and any destruction triggered by removal.
+
+| Family | Parent bytes | Child bytes | Work for n children |
+| --- | ---: | ---: | --- |
+| `OneToOne` | 4 | 4 | O(1) access, insert and remove |
+| `LinkedList` | 4 | 8 | O(1) prepend or insert after a known child; O(n) worst-case removal |
+| `TailLinked` | 8 | 8 | Same, plus O(1) append; removal may still scan for the predecessor |
+| `DoublyLinkedList` | 8 | 12 | O(1) append, prepend, insert beside or remove a known child |
+| `ArrayList` | 24 | 12 | O(1) index, length and swap removal; amortized O(1) append, O(n) growth |
+| `HashIndex` | 80 | 12 | Expected O(1) lookup with good hashing; collisions can scan the table. O(1) removal by known child and slot |
+
+All three linked lists walk links to count or index: O(n) worst case.
+If you repeatedly remove the first child, a singly linked list suffices.
+For frequent arbitrary removal in order, the extra previous link costs
+4 bytes per child. SoA changes where the links live, not how many you follow.
+
+`ArrayList` adds 4 bytes per reserved element. `HashIndex` adds 4 bytes per
+reserved slot and one byte per control entry, plus temporary scratch handles
+when rebuilding. Allow for unused capacity, key hashing and comparison work;
+insertion may rebuild the table. With 64-bit AoS, handles are pointers (8
+bytes) and record padding matters; debug handles also use 8 bytes.
+
 `HashIndex.get_first()` followed by `get_next()` visits all members in
 unspecified order without allocating. Don't insert, remove, change keys, or
 destroy participants during traversal — these are caller preconditions, not
 iterator guarantees. Updating non-key fields is allowed.
 
-All families import from `std.relations`. `ArrayList` indices are bookkeeping,
+All families are in `std.relations`. `ArrayList` indices are bookkeeping,
 not stable identities — removal swaps in the last element. `HashIndex` requires
 the child to implement `get_hash() -> u64` and `key_equals(key: K) -> bool`.
 
-After a potentially destructive call, don't trust saved handles — reacquire
-through a surviving owner's relationship. Postfix `!` can assert that a freshly
-read optional link is present, but it can't make an old invalidated handle
-valid. For deletion loops, fetch fresh pending membership after each
-destruction.
+After possible destruction, reacquire through a surviving owner. `!` checks
+presence; it can't revive a stale handle.
 
 ### Converting Data Structures to Lyric: Stop Before Translating Containers
 
-**If an LLM proposes translating a set or map into Lyric, it MUST STOP.** This
-is the single most common translation mistake. A set or map in another language
-usually means someone needed a fact about an object they already had — and
-reached for a container instead of a field. In Lyric, you have the object.
+**STOP before translating a set or map.** What fact do you need, and which
+object already knows it?
 
-Start with the objects and the facts about them:
+| Need | Representation |
+| --- | --- |
+| Has this node been visited? | Flag on the node |
+| Computed result | Field on the object |
+| Persistent connection | Maintained relationship |
+| Pending work or cleanup | Relationship from the algorithm's owner |
+| Find a child by key | `HashIndex` |
+| Independent key-value associations | `Dict` when justified |
 
-- "Has this node been visited?" → put a flag on that node.
-- "What did this analysis compute?" → put a field on that node.
-- An actual connection between objects → a maintained relationship.
-- Pending work or cleanup → a relationship from the algorithm's owner.
+Don't hash a handle to recover facts about the object in hand. Don't hide a
+map in wrappers or ordinal-indexed arrays. Reconsider the model when lifetime
+checks fail instead of delaying destruction.
 
-You already hold the object — read its field or follow its link. Hashing a
-handle to find another object that points back to the original is a round trip
-to nowhere.
+`HashIndex<Scope:symbols, Symbol:scope, Sym> owns` combines ownership and lookup.
+Use cached symbol hashes; compare complete keys (here, `Sym` identities) on
+collisions. Avoiding redundant maps doesn't justify linear searches.
 
-Wrapping a bad model in legal relationships doesn't make it idiomatic — it
-just makes it compile. A lifetime-checker refusal is a reason to revisit the
-model, not to add wrappers or delayed destruction.
-
-**For keyed access to real children, use `HashIndex`.** A scope that owns
-symbols and finds them by name:
-`HashIndex<Scope:symbols, Symbol:scope, Sym> owns` — ownership *and* lookup in
-one declaration. Each symbol's hash reads `Sym`'s cached hash; key equality
-compares `Sym` identities. No rehashing, no spelling-byte comparison on lookup.
-This is a natural relationship, not an auxiliary object imitating a dictionary.
-Avoiding local maps does **not** mean replacing indexes with linear scans.
-
-**Temporary handle stacks are different from persistent object links.** A bounded,
-non-destructive pass may use an array of ordinary object handles as algorithmic
-scratch when the objects' owner remains alive throughout the pass. Creating more
-objects of that type does not itself destroy existing handles. No operation in
-the call chain may destroy those objects, including implicit parent teardown or
-failure cleanup. Clear the stack before retiring its objects. Keep the buffer in
-the pass context rather than process-global state; reset its logical length between
-uses while reusing capacity where useful. Do not keep a borrow into an array slot
-across a push or resize that can relocate its storage. This exception is not a
-substitute for maintained persistent relationships or a translation of sets/maps.
-
-Rule of thumb — three cases: a fact about an object belongs on that object; a
-parent/child relationship needing keyed lookup uses `HashIndex`; a standalone
-hash table needs a demonstrated reason. Indexes must compare complete keys
-despite collisions. Byte buffers and value arrays are fine; unmanaged
-collections of object handles are not suitable persistent relationships. The
-bounded temporary-stack case above has a different, explicitly limited lifetime.
+**Temporary handle stacks:** a bounded pass may keep ordinary handles in a
+scratch array if the owner survives and no call, teardown or error cleanup
+can destroy those objects. Creating more instances alone is fine. Keep the
+buffer in the pass context. Clear it before retiring objects; reuse capacity.
+Never borrow a slot across a push or resize that could relocate it.
 
 ### Algorithm State as Temporary Class Extensions
 
-Lyric the language supports **dynamic class extensions**: an algorithm can extend
-existing classes with its own working fields, allocated only while that extension
-is active. Visited flags and analysis results are normally temporary algorithm
-state, not permanent additions to the domain model.
-
-The bootstrap compiler does **not yet implement dynamic extensions**. Until it
-does, put the fields directly on the relevant classes and comment them as temporary
-extensions: name the owning algorithm, the meaning of each field, and its valid
-lifetime. Accept the extra resident storage for now. Do not compensate for the
-missing bootstrap feature by building external sets, maps, or wrapper graphs.
-Later, move the fields into the extension without changing the algorithm's model.
+Class contributions add resident fields, not per-invocation storage. Document
+each working field's algorithm, meaning and valid lifetime. Use separate
+contexts for overlapping invocations.
 
 ### Flags and Visited-Node Cleanup
 
-**Assume algorithm flags are clear on entry, and leave them clear on exit.**
-Every invocation restores the invariant before returning, success or error.
-A flag should describe what it means *now*, not merely that the object was
-visited sometime. Distinct facts need distinct flags.
+**Enter and leave with flags clear, including on error.** Give distinct facts
+separate flags. For cleanup, scan the owner's nodes or, if costly:
 
-For cleanup, a second walk over an owner's nodes is the simple baseline. When
-that's too costly, use a temporary **nonowning visited relationship** from the
-algorithm's owner to touched nodes:
+1. Link each touched node once into a `visited` list using `refs`. Check
+   membership, since a flag may toggle before cleanup.
+2. On every exit, clear the first node's flags **before** unlinking it.
+   Fetch the head afresh each time; cascades can delete a saved successor.
 
-1. When a node first needs cleanup, link it into `visited` (singly linked is
-   enough). The node's normal owner still owns it.
-2. At most one cleanup membership per node. Check the relationship's actual
-   membership, not just the analysis flag — a flag may toggle while the node
-   still needs final cleanup.
-3. On every exit path, repeatedly fetch the first visited node, remove its
-   link, and clear its flags. The link must be nonowning — removing it must
-   not destroy the node.
+For ordinary nodes the list is nonowning. For counted nodes each membership
+retains the node; unlinking can release its last reference. If the pass must
+not prolong node lifetimes, scan the owner's nodes instead.
 
-This visits only touched nodes. The relationship records **pending cleanup work**;
-flags still answer analysis questions directly. Don't substitute an array of
-ordinary handles — maintained reverse links let destruction remove pending
-memberships automatically. Never save a next handle across an operation that
-might destroy it; fetch from the surviving owner. For fixed-graph analysis, no
-destruction is needed at all.
-
-A single extension's working flags must not be shared by overlapping invocations.
-If overlap is genuinely required, model the separate analysis contexts explicitly.
-
-### Object Flavors
-
-- **Ordinary classes** have explicit lifetime managed through ownership.
-- **`value class`** adds reference counting for genuinely shared lifetime.
-  Release its owning holders rather than explicitly destroying it. Don't use
-  it as the default — it can't collect cycles.
-- **`create_only class`** is for genuinely permanent identities. Permanent
-  doesn't mean immutable — it means the identity survives forever. It doesn't
-  stabilize an object's resizable fields.
-
-Class construction always requires an explicit constructor, even if it's empty.
-Initialize fields in the constructor — field initializer syntax isn't supported
-in the tested bootstrap. The `relation` declaration is a bodyless binding of
-participants and policy. It doesn't supply method bodies or rename adapters.
-Separate declarations and implementations must agree on signatures **and
-parameter names**. Participant slots require concrete classes; value structs
-work for key types like those used by `HashIndex`.
-
-### Choosing Value Classes
-
-Use ordinary classes when destruction dependencies govern lifetime: destroying a
-prerequisite must destroy its dependents. Use a `value class` when an object
-should survive while any holder needs it and be reclaimed when the last counted
-reference is released. Some types are fence-sitters — choose by use rather than
-forcing complicated lifetime machinery onto them.
-
-A value-class reference retains the object, not a deep copy. No relationship is
-required merely to keep it alive, and no backlink to every holder is needed. The
-key question is: **does this object need to navigate back to this holder?**
-Value-class lifetime doesn't require immutability, eliminate identity, or forbid
-useful relationships.
-
-Value classes shine for speculative work: locals hold draft nodes directly;
-failed alternatives release their drafts through normal counted cleanup;
-successful alternatives attach results to the tree. This avoids arenas, rollback
-deletion, and deferred cleanup. Counting has bookkeeping cost, but simpler
-lifetime management may be worth it — measure to know.
-
-For tree structures, a direct counted field holds the root. An ordered `refs`
-relationship retains counted children and provides structural parent backlinks.
-**The structural parent backlink adds no reference to the parent's count**, so
-the tree creates no retaining cycle. An ordinary counted field merely named
-`parent` retains normally — it's not a managed backlink. Use the relationship.
-
-Reference counting does not reclaim retaining cycles. Choose lifetime and
-navigation separately, connection by connection.
+The list records pending cleanup; flags answer queries. Maintained backlinks
+detach destroyed nodes automatically. A scratch array wouldn't.
 
 ---
 
@@ -826,6 +708,9 @@ Use `matchtype` for type-directed logic, not runtime type tests.
 | `Hashable<T>` | `get_hash(self) -> u64` | extends `Equatable`; equal values must have equal hashes |
 | `Numeric<T>` | `zero() -> T`, `one() -> T`, `add(self, other: T) -> T`, `mul(self, other: T) -> T` | |
 
+Structural types get a default `equals` for `Equatable` when none is declared.
+A custom `equals` affects method calls and generic clients, never `==`.
+
 User types satisfy these by providing the right accessible signatures — there's
 no runtime dispatch or method injection in a generic constraint. Floats support equality and numeric
 operations, but not built-in hashing or ordering capabilities.
@@ -834,16 +719,11 @@ operations, but not built-in hashing or ordering capabilities.
 
 ## Standard Library Reference
 
-These examples use revised Lyric. For `file.read(buffer)`, the declaration
-`var bytes: [u8]` tells you that the method can write into the caller’s buffer.
-
-Everything below is imported from the `std` package family. The root `std`
-declarations (`Result`, `Status`, `StatusCode`, `Sym`, capabilities) are
-available unqualified. Other modules need explicit imports.
+Bundled packages need no directory import. Root `std` names (`Result`,
+`Status`, `StatusCode`, `Sym`, capabilities) are available unqualified.
+Qualify other public names or use package aliases.
 
 ### Error Handling: `Result<T>`, `Status`, `StatusCode`
-
-These are available without an import — they're part of the root `std` package.
 
 ```lyric
 func checked(flag: bool) -> Result<i32> {
@@ -891,7 +771,7 @@ allocation integrity failures are fatal, not `Result` errors.
 
 Messages describe failures for people — don't parse them to decide recovery.
 
-### Collections: `Dict<K, V>` — `import "std.collections"`
+### Collections: `Dict<K, V>` — `std.collections`
 
 ```lyric
 alias std.collections as collections
@@ -940,10 +820,9 @@ let bytes = name.get_name()         // independent mutable copy
 A `Sym` is a `create_only class` — a permanent interned identity. Equal spelling
 gives equal identity (not Unicode normalized). You don't destroy symbols.
 
-### File I/O: `File` — `import "std.io"`
+### File I/O: `File` — `std.io`
 
 ```lyric
-import "std.io"
 let file = std.io.open_file("data.txt")?
 var buffer: [u8] = []
 buffer.resize(1024)
@@ -963,7 +842,7 @@ let count = file.read(buffer)?
 a best-effort fallback; explicit `close()` lets you detect errors.
 `WriteProgress` has fields `written: u64` and `status: Status`.
 
-### Low-Level Write — `import "std.io"`
+### Low-Level Write — `std.io`
 
 ```lyric
 std.io.write_once(1, "hello\n")?   // fd 1 = stdout
@@ -974,7 +853,6 @@ directly to a POSIX file descriptor. One attempt, no retry.
 
 ### Directory Iteration
 
-The bootstrap loads the bundled `std.io` package without a directory import.
 Read once per attempt. The `Entry` arm binds the payload and prints its name;
 `End` makes the test false. Each attempt has its own `more` binding.
 
@@ -1005,7 +883,7 @@ func list_entries(const path: [u8]) -> Status {
 Ordering is unspecified. Dot entries are skipped. Symlinks are not followed for
 classification.
 
-### Text Formatting — `import "std.format"`
+### Text Formatting — `std.format`
 
 ```lyric
 println(f"count={len(items)}")
@@ -1031,8 +909,7 @@ class name or `null`: `Node { next: Node }`, not the rest of the list.
 Don't print a whole object if some of its fields are confidential.
 
 Interpolation captures all fields once from left to right **before** converting
-those snapshots into an owned byte array. Edition 2 adds general display in
-Chapter 23; float display, even inside composites, follows in Chapter 29.
+those snapshots into an owned byte array.
 
 | Presentation | Meaning |
 | --- | --- |
@@ -1070,8 +947,8 @@ match choice {
 }
 ```
 
-Use `match` — not `if let` or `let-else`. Tag tests use `is`. Don't assume
-enum `==`. Unions like `i32 | bool` use typed arms: `number: i32 => ...`. Use
+Use `match` — not `if let` or `let-else`. Use `is` for the tag alone and
+`==` for the whole value. Unions like `i32 | bool` use typed arms: `number: i32 => ...`. Use
 `_` for a wildcard and `pattern if condition => ...` for guarded arms.
 
 Class handles can be nullable (`Widget?`), but `T?` isn't a general
@@ -1082,22 +959,43 @@ optional-value type. For value alternatives, use a tagged enum or `Result<T>`.
 ## Modules and Imports
 
 ```lyric
-import "std.io"
-import "std.format"
+import common
+import nested.leaf
 alias std.collections as collections
 ```
 
-Imports are file-local and quoted. An `alias` doesn't import a module or grant
+Imports are file-local. Dots separate directory names under the program root:
+`nested.leaf` loads `nested/leaf`. An `alias` doesn't import a module or grant
 access — it just shortens the name. Directory input loads its module's immediate
 `.ly` files; single-file input doesn't implicitly include neighbors. Use
 explicit imports rather than guessing package prefixes.
 
-Module loading, package privacy, and name aliases are distinct. Public root-std
-declarations are available unqualified.
-
 ---
 
 ## Foreign Functions
+
+Save these two files together. In `larger.c`, use `int32_t` to match Lyric's `i32`:
+
+```c
+#include <stdint.h>
+int32_t larger(int32_t a, int32_t b) { return a > b ? a : b; }
+```
+
+In `main.ly`, declare the same C symbol and call it from an `ffi` function:
+
+```lyric
+extern "C" func larger(a: i32, b: i32) -> i32
+
+ffi func main() {
+    println(larger(7, 42))
+}
+```
+
+Compile and run from that directory (prints `42`):
+
+```sh
+/path/to/lyric main.ly --c-source larger.c -o demo && ./demo
+```
 
 Foreign declarations use module-scope `extern "C" func`; calling functions use
 `ffi func`. Native pointers aren't Lyric object relationships. For a foreign byte buffer,
@@ -1114,61 +1012,21 @@ variadics, callbacks, or `long double`.
 
 ---
 
-## Planned features and current alternatives
+## Current limits and alternatives
 
-**Planned** means a language target, not permission to rely on it in native
-code. The PEG can recognize a form before the native parser or checker does.
-
-- `type N = i32` will give an existing type another name. Today spell the
-  type directly. This differs from `alias std.io as io`, a package alias.
-- For `for i, x in items` and `{1: 2}`, syntax exists but the design is
-  still open. Use a manual index or `Dict` today. Use `for ref` for writable
-  array slots, not for an index.
-- Use participant blocks for relationship storage. The PEG still recognizes
-  `field P.x: i32` and `destructor owns P {}` for historical examples only.
-
-### Compact storage (planned)
-
-| Proposed spelling | What gets smaller |
+| Not available | Use today |
 | --- | --- |
-| `class Node index u16 { ... }` | SoA indices referring to Node. AoS ignores the setting. |
-| `enum State tag u8 { On; Off }` | Enum discriminator, in either layout |
-| `i32 \| bool tag u8` | Union discriminator, in either layout |
-| `[Item count u16]` | Length and capacity of this array, not its elements |
+| Array or tuple slices | Array indexing or tuple positions |
+| Indexed `for` | Manual index |
+| Function values and closures | Direct calls |
+| Dynamic class extensions | Documented resident working fields |
+| Compact storage annotations | Default layout |
+| Runtime capabilities | Concrete types or static generic constraints |
+| Type aliases | Spell the type directly |
+| Map literals | `Dict` for independent associations |
 
-Choose `u8`, `u16`, `u32` or `u64`. A short array can still point into a large
-class population. Zero denotes null for SoA indices; it need not be reserved
-for a tag. Padding can absorb savings from a narrower tag.
-
-### Runtime capabilities (planned)
-
-A generic constraint lets the compiler pick a method at compile time. A stream
-serving both a GUI and a logger must pick the receiver at runtime. The proposal
-uses one structural method contract for both. A callback can invalidate a
-borrow just as a direct call can.
-
-Keep the observer endpoint separate from the subscription. One GUI watching
-three streams needs one endpoint and three connections. Each stream and the
-endpoint jointly own their subscription. Destroy one subscription to stop
-one delivery path. Automatic detachment alone does not make removal safe
-while a publisher is walking that list.
-
-## Safe mode and current limits
-
-Lyric defaults to safe mode with checked arithmetic, bounds checking, and
-assertion failure reporting. Both modes evaluate assertion conditions once,
-including their side effects. `unsafe` suppresses failure on false, not typing,
-static lifetime rules or mandatory allocation-integrity checks. The older
-bootstrap still skips unsafe assertion arguments; keep required compiler work
-outside assertions when building with it.
-
-Standalone `{ ... }` statements **are supported**. Use a block to end a
-local owner's lifetime before the next statement. A borrow must still have
-stable live storage through its last use.
-
-The current compiler also lacks variadics, fallible constructors, general
-method generators and ordered hash collections. See Cooperative fibers for the executable
-subset and the [concurrency design](multithreading.md) for later work.
+No variadics, fallible constructors, general method generators or ordered
+hash collections. See the [language roadmap](../book/roadmap.md).
 
 ---
 
@@ -1177,7 +1035,7 @@ subset and the [concurrency design](multithreading.md) for later work.
 - **[Language specification](../lyric-language-spec.md)** — exact numeric
   conversion, promotion and rounding, grammar, visibility, reference
   restrictions, ABI details.
-- **[Standard library source](../stdlib/README.md)** — the actual `.ly` files
+- **[Standard library source](../stdlib/)** — the actual `.ly` files
   for every type and operation above.
 - **[Construction chapters](../book/README.md)** — implementation
   algorithms, lifetime analysis, layouts, and chapter-specific obligations.

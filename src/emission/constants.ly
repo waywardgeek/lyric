@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 func EmissionConstant.EmissionConstant(self, compilation: Compilation, spelling: Sym) {
     self.spelling = spelling

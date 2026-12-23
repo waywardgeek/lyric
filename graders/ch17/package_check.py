@@ -199,32 +199,32 @@ def check_packages(work, env, run, observe, retirement):
         "LYC302", None))
     cases.extend([
         ("enum-hidden-does-not-ambiguate", {
-            "a.ly": 'import "helper"\nimport "bridge"\nfunc value() { let item = Token(); }\n',
+            "a.ly": 'import helper\nimport bridge\nfunc value() { let item = Token(); }\n',
             "helper/a.ly": 'enum Item { Token }\n',
-            "bridge/a.ly": 'import "hidden"\nfunc bridge() {}\n',
+            "bridge/a.ly": 'import hidden\nfunc bridge() {}\n',
             "hidden/a.ly": 'enum Hidden { Token }\n',
         }, None, None),
         ("enum-direct-import", {
-            "a.ly": 'import "helper"\nfunc value() { let item = Token(); }\n',
+            "a.ly": 'import helper\nfunc value() { let item = Token(); }\n',
             "helper/a.ly": 'enum Item { Token }\n',
         }, None, None),
         ("enum-nontransitive-import", {
-            "a.ly": 'import "bridge"\nfunc value() { let item = Token(); }\n',
-            "bridge/a.ly": 'import "helper"\nfunc bridge() {}\n',
+            "a.ly": 'import bridge\nfunc value() { let item = Token(); }\n',
+            "bridge/a.ly": 'import helper\nfunc bridge() {}\n',
             "helper/a.ly": 'enum Item { Token }\n',
         }, "LYC301", None),
         ("direct-import", {
-            "a.ly": 'import "helper"\nfunc value() -> u32 { return helper(); }\n',
+            "a.ly": 'import helper\nfunc value() -> u32 { return helper(); }\n',
             "helper/a.ly": 'func helper() -> u32 { return 7u32; }\n',
         }, None, None),
         ("nontransitive-import", {
-            "a.ly": 'import "bridge"\nfunc value() -> u32 { return helper(); }\n',
-            "bridge/a.ly": 'import "helper"\nfunc bridge() -> u32 { return helper(); }\n',
+            "a.ly": 'import bridge\nfunc value() -> u32 { return helper(); }\n',
+            "bridge/a.ly": 'import helper\nfunc bridge() -> u32 { return helper(); }\n',
             "helper/a.ly": 'func helper() -> u32 { return 7u32; }\n',
         }, "LYC301", None),
         ("explicit-import", {
-            "a.ly": 'import "bridge"\nimport "helper"\nfunc value() -> u32 { return helper(); }\n',
-            "bridge/a.ly": 'import "helper"\nfunc bridge() -> u32 { return helper(); }\n',
+            "a.ly": 'import bridge\nimport helper\nfunc value() -> u32 { return helper(); }\n',
+            "bridge/a.ly": 'import helper\nfunc bridge() -> u32 { return helper(); }\n',
             "helper/a.ly": 'func helper() -> u32 { return 7u32; }\n',
         }, None, None),
     ])
@@ -237,14 +237,14 @@ def check_packages(work, env, run, observe, retirement):
          "func consume() { for item in once(7u32) { let observed = item; } }\n"),
     ]:
         for direct in [False, True]:
-            imports = 'import "bridge"\n'
+            imports = 'import bridge\n'
             if direct:
-                imports += 'import "helper"\n'
+                imports += 'import helper\n'
             cases.append((
                 f"{label}-{'direct' if direct else 'nontransitive'}",
                 {
                     "a.ly": imports + consumer,
-                    "bridge/a.ly": 'import "helper"\nfunc bridge() {}\n',
+                    "bridge/a.ly": 'import helper\nfunc bridge() {}\n',
                     "helper/a.ly": declaration,
                 },
                 None if direct else "LYC301",
@@ -254,55 +254,55 @@ def check_packages(work, env, run, observe, retirement):
     # and cross-package privacy. Alias spelling never supplies an import.
     public_type = "package library.model\npub enum Item { Token }\n"
     for label, header, type_name, declaration, expected in [
-        ("qualified-public", 'import "library"\n', "library.model.Item", public_type, None),
-        ("qualified-alias", 'import "library"\nalias library.model as m\n', "m.Item", public_type, None),
-        ("qualified-private", 'import "library"\n', "library.model.Item",
+        ("qualified-public", 'import library\n', "library.model.Item", public_type, None),
+        ("qualified-alias", 'import library\nalias library.model as m\n', "m.Item", public_type, None),
+        ("qualified-private", 'import library\n', "library.model.Item",
          public_type.replace("pub enum", "enum"), "LYC301"),
-        ("qualified-no-import", 'import "bridge"\n', "library.model.Item", public_type, "LYC301"),
-        ("alias-no-import", 'import "bridge"\nalias library.model as m\n', "m.Item", public_type, "LYC301"),
-        ("same-package-qualified-private", 'package library.model\nimport "library"\n',
+        ("qualified-no-import", 'import bridge\n', "library.model.Item", public_type, "LYC301"),
+        ("alias-no-import", 'import bridge\nalias library.model as m\n', "m.Item", public_type, "LYC301"),
+        ("same-package-qualified-private", 'package library.model\nimport library\n',
          "library.model.Item", public_type.replace("pub enum", "enum"), None),
-        ("duplicate-alias", 'import "library"\nalias library.model as m\nalias library.model as m\n',
+        ("duplicate-alias", 'import library\nalias library.model as m\nalias library.model as m\n',
          "m.Item", public_type, "LYC302"),
-        ("ambiguous-alias", 'import "library"\nalias library.model as library\n',
+        ("ambiguous-alias", 'import library\nalias library.model as library\n',
          "library.Item", public_type, "LYC302"),
-        ("qualified-generic", 'import "library"\n', "library.model.Box<u32>",
+        ("qualified-generic", 'import library\n', "library.model.Box<u32>",
          "package library.model\npub enum Box<T> { Value(value:T) }\n", None),
-        ("alias-generic", 'import "library"\nalias library.model as m\n', "m.Box<u32>",
+        ("alias-generic", 'import library\nalias library.model as m\n', "m.Box<u32>",
          "package library.model\npub enum Box<T> { Value(value:T) }\n", None),
     ]:
         cases.append((label, {
             "a.ly": header + f"func consume(item: {type_name}) {{}}\n",
-            "bridge/a.ly": 'import "library"\n',
+            "bridge/a.ly": 'import library\n',
             "library/a.ly": declaration,
         }, expected, None))
     cases.append(("qualified-variant-test", {
-        "a.ly": 'import "library"\nfunc test(item: library.model.Item) -> bool { return item is library.model.Item.Token }\n',
+        "a.ly": 'import library\nfunc test(item: library.model.Item) -> bool { return item is library.model.Item.Token }\n',
         "library/a.ly": public_type,
     }, None, None))
     cases.append(("alias-variant-test", {
-        "a.ly": 'import "library"\nalias library.model as m\nfunc test(item: m.Item) -> bool { return item is m.Item.Token }\n',
+        "a.ly": 'import library\nalias library.model as m\nfunc test(item: m.Item) -> bool { return item is m.Item.Token }\n',
         "library/a.ly": public_type,
     }, None, None))
     cases.append(("private-variant-test-qualifier", {
-        "a.ly": 'import "library"\nfunc test() -> bool { let item = library.model.make(); return item is library.model.Item.Token }\n',
+        "a.ly": 'import library\nfunc test() -> bool { let item = library.model.make(); return item is library.model.Item.Token }\n',
         "library/a.ly": 'package library.model\nenum Item { Token }\npub func make() -> Item { return Item.Token }\n',
     }, "LYC301", None))
     cases.append(("unimported-variant-test-qualifier", {
-        "a.ly": 'import "bridge"\nfunc test() -> bool { let item = library.model.make(); return item is library.model.Item.Token }\n',
-        "bridge/a.ly": 'package library.model\nimport "library"\npub func make() -> Item { return Item.Token }\n',
+        "a.ly": 'import bridge\nfunc test() -> bool { let item = library.model.make(); return item is library.model.Item.Token }\n',
+        "bridge/a.ly": 'package library.model\nimport library\npub func make() -> Item { return Item.Token }\n',
         "library/a.ly": public_type,
     }, "LYC301", None))
     cases.append(("qualified-variant-pattern", {
-        "a.ly": 'import "library"\nfunc test(item: library.model.Item) -> i32 { return match item { library.model.Item.Token => { 7i32 } } }\n',
+        "a.ly": 'import library\nfunc test(item: library.model.Item) -> i32 { return match item { library.model.Item.Token => { 7i32 } } }\n',
         "library/a.ly": public_type,
     }, None, None))
     cases.append(("alias-variant-pattern", {
-        "a.ly": 'import "library"\nalias library.model as m\nfunc test(item: m.Item) -> i32 { return match item { m.Item.Token => { 7i32 } } }\n',
+        "a.ly": 'import library\nalias library.model as m\nfunc test(item: m.Item) -> i32 { return match item { m.Item.Token => { 7i32 } } }\n',
         "library/a.ly": public_type,
     }, None, None))
     cases.append(("qualified-generic-variant-pattern", {
-        "a.ly": 'import "library"\nalias library.model as m\nfunc test(item: m.Box<i32>) -> i32 { return match item { m.Box<i32>.Item(number) => { number } } }\n',
+        "a.ly": 'import library\nalias library.model as m\nfunc test(item: m.Box<i32>) -> i32 { return match item { m.Box<i32>.Item(number) => { number } } }\n',
         "library/a.ly": 'package library.model\npub enum Box<T> { Item(value:T) }\n',
     }, None, None))
     cases.append(("public-empty-generic-enum", {
@@ -312,8 +312,8 @@ def check_packages(work, env, run, observe, retirement):
         "a.ly": "pub enum Empty {}\n",
     }, "LYC304", None))
     cases.append(("alias-file-local", {
-        "a.ly": 'import "library"\nalias library.model as m\n',
-        "b.ly": 'import "library"\nfunc consume(item: m.Item) {}\n',
+        "a.ly": 'import library\nalias library.model as m\n',
+        "b.ly": 'import library\nfunc consume(item: m.Item) {}\n',
         "library/a.ly": public_type,
     }, "LYC301", None))
     # Calls must reuse canonical package resolution, not runtime receivers.
@@ -328,8 +328,8 @@ def check_packages(work, env, run, observe, retirement):
         imported = "library" if direct else "bridge"
         visibility = "pub " if exported else ""
         cases.append((name, {
-            "a.ly": f'import "{imported}"\n{alias}func consume() -> u32 {{ return {call} }}\n',
-            "bridge/a.ly": 'import "library"\n',
+            "a.ly": f'import {imported}\n{alias}func consume() -> u32 {{ return {call} }}\n',
+            "bridge/a.ly": 'import library\n',
             "library/a.ly": f'package {package}\n{visibility}func answer() -> u32 {{ return 7u32 }}\n',
         }, expected, None))
     # Inference resolves parameter type names in the declaration file,
@@ -339,46 +339,46 @@ def check_packages(work, env, run, observe, retirement):
         ("alias-generic-parameter-inference", "m", "alias library.model as m\n"),
     ]:
         cases.append((label, {
-            "a.ly": 'import "library"\n' + alias
+            "a.ly": 'import library\n' + alias
                 + f"func extract<T>(item: {qualifier}.Box<T>) -> T {{ return match item {{ {qualifier}.Box<T>.Value(number) => {{ number }} }} }}\n"
                 + "func consume() -> u32 { return extract(library.model.Box<u32>.Value(7u32)) }\n",
             "library/a.ly": "package library.model\npub enum Box<T> { Value(value:T) }\n",
         }, None, None))
     # An importing application's package must not reserve a name in a library.
     cases.append(("unavailable-package-does-not-shadow-receiver", {
-        "main.ly": 'package state\nimport "library"\nfunc consume() -> i32 { return library.read() }\n',
+        "main.ly": 'package state\nimport library\nfunc consume() -> i32 { return library.read() }\n',
         "library/a.ly": 'package library\nstruct State { lower:i32 }\npub func read() -> i32 { let state=State { lower:7 }; return state.lower }\n',
     }, None, None))
     cases.append(("generic-inference-declaration-file-alias", {
-        "a.ly": 'import "library"\nimport "helper"\nfunc consume() -> u32 { return helper.extract(library.model.Box<u32>.Value(7u32)) }\n',
-        "helper/a.ly": 'package helper\nimport "library"\nalias library.model as local\npub func extract<T>(item:local.Box<T>) -> T { return match item { local.Box<T>.Value(number) => { number } } }\n',
+        "a.ly": 'import library\nimport helper\nfunc consume() -> u32 { return helper.extract(library.model.Box<u32>.Value(7u32)) }\n',
+        "helper/a.ly": 'package helper\nimport library\nalias library.model as local\npub func extract<T>(item:local.Box<T>) -> T { return match item { local.Box<T>.Value(number) => { number } } }\n',
         "library/a.ly": "package library.model\npub enum Box<T> { Value(value:T) }\n",
     }, None, None))
     cases.append(("generic-inference-caller-import-not-declaration-authority", {
-        "a.ly": 'import "library"\nimport "helper"\nfunc consume() -> u32 { return helper.extract(library.model.Box<u32>.Value(7u32)) }\n',
+        "a.ly": 'import library\nimport helper\nfunc consume() -> u32 { return helper.extract(library.model.Box<u32>.Value(7u32)) }\n',
         "helper/a.ly": 'package helper\nalias library.model as local\npub func extract<T>(item:local.Box<T>) -> T { return match item { local.Box<T>.Value(number) => { number } } }\n',
         "library/a.ly": "package library.model\npub enum Box<T> { Value(value:T) }\n",
     }, "LYC304", None))
     cases.append(("qualified-generic-call", {
-        "a.ly": 'import "library"\nfunc consume() -> u32 { return library.identity(7u32) }\n',
+        "a.ly": 'import library\nfunc consume() -> u32 { return library.identity(7u32) }\n',
         "library/a.ly": 'package library\npub func identity<T>(item: T) -> T { return item }\n',
     }, None, None))
     cases.append(("ambiguous-call-qualifier", {
-        "a.ly": 'import "library"\nfunc consume(library: u32) -> u32 { return library.answer() }\n',
+        "a.ly": 'import library\nfunc consume(library: u32) -> u32 { return library.answer() }\n',
         "library/a.ly": 'package library\npub func answer() -> u32 { return 7u32 }\n',
     }, "LYC302", None))
     # Qualified constructors resolve the enum before selecting its variant.
     for name, imports, expression, public, expected in [
-        ("enum-full", 'import "library"\n', "library.model.Color.Red()", True, None),
-        ("enum-alias", 'import "library"\nalias library.model as m\n', "m.Color.Red()", True, None),
-        ("enum-private", 'import "library"\n', "library.model.Color.Red()", False, "LYC301"),
-        ("enum-indirect", 'import "bridge"\n', "library.model.Color.Red()", True, "LYC301"),
+        ("enum-full", 'import library\n', "library.model.Color.Red()", True, None),
+        ("enum-alias", 'import library\nalias library.model as m\n', "m.Color.Red()", True, None),
+        ("enum-private", 'import library\n', "library.model.Color.Red()", False, "LYC301"),
+        ("enum-indirect", 'import bridge\n', "library.model.Color.Red()", True, "LYC301"),
     ]:
         visibility = "pub " if public else ""
         cases.append((name, {
             "main.ly": imports + "func consume() { let color = " + expression + "; }\n",
             "library/types.ly": "package library.model\n" + visibility + "enum Color { Red }\n",
-            "bridge/load.ly": 'import "library"\n',
+            "bridge/load.ly": 'import library\n',
         }, expected, None))
 
     for name, expression, public, expected in [
@@ -389,7 +389,7 @@ def check_packages(work, env, run, observe, retirement):
     ]:
         visibility = "pub " if public else ""
         cases.append((name, {
-            "main.ly": 'import "library"\nalias library.model as m\nfunc consume() { let result = ' + expression + '; }\n',
+            "main.ly": 'import library\nalias library.model as m\nfunc consume() { let result = ' + expression + '; }\n',
             "library/types.ly": "package library.model\n" + visibility + "enum Box<T> { Item(value:T) }\npub enum Color { Red }\n",
         }, expected, None))
 
@@ -399,24 +399,24 @@ def check_packages(work, env, run, observe, retirement):
         ("field-same-package-private", "library.model", "", None),
     ]:
         cases.append((name, {
-            "main.ly": 'package ' + package + '\nimport "library"\n'
+            "main.ly": 'package ' + package + '\nimport library\n'
                 + 'func consume(item:library.model.Record) -> i32 { return item.value; }\n',
             "library/types.ly": 'package library.model\npub struct Record { '
                 + visibility + 'value:i32; }\n',
         }, expected, None))
 
     cases.append(("field-public-default", {
-        "main.ly": 'package consumer\nimport "library"\n'
+        "main.ly": 'package consumer\nimport library\n'
             'func consume(item:library.model.Record) -> i32 { return item.value; }\n',
         "library/types.ly": 'package library.model\npub struct Record { pub value:i32 = 7i32; }\n',
     }, None, None))
 
     for direct in (False, True):
         cases.append(("field-bridge-direct" if direct else "field-bridge-hidden", {
-            "main.ly": 'package consumer\nimport "bridge"\n'
-                + ('import "library"\n' if direct else '')
+            "main.ly": 'package consumer\nimport bridge\n'
+                + ('import library\n' if direct else '')
                 + 'func consume() -> i32 { let item = library.model.make(); return item.value; }\n',
-            "bridge/api.ly": 'package library.model\nimport "library"\n'
+            "bridge/api.ly": 'package library.model\nimport library\n'
                 'pub func make() -> Record { return Record { value:7i32 }; }\n',
             "library/types.ly": 'package library.model\npub struct Record { pub value:i32; }\n',
         }, None if direct else "LYC301", None))
@@ -429,26 +429,26 @@ def check_packages(work, env, run, observe, retirement):
         ("same-package", "library.model", "", None),
     ]:
         cases.append(("construct-field-" + suffix, {
-            "main.ly": 'package ' + package + '\nimport "library"\n'
+            "main.ly": 'package ' + package + '\nimport library\n'
                 'func consume() { let item = library.model.Record { value:7i32 }; }\n',
             "library/types.ly": 'package library.model\npub struct Record { '
                 + visibility + 'value:i32; }\n',
         }, expected, None))
         cases.append(("construct-class-" + suffix, {
-            "main.ly": 'package ' + package + '\nimport "library"\n'
+            "main.ly": 'package ' + package + '\nimport library\n'
                 'func consume() { let item = library.model.Record(); }\n',
             "library/types.ly": 'package library.model\npub class Record { '
                 + visibility + 'func Record(self) {} }\n',
         }, expected, None))
     cases.append(("construct-private-default", {
-        "main.ly": 'package consumer\nimport "library"\n'
+        "main.ly": 'package consumer\nimport library\n'
             'func consume() { let item = library.model.Record {}; }\n',
         "library/types.ly": 'package library.model\n'
             'pub struct Record { value:i32=7i32; }\n',
     }, None, None))
 
     cases.append(("construct-private-required", {
-        "main.ly": 'package consumer\nimport "library"\n'
+        "main.ly": 'package consumer\nimport library\n'
             'func consume() { let item = library.model.Record {}; }\n',
         "library/types.ly": 'package library.model\n'
             'pub struct Record { value:i32; }\n',
@@ -462,7 +462,7 @@ def check_packages(work, env, run, observe, retirement):
             ("same-package", "library.model", "", None),
         ]:
             cases.append(("method-" + kind + "-" + suffix, {
-                "main.ly": 'package ' + package + '\nimport "library"\n'
+                "main.ly": 'package ' + package + '\nimport library\n'
                     'func consume(item:library.model.Record) -> i32 { return item.get(); }\n',
                 "library/types.ly": 'package library.model\npub ' + kind + ' Record { '
                     + visibility + 'func get(self) -> i32 { return 7i32; } }\n',
@@ -470,10 +470,10 @@ def check_packages(work, env, run, observe, retirement):
 
     for direct in (False, True):
         cases.append(("method-static-direct" if direct else "method-static-hidden", {
-            "main.ly": 'package library.model\nimport "bridge"\n'
-                + ('import "library"\n' if direct else '')
+            "main.ly": 'package library.model\nimport bridge\n'
+                + ('import library\n' if direct else '')
                 + 'func consume() -> i32 { return Record.get(); }\n',
-            "bridge/api.ly": 'package library.model\nimport "library"\n',
+            "bridge/api.ly": 'package library.model\nimport library\n',
             "library/types.ly": 'package library.model\nstruct Record { '
                 'func get() -> i32 { return 7i32; } }\n',
         }, None if direct else "LYC301", None))
@@ -481,10 +481,10 @@ def check_packages(work, env, run, observe, retirement):
     # Receiving a type through a bridge does not import its members.
     for direct in (False, True):
         cases.append(("method-bridge-" + str(direct), {
-            "main.ly": 'package consumer\nimport "bridge"\n'
-                + ('import "library"\n' if direct else '')
+            "main.ly": 'package consumer\nimport bridge\n'
+                + ('import library\n' if direct else '')
                 + 'func consume() -> i32 { let item = library.model.make(); return item.get(); }\n',
-            "bridge/make.ly": 'package library.model\nimport "library"\n'
+            "bridge/make.ly": 'package library.model\nimport library\n'
                 'pub func make() -> Record { return Record {}; }\n',
             "library/types.ly": 'package library.model\npub struct Record { '
                 'pub func get(self) -> i32 { return 7i32; } }\n',
@@ -544,20 +544,20 @@ def check_packages(work, env, run, observe, retirement):
         cases.append(("class-body-" + label, files, "LYC342", None))
     for direct in [False, True]:
         cases.append(("class-body-import-" + str(direct), {
-            "main.ly": 'import "contract"\nimport "body"\n',
+            "main.ly": 'import contract\nimport body\n',
             "contract/a.ly": "class Record { func get(self) -> i32; }\n",
-            "body/a.ly": ('import "contract"\n' if direct else '') +
+            "body/a.ly": ('import contract\n' if direct else '') +
                 "func Record.get(self) -> i32 { return 7i32; }\n",
         }, None if direct else "LYC301", None))
 
     # Loading the implementation elsewhere must not add a caller import obligation.
     cases.append(("method-separate-body-import", {
-        "main.ly": 'package consumer\nimport "library"\n'
+        "main.ly": 'package consumer\nimport library\n'
             'func consume(item:library.model.Record) -> i32 { return item.get(); }\n',
-        "load.ly": 'package consumer\nimport "implementation"\n',
+        "load.ly": 'package consumer\nimport implementation\n',
         "library/types.ly": 'package library.model\npub struct Record { '
             'pub func get(self) -> i32; }\n',
-        "implementation/body.ly": 'package library.model\nimport "library"\n'
+        "implementation/body.ly": 'package library.model\nimport library\n'
             'func Record.get(self) -> i32 { return 7i32; }\n',
     }, None, None))
 
@@ -569,10 +569,10 @@ def check_packages(work, env, run, observe, retirement):
             body = ('func Record.get(self, amount:i32) -> i32 { return amount; }'
                 if method else 'func seven(amount:i32) -> i32 { return amount; }')
             cases.append((f"body-import-{method}-{direct}", {
-                "main.ly": 'package consumer\nimport "library"\nimport "implementation"\n',
+                "main.ly": 'package consumer\nimport library\nimport implementation\n',
                 "library/a.ly": 'package library.model\n' + declaration + '\n',
                 "implementation/a.ly": 'package library.model\n'
-                    + ('import "library"\n' if direct else '') + body + '\n',
+                    + ('import library\n' if direct else '') + body + '\n',
             }, None if direct else "LYC301", None))
 
     # Top-level contracts and bodies are one callable, regardless of file order.
@@ -599,12 +599,12 @@ def check_packages(work, env, run, observe, retirement):
     for renamed in [False, True]:
         parameter = "other" if renamed else "amount"
         cases.append(("method-body-name-" + str(renamed), {
-            "main.ly": 'package consumer\nimport "library"\n'
+            "main.ly": 'package consumer\nimport library\n'
                 'func consume(item:library.model.Record) -> i32 { return item.get(7i32); }\n',
-            "load.ly": 'package consumer\nimport "implementation"\n',
+            "load.ly": 'package consumer\nimport implementation\n',
             "library/types.ly": 'package library.model\npub struct Record { '
                 'pub func get(self, amount:i32) -> i32; }\n',
-            "implementation/body.ly": 'package library.model\nimport "library"\n'
+            "implementation/body.ly": 'package library.model\nimport library\n'
                 f'func Record.get(self, {parameter}:i32) -> i32 {{ return {parameter}; }}\n',
         }, "LYC342" if renamed else None, None))
 
@@ -617,7 +617,7 @@ def check_packages(work, env, run, observe, retirement):
         for public in (False, True):
             visibility = "pub " if public else ""
             cases.append((f"conditional-{member_kind}-{'public' if public else 'private'}", {
-                "a.ly": 'import "library"\n'
+                "a.ly": 'import library\n'
                     'func choose(item:library.model.Record, flag:bool) -> i32 { '
                     f'let result = if flag {{ {expression} }} else {{ 7i32 }}; '
                     'return result; }\n',
@@ -670,16 +670,16 @@ def check_packages(work, env, run, observe, retirement):
 
     for direct in (False, True):
         cases.append((f"class-contribution-member-{'direct' if direct else 'hidden'}", {
-            "a.ly": 'import "later"\n' + ('import "first"\n' if direct else '')
+            "a.ly": 'import later\n' + ('import first\n' if direct else '')
                 + 'func use(item:library.model.Record) -> i32 { return item.get(); }\n',
             "first/a.ly": 'package library.model\npub class Record { '
                 'pub func get(self) -> i32 { return 7i32; } }\n',
-            "later/a.ly": 'package library.model\nimport "first"\n'
+            "later/a.ly": 'package library.model\nimport first\n'
                 'pub class Record {}\n',
         }, None if direct else "LYC301", None))
     cases.append(("class-contribution-later-import-exposes-identity", {
-        "a.ly": 'import "first"\n',
-        "b.ly": 'import "later"\nfunc use(item:library.model.Record) {}\n',
+        "a.ly": 'import first\n',
+        "b.ly": 'import later\nfunc use(item:library.model.Record) {}\n',
         "first/a.ly": 'package library.model\nclass Record {}\n',
         "later/a.ly": 'package library.model\npub class Record {}\n',
     }, None, None))
@@ -706,7 +706,7 @@ def check_packages(work, env, run, observe, retirement):
     program = root / "execution"
     (program / "library").mkdir(parents=True)
     (program / "a.ly").write_text(
-        'import "library"\nalias library.model as m\n'
+        'import library\nalias library.model as m\n'
         'func main() {\n'
         '  if library.model.answer() == 7i32 { print("7") } else { print("bad") }\n'
         '  if m.answer() == 7i32 { print("7") } else { print("bad") }\n'
@@ -763,10 +763,10 @@ def check_packages(work, env, run, observe, retirement):
         'pub func extract<T>(item:local.Box<T>) -> T { '
         'return match item { local.Box<T>.Item(number) => { number } } }\n',
         encoding="utf-8")
-    (program / "load.ly").write_text('import "implementation"\n', encoding="utf-8")
+    (program / "load.ly").write_text('import implementation\n', encoding="utf-8")
     (program / "implementation").mkdir()
     (program / "implementation" / "body.ly").write_text(
-        'package library.model\nimport "library"\n'
+        'package library.model\nimport library\n'
         'func seven(amount:i32) -> i32 { return amount; }\n'
         'func identity<T>(item:T) -> T { return item; }\n'
         'func Split.Split(self) { self.left=3i32; self.right=4i32; }\n'

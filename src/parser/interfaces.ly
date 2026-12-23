@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 const RELATION_PARENT: [u8] = "parent"
 const RELATION_CHILD: [u8] = "child"

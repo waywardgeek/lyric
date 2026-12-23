@@ -13,7 +13,7 @@ case "$LYRIC_BOOTSTRAP" in
     /*) BOOT=$LYRIC_BOOTSTRAP ;;
     *) BOOT=$PWD/$LYRIC_BOOTSTRAP ;;
 esac
-OUT="$ROOT/build/O$OPT"
+OUT=${1:-"$ROOT/build/O$OPT"}
 mkdir -p "$OUT"
 D=$(mktemp -d "$OUT/.build.XXXXXXXX")
 trap 'rm -rf "$D"' EXIT

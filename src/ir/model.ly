@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Check fallible edits before allocation. Constructors then establish all
 // memberships without an intervening failure that could publish half an edge.

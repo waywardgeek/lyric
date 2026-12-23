@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Only IR uses this spelling with semantic_operator.
 const IR_OP_NOT: [u8] = "!"

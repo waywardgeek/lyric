@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // The clone omits binders. Both constraint spellings belong to the template.
 func semantic_constraints(analysis: SemanticAnalysis, source: SourceFile,
@@ -111,9 +111,10 @@ func semantic_satisfies(analysis: SemanticAnalysis, access: SourceFile, source: 
         semantic_generator(source, declaration)) {
         return Result<bool>.Ok(false)
     }
+    semantic_default_equals(source.sources.parent!.types.parent!, concrete, required.name)
     var members = concrete.primitive_members.child
     let owner = concrete.class_symbol.child
-    if owner != null {
+    if owner != null && (members == null || members!.symbols.get(required.name) == null) {
         members = owner!.member_scope.child
     }
     if members == null {

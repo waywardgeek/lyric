@@ -2,7 +2,7 @@
 // Index traversal changes payload only; branch-local scopes are never included.
 // Constructor members join flow snapshots without becoming lexical names.
 package compiler
-import "common"
+import common
 
 // Lexical scopes track local bindings. A constructor also tracks every
 // physical field, including those looked up inside a role namespace.

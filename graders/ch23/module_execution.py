@@ -29,7 +29,7 @@ def main():
         for name, source in CASES:
             case = root / name
             (case / 'library').mkdir(parents=True)
-            (case / 'main.ly').write_text('import "library"\n' + source + '\n', encoding='utf-8')
+            (case / 'main.ly').write_text('import library\n' + source + '\n', encoding='utf-8')
             (case / 'library' / 'data.ly').write_text(
                 'package library\npub const limit: i32 = 42;\npub const table: [i32] = [limit];\n', encoding='utf-8')
             executable = root / (name + '-output')

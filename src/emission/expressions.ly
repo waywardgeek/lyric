@@ -1,5 +1,5 @@
 package compiler
-import "common"
+import common
 
 // Borrow fixed C punctuation; write the two decimal positions into the caller's buffer.
 const SITE_OPEN: [u8] = "(ly_site){"
