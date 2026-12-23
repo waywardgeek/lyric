@@ -51,6 +51,24 @@ See the [experiment plan](../docs/lyric-upgrades.md#winning-the-benchmarks).
   for instructions, input and output constraints, clobbers and `volatile`.
   Bind operands to Lyric values and let the C compiler allocate registers.
 
+### Optional contracts
+
+Investigate contracts as executable interface documentation, not a requirement
+for formal proofs. Start with [What Lyric can learn from Rattle](../docs/rattle-study.md)
+and study Eiffel’s experience with runtime checks. Could a caller use a Common
+declaration correctly without reading the implementation?
+
+- Try preconditions, return guarantees and failure guarantees. Keep malformed
+  input an ordinary error when validation is the function’s job.
+- Explore what `old` must capture through writable aliases. Avoid hidden copies,
+  extra retains and side effects. Disabling checks must not change correct behavior.
+- Try an `ArrayList` removal that forgets to repair the moved child’s index.
+  Can a relationship invariant catch it after the links settle but before release
+  can destroy a participant? Compare with ordinary assertions before adding syntax.
+
+Measure time and tokens spent reading, diagnosing and maintaining code, as well
+as runtime cost. Adopt only checks that earn their keep.
+
 ## Further work
 
 - **Language:** revisit closures and array slices with lifetime and worker
