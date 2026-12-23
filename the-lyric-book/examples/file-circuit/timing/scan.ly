@@ -1,5 +1,5 @@
 package circuit
-import "common"
+import common
 
 class Net {
     func clear(self) {

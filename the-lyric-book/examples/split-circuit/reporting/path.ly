@@ -1,5 +1,5 @@
 package circuit
-import "common"
+import common
 
 class Net {
     private func path(self) {

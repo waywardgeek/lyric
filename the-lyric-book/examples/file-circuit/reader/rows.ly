@@ -1,5 +1,5 @@
 package circuit
-import "common"
+import common
 
 class Circuit {
     private func wire(self, name: Sym) -> Net {

@@ -1,5 +1,5 @@
 package circuit
-import "common"
+import common
 
 func word(const line: [u8], var i: u64) -> [u8] {
     while i < len(line) && line[i] == ' ' { i += 1 }

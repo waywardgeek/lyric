@@ -1,5 +1,5 @@
 package circuit
-import "common"
+import common
 
 pub func run() {
     let c = Circuit()

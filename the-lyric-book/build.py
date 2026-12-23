@@ -45,7 +45,7 @@ def render(tmp):
     epub = tmp / 'the-lyric-book.epub'
     # Pandoc supplies its own title page for EPUB.
     linked = navigate(text)
-    body = linked[:linked.index('\n# ') + 1] + linked[linked.index('## Preface') :]
+    body = linked[:linked.index('\n# ') + 1] + linked[linked.index('First Edition,') :]
     subprocess.run(command + ['-t', 'epub3', '--css=book.css', '--epub-cover-image=cover.png',
                    '-M', 'title=The Lyric Book', '-M', 'author=Bill Cox with Cadence',
                    '-M', 'lang=en', '-o', epub], input=body, text=True, check=True)

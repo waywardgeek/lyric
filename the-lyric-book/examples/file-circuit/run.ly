@@ -1,5 +1,5 @@
 package circuit
-import "common"
+import common
 
 pub func run() {
     match std.io.open_file("circuit.txt") {

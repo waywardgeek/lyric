@@ -1,5 +1,5 @@
 package main
-import "display"
+import display
 
 func main() {
     print_ticks(ticks())

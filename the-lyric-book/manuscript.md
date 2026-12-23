@@ -4,6 +4,12 @@
 
 Bill Cox with Cadence
 
+First Edition, 2026
+
+Copyright © 2026 Bill Cox
+
+The original code examples in this book are licensed under the [Apache License, Version 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+
 ## Preface
 
 Lyric is a memory-safe systems programming language. I've been designing it with Cadence, my AI programming partner. We think the innovations each of us has brought to Lyric could, together, make it the fastest language for memory-intensive applications.
@@ -3195,17 +3201,17 @@ A module is a directory of source files. A package is a name and a boundary for 
 
 ![run.ly and the reader, wiring, timing and reporting files each import common.](figures/common.svg)
 
-Each spoke is an `import "common"`. The timer calls the reporter. Where’s the line between them?
+Each spoke is an `import common`. The timer calls the reporter. Where’s the line between them?
 
 ## 12.2 A program in seven files
 Open `examples/split-circuit` in the companion. Build there with `lyric . -o analyze && ./analyze`. Here’s the seventh file, `main.ly`.
 
 ```lyric split-circuit main.ly
 package main
-import "reader"
-import "wiring"
-import "timing"
-import "reporting"
+import reader
+import wiring
+import timing
+import reporting
 
 func main() { circuit.run() }
 ```
@@ -3218,7 +3224,7 @@ Here’s the whole wiring editor, `wiring/pins.ly`.
 
 ```lyric split-circuit wiring/pins.ly
 package circuit
-import "common"
+import common
 
 func Pin.connect(self, source: Net) {
     self.net.parent!.loads.remove(self)
@@ -3241,7 +3247,7 @@ The timer still diagnoses bad circuits. That's deliberate. To change how a **suc
 ## 12.4 Loading a file and seeing its names
 Try `lyric main.ly -o single` instead of the directory build. The compiler follows the four imports, and each of those files imports Common. It misses the one file sitting right beside `main.ly`: `run.ly`. There is no `circuit.run` to call.
 
-For directory input the directory is the **program root**. For single-file input the file's parent is the root. A quoted import names a module relative to that root, not relative to the file containing it. So `import "common"` in `timing/scan.ly` finds `common/model.ly`, not `timing/common/model.ly`.
+For directory input the directory is the **program root**. For single-file input the file's parent is the root. An import names a module relative to that root, not relative to the file containing it. So `import common` in `timing/scan.ly` finds `common/model.ly`, not `timing/common/model.ly`. For a deeper directory, write `import nested.leaf` to select `nested/leaf`.
 
 A directory contributes its immediate `.ly` files, not its descendants. Imports lead to other imports; a module reached by four routes loads once. Declaration order is not an initialization protocol. Files can refer to each other's declarations without arranging a lucky reading order.
 
@@ -3251,7 +3257,7 @@ Files for hidden-scale: main.ly, display/print.ly, units/scale.ly
 
 ```lyric hidden-scale main.ly
 package main
-import "display"
+import display
 
 func main() {
     print_ticks(ticks())
@@ -3260,7 +3266,7 @@ func main() {
 
 ```lyric hidden-scale display/print.ly
 package main
-import "units"
+import units
 
 func print_ticks(value: u64) {
     println(f"{value} of {ticks()} ticks")
@@ -3278,7 +3284,7 @@ LYC301 at main.ly:5:17
 
 Both experiments give `LYC301`. Before changing a declaration, ask first whether the compiler read its file, then whether the complaining file can see it.
 
-The call to `ticks` in `print.ly` is legal. The one in `main.ly` is not. Same package, same spelling, same program. Only one file imports `units`. Add `import "units"` to `main.ly` and it prints `9 of 9 ticks`. The directory name `display` doesn't give us a qualifier `display` either. The package in all three files is `main`.
+The call to `ticks` in `print.ly` is legal. The one in `main.ly` is not. Same package, same spelling, same program. Only one file imports `units`. Add `import units` to `main.ly` and it prints `9 of 9 ticks`. The directory name `display` doesn't give us a qualifier `display` either. The package in all three files is `main`.
 ## 12.5 From a program to a library
 To call across packages you must see the declaration, have permission to use it and know how to spell its name. Import its module directly unless you’re already in it. Look for `pub`. Qualify a foreign top-level name with its package. An `alias` saves typing in one file; it neither loads a module nor grants permission.
 
@@ -3774,7 +3780,7 @@ Each line names a net, gives its delay in ticks and lists its inputs in order. S
 
 ```lyric file-circuit run.ly
 package circuit
-import "common"
+import common
 
 pub func run() {
     match std.io.open_file("circuit.txt") {
@@ -3798,7 +3804,7 @@ Why look for `out` here? `report` knows how to diagnose a net without a driver. 
 
 ```lyric file-circuit input.ly
 package circuit
-import "common"
+import common
 
 func word(const line: [u8], var i: u64) -> [u8] {
     while i < len(line) && line[i] == ' ' { i += 1 }
@@ -4638,7 +4644,7 @@ func main() {
 | Form | Effect |
 | --- | --- |
 | `package chip.timing` | Supply the file's package name |
-| `import "common"` | Request a module from this file |
+| `import common` | Request a module from this file |
 | `alias std.relations as rel` | Shorten a package name in this file |
 | `rel.OneToOne` | Qualify a name; neither import nor export it |
 | `pub func f() { body }` | Export a function from the package |
