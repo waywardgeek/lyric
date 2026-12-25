@@ -359,7 +359,13 @@ func report_input(diagnostic: Diagnostic) {
     if diagnostic.code == 4u32 || diagnostic.code == 8u32 || diagnostic.code == 9u32 {
         var detail: [u8] = []
         if diagnostic.code == 4u32 {
-            append_text(detail, "error LYC004: Cannot read source file or module directory ")
+            append_text(detail, "error LYC004: ")
+            if len(diagnostic.message) != 0u64 {
+                append_text(detail, diagnostic.message)
+            } else {
+                append_text(detail, "Cannot read source file or module directory")
+            }
+            detail.push(32u8)
         } else if diagnostic.code == 8u32 {
             append_text(detail, "error LYC008: Root binding conflicts with local directory ")
         } else {

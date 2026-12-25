@@ -379,6 +379,14 @@ for OPT in 0 2; do
 done
 ```
 
+Try `lyric fool.ly` in an empty directory. No source file exists yet, so
+there is no source location to report. Keep the input as written alongside
+the absolute lookup path. If the initial probe fails, copy the original
+spelling into the diagnostic before returning. Reserve “Cannot find” for
+an absent path; do not report an unreadable input as missing. Quote the
+path as JSON in the driver. For a missing import, point instead to the
+import declaration and show the attempted directory.
+
 Read the [grader contract](../graders/ch17/README.md). Python compares actual
 observations; the Lyric probes do not supply expected answers. Check discovery
 and rollback before visibility, then class and contract links before execution.

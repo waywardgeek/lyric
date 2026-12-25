@@ -213,10 +213,10 @@ remain unsupported.
 ## ch17-cli-check (retained)
 
 `cli_check.py` invokes an independently supplied compiler command through the
-actual `--check-library` interface. Run from the candidate repository root:
+CLI, including ordinary compilation and `--check-library`. Run from the candidate repository root:
 
 ```sh
-python3 graders/ch17/cli_check.py "$DOTNET" "$PWD/compiler/bin/Debug/net10.0/Lyric.dll"
+python3 graders/ch17/cli_check.py "$PWD/build/O2/lyric"
 ```
 
 The compiler must already be built. Six cases check immediate directory files,
@@ -226,12 +226,27 @@ and missing-import I/O rejection. The grader runs outside each program root.
 Success requires exit zero and empty stdout/stderr. Located rejections require
 exit one, empty stdout, and one stderr diagnostic with the expected code and
 JSON-quoted absolute source path, positive line/column, and nonnegative byte
-position. Message wording is not compared. Missing imports require exit one,
-empty stdout, and exactly `error LYC004: Cannot read source file.` plus newline.
+position. Message wording is not compared for those located rejections.
+Both I/O cases require exit one and empty stdout. For an absent entry,
+run `lyric fool.ly` without flags. Require exactly this stderr line plus LF:
+
+```text
+error LYC004: Cannot find source file or module directory "fool.ly"
+```
+
+For the missing import, compare all three stderr lines including final LF.
+Substitute JSON-quoted absolute paths for FILE, DIRECTORY and ROOT:
+
+```text
+FILE:2:8: error LYC004: Cannot resolve import "absent.leaf".
+  Tried module directory DIRECTORY
+  If external, supply --bind ROOT absent PATH.
+```
+
 Each invocation has a 60-second timeout; crashes and timeouts are failures.
 
 The driver loads module closures for all semantic modes. Token and syntax
-inspection retain single-file behavior. The suite includes nine checks and six
+inspection retain single-file behavior. The suite includes ten checks and six
 emitted-C executions: entry selection is checked with competing package mains
 in both source orders, and with an explicit-package single-file program.
 
@@ -240,7 +255,7 @@ in both source orders, and with an explicit-package single-file program.
 All semantic CLI modes now load the selected module closure, including C/IR
 emission. Directory executables select `main` in package `main`; single-file
 executables select `main` in that file's package. Inspection of tokens/syntax is
-still single-file. `cli_check.py` now retains nine checks and six emitted-C
+still single-file. `cli_check.py` now retains ten checks and six emitted-C
 executions, covering competing entries in both file orders, single-file explicit
 packages, empty-library success, and empty/wrong-package executable rejection.
 Diagnostic paths are JSON-decoded before comparison; code/location/suffix remain

@@ -24,6 +24,14 @@ def main():
     with tempfile.TemporaryDirectory(prefix='lyric-ch17-cli-') as directory:
         root = Path(directory)
 
+        # Preserve the spelling typed at the prompt, not the absolute lookup path.
+        missing = subprocess.run(
+            [*args.compiler, 'fool.ly'], cwd=root, capture_output=True, timeout=60)
+        wanted = b'error LYC004: Cannot find source file or module directory "fool.ly"\n'
+        if (missing.returncode, missing.stdout, missing.stderr) != (1, b'', wanted):
+            raise SystemExit(f'missing entry: {missing!r}')
+        total += 1
+
         def check(name, files, entry='.', rejection=None, io_failure=False, mode='--check-library'):
             nonlocal total
             project = root / name

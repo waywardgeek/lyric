@@ -1142,6 +1142,19 @@ including the array example in the C-emission grader. The assignments and
 expected results stayed unchanged. Chapter 8 passed 57/57 ownership and
 30/30 C-emission cases; Chapter 9 passed 35/35 ownership IR cases.
 
+## After crossover: preserve the command-line input
+
+Bill typed `lyric fool.ly` instead of `lyric foo.ly`. LYC004 displayed
+`""`. The driver quoted the path correctly, but `source_discover` returned
+only a code before a source file existed. Copy `input` into the diagnostic
+on that early return. Use the existing probe result (`-2` for missing) to
+supply the reason without a second lookup. `report_input` prints the reason
+or its usual read-failure wording, then the JSON-quoted name.
+
+The [Chapter 18](chapter-18.md) CLI exercise now checks the exact relative
+name without flags. The new case caught the empty quotes on Stable. The
+rebuilt Candidate passed ten CLI checks and six emitted-C executions.
+
 ## After crossover: identify the import that failed
 
 During the JSON walkthrough, `lyric main.ly` reported “Cannot read source

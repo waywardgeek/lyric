@@ -640,7 +640,13 @@ func source_discover(program: Compilation, work: ModuleDiscovery, input: [u8], l
     let path = source_absolute(input)
     let kind = source_kind(path)
     if kind < 0 || (library && kind == 0) {
-        return source_result(4u32)
+        // Report the caller's spelling, not the absolute path used for lookup.
+        var failure = source_result(4u32)
+        failure.path = copy input
+        if kind == -2 {
+            failure.message = "Cannot find source file or module directory"
+        }
+        return failure
     }
     var root = copy path
     if kind == 0 {
